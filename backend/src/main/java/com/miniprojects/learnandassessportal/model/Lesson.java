@@ -16,10 +16,10 @@ public class Lesson {
     private String title;
 
     @Enumerated(EnumType.STRING)
-    private ContentType contentType; // VIDEO, PDF, TEXT
+    private ContentType contentType;
 
-    private String videoPath; // Will now store the YouTube URL
-    private String pdfPath;   // Will store the uploaded PDF file name
+    private String videoPath;
+    private String pdfPath;
 
     @Column(columnDefinition = "TEXT")
     private String textContent;

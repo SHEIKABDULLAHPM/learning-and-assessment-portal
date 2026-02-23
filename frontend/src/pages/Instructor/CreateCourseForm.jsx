@@ -12,7 +12,6 @@ export default function CreateCourseForm() {
   const onSubmit = async (data) => {
     try {
       const response = await api.post('/courses', data);
-      console.log('Course created:', response.data);
       toast.success('Course created successfully!');
       navigate('/instructor/courses');
     } catch (error) {

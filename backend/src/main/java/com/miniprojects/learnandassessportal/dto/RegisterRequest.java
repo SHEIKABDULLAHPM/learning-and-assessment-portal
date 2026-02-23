@@ -7,9 +7,9 @@ import lombok.Data;
 import lombok.NoArgsConstructor;
 import lombok.AllArgsConstructor;
 
-@Data // Generates Getters, Setters, toString, etc.
-@NoArgsConstructor // Generates an empty constructor
-@AllArgsConstructor // Generates a constructor with all arguments
+@Data
+@NoArgsConstructor
+@AllArgsConstructor
 public class RegisterRequest {
 
     @NotBlank(message = "Full name is required")

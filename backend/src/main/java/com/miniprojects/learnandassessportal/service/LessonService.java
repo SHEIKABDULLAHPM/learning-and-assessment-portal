@@ -19,7 +19,6 @@ public class LessonService {
     @Autowired
     private ModuleRepository moduleRepository;
 
-    // ... existing imports ...
     public Lesson addLesson(Long moduleId, String title, String type, String videoUrl, String pdfUrl, String textContent) {
         Module module = moduleRepository.findById(Math.toIntExact(moduleId))
                 .orElseThrow(() -> new RuntimeException("Module not found"));
@@ -31,17 +30,15 @@ public class LessonService {
         Lesson.ContentType contentType = Lesson.ContentType.valueOf(type.toUpperCase());
         lesson.setContentType(contentType);
 
-        // Handle Content based on Type
         if (contentType == Lesson.ContentType.VIDEO) {
-            lesson.setVideoPath(videoUrl); // Save YouTube Link
+            lesson.setVideoPath(videoUrl);
         } else if (contentType == Lesson.ContentType.PDF) {
             if (pdfUrl == null || pdfUrl.isBlank()) throw new RuntimeException("Google Drive link is required");
-            lesson.setPdfPath(pdfUrl); // Store Google Drive shareable link
+            lesson.setPdfPath(pdfUrl);
         } else if (contentType == Lesson.ContentType.TEXT) {
             lesson.setTextContent(textContent);
         }
 
-        // Auto-increment order
         List<Lesson> existing = lessonRepository.findByModule_ModuleIdOrderByLessonOrderAsc(Math.toIntExact(moduleId));
         lesson.setLessonOrder(existing.size() + 1);
 
@@ -72,7 +69,7 @@ public class LessonService {
             if (contentType == Lesson.ContentType.VIDEO && videoUrl != null) {
                 lesson.setVideoPath(videoUrl);
             } else if (contentType == Lesson.ContentType.PDF && pdfUrl != null && !pdfUrl.isBlank()) {
-                lesson.setPdfPath(pdfUrl); // Store Google Drive shareable link
+                lesson.setPdfPath(pdfUrl);
             } else if (contentType == Lesson.ContentType.TEXT && textContent != null) {
                 lesson.setTextContent(textContent);
             }

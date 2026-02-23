@@ -18,10 +18,9 @@ public class Course {
     @Column(columnDefinition = "TEXT")
     private String description;
 
-    private String category; // e.g., "Web Development", "Data Science"
-    private String thumbnail; // URL or Path to image
+    private String category;
+    private String thumbnail;
 
-    // Relationship: One Instructor creates Many Courses
     @ManyToOne
     @JoinColumn(name = "instructor_id", nullable = false)
     private User instructor;

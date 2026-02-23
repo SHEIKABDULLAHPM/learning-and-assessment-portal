@@ -8,6 +8,8 @@ import org.apache.poi.xslf.usermodel.XSLFSlide;
 import org.apache.poi.xslf.usermodel.XSLFTextShape;
 import org.apache.poi.xwpf.usermodel.XWPFDocument;
 import org.apache.poi.xwpf.usermodel.XWPFParagraph;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
@@ -24,6 +26,8 @@ import java.util.regex.Pattern;
 
 @Service
 public class ContentExtractorService {
+
+    private static final Logger log = LoggerFactory.getLogger(ContentExtractorService.class);
 
     @Value("${quiz.upload.max-size-mb:50}")
     private int maxUploadSizeMb;
@@ -101,7 +105,7 @@ public class ContentExtractorService {
         }
 
         if (!errors.isEmpty()) {
-            System.err.println("Content extraction warnings: " + String.join("; ", errors));
+            log.warn("Content extraction warnings: {}", String.join("; ", errors));
         }
 
         return allText.toString();

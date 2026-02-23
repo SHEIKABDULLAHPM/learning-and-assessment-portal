@@ -26,22 +26,22 @@ export default function InstructorDashboard() {
       </div>
 
       {/* Quick Actions */}
-      <div className="bg-white rounded-lg shadow mb-8">
-        <div className="px-6 py-4 border-b border-gray-200">
+      <div className="bg-white rounded-xl shadow-sm border border-gray-200 mb-8">
+        <div className="px-6 py-4 border-b border-gray-100">
           <h2 className="text-lg font-semibold text-gray-900">Quick Actions</h2>
         </div>
         <div className="p-6">
           <div className="flex flex-wrap gap-4">
             <Link
               to="/instructor/create-course"
-              className="inline-flex items-center px-4 py-2 border border-transparent text-sm font-medium rounded-md text-white bg-blue-600 hover:bg-blue-700"
+              className="inline-flex items-center px-4 py-2.5 text-sm font-medium rounded-lg text-white bg-blue-600 hover:bg-blue-700 transition-colors"
             >
               <PlusCircle className="h-4 w-4 mr-2" />
               Create New Course
             </Link>
             <Link
               to="/instructor/courses"
-              className="inline-flex items-center px-4 py-2 border border-gray-300 text-sm font-medium rounded-md text-gray-700 bg-white hover:bg-gray-50"
+              className="inline-flex items-center px-4 py-2.5 text-sm font-medium rounded-lg text-gray-700 border border-gray-300 bg-white hover:bg-gray-50 transition-colors"
             >
               <BookOpen className="h-4 w-4 mr-2" />
               View My Courses
@@ -51,8 +51,8 @@ export default function InstructorDashboard() {
       </div>
 
       {/* Recent Courses */}
-      <div className="bg-white rounded-lg shadow">
-        <div className="px-6 py-4 border-b border-gray-200">
+      <div className="bg-white rounded-xl shadow-sm border border-gray-200">
+        <div className="px-6 py-4 border-b border-gray-100">
           <h2 className="text-lg font-semibold text-gray-900">Recent Courses</h2>
         </div>
         <div className="p-6">

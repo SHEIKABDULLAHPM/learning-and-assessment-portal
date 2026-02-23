@@ -94,11 +94,11 @@ export default function CoursePlayerPage() {
     return best !== null && best >= 50;
   }, [course, getBestScore]);
 
-  // Flatten all lessons for prev/next navigation
+  // Flatten all lessons for prev/next navigation (include moduleIndex for lock checks)
   const allLessons = useMemo(() => {
     if (!course?.modules) return [];
-    return course.modules.flatMap((mod) =>
-      (mod.lessons || []).map((lesson) => ({ ...lesson, moduleName: mod.title, moduleId: mod.moduleId }))
+    return course.modules.flatMap((mod, modIdx) =>
+      (mod.lessons || []).map((lesson) => ({ ...lesson, moduleName: mod.title, moduleId: mod.moduleId, moduleIndex: modIdx }))
     );
   }, [course]);
 
@@ -121,11 +121,31 @@ export default function CoursePlayerPage() {
     setExpandedModules((prev) => ({ ...prev, [moduleId]: !prev[moduleId] }));
   };
 
+  /** Check whether the next lesson (in the given direction) lives in a locked module */
+  const isNextLessonLocked = useCallback((direction) => {
+    const newIndex = currentIndex + direction;
+    if (newIndex < 0 || newIndex >= allLessons.length) return false;
+    const target = allLessons[newIndex];
+    return !isModuleUnlocked(target.moduleIndex);
+  }, [currentIndex, allLessons, isModuleUnlocked]);
+
   const navigateLesson = (direction) => {
     const newIndex = currentIndex + direction;
-    if (newIndex >= 0 && newIndex < allLessons.length) {
-      setActiveLesson(allLessons[newIndex]);
+    if (newIndex < 0 || newIndex >= allLessons.length) return;
+
+    // Block navigation into a locked module
+    const target = allLessons[newIndex];
+    if (!isModuleUnlocked(target.moduleIndex)) return;
+
+    // Auto-mark current lesson as completed when navigating forward
+    if (direction > 0 && activeLesson) {
+      setCompletedLessons((prev) => {
+        const next = new Set(prev);
+        next.add(activeLesson.lessonId);
+        return next;
+      });
     }
+    setActiveLesson(target);
   };
 
   if (isLoading) {
@@ -193,14 +213,14 @@ export default function CoursePlayerPage() {
               )}
               <button
                 onClick={() => navigateLesson(-1)}
-                disabled={currentIndex <= 0}
+                disabled={currentIndex <= 0 || isNextLessonLocked(-1)}
                 className="inline-flex items-center px-3 py-2 text-sm border border-gray-200 rounded-lg hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed text-gray-700"
               >
                 <ChevronLeft className="h-4 w-4 mr-1" /> Prev
               </button>
               <button
                 onClick={() => navigateLesson(1)}
-                disabled={currentIndex >= allLessons.length - 1}
+                disabled={currentIndex >= allLessons.length - 1 || isNextLessonLocked(1)}
                 className="inline-flex items-center px-3 py-2 text-sm bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-40 disabled:cursor-not-allowed"
               >
                 Next <ChevronRight className="h-4 w-4 ml-1" />

@@ -53,9 +53,4 @@ public class LessonController {
         lessonService.deleteLesson(lessonId);
         return ResponseEntity.ok("Lesson deleted successfully");
     }
-
-
 }
-
-
-

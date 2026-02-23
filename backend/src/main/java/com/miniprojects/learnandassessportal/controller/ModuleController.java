@@ -16,7 +16,6 @@ public class ModuleController {
     @Autowired
     private ModuleService moduleService;
 
-    // Create a new module for a course
     @PostMapping("/courses/{courseId}/modules")
     public ResponseEntity<Module> createModule(
             @PathVariable Integer courseId,
@@ -25,21 +24,18 @@ public class ModuleController {
         return ResponseEntity.ok(module);
     }
 
-    // Get all modules for a course
     @GetMapping("/courses/{courseId}/modules")
     public ResponseEntity<List<Module>> getModulesByCourse(@PathVariable Integer courseId) {
         List<Module> modules = moduleService.getModulesByCourseId(courseId);
         return ResponseEntity.ok(modules);
     }
 
-    // Get a single module by ID
     @GetMapping("/modules/{moduleId}")
     public ResponseEntity<Module> getModuleById(@PathVariable Integer moduleId) {
         Module module = moduleService.getModuleById(moduleId);
         return ResponseEntity.ok(module);
     }
 
-    // Update a module
     @PutMapping("/modules/{moduleId}")
     public ResponseEntity<Module> updateModule(
             @PathVariable Integer moduleId,
@@ -48,7 +44,6 @@ public class ModuleController {
         return ResponseEntity.ok(updated);
     }
 
-    // Delete a module
     @DeleteMapping("/modules/{moduleId}")
     public ResponseEntity<String> deleteModule(@PathVariable Integer moduleId) {
         moduleService.deleteModule(moduleId);

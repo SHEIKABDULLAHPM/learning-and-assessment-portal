@@ -1,15 +1,17 @@
+import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { PlusCircle, BookOpen, Edit, Trash2, Settings } from 'lucide-react';
 import toast from 'react-hot-toast';
 import api from '../../lib/axios';
-import Badge from '../../components/ui/Badge';
 import EmptyState from '../../components/ui/EmptyState';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
+import ConfirmDialog from '../../components/common/ConfirmDialog';
 import CourseCard from '../../components/common/CourseCard';
 
 export default function MyCoursesPage() {
   const queryClient = useQueryClient();
+  const [deletingCourse, setDeletingCourse] = useState(null);
 
   const { data: courses, isLoading, isError } = useQuery({
     queryKey: ['instructor-courses'],
@@ -26,16 +28,15 @@ export default function MyCoursesPage() {
     onSuccess: () => {
       toast.success('Course deleted');
       queryClient.invalidateQueries({ queryKey: ['instructor-courses'] });
+      setDeletingCourse(null);
     },
     onError: (error) => {
       toast.error(error.response?.data || 'Failed to delete course');
     },
   });
 
-  const handleDelete = (id) => {
-    if (window.confirm('Are you sure? This will delete all modules and lessons within this course.')) {
-      deleteMutation.mutate(id);
-    }
+  const handleDelete = async () => {
+    deleteMutation.mutate(deletingCourse.courseId);
   };
 
   if (isLoading) {
@@ -88,7 +89,6 @@ export default function MyCoursesPage() {
             <CourseCard
               key={course.courseId}
               course={course}
-              badge={<Badge variant="blue">{course.category || 'General'}</Badge>}
               meta={
                 <div className="mt-3 text-xs text-gray-400">
                   Created {new Date(course.createdAt).toLocaleDateString()}
@@ -112,7 +112,7 @@ export default function MyCoursesPage() {
                       <Edit className="h-4 w-4" />
                     </Link>
                     <button
-                      onClick={() => handleDelete(course.courseId)}
+                      onClick={() => setDeletingCourse(course)}
                       className="p-2 rounded-lg text-gray-400 hover:text-red-600 hover:bg-red-50 transition-colors"
                       title="Delete Course"
                       disabled={deleteMutation.isPending}
@@ -125,6 +125,25 @@ export default function MyCoursesPage() {
             />
           ))}
         </div>
+      )}
+
+      {/* Delete Confirmation */}
+      {deletingCourse && (
+        <ConfirmDialog
+          isOpen
+          onClose={() => setDeletingCourse(null)}
+          onConfirm={handleDelete}
+          title="Delete Course"
+          message={
+            <p>
+              Are you sure you want to delete &ldquo;<span className="font-semibold">{deletingCourse.title}</span>&rdquo;?
+              This will remove all modules and lessons. This action cannot be undone.
+            </p>
+          }
+          confirmLabel="Delete Course"
+          confirmingLabel="Deleting..."
+          variant="danger"
+        />
       )}
     </div>
   );

@@ -38,26 +38,21 @@ public class CourseService {
         return courseRepository.findByInstructor_Email(instructorEmail);
     }
 
-    // Update an existing course
     public Course updateCourse(Integer courseId, Course updatedData, String email) {
         Course existingCourse = courseRepository.findById(courseId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Course not found"));
 
-        // Security Check: Ensure the user trying to update is the owner
         if (!existingCourse.getInstructor().getEmail().equals(email)) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Unauthorized: You do not own this course");
         }
 
-        // Update fields
         existingCourse.setTitle(updatedData.getTitle());
         existingCourse.setDescription(updatedData.getDescription());
         existingCourse.setCategory(updatedData.getCategory());
-        // thumbnail logic would go here if updated
 
         return courseRepository.save(existingCourse);
     }
 
-    // Delete a course
     public void deleteCourse(Integer courseId, String email) {
         Course existingCourse = courseRepository.findById(courseId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Course not found"));
@@ -69,7 +64,6 @@ public class CourseService {
         courseRepository.delete(existingCourse);
     }
 
-    // Helper to get single course (needed for Edit form)
     public Course getCourseById(Integer courseId) {
         return courseRepository.findById(courseId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Course not found"));

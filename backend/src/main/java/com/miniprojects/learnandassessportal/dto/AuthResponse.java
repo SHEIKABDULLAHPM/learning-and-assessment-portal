@@ -13,7 +13,6 @@ public class AuthResponse {
     private String token;
     private Integer userId;
 
-    // Keep backward-compatible constructor
     public AuthResponse(String message, String role, String token) {
         this.message = message;
         this.role = role;

@@ -21,7 +21,6 @@ public class QuizResultResponse {
         this.questionResults = questionResults;
     }
 
-    // --- Getters and Setters ---
     public int getScore() { return score; }
     public void setScore(int score) { this.score = score; }
 
@@ -40,7 +39,6 @@ public class QuizResultResponse {
     public List<QuestionResult> getQuestionResults() { return questionResults; }
     public void setQuestionResults(List<QuestionResult> questionResults) { this.questionResults = questionResults; }
 
-    // --- Inner class for per-question results ---
     public static class QuestionResult {
         private Long questionId;
         private String questionText;

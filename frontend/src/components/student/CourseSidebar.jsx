@@ -138,7 +138,7 @@ export default function CourseSidebar({
                           {notes.length > 0 && (
                             <LessonGroup
                               icon={FileText}
-                              label="Notes &amp; Resources"
+                              label="Notes & Resources"
                               colorBg="bg-green-50/70"
                               colorIcon="text-green-500"
                               colorLabel="text-green-600"
@@ -160,8 +160,17 @@ export default function CourseSidebar({
                                 to={`/student/courses/${courseId}/modules/${module.moduleId}/quiz`}
                                 className="w-full flex items-center gap-3 px-5 py-2.5 text-sm transition-colors text-left text-gray-600 hover:bg-gray-100 border-l-2 border-transparent"
                               >
-                                <HelpCircle className="h-4 w-4" />
+                                {bestScore !== null && bestScore >= 50 ? (
+                                  <CheckCircle className="h-4 w-4 text-green-600" />
+                                ) : (
+                                  <HelpCircle className="h-4 w-4" />
+                                )}
                                 Take Quiz
+                                {bestScore !== null && (
+                                  <span className={`ml-auto text-[11px] font-medium ${bestScore >= 50 ? 'text-green-600' : 'text-gray-400'}`}>
+                                    {bestScore}%
+                                  </span>
+                                )}
                               </Link>
                             ) : (
                               <div className="w-full flex items-center gap-3 px-5 py-2.5 text-sm text-gray-400 cursor-not-allowed border-l-2 border-transparent">
@@ -218,7 +227,7 @@ function LessonGroup({
     <div>
       <div className={`flex items-center gap-2 px-4 py-1.5 ${colorBg}`}>
         <Icon className={`h-3.5 w-3.5 ${colorIcon}`} />
-        <span className={`text-[11px] font-semibold ${colorLabel} uppercase tracking-wide`} dangerouslySetInnerHTML={{ __html: label }} />
+        <span className={`text-[11px] font-semibold ${colorLabel} uppercase tracking-wide`}>{label}</span>
         <span className={`text-[11px] ${colorCount} ml-auto`}>{lessons.length}</span>
       </div>
       {lessons.map((lesson) => {

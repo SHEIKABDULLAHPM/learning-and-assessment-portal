@@ -1,50 +1,27 @@
-import { useState, useRef } from 'react';
+import { useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import {
-  Plus, UploadCloud, Video, FileText, File, Download, Loader2, HelpCircle, Edit2, Trash2,
-} from 'lucide-react';
+import { Plus, File, Download } from 'lucide-react';
 import api from '../../lib/axios';
 import toast from 'react-hot-toast';
-import Accordion from '../../components/ui/Accordion';
+import { downloadCSVTemplate } from '../../lib/utils';
 import Badge from '../../components/ui/Badge';
 import EmptyState from '../../components/ui/EmptyState';
 import QuizModal from '../../components/ui/QuizModal';
 import PageHeader from '../../components/common/PageHeader';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
 import ConfirmDialog from '../../components/common/ConfirmDialog';
-import LessonRow from '../../components/instructor/LessonRow';
 import LessonPreviewModal from '../../components/instructor/LessonPreviewModal';
 import AddModuleModal from '../../components/instructor/AddModuleModal';
 import AddLessonModal from '../../components/instructor/AddLessonModal';
 import EditModuleModal from '../../components/instructor/EditModuleModal';
 import EditLessonModal from '../../components/instructor/EditLessonModal';
-
-/** Generate & download a sample CSV template */
-function downloadCSVTemplate() {
-  const headers = 'ModuleTitle,LessonTitle,LessonType,LessonContent';
-  const sampleRows = [
-    'Introduction to Java,What is Java?,VIDEO,https://www.youtube.com/watch?v=example1',
-    'Introduction to Java,Java History,TEXT,Java was developed by Sun Microsystems in 1995.',
-    'Introduction to Java,Java Setup Guide,PDF,https://drive.google.com/file/d/xxx/view?usp=sharing',
-    'Data Types & Variables,Primitive Types,VIDEO,https://www.youtube.com/watch?v=example2',
-    'Data Types & Variables,Type Casting Notes,TEXT,Implicit and explicit type casting in Java.',
-  ];
-  const csvContent = [headers, ...sampleRows].join('\n');
-  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = 'course_content_template.csv';
-  link.click();
-  URL.revokeObjectURL(url);
-}
+import ModuleAccordion from '../../components/instructor/ModuleAccordion';
+import CSVUploadToolbar from '../../components/instructor/CSVUploadToolbar';
 
 export default function CourseManagerPage() {
   const { courseId } = useParams();
   const queryClient = useQueryClient();
-  const fileInputRef = useRef(null);
-  const [isUploadingCSV, setIsUploadingCSV] = useState(false);
 
   // Modal state
   const [isModuleModalOpen, setModuleModalOpen] = useState(false);
@@ -59,30 +36,8 @@ export default function CourseManagerPage() {
 
   const invalidate = () => queryClient.invalidateQueries({ queryKey: ['course-details', courseId] });
 
-  /** CSV bulk upload handler */
-  const handleCSVUpload = async (event) => {
-    const file = event.target.files[0];
-    if (!file) return;
-    setIsUploadingCSV(true);
-    const formData = new FormData();
-    formData.append('file', file);
-    try {
-      await api.post(`/courses/${courseId}/bulk-upload`, formData, {
-        headers: { 'Content-Type': 'multipart/form-data' },
-      });
-      toast.success('Course content uploaded successfully!');
-      invalidate();
-    } catch (error) {
-      const msg = error.response?.data || 'Failed to upload CSV. Please check the format.';
-      toast.error(typeof msg === 'string' ? msg : 'Failed to upload CSV.');
-    } finally {
-      setIsUploadingCSV(false);
-      event.target.value = null;
-    }
-  };
-
   // Fetch course + modules + lessons
-  const { data: course, isLoading } = useQuery({
+  const { data: course, isLoading, isError } = useQuery({
     queryKey: ['course-details', courseId],
     queryFn: async () => {
       const courseRes = await api.get(`/courses/${courseId}`);
@@ -93,22 +48,38 @@ export default function CourseManagerPage() {
 
   /** Delete module handler (used by ConfirmDialog) */
   const handleDeleteModule = async () => {
-    await api.delete(`/modules/${deletingModule.moduleId}`);
-    toast.success('Module deleted!');
-    invalidate();
-    setDeletingModule(null);
+    try {
+      await api.delete(`/modules/${deletingModule.moduleId}`);
+      toast.success('Module deleted!');
+      invalidate();
+      setDeletingModule(null);
+    } catch (error) {
+      toast.error(error.response?.data || 'Failed to delete module');
+    }
   };
 
   /** Delete lesson handler (used by ConfirmDialog) */
   const handleDeleteLesson = async () => {
-    await api.delete(`/modules/${deletingLesson.moduleId}/lessons/${deletingLesson.lessonId}`);
-    toast.success('Lesson deleted!');
-    invalidate();
-    setDeletingLesson(null);
+    try {
+      await api.delete(`/modules/${deletingLesson.moduleId}/lessons/${deletingLesson.lessonId}`);
+      toast.success('Lesson deleted!');
+      invalidate();
+      setDeletingLesson(null);
+    } catch (error) {
+      toast.error(error.response?.data || 'Failed to delete lesson');
+    }
   };
 
   if (isLoading) {
     return <LoadingSpinner message="Loading curriculum..." className="h-64" />;
+  }
+
+  if (isError || !course) {
+    return (
+      <div className="text-center py-12">
+        <p className="text-red-500">Failed to load course details. Please try again.</p>
+      </div>
+    );
   }
 
   const totalLessons = course.modules.reduce((sum, m) => sum + (m.lessons?.length || 0), 0);
@@ -121,21 +92,7 @@ export default function CourseManagerPage() {
         backLabel="Back to Courses"
         actions={
           <>
-            <button
-              onClick={downloadCSVTemplate}
-              className="inline-flex items-center px-4 py-2.5 border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 font-medium text-sm"
-            >
-              <Download className="h-4 w-4 mr-2" /> CSV Template
-            </button>
-            <input type="file" accept=".csv" ref={fileInputRef} onChange={handleCSVUpload} className="hidden" />
-            <button
-              onClick={() => fileInputRef.current.click()}
-              disabled={isUploadingCSV}
-              className="inline-flex items-center px-4 py-2.5 bg-green-600 text-white rounded-lg hover:bg-green-700 disabled:opacity-50 font-medium text-sm shadow-sm"
-            >
-              {isUploadingCSV ? <Loader2 className="animate-spin h-4 w-4 mr-2" /> : <UploadCloud className="h-4 w-4 mr-2" />}
-              {isUploadingCSV ? 'Uploading...' : 'Bulk Upload CSV'}
-            </button>
+            <CSVUploadToolbar courseId={courseId} onUploadSuccess={invalidate} />
             <button
               onClick={() => setModuleModalOpen(true)}
               className="inline-flex items-center px-5 py-2.5 bg-blue-600 text-white rounded-lg hover:bg-blue-700 font-medium text-sm shadow-sm"
@@ -244,98 +201,6 @@ export default function CourseManagerPage() {
       <LessonPreviewModal lesson={previewLesson} onClose={() => setPreviewLesson(null)} />
       {quizModule && (
         <QuizModal moduleId={quizModule.moduleId} moduleTitle={quizModule.title} onClose={() => setQuizModule(null)} />
-      )}
-    </div>
-  );
-}
-
-// ─── Module Accordion (local to this page) ──────────────────────────────────
-
-function ModuleAccordion({
-  module,
-  index,
-  onAddLesson,
-  onQuiz,
-  onEditModule,
-  onDeleteModule,
-  onPreviewLesson,
-  onEditLesson,
-  onDeleteLesson,
-}) {
-  const videos = (module.lessons || []).filter((l) => l.contentType === 'VIDEO');
-  const notes  = (module.lessons || []).filter((l) => l.contentType === 'PDF' || l.contentType === 'TEXT');
-
-  return (
-    <Accordion
-      title={`Module ${index + 1}: ${module.title}`}
-      badge={`${module.lessons?.length || 0} lessons`}
-      defaultOpen={index === 0}
-      actions={
-        <div className="flex items-center gap-1">
-          <button onClick={() => onAddLesson('VIDEO')} className="inline-flex items-center px-2.5 py-1.5 text-xs bg-white border border-gray-200 rounded-md hover:bg-blue-50 text-blue-600 font-medium">
-            <Video className="h-3 w-3 mr-1" /> Video
-          </button>
-          <button onClick={() => onAddLesson('PDF')} className="inline-flex items-center px-2.5 py-1.5 text-xs bg-white border border-gray-200 rounded-md hover:bg-orange-50 text-orange-600 font-medium">
-            <File className="h-3 w-3 mr-1" /> PDF
-          </button>
-          <button onClick={() => onAddLesson('TEXT')} className="inline-flex items-center px-2.5 py-1.5 text-xs bg-white border border-gray-200 rounded-md hover:bg-green-50 text-green-600 font-medium">
-            <FileText className="h-3 w-3 mr-1" /> Note
-          </button>
-          <button onClick={onQuiz} className="inline-flex items-center px-2.5 py-1.5 text-xs bg-white border border-gray-200 rounded-md hover:bg-purple-50 text-purple-600 font-medium">
-            <HelpCircle className="h-3 w-3 mr-1" /> Quiz
-          </button>
-          <div className="w-px h-6 bg-gray-200 mx-1" />
-          <button onClick={onEditModule} className="p-1.5 rounded-md text-gray-400 hover:text-gray-700 hover:bg-gray-100" title="Edit Module">
-            <Edit2 className="h-4 w-4" />
-          </button>
-          <button onClick={onDeleteModule} className="p-1.5 rounded-md text-gray-400 hover:text-red-600 hover:bg-red-50" title="Delete Module">
-            <Trash2 className="h-4 w-4" />
-          </button>
-        </div>
-      }
-    >
-      {videos.length === 0 && notes.length === 0 ? (
-        <div className="p-6 text-center text-sm text-gray-400 italic">No lessons yet. Add a video, PDF, or note above.</div>
-      ) : (
-        <div className="divide-y divide-gray-100">
-          <LessonSection icon={Video} label="Videos" color="blue" lessons={videos} onPreview={onPreviewLesson} onEdit={onEditLesson} onDelete={onDeleteLesson} />
-          <LessonSection icon={FileText} label="Notes & Resources" color="green" lessons={notes} onPreview={onPreviewLesson} onEdit={onEditLesson} onDelete={onDeleteLesson} />
-        </div>
-      )}
-    </Accordion>
-  );
-}
-
-// ─── Lesson Section (videos / notes grouping) ───────────────────────────────
-
-function LessonSection({ icon, label, color, lessons, onPreview, onEdit, onDelete }) {
-  const colorMap = {
-    blue:  { bg: 'bg-blue-50/60', border: 'border-blue-100', icon: 'text-blue-500', heading: 'text-blue-700', count: 'text-blue-400' },
-    green: { bg: 'bg-green-50/60', border: 'border-green-100', icon: 'text-green-500', heading: 'text-green-700', count: 'text-green-400' },
-  };
-  const c = colorMap[color] || colorMap.blue;
-
-  return (
-    <div>
-      <div className={`flex items-center gap-2 px-5 py-2.5 ${c.bg} border-b ${c.border}`}>
-        {icon && icon({ className: `h-4 w-4 ${c.icon}` })}
-        <span className={`text-xs font-semibold ${c.heading} uppercase tracking-wide`}>{label}</span>
-        <span className={`text-xs ${c.count} ml-auto`}>{lessons.length}</span>
-      </div>
-      {lessons.length === 0 ? (
-        <div className="px-5 py-3 text-xs text-gray-400 italic">No {label.toLowerCase()} added</div>
-      ) : (
-        <div className="divide-y divide-gray-50">
-          {lessons.map((lesson) => (
-            <LessonRow
-              key={lesson.lessonId}
-              lesson={lesson}
-              onPreview={() => onPreview(lesson)}
-              onEdit={() => onEdit(lesson)}
-              onDelete={() => onDelete(lesson)}
-            />
-          ))}
-        </div>
       )}
     </div>
   );
