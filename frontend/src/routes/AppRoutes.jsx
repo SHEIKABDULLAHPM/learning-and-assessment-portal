@@ -3,11 +3,11 @@ import LoginPage from '../pages/Auth/LoginPage';
 import RegisterPage from '../pages/Auth/RegisterPage';
 import StudentLayout from '../features/student/StudentLayout';
 import StudentDashboard from '../pages/Student/StudentDashboard';
-import CourseList from '../features/student/CourseList';
+import CourseListPage from '../pages/Student/CourseListPage';
 import CoursePlayerPage from '../pages/Student/CoursePlayerPage';
 import InstructorLayout from '../features/instructor/InstructorLayout';
 import InstructorDashboard from '../pages/Instructor/InstructorDashboard';
-import MyCoursesPage from '../features/instructor/MyCoursesPage';
+import MyCoursesPage from '../pages/Instructor/MyCoursesPage';
 import CreateCourseForm from '../pages/Instructor/CreateCourseForm';
 import CourseManagerPage from '../pages/Instructor/CourseManagerPage';
 import EditCoursePage from '../pages/Instructor/EditCoursePage';
@@ -24,7 +24,7 @@ export default function AppRoutes() {
       <Route path="/student" element={<StudentLayout />}>
         <Route index element={<Navigate to="dashboard" replace />} />
         <Route path="dashboard" element={<StudentDashboard />} />
-        <Route path="courses" element={<CourseList />} />
+        <Route path="courses" element={<CourseListPage />} />
       </Route>
       {/* CoursePlayerPage uses its own full-screen layout */}
       <Route path="/student/courses/:courseId/learn" element={<CoursePlayerPage />} />
