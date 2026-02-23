@@ -5,9 +5,13 @@ import com.miniprojects.learnandassessportal.model.Course;
 import com.miniprojects.learnandassessportal.model.Module;
 import com.miniprojects.learnandassessportal.repository.CourseRepository;
 import com.miniprojects.learnandassessportal.repository.ModuleRepository;
+import com.miniprojects.learnandassessportal.repository.QuizAttemptRepository;
+import com.miniprojects.learnandassessportal.repository.QuizRepository;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.util.List;
@@ -16,6 +20,9 @@ import java.util.List;
 public class ModuleService {
     @Autowired private CourseRepository courseRepository;
     @Autowired private ModuleRepository moduleRepository;
+    @Autowired private QuizAttemptRepository quizAttemptRepository;
+    @Autowired private QuizRepository quizRepository;
+    @Autowired private JdbcTemplate jdbcTemplate;
 
     public Module createModule(Integer courseId, ModuleRequest request) {
         // 1. Find the parent Course
@@ -59,9 +66,26 @@ public class ModuleService {
         return moduleRepository.save(module);
     }
 
+    @Transactional
     public void deleteModule(Integer moduleId) {
         Module module = moduleRepository.findById(moduleId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Module not found with ID: " + moduleId));
+        // Remove dependent rows in legacy/non-JPA table if present.
+        cleanupUploadedFiles(moduleId);
+
+        // Remove quiz attempts first, then quizzes, to satisfy FK constraints.
+        quizAttemptRepository.deleteByQuiz_Module_ModuleId(moduleId);
+        quizRepository.deleteByModule_ModuleId(moduleId);
         moduleRepository.delete(module);
+    }
+
+    private void cleanupUploadedFiles(Integer moduleId) {
+        Integer tableExists = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'uploaded_files'",
+                Integer.class
+        );
+        if (tableExists != null && tableExists > 0) {
+            jdbcTemplate.update("DELETE FROM uploaded_files WHERE module_id = ?", moduleId);
+        }
     }
 }

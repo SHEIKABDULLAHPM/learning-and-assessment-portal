@@ -18,14 +18,18 @@ public class AuthController {
     public ResponseEntity<AuthResponse> register(@RequestBody RegisterRequest request) {
         User user = authService.register(request);
         String token = authService.generateTokenForUser(user);
-        return ResponseEntity.ok(new AuthResponse("User registered successfully", user.getRole().name(), token));
+        AuthResponse response = new AuthResponse("User registered successfully", user.getRole().name(), token);
+        response.setUserId(user.getUserId());
+        return ResponseEntity.ok(response);
     }
 
     @PostMapping("/login")
     public ResponseEntity<AuthResponse> login(@RequestBody LoginRequest request) {
         User user = authService.login(request);
         String token = authService.generateTokenForUser(user);
-        return ResponseEntity.ok(new AuthResponse("Login Successful", user.getRole().name(), token));
+        AuthResponse response = new AuthResponse("Login Successful", user.getRole().name(), token);
+        response.setUserId(user.getUserId());
+        return ResponseEntity.ok(response);
     }
     @PostMapping("/google")
     public ResponseEntity<AuthResponse> googleLogin(@RequestBody GoogleLoginRequest request) {

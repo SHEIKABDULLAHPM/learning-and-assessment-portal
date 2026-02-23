@@ -8,6 +8,7 @@ public class QuizResultResponse {
     private int totalQuestions;
     private double percentage;
     private boolean passed;
+    private Long attemptId;
     private List<QuestionResult> questionResults;
 
     public QuizResultResponse() {}
@@ -32,6 +33,9 @@ public class QuizResultResponse {
 
     public boolean isPassed() { return passed; }
     public void setPassed(boolean passed) { this.passed = passed; }
+
+    public Long getAttemptId() { return attemptId; }
+    public void setAttemptId(Long attemptId) { this.attemptId = attemptId; }
 
     public List<QuestionResult> getQuestionResults() { return questionResults; }
     public void setQuestionResults(List<QuestionResult> questionResults) { this.questionResults = questionResults; }

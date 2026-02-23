@@ -1,9 +1,10 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useCallback } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import {
   PlayCircle, FileText, File, CheckCircle, Menu, X, ChevronDown,
   ChevronLeft, ChevronRight, Download, ArrowLeft, BookOpen, Video, HelpCircle,
+  Circle, Lock,
 } from 'lucide-react';
 import { cn } from '../../lib/utils';
 import api from '../../lib/axios';
@@ -18,12 +19,39 @@ function getGoogleDriveEmbedUrl(url) {
   return null;
 }
 
+/** localStorage key for completed lessons */
+function getStorageKey(courseId) {
+  const userId = localStorage.getItem('userId');
+  return `completedLessons-${userId}-${courseId}`;
+}
+
 export default function CoursePlayerPage() {
   const { courseId } = useParams();
   const [activeLesson, setActiveLesson] = useState(null);
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [notesModalOpen, setNotesModalOpen] = useState(false);
   const [expandedModules, setExpandedModules] = useState({});
+  const [completedLessons, setCompletedLessons] = useState(() => {
+    try {
+      const saved = localStorage.getItem(getStorageKey(courseId));
+      return saved ? new Set(JSON.parse(saved)) : new Set();
+    } catch { return new Set(); }
+  });
+
+  // Persist completed lessons to localStorage
+  useEffect(() => {
+    localStorage.setItem(getStorageKey(courseId), JSON.stringify([...completedLessons]));
+  }, [completedLessons, courseId]);
+
+  const toggleLessonComplete = useCallback((lessonId, e) => {
+    e.stopPropagation();
+    setCompletedLessons((prev) => {
+      const next = new Set(prev);
+      if (next.has(lessonId)) next.delete(lessonId);
+      else next.add(lessonId);
+      return next;
+    });
+  }, []);
 
   // Fetch course structure
   const { data: course, isLoading } = useQuery({
@@ -31,10 +59,56 @@ export default function CoursePlayerPage() {
     queryFn: async () => {
       const courseRes = await api.get(`/courses/${courseId}`);
       const modulesRes = await api.get(`/courses/${courseId}/modules`);
-      // Modules already include lessons via JPA @OneToMany, no extra fetch needed
       return { ...courseRes.data, modules: modulesRes.data };
     },
   });
+
+  // Fetch quiz attempts for all modules to determine module unlock status
+  const userId = localStorage.getItem('userId');
+  const { data: moduleAttempts = {} } = useQuery({
+    queryKey: ['course-module-attempts', courseId, userId],
+    queryFn: async () => {
+      if (!course?.modules || !userId) return {};
+      const results = {};
+      for (const mod of course.modules) {
+        try {
+          const res = await api.get(`/modules/${mod.moduleId}/quizzes/attempts`, {
+            params: { userId: parseInt(userId) },
+          });
+          results[mod.moduleId] = res.data || [];
+        } catch {
+          results[mod.moduleId] = [];
+        }
+      }
+      return results;
+    },
+    enabled: !!course?.modules && !!userId,
+    retry: false,
+    refetchOnWindowFocus: false,
+  });
+
+  /** Check if all lessons in a module are completed */
+  const areAllLessonsComplete = useCallback((module) => {
+    const lessons = module.lessons || [];
+    if (lessons.length === 0) return false;
+    return lessons.every((l) => completedLessons.has(l.lessonId));
+  }, [completedLessons]);
+
+  /** Get best quiz percentage for a module */
+  const getBestScore = useCallback((moduleId) => {
+    const attempts = moduleAttempts[moduleId] || [];
+    if (attempts.length === 0) return null;
+    return Math.max(...attempts.map((a) => a.percentage));
+  }, [moduleAttempts]);
+
+  /** Check if a module is unlocked: module 0 always unlocked, others need previous module's quiz ≥ 50% */
+  const isModuleUnlocked = useCallback((moduleIndex) => {
+    if (moduleIndex === 0) return true;
+    const prevModule = course?.modules?.[moduleIndex - 1];
+    if (!prevModule) return false;
+    const best = getBestScore(prevModule.moduleId);
+    return best !== null && best >= 50;
+  }, [course, getBestScore]);
 
   // Flatten all lessons for prev/next navigation
   const allLessons = useMemo(() => {
@@ -104,30 +178,49 @@ export default function CoursePlayerPage() {
 
         {/* Module accordion list */}
         <div className="flex-1 overflow-y-auto">
-          {course?.modules?.map((module, idx) => (
+          {course?.modules?.map((module, idx) => {
+            const unlocked = isModuleUnlocked(idx);
+            const allDone = areAllLessonsComplete(module);
+            const quizUnlocked = unlocked && allDone;
+            const bestScore = getBestScore(module.moduleId);
+
+            return (
             <div key={module.moduleId} className="border-b border-gray-100">
               {/* Module header */}
               <button
-                onClick={() => toggleModule(module.moduleId)}
-                className="w-full flex items-center justify-between px-4 py-3 hover:bg-gray-50 transition-colors text-left"
+                onClick={() => unlocked && toggleModule(module.moduleId)}
+                className={cn(
+                  'w-full flex items-center justify-between px-4 py-3 transition-colors text-left',
+                  unlocked ? 'hover:bg-gray-50' : 'opacity-60 cursor-not-allowed'
+                )}
               >
-                <div className="min-w-0">
-                  <span className="text-xs font-medium text-blue-600">MODULE {idx + 1}</span>
-                  <p className="text-sm font-semibold text-gray-800 truncate">{module.title}</p>
+                <div className="min-w-0 flex items-center gap-2">
+                  {!unlocked && <Lock className="h-3.5 w-3.5 text-gray-400 shrink-0" />}
+                  <div>
+                    <span className="text-xs font-medium text-blue-600">MODULE {idx + 1}</span>
+                    <p className="text-sm font-semibold text-gray-800 truncate">{module.title}</p>
+                  </div>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
+                  {bestScore !== null && (
+                    <span className="text-[11px] font-medium text-gray-500 bg-gray-100 px-1.5 py-0.5 rounded">
+                      {bestScore}%
+                    </span>
+                  )}
                   <span className="text-xs text-gray-400">{module.lessons?.length || 0}</span>
-                  <ChevronDown
-                    className={cn(
-                      'h-4 w-4 text-gray-400 transition-transform',
-                      expandedModules[module.moduleId] && 'rotate-180'
-                    )}
-                  />
+                  {unlocked && (
+                    <ChevronDown
+                      className={cn(
+                        'h-4 w-4 text-gray-400 transition-transform',
+                        expandedModules[module.moduleId] && 'rotate-180'
+                      )}
+                    />
+                  )}
                 </div>
               </button>
 
               {/* Lessons – split into Videos & Notes */}
-              {expandedModules[module.moduleId] && (
+              {unlocked && expandedModules[module.moduleId] && (
                 <div className="bg-gray-50/50">
                   {module.lessons?.length === 0 ? (
                     <div className="px-4 py-2 text-xs text-gray-400 italic">No lessons</div>
@@ -147,6 +240,7 @@ export default function CoursePlayerPage() {
                               </div>
                               {videos.map((lesson) => {
                                 const isActive = activeLesson?.lessonId === lesson.lessonId;
+                                const isDone = completedLessons.has(lesson.lessonId);
                                 return (
                                   <button
                                     key={lesson.lessonId}
@@ -159,7 +253,18 @@ export default function CoursePlayerPage() {
                                     )}
                                   >
                                     <PlayCircle className="h-4 w-4 shrink-0" />
-                                    <span className="truncate">{lesson.title}</span>
+                                    <span className="truncate flex-1">{lesson.title}</span>
+                                    <button
+                                      onClick={(e) => toggleLessonComplete(lesson.lessonId, e)}
+                                      className="shrink-0 p-0.5 rounded hover:bg-gray-200 transition-colors"
+                                      title={isDone ? 'Mark incomplete' : 'Mark complete'}
+                                    >
+                                      {isDone ? (
+                                        <CheckCircle className="h-4 w-4 text-gray-700" />
+                                      ) : (
+                                        <Circle className="h-4 w-4 text-gray-300" />
+                                      )}
+                                    </button>
                                   </button>
                                 );
                               })}
@@ -176,6 +281,7 @@ export default function CoursePlayerPage() {
                               </div>
                               {notes.map((lesson) => {
                                 const isActive = activeLesson?.lessonId === lesson.lessonId;
+                                const isDone = completedLessons.has(lesson.lessonId);
                                 return (
                                   <button
                                     key={lesson.lessonId}
@@ -192,7 +298,18 @@ export default function CoursePlayerPage() {
                                     ) : (
                                       <FileText className="h-4 w-4 shrink-0" />
                                     )}
-                                    <span className="truncate">{lesson.title}</span>
+                                    <span className="truncate flex-1">{lesson.title}</span>
+                                    <button
+                                      onClick={(e) => toggleLessonComplete(lesson.lessonId, e)}
+                                      className="shrink-0 p-0.5 rounded hover:bg-gray-200 transition-colors"
+                                      title={isDone ? 'Mark incomplete' : 'Mark complete'}
+                                    >
+                                      {isDone ? (
+                                        <CheckCircle className="h-4 w-4 text-gray-700" />
+                                      ) : (
+                                        <Circle className="h-4 w-4 text-gray-300" />
+                                      )}
+                                    </button>
                                   </button>
                                 );
                               })}
@@ -201,13 +318,21 @@ export default function CoursePlayerPage() {
 
                           {/* Quiz button */}
                           <div className="px-4 py-3">
-                            <Link
-                              to={`/student/courses/${courseId}/modules/${module.moduleId}/quiz`}
-                              className="w-full flex items-center justify-center gap-2 px-3 py-2.5 text-sm font-medium rounded-lg bg-purple-50 text-purple-700 hover:bg-purple-100 border border-purple-200 transition-colors"
-                            >
-                              <HelpCircle className="h-4 w-4" />
-                              Take Quiz
-                            </Link>
+                            {quizUnlocked ? (
+                              <Link
+                                to={`/student/courses/${courseId}/modules/${module.moduleId}/quiz`}
+                                className="w-full flex items-center gap-3 px-5 py-2.5 text-sm transition-colors text-left text-gray-600 hover:bg-gray-100 border-l-2 border-transparent"
+                              >
+                                <HelpCircle className="h-4 w-4" />
+                                Take Quiz
+                              </Link>
+                            ) : (
+                              <div className="w-full flex items-center gap-3 px-5 py-2.5 text-sm text-gray-400 cursor-not-allowed border-l-2 border-transparent">
+                                <Lock className="h-4 w-4" />
+                                <span>Take Quiz</span>
+                                <span className="ml-auto text-[11px] text-gray-400">Complete all lessons first</span>
+                              </div>
+                            )}
                           </div>
                         </div>
                       );
@@ -216,7 +341,8 @@ export default function CoursePlayerPage() {
                 </div>
               )}
             </div>
-          ))}
+            );
+          })}
         </div>
 
         {/* Back link */}

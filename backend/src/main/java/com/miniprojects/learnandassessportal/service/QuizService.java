@@ -5,11 +5,16 @@ import com.miniprojects.learnandassessportal.dto.QuizSubmissionRequest;
 import com.miniprojects.learnandassessportal.model.Module;
 import com.miniprojects.learnandassessportal.model.Question;
 import com.miniprojects.learnandassessportal.model.Quiz;
+import com.miniprojects.learnandassessportal.model.QuizAttempt;
+import com.miniprojects.learnandassessportal.model.User;
 import com.miniprojects.learnandassessportal.repository.ModuleRepository;
+import com.miniprojects.learnandassessportal.repository.QuizAttemptRepository;
 import com.miniprojects.learnandassessportal.repository.QuizRepository;
+import com.miniprojects.learnandassessportal.repository.UserRepository;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
+import java.time.LocalDateTime;
 import java.util.*;
 
 @Service
@@ -20,6 +25,12 @@ public class QuizService {
 
     @Autowired
     private ModuleRepository moduleRepository;
+
+    @Autowired
+    private QuizAttemptRepository quizAttemptRepository;
+
+    @Autowired
+    private UserRepository userRepository;
 
     /**
      * Save a quiz (instructor uploads questions and persists them).
@@ -205,5 +216,66 @@ public class QuizService {
             throw new RuntimeException("Quiz not found with id: " + quizId);
         }
         quizRepository.deleteById(quizId);
+    }
+
+    /**
+     * Save a quiz attempt after the student submits a quiz.
+     */
+    public QuizAttempt saveQuizAttempt(Long quizId, Integer userId, int score, int totalMarks, double percentage) {
+        Quiz quiz = getQuizById(quizId);
+        User student = userRepository.findById(userId)
+                .orElseThrow(() -> new RuntimeException("User not found with id: " + userId));
+
+        QuizAttempt attempt = new QuizAttempt();
+        attempt.setQuiz(quiz);
+        attempt.setStudent(student);
+        attempt.setScore(score);
+        attempt.setTotalMarks(totalMarks);
+        attempt.setPercentage(percentage);
+        attempt.setAttemptDate(LocalDateTime.now());
+
+        return quizAttemptRepository.save(attempt);
+    }
+
+    /**
+     * Evaluate quiz AND save the attempt to the database.
+     */
+    public QuizResultResponse evaluateAndSaveAttempt(Long quizId, QuizSubmissionRequest submission) {
+        QuizResultResponse result = evaluateQuiz(quizId, submission);
+
+        // Save the attempt if userId is provided
+        if (submission.getUserId() != null) {
+            QuizAttempt savedAttempt = saveQuizAttempt(
+                    quizId,
+                    submission.getUserId(),
+                    result.getScore(),
+                    result.getTotalQuestions(),
+                    result.getPercentage()
+            );
+            result.setAttemptId(savedAttempt.getAttemptId());
+        }
+
+        return result;
+    }
+
+    /**
+     * Get all quiz attempts for a student.
+     */
+    public List<QuizAttempt> getAttemptsByStudent(Integer userId) {
+        return quizAttemptRepository.findByStudent_UserIdOrderByAttemptDateDesc(userId);
+    }
+
+    /**
+     * Get quiz attempts for a student in a specific module.
+     */
+    public List<QuizAttempt> getAttemptsByStudentAndModule(Integer userId, Integer moduleId) {
+        return quizAttemptRepository.findByStudent_UserIdAndQuiz_Module_ModuleIdOrderByAttemptDateDesc(userId, moduleId);
+    }
+
+    /**
+     * Get all attempts for a specific quiz.
+     */
+    public List<QuizAttempt> getAttemptsByQuiz(Long quizId) {
+        return quizAttemptRepository.findByQuiz_QuizIdOrderByAttemptDateDesc(quizId);
     }
 }

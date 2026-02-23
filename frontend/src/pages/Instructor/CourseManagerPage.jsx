@@ -226,7 +226,7 @@ export default function CourseManagerPage() {
                     <HelpCircle className="h-3 w-3 mr-1" /> Quiz
                   </button>
                   <div className="w-px h-6 bg-gray-200 mx-1" />
-                  <button
+                  <button 
                     onClick={() => setEditingModule(module)}
                     className="p-1.5 rounded-md text-gray-400 hover:text-gray-700 hover:bg-gray-100"
                     title="Edit Module"

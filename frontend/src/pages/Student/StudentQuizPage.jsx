@@ -2,8 +2,9 @@ import { useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import {
-  HelpCircle, CheckCircle, XCircle, ArrowLeft, Trophy, RotateCcw,
-  Loader2, Clock, BookOpen, AlertCircle,
+  HelpCircle, CheckCircle, XCircle, ArrowLeft, RotateCcw,
+  Loader2, Clock, BookOpen, AlertCircle, ChevronLeft, ChevronRight,
+  Hash, BarChart2,
 } from 'lucide-react';
 import api from '../../lib/axios';
 import toast from 'react-hot-toast';
@@ -17,6 +18,23 @@ export default function StudentQuizPage() {
   const [quizStarted, setQuizStarted] = useState(false);
   const [timeElapsed, setTimeElapsed] = useState(0);
   const [timerRef, setTimerRef] = useState(null);
+  const [currentQuestionIndex, setCurrentQuestionIndex] = useState(0);
+
+  const userId = localStorage.getItem('userId');
+
+  // Fetch previous attempts for this module
+  const { data: previousAttempts = [], refetch: refetchAttempts } = useQuery({
+    queryKey: ['quiz-attempts', moduleId, userId],
+    queryFn: async () => {
+      if (!userId) return [];
+      const res = await api.get(`/modules/${moduleId}/quizzes/attempts`, {
+        params: { userId: parseInt(userId) },
+      });
+      return res.data || [];
+    },
+    retry: false,
+    refetchOnWindowFocus: false,
+  });
 
   // Fetch a randomized quiz from the question pool for this module
   const { data: quiz, isLoading, isError, refetch } = useQuery({
@@ -42,6 +60,7 @@ export default function StudentQuizPage() {
     setSubmitted(false);
     setResult(null);
     setTimeElapsed(0);
+    setCurrentQuestionIndex(0);
     const interval = setInterval(() => setTimeElapsed((t) => t + 1), 1000);
     setTimerRef(interval);
   };
@@ -60,40 +79,28 @@ export default function StudentQuizPage() {
     setSubmitting(true);
 
     try {
-      // Evaluate client-side (options are randomized per attempt, so
-      // the correctOption in the response already reflects shuffled order)
-      let correctCount = 0;
-      const questionResults = questions.map((q) => {
-        const selectedOption = selectedAnswers[q.questionId] || '';
-        const isCorrect = q.correctOption?.toUpperCase() === selectedOption?.toUpperCase();
-        if (isCorrect) correctCount++;
-        return {
-          questionId: q.questionId,
-          questionText: q.questionText,
-          selectedOption,
-          correctOption: q.correctOption,
-          correct: isCorrect,
-        };
-      });
+      const userId = localStorage.getItem('userId');
 
-      const total = questions.length;
-      const pct = total > 0 ? Math.round((correctCount / total) * 100) : 0;
+      // Submit to backend for evaluation and saving the attempt
+      const { data } = await api.post(
+        `/modules/${moduleId}/quizzes/${quiz.quizId}/submit`,
+        {
+          answers: selectedAnswers,
+          userId: userId ? parseInt(userId) : null,
+        }
+      );
 
-      setResult({
-        score: correctCount,
-        totalQuestions: total,
-        percentage: pct,
-        passed: pct >= 50,
-        questionResults,
-      });
+      setResult(data);
       setSubmitted(true);
+      refetchAttempts();
 
+      const pct = data.percentage;
       if (pct >= 80) toast.success(`Excellent! You scored ${pct}%`);
       else if (pct >= 50) toast('Good effort! Keep practicing.', { icon: '💪' });
       else toast('Keep studying and try again!', { icon: '📖' });
     } catch (error) {
-      console.error('Quiz evaluation error:', error);
-      toast.error('Failed to evaluate quiz. Please try again.');
+      console.error('Quiz submission error:', error);
+      toast.error('Failed to submit quiz. Please try again.');
     } finally {
       setSubmitting(false);
     }
@@ -104,10 +111,23 @@ export default function StudentQuizPage() {
     setSubmitted(false);
     setResult(null);
     setTimeElapsed(0);
+    setCurrentQuestionIndex(0);
     const interval = setInterval(() => setTimeElapsed((t) => t + 1), 1000);
     setTimerRef(interval);
     // Refetch a fresh randomized quiz so each retry has new questions/order
     refetch();
+  };
+
+  const goToNextQuestion = () => {
+    if (currentQuestionIndex < questions.length - 1) {
+      setCurrentQuestionIndex((i) => i + 1);
+    }
+  };
+
+  const goToPrevQuestion = () => {
+    if (currentQuestionIndex > 0) {
+      setCurrentQuestionIndex((i) => i - 1);
+    }
   };
 
   const formatTime = (secs) => {
@@ -126,27 +146,12 @@ export default function StudentQuizPage() {
     resultMap[qr.questionId] = qr;
   }
 
-  const getOptionClasses = (questionId, optKey) => {
-    const base = 'w-full text-left px-4 py-3.5 rounded-xl border-2 transition-all duration-200 text-sm font-medium flex items-center gap-3';
-    if (!submitted) {
-      return selectedAnswers[questionId] === optKey
-        ? `${base} border-green-500 bg-green-50 text-green-800 shadow-sm`
-        : `${base} border-gray-200 hover:border-green-300 hover:bg-green-50/50 text-gray-700`;
-    }
-    const qr = resultMap[questionId];
-    const isCorrect = qr?.correctOption === optKey;
-    const isSelected = qr?.selectedOption === optKey;
-    if (isCorrect) return `${base} border-green-500 bg-green-50 text-green-800`;
-    if (isSelected && !isCorrect) return `${base} border-red-400 bg-red-50 text-red-700`;
-    return `${base} border-gray-100 text-gray-400 opacity-60`;
-  };
-
   // ─── Loading ──────────────────────────────────────────────────────────────
   if (isLoading) {
     return (
       <div className="min-h-screen bg-gray-50 flex items-center justify-center">
         <div className="text-center">
-          <Loader2 className="h-10 w-10 text-green-600 animate-spin mx-auto mb-4" />
+          <Loader2 className="h-10 w-10 text-gray-600 animate-spin mx-auto mb-4" />
           <p className="text-gray-500 font-medium">Loading quiz...</p>
         </div>
       </div>
@@ -166,7 +171,7 @@ export default function StudentQuizPage() {
             </p>
             <Link
               to={`/student/courses/${courseId}/learn`}
-              className="inline-flex items-center px-5 py-2.5 bg-green-600 text-white rounded-lg hover:bg-green-700 font-medium text-sm transition-colors"
+              className="inline-flex items-center px-5 py-2.5 bg-gray-900 text-white rounded-lg hover:bg-gray-800 font-medium text-sm transition-colors"
             >
               <ArrowLeft className="h-4 w-4 mr-2" /> Back to Course
             </Link>
@@ -178,37 +183,66 @@ export default function StudentQuizPage() {
 
   // ─── Quiz Intro (before starting) ────────────────────────────────────────
   if (!quizStarted) {
+    const bestAttempt = previousAttempts.length > 0
+      ? previousAttempts.reduce((best, a) => (a.percentage > best.percentage ? a : best), previousAttempts[0])
+      : null;
+
     return (
       <div className="min-h-screen bg-gray-50 flex items-center justify-center p-4">
         <div className="max-w-lg w-full">
           <div className="bg-white rounded-2xl shadow-sm border border-gray-200 overflow-hidden">
-            {/* Gradient header */}
-            <div className="bg-gradient-to-br from-green-500 to-emerald-600 p-8 text-center text-white">
-              <div className="bg-white/20 w-16 h-16 rounded-2xl flex items-center justify-center mx-auto mb-4">
+            {/* Header */}
+            <div className="bg-gray-900 p-8 text-center text-white">
+              <div className="bg-white/10 w-16 h-16 rounded-2xl flex items-center justify-center mx-auto mb-4">
                 <HelpCircle className="h-8 w-8" />
               </div>
               <h1 className="text-2xl font-bold">{quiz.title || 'Module Quiz'}</h1>
-              <p className="text-green-100 mt-2 text-sm">{quiz.description || 'Test your knowledge'}</p>
+              <p className="text-gray-400 mt-2 text-sm">{quiz.description || 'Test your knowledge'}</p>
             </div>
 
             {/* Quiz info */}
             <div className="p-6 space-y-4">
               <div className="grid grid-cols-2 gap-4">
                 <div className="bg-gray-50 rounded-xl p-4 text-center">
-                  <BookOpen className="h-5 w-5 text-green-600 mx-auto mb-1" />
+                  <BookOpen className="h-5 w-5 text-gray-500 mx-auto mb-1" />
                   <p className="text-2xl font-bold text-gray-800">{questions.length}</p>
                   <p className="text-xs text-gray-500">Questions</p>
                 </div>
                 <div className="bg-gray-50 rounded-xl p-4 text-center">
-                  <Clock className="h-5 w-5 text-green-600 mx-auto mb-1" />
+                  <Clock className="h-5 w-5 text-gray-500 mx-auto mb-1" />
                   <p className="text-2xl font-bold text-gray-800">~{questions.length * 2}</p>
                   <p className="text-xs text-gray-500">Minutes</p>
                 </div>
               </div>
 
-              <div className="bg-amber-50 border border-amber-200 rounded-xl p-4">
-                <h3 className="text-sm font-semibold text-amber-800 mb-2">Instructions</h3>
-                <ul className="text-xs text-amber-700 space-y-1.5">
+              {/* Previous attempts summary */}
+              {previousAttempts.length > 0 && (
+                <div className="border border-gray-200 rounded-xl p-4">
+                  <h3 className="text-sm font-semibold text-gray-700 mb-3 flex items-center gap-2">
+                    <BarChart2 className="h-4 w-4" /> Previous Attempts
+                  </h3>
+                  <div className="grid grid-cols-3 gap-3 text-center">
+                    <div>
+                      <p className="text-xl font-bold text-gray-800">{previousAttempts.length}</p>
+                      <p className="text-xs text-gray-500">Attempts</p>
+                    </div>
+                    <div>
+                      <p className="text-xl font-bold text-gray-800">{bestAttempt.percentage}%</p>
+                      <p className="text-xs text-gray-500">Best Score</p>
+                    </div>
+                    <div>
+                      <p className="text-xl font-bold text-gray-800">
+                        {bestAttempt.score}/{bestAttempt.totalMarks}
+                      </p>
+                      <p className="text-xs text-gray-500">Best Result</p>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              <div className="bg-gray-50 border border-gray-200 rounded-xl p-4">
+                <h3 className="text-sm font-semibold text-gray-700 mb-2">Instructions</h3>
+                <ul className="text-xs text-gray-500 space-y-1.5">
                   <li>• Read each question carefully before selecting an answer.</li>
                   <li>• You must answer all questions before submitting.</li>
                   <li>• Results will be shown immediately after submission.</li>
@@ -225,9 +259,9 @@ export default function StudentQuizPage() {
                 </Link>
                 <button
                   onClick={startQuiz}
-                  className="flex-1 px-4 py-3 bg-green-600 text-white rounded-xl hover:bg-green-700 font-semibold text-sm transition-colors"
+                  className="flex-1 px-4 py-3 bg-gray-900 text-white rounded-xl hover:bg-gray-800 font-semibold text-sm transition-colors"
                 >
-                  Start Quiz
+                  {previousAttempts.length > 0 ? 'Retake Quiz' : 'Start Quiz'}
                 </button>
               </div>
             </div>
@@ -239,6 +273,8 @@ export default function StudentQuizPage() {
 
   // ─── Results Screen ───────────────────────────────────────────────────────
   if (submitted) {
+    const attemptNumber = previousAttempts.length;
+
     return (
       <div className="min-h-screen bg-gray-50">
         {/* Top bar */}
@@ -257,28 +293,42 @@ export default function StudentQuizPage() {
         </div>
 
         <div className="max-w-3xl mx-auto px-4 sm:px-6 py-8">
-          {/* Score card */}
-          <div className={`rounded-2xl p-8 text-center mb-8 ${
-            percentage >= 80
-              ? 'bg-gradient-to-br from-green-500 to-emerald-600 text-white'
-              : percentage >= 50
-              ? 'bg-gradient-to-br from-yellow-400 to-orange-500 text-white'
-              : 'bg-gradient-to-br from-red-500 to-rose-600 text-white'
-          }`}>
-            <Trophy className="h-12 w-12 mx-auto mb-3 opacity-90" />
-            <p className="text-lg font-medium opacity-90 mb-1">Your Score</p>
-            <p className="text-5xl font-black">{percentage}%</p>
-            <p className="text-lg opacity-80 mt-2">{score} out of {questions.length} correct</p>
+          {/* Score card — minimal, no colors */}
+          <div className="bg-white rounded-2xl border border-gray-200 p-8 text-center mb-6">
+            <p className="text-sm font-medium text-gray-400 uppercase tracking-wide mb-1">Your Score</p>
+            <p className="text-6xl font-black text-gray-900">{percentage}%</p>
+            <p className="text-base text-gray-500 mt-2">
+              {score} out of {questions.length} correct
+            </p>
+
+            {/* Attempt info */}
+            <div className="flex items-center justify-center gap-6 mt-6 pt-6 border-t border-gray-100">
+              <div className="text-center">
+                <Hash className="h-4 w-4 text-gray-400 mx-auto mb-1" />
+                <p className="text-lg font-bold text-gray-800">{attemptNumber}</p>
+                <p className="text-xs text-gray-500">Attempt{attemptNumber !== 1 ? 's' : ''}</p>
+              </div>
+              {previousAttempts.length > 1 && (
+                <div className="text-center">
+                  <BarChart2 className="h-4 w-4 text-gray-400 mx-auto mb-1" />
+                  <p className="text-lg font-bold text-gray-800">
+                    {Math.max(...previousAttempts.map(a => a.percentage))}%
+                  </p>
+                  <p className="text-xs text-gray-500">Best Score</p>
+                </div>
+              )}
+            </div>
+
             <div className="flex gap-3 justify-center mt-6">
               <button
                 onClick={handleRetry}
-                className="inline-flex items-center px-5 py-2.5 bg-white/20 hover:bg-white/30 rounded-lg font-medium text-sm transition-colors"
+                className="inline-flex items-center px-5 py-2.5 border border-gray-200 text-gray-700 rounded-xl hover:bg-gray-50 font-medium text-sm transition-colors"
               >
-                <RotateCcw className="h-4 w-4 mr-2" /> Retry
+                <RotateCcw className="h-4 w-4 mr-2" /> Retake
               </button>
               <Link
                 to={`/student/courses/${courseId}/learn`}
-                className="inline-flex items-center px-5 py-2.5 bg-white text-gray-800 rounded-lg font-medium text-sm hover:bg-gray-100 transition-colors"
+                className="inline-flex items-center px-5 py-2.5 bg-gray-900 text-white rounded-xl hover:bg-gray-800 font-medium text-sm transition-colors"
               >
                 Continue Learning
               </Link>
@@ -286,26 +336,26 @@ export default function StudentQuizPage() {
           </div>
 
           {/* Review answers */}
-          <h3 className="text-lg font-bold text-gray-800 mb-4">Review Answers</h3>
-          <div className="space-y-4">
+          <h3 className="text-sm font-semibold text-gray-700 mb-4">Review Answers</h3>
+          <div className="space-y-3">
             {questions.map((q, idx) => {
               const qr = resultMap[q.questionId] || {};
               const isCorrect = qr.correct;
               return (
                 <div
                   key={q.questionId}
-                  className={`bg-white rounded-xl border-2 p-5 ${
-                    isCorrect ? 'border-green-200' : 'border-red-200'
-                  }`}
+                  className="bg-white rounded-xl border border-gray-200 p-5"
                 >
                   <div className="flex items-start gap-3 mb-3">
                     {isCorrect ? (
-                      <CheckCircle className="h-5 w-5 text-green-500 shrink-0 mt-0.5" />
+                      <CheckCircle className="h-5 w-5 text-gray-400 shrink-0 mt-0.5" />
                     ) : (
-                      <XCircle className="h-5 w-5 text-red-500 shrink-0 mt-0.5" />
+                      <XCircle className="h-5 w-5 text-gray-400 shrink-0 mt-0.5" />
                     )}
                     <div>
-                      <span className="text-xs text-gray-400 font-medium">Question {idx + 1}</span>
+                      <span className="text-xs text-gray-400 font-medium">
+                        Question {idx + 1} — {isCorrect ? 'Correct' : 'Incorrect'}
+                      </span>
                       <p className="text-gray-800 font-medium">{q.questionText}</p>
                     </div>
                   </div>
@@ -316,15 +366,15 @@ export default function StudentQuizPage() {
                       const isThisCorrect = qr.correctOption === optKey;
                       const isThisSelected = qr.selectedOption === optKey;
                       let classes = 'px-3 py-2 rounded-lg text-sm border ';
-                      if (isThisCorrect) classes += 'bg-green-50 border-green-300 text-green-800 font-medium';
-                      else if (isThisSelected) classes += 'bg-red-50 border-red-300 text-red-700';
-                      else classes += 'bg-gray-50 border-gray-100 text-gray-500';
+                      if (isThisCorrect) classes += 'bg-gray-100 border-gray-300 text-gray-900 font-semibold';
+                      else if (isThisSelected) classes += 'bg-gray-50 border-gray-300 text-gray-600 line-through';
+                      else classes += 'bg-gray-50 border-gray-100 text-gray-400';
                       return (
                         <div key={optKey} className={classes}>
                           <span className="font-bold mr-2">{optKey}.</span>
                           {value}
-                          {isThisCorrect && <CheckCircle className="inline h-4 w-4 ml-2 text-green-600" />}
-                          {isThisSelected && !isThisCorrect && <XCircle className="inline h-4 w-4 ml-2 text-red-500" />}
+                          {isThisCorrect && <span className="ml-2 text-xs font-medium text-gray-500">✓ correct</span>}
+                          {isThisSelected && !isThisCorrect && <span className="ml-2 text-xs font-medium text-gray-400">✗ your answer</span>}
                         </div>
                       );
                     })}
@@ -338,15 +388,19 @@ export default function StudentQuizPage() {
     );
   }
 
-  // ─── Quiz In Progress ─────────────────────────────────────────────────────
+  // ─── Quiz In Progress (One question at a time) ────────────────────────────
   const answeredCount = Object.keys(selectedAnswers).length;
-  const progress = Math.round((answeredCount / questions.length) * 100);
+  const progress = Math.round(((currentQuestionIndex + 1) / questions.length) * 100);
+  const currentQuestion = questions[currentQuestionIndex];
+  const isLastQuestion = currentQuestionIndex === questions.length - 1;
+  const isFirstQuestion = currentQuestionIndex === 0;
+  const currentAnswered = currentQuestion && selectedAnswers[currentQuestion.questionId];
 
   return (
-    <div className="min-h-screen bg-gray-50">
+    <div className="min-h-screen bg-gray-50 flex flex-col">
       {/* Sticky top bar */}
       <div className="bg-white border-b border-gray-200 px-4 sm:px-6 py-3 sticky top-0 z-10 shadow-sm">
-        <div className="max-w-3xl mx-auto flex items-center justify-between">
+        <div className="max-w-2xl mx-auto flex items-center justify-between">
           <div className="flex items-center gap-3">
             <Link
               to={`/student/courses/${courseId}/learn`}
@@ -356,90 +410,136 @@ export default function StudentQuizPage() {
             </Link>
             <div>
               <h1 className="text-sm font-bold text-gray-800">{quiz.title || 'Module Quiz'}</h1>
-              <p className="text-xs text-gray-400">{answeredCount} of {questions.length} answered</p>
+              <p className="text-xs text-gray-400">Question {currentQuestionIndex + 1} of {questions.length}</p>
             </div>
           </div>
           <div className="flex items-center gap-4">
+            <span className="text-xs font-medium text-gray-500 bg-gray-100 px-2.5 py-1 rounded-full">
+              {answeredCount}/{questions.length} answered
+            </span>
             <div className="text-sm text-gray-500 flex items-center gap-1">
               <Clock className="h-4 w-4" /> {formatTime(timeElapsed)}
             </div>
           </div>
         </div>
         {/* Progress bar */}
-        <div className="max-w-3xl mx-auto mt-2">
+        <div className="max-w-2xl mx-auto mt-2">
           <div className="h-1.5 bg-gray-100 rounded-full overflow-hidden">
             <div
-              className="h-full bg-green-500 rounded-full transition-all duration-300"
+              className="h-full bg-gray-900 rounded-full transition-all duration-500 ease-out"
               style={{ width: `${progress}%` }}
             />
           </div>
         </div>
       </div>
 
-      {/* Questions */}
-      <div className="max-w-3xl mx-auto px-4 sm:px-6 py-8 space-y-6">
-        {questions.map((q, idx) => (
+      {/* Question dots navigation */}
+      <div className="bg-white border-b border-gray-100 px-4 py-3">
+        <div className="max-w-2xl mx-auto flex items-center justify-center gap-2 flex-wrap">
+          {questions.map((q, idx) => (
+            <button
+              key={q.questionId}
+              onClick={() => setCurrentQuestionIndex(idx)}
+              className={`w-8 h-8 rounded-full text-xs font-bold transition-all duration-200 ${
+                idx === currentQuestionIndex
+                  ? 'bg-gray-900 text-white scale-110 shadow-md'
+                  : selectedAnswers[q.questionId]
+                  ? 'bg-gray-300 text-gray-700 hover:bg-gray-400'
+                  : 'bg-gray-100 text-gray-400 hover:bg-gray-200'
+              }`}
+            >
+              {idx + 1}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* Single question card */}
+      <div className="flex-1 flex items-start justify-center px-4 sm:px-6 py-8">
+        <div className="max-w-2xl w-full">
           <div
-            key={q.questionId}
-            className={`bg-white rounded-xl border-2 p-6 transition-all duration-200 ${
-              selectedAnswers[q.questionId] ? 'border-green-200 shadow-sm' : 'border-gray-200'
-            }`}
+            key={currentQuestion.questionId}
+            className="bg-white rounded-2xl border-2 border-gray-200 p-8 shadow-sm transition-all duration-300"
           >
-            <div className="flex items-start gap-3 mb-4">
-              <span className={`inline-flex items-center justify-center w-8 h-8 rounded-full text-sm font-bold shrink-0 ${
-                selectedAnswers[q.questionId]
-                  ? 'bg-green-100 text-green-700'
-                  : 'bg-gray-100 text-gray-500'
-              }`}>
-                {idx + 1}
+            {/* Question header */}
+            <div className="flex items-start gap-4 mb-6">
+              <span className="inline-flex items-center justify-center w-10 h-10 rounded-full text-sm font-bold shrink-0 bg-gray-200 text-gray-700">
+                {currentQuestionIndex + 1}
               </span>
-              <p className="text-gray-800 font-medium leading-relaxed pt-1">{q.questionText}</p>
+              <p className="text-gray-800 font-semibold text-lg leading-relaxed pt-1">
+                {currentQuestion.questionText}
+              </p>
             </div>
 
-            <div className="grid gap-2.5 pl-11">
+            {/* Options */}
+            <div className="grid gap-3 pl-14">
               {['A', 'B', 'C', 'D'].map((optKey) => {
-                const value = q[`option${optKey}`];
+                const value = currentQuestion[`option${optKey}`];
                 if (!value) return null;
+                const isSelected = selectedAnswers[currentQuestion.questionId] === optKey;
                 return (
                   <button
                     key={optKey}
-                    onClick={() => handleSelect(q.questionId, optKey)}
-                    className={getOptionClasses(q.questionId, optKey)}
+                    onClick={() => handleSelect(currentQuestion.questionId, optKey)}
+                    className={`w-full text-left px-5 py-4 rounded-xl border-2 transition-all duration-200 text-sm font-medium flex items-center gap-3 ${
+                      isSelected
+                        ? 'border-gray-900 bg-gray-50 text-gray-900 shadow-sm scale-[1.01]'
+                        : 'border-gray-200 hover:border-gray-400 hover:bg-gray-50 text-gray-700'
+                    }`}
                   >
-                    <span className="inline-flex items-center justify-center w-7 h-7 rounded-lg bg-gray-100 text-gray-600 font-bold text-xs shrink-0">
+                    <span className={`inline-flex items-center justify-center w-8 h-8 rounded-lg font-bold text-xs shrink-0 ${
+                      isSelected ? 'bg-gray-900 text-white' : 'bg-gray-100 text-gray-600'
+                    }`}>
                       {optKey}
                     </span>
                     <span className="flex-1">{value}</span>
-                    {selectedAnswers[q.questionId] === optKey && (
-                      <CheckCircle className="h-5 w-5 text-green-500 shrink-0" />
+                    {isSelected && (
+                      <CheckCircle className="h-5 w-5 text-gray-900 shrink-0" />
                     )}
                   </button>
                 );
               })}
             </div>
           </div>
-        ))}
+        </div>
       </div>
 
-      {/* Sticky submit bar */}
+      {/* Sticky bottom navigation bar */}
       <div className="sticky bottom-0 bg-white border-t border-gray-200 px-4 sm:px-6 py-4 shadow-lg">
-        <div className="max-w-3xl mx-auto flex items-center justify-between">
-          <p className="text-sm text-gray-500">
-            {answeredCount === questions.length
-              ? <span className="text-green-600 font-medium">All questions answered!</span>
-              : `${questions.length - answeredCount} question${questions.length - answeredCount > 1 ? 's' : ''} remaining`}
-          </p>
+        <div className="max-w-2xl mx-auto flex items-center justify-between">
           <button
-            onClick={handleSubmit}
-            disabled={answeredCount < questions.length || submitting}
-            className="px-6 py-2.5 bg-green-600 text-white rounded-xl hover:bg-green-700 font-semibold text-sm disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+            onClick={goToPrevQuestion}
+            disabled={isFirstQuestion}
+            className="inline-flex items-center px-4 py-2.5 border border-gray-200 text-gray-600 rounded-xl hover:bg-gray-50 font-medium text-sm disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
           >
-            {submitting ? (
-              <><Loader2 className="inline animate-spin h-4 w-4 mr-2" />Submitting...</>
-            ) : (
-              `Submit Quiz (${answeredCount}/${questions.length})`
-            )}
+            <ChevronLeft className="h-4 w-4 mr-1" /> Previous
           </button>
+
+          <p className="text-sm text-gray-400 font-medium">
+            {currentQuestionIndex + 1} / {questions.length}
+          </p>
+
+          {isLastQuestion ? (
+            <button
+              onClick={handleSubmit}
+              disabled={answeredCount < questions.length || submitting}
+              className="inline-flex items-center px-6 py-2.5 bg-gray-900 text-white rounded-xl hover:bg-gray-800 font-semibold text-sm disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+            >
+              {submitting ? (
+                <><Loader2 className="inline animate-spin h-4 w-4 mr-2" />Submitting...</>
+              ) : (
+                <>Submit Quiz <CheckCircle className="h-4 w-4 ml-2" /></>
+              )}
+            </button>
+          ) : (
+            <button
+              onClick={goToNextQuestion}
+              disabled={!currentAnswered}
+              className="inline-flex items-center px-5 py-2.5 bg-gray-900 text-white rounded-xl hover:bg-gray-800 font-semibold text-sm disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+            >
+              Next <ChevronRight className="h-4 w-4 ml-1" />
+            </button>
+          )}
         </div>
       </div>
     </div>

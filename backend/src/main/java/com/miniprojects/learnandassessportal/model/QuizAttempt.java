@@ -1,10 +1,11 @@
 package com.miniprojects.learnandassessportal.model;
 
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import jakarta.persistence.*;
 import java.time.LocalDateTime;
 
 @Entity
-@Table(name = "QuizAttempts")
+@Table(name = "quizattempts")
 public class QuizAttempt {
 
     @Id
@@ -14,11 +15,13 @@ public class QuizAttempt {
     // Link to the Quiz taken
     @ManyToOne
     @JoinColumn(name = "quiz_id", nullable = false)
+    @JsonIgnoreProperties({"questions", "module"})
     private Quiz quiz;
 
-    // Link to the Student who took it (assuming your User class is named User)
+    // Link to the Student who took it
     @ManyToOne
     @JoinColumn(name = "user_id", nullable = false)
+    @JsonIgnoreProperties({"passwordHash", "accountStatus", "createdAt"})
     private User student;
 
     @Column(nullable = false)
