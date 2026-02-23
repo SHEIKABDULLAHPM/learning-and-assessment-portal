@@ -7,4 +7,5 @@ import java.util.List;
 
 public interface QuizRepository extends JpaRepository<Quiz, Long> {
     List<Quiz> findByModule_ModuleId(Integer moduleId);
+    void deleteByModule_ModuleId(Integer moduleId);
 }

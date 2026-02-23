@@ -34,9 +34,12 @@ export default function LoginPage() {
         password: data.password
       });
 
-      const { role, message, token } = response.data || {};
+      const { role, message, token, userId } = response.data || {};
       if (token) {
         localStorage.setItem('token', token);
+      }
+      if (userId) {
+        localStorage.setItem('userId', userId);
       }
       if (role) {
         localStorage.setItem('role', role);
@@ -64,6 +67,9 @@ export default function LoginPage() {
 
       // Save YOUR app's token (not Google's)
       localStorage.setItem('token', res.data.token);
+      if (res.data.userId) {
+        localStorage.setItem('userId', res.data.userId);
+      }
       if (res.data.role) {
         localStorage.setItem('role', res.data.role);
         redirectByRole(res.data.role);

@@ -108,7 +108,9 @@ public class AuthService {
 
                 // Generate JWT Token for your application
                 String token = jwtUtils.generateToken(user);
-                return new AuthResponse("Login Successful", user.getRole().name(), token);
+                AuthResponse response = new AuthResponse("Login Successful", user.getRole().name(), token);
+                response.setUserId(user.getUserId());
+                return response;
 
             } else {
                 throw new RuntimeException("Invalid Google Token");

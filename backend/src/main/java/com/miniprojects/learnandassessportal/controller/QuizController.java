@@ -4,6 +4,7 @@ import com.miniprojects.learnandassessportal.dto.QuizResultResponse;
 import com.miniprojects.learnandassessportal.dto.QuizSubmissionRequest;
 import com.miniprojects.learnandassessportal.model.Question;
 import com.miniprojects.learnandassessportal.model.Quiz;
+import com.miniprojects.learnandassessportal.model.QuizAttempt;
 import com.miniprojects.learnandassessportal.service.QuizService;
 import com.miniprojects.learnandassessportal.service.QuizUploadService;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -131,15 +132,37 @@ public class QuizController {
     }
 
     /**
-     * Student submits answers — server evaluates and returns score.
+     * Student submits answers — server evaluates, saves attempt, and returns score.
      */
     @PostMapping("/{quizId}/submit")
     public ResponseEntity<QuizResultResponse> submitQuiz(
             @PathVariable Integer moduleId,
             @PathVariable Long quizId,
             @RequestBody QuizSubmissionRequest submission) {
-        QuizResultResponse result = quizService.evaluateQuiz(quizId, submission);
+        QuizResultResponse result = quizService.evaluateAndSaveAttempt(quizId, submission);
         return ResponseEntity.ok(result);
+    }
+
+    /**
+     * Get quiz attempts for a student in this module.
+     */
+    @GetMapping("/attempts")
+    public ResponseEntity<List<QuizAttempt>> getAttemptsByStudentAndModule(
+            @PathVariable Integer moduleId,
+            @RequestParam Integer userId) {
+        List<QuizAttempt> attempts = quizService.getAttemptsByStudentAndModule(userId, moduleId);
+        return ResponseEntity.ok(attempts);
+    }
+
+    /**
+     * Get all quiz attempts for a specific quiz.
+     */
+    @GetMapping("/{quizId}/attempts")
+    public ResponseEntity<List<QuizAttempt>> getAttemptsByQuiz(
+            @PathVariable Integer moduleId,
+            @PathVariable Long quizId) {
+        List<QuizAttempt> attempts = quizService.getAttemptsByQuiz(quizId);
+        return ResponseEntity.ok(attempts);
     }
 
     /**
