@@ -29,7 +29,6 @@ public class CourseController {
         bulkUploadService.processCsvBulkUpload(courseId, file);
         return ResponseEntity.ok("Bulk upload successful");
     }
-    // 1. Create a New Course (Instructor Only)
     @PostMapping
     public ResponseEntity<Course> createCourse(@RequestBody Course course,
                                                @AuthenticationPrincipal UserDetails userDetails) {
@@ -41,13 +40,11 @@ public class CourseController {
         return ResponseEntity.status(HttpStatus.CREATED).body(savedCourse);
     }
 
-    // 2. Get All Courses (For Students)
     @GetMapping
     public List<Course> getAllCourses() {
         return courseService.getAllCourses();
     }
 
-    // 3. Get My Courses (For Instructor Dashboard)
     @GetMapping("/mine")
     public List<Course> getMyCourses(@AuthenticationPrincipal UserDetails userDetails) {
         if (userDetails == null) {

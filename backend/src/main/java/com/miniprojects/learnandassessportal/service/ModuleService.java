@@ -9,7 +9,7 @@ import com.miniprojects.learnandassessportal.repository.QuizAttemptRepository;
 import com.miniprojects.learnandassessportal.repository.QuizRepository;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
-    import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
@@ -25,20 +25,16 @@ public class ModuleService {
     @Autowired private JdbcTemplate jdbcTemplate;
 
     public Module createModule(Integer courseId, ModuleRequest request) {
-        // 1. Find the parent Course
         Course course = courseRepository.findById(courseId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Course not found with ID: " + courseId));
 
-        // 2. Create the Module and Map it
         Module module = new Module();
         module.setTitle(request.getTitle());
         module.setCourse(course);
 
-        // Auto-generate order (put it at the end)
         List<Module> existing = moduleRepository.findByCourse_CourseIdOrderByModuleOrderAsc(courseId);
         module.setModuleOrder(existing.size() + 1);
 
-        // 3. Save to Database
         return moduleRepository.save(module);
     }
 
@@ -55,7 +51,6 @@ public class ModuleService {
         Module module = moduleRepository.findById(moduleId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Module not found with ID: " + moduleId));
 
-        // Update fields
         if (request.getTitle() != null) {
             module.setTitle(request.getTitle());
         }
@@ -70,10 +65,7 @@ public class ModuleService {
     public void deleteModule(Integer moduleId) {
         Module module = moduleRepository.findById(moduleId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Module not found with ID: " + moduleId));
-        // Remove dependent rows in legacy/non-JPA table if present.
         cleanupUploadedFiles(moduleId);
-
-        // Remove quiz attempts first, then quizzes, to satisfy FK constraints.
         quizAttemptRepository.deleteByQuiz_Module_ModuleId(moduleId);
         quizRepository.deleteByModule_ModuleId(moduleId);
         moduleRepository.delete(module);

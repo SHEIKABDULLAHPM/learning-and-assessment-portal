@@ -41,7 +41,6 @@ public class QuizService {
 
         quiz.setModule(module);
 
-        // Link each question back to the quiz (bidirectional relationship)
         if (quiz.getQuestions() != null) {
             for (Question q : quiz.getQuestions()) {
                 q.setQuiz(quiz);
@@ -78,8 +77,7 @@ public class QuizService {
             return null;
         }
 
-        // Pool all questions from all quizzes in this module
-        List<Question> allQuestions = new ArrayList<>();
+        List<Question> allQuestions = new ArrayList<>();;
         for (Quiz q : quizzes) {
             if (q.getQuestions() != null) {
                 allQuestions.addAll(q.getQuestions());
@@ -90,20 +88,17 @@ public class QuizService {
             return null;
         }
 
-        // Shuffle and pick random questions
         Collections.shuffle(allQuestions);
         int count = Math.min(numQuestions, allQuestions.size());
         List<Question> selectedQuestions = new ArrayList<>(allQuestions.subList(0, count));
 
-        // Randomize option order for each selected question
         Random random = new Random();
         for (Question q : selectedQuestions) {
             randomizeOptions(q, random);
         }
 
-        // Build a virtual quiz (not persisted) for the student
         Quiz randomQuiz = new Quiz();
-        randomQuiz.setQuizId(quizzes.get(0).getQuizId()); // Use the first quiz ID for submission
+        randomQuiz.setQuizId(quizzes.get(0).getQuizId());
         randomQuiz.setTitle("Module Quiz");
         randomQuiz.setDescription("Randomized quiz from uploaded question pool");
         randomQuiz.setQuestions(selectedQuestions);
@@ -116,7 +111,6 @@ public class QuizService {
      * Updates the correctOption field to match the new position.
      */
     private void randomizeOptions(Question question, Random random) {
-        // Collect current options with their original keys
         List<String[]> options = new ArrayList<>();
         if (question.getOptionA() != null && !question.getOptionA().isEmpty()) {
             options.add(new String[]{"A", question.getOptionA()});
@@ -131,14 +125,12 @@ public class QuizService {
             options.add(new String[]{"D", question.getOptionD()});
         }
 
-        if (options.size() < 2) return; // Need at least 2 options to shuffle
+        if (options.size() < 2) return;
 
         String correctKey = question.getCorrectOption().toUpperCase();
 
-        // Shuffle options
         Collections.shuffle(options, random);
 
-        // Assign shuffled options back to A, B, C, D
         String[] keys = {"A", "B", "C", "D"};
         String newCorrectOption = null;
 
@@ -158,7 +150,6 @@ public class QuizService {
             }
         }
 
-        // Clear unused option slots
         for (int i = options.size(); i < 4; i++) {
             switch (keys[i]) {
                 case "A" -> question.setOptionA("");
@@ -243,7 +234,6 @@ public class QuizService {
     public QuizResultResponse evaluateAndSaveAttempt(Long quizId, QuizSubmissionRequest submission) {
         QuizResultResponse result = evaluateQuiz(quizId, submission);
 
-        // Save the attempt if userId is provided
         if (submission.getUserId() != null) {
             QuizAttempt savedAttempt = saveQuizAttempt(
                     quizId,

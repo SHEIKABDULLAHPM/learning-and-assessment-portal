@@ -31,14 +31,11 @@ public class BulkUploadService {
         Course course = courseRepository.findById(courseId)
                 .orElseThrow(() -> new RuntimeException("Course not found with ID: " + courseId));
 
-        // Get existing modules for this course to calculate next order
         List<Module> existingModules = moduleRepository.findByCourse_CourseIdOrderByModuleOrderAsc(courseId);
         int moduleOrderCounter = existingModules.size() + 1;
 
-        // Keep track of modules created in this session to group lessons
         Map<String, Module> moduleCache = new HashMap<>();
 
-        // Also check if a module with the same title already exists in this course
         for (Module existing : existingModules) {
             moduleCache.put(existing.getTitle(), existing);
         }
@@ -56,7 +53,6 @@ public class BulkUploadService {
             for (CSVRecord record : records) {
                 String moduleTitle = record.get("ModuleTitle").trim();
 
-                // 1. Get or Create Module
                 Module module = moduleCache.get(moduleTitle);
                 if (module == null) {
                     module = new Module();
@@ -68,7 +64,6 @@ public class BulkUploadService {
                     moduleCache.put(moduleTitle, module);
                 }
 
-                // 2. Create Lesson (if lesson data exists in this row)
                 String lessonTitle = record.get("LessonTitle");
                 if (lessonTitle != null && !lessonTitle.trim().isEmpty()) {
                     Lesson lesson = new Lesson();
@@ -84,7 +79,6 @@ public class BulkUploadService {
                     else if (type == Lesson.ContentType.PDF) lesson.setPdfPath(content);
                     else if (type == Lesson.ContentType.TEXT) lesson.setTextContent(content);
 
-                    // Calculate per-module lesson order
                     List<Lesson> existingLessons = lessonRepository.findByModule_ModuleIdOrderByLessonOrderAsc(module.getModuleId());
                     lesson.setLessonOrder(existingLessons.size() + 1);
                     lessonRepository.save(lesson);

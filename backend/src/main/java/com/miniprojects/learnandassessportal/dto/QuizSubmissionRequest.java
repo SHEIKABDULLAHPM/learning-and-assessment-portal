@@ -4,10 +4,8 @@ import java.util.Map;
 
 public class QuizSubmissionRequest {
 
-    // Map of questionId -> selected option (e.g., "A", "B", "C", "D")
     private Map<Long, String> answers;
 
-    // The ID of the student submitting the quiz
     private Integer userId;
 
     public QuizSubmissionRequest() {}

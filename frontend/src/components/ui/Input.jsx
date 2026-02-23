@@ -1,11 +1,5 @@
 import React from 'react';
-import { clsx } from 'clsx';
-import { twMerge } from 'tailwind-merge';
-
-// Utility for merging classes
-function cn(...inputs) {
-  return twMerge(clsx(inputs));
-}
+import { cn } from '../../lib/utils';
 
 const Input = React.forwardRef(({ label, error, icon: Icon, className, ...props }, ref) => {
   return (

@@ -12,13 +12,11 @@ public class QuizAttempt {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long attemptId;
 
-    // Link to the Quiz taken
     @ManyToOne
     @JoinColumn(name = "quiz_id", nullable = false)
     @JsonIgnoreProperties({"questions", "module"})
     private Quiz quiz;
 
-    // Link to the Student who took it
     @ManyToOne
     @JoinColumn(name = "user_id", nullable = false)
     @JsonIgnoreProperties({"passwordHash", "accountStatus", "createdAt"})
@@ -37,25 +35,24 @@ public class QuizAttempt {
 
     public QuizAttempt() {}
 
-    // --- Getters and Setters ---
     public Long getAttemptId() { return attemptId; }
     public void setAttemptId(Long attemptId) { this.attemptId = attemptId; }
 
     public Quiz getQuiz() { return quiz; }
     public void setQuiz(Quiz quiz) { this.quiz = quiz; }
 
-        public User getStudent() { return student; }
-        public void setStudent(User student) { this.student = student; }
+    public User getStudent() { return student; }
+    public void setStudent(User student) { this.student = student; }
 
-        public Integer getScore() { return score; }
-        public void setScore(Integer score) { this.score = score; }
+    public Integer getScore() { return score; }
+    public void setScore(Integer score) { this.score = score; }
 
-        public Integer getTotalMarks() { return totalMarks; }
-        public void setTotalMarks(Integer totalMarks) { this.totalMarks = totalMarks; }
+    public Integer getTotalMarks() { return totalMarks; }
+    public void setTotalMarks(Integer totalMarks) { this.totalMarks = totalMarks; }
 
-        public Double getPercentage() { return percentage; }
-        public void setPercentage(Double percentage) { this.percentage = percentage; }
+    public Double getPercentage() { return percentage; }
+    public void setPercentage(Double percentage) { this.percentage = percentage; }
 
-        public LocalDateTime getAttemptDate() { return attemptDate; }
-        public void setAttemptDate(LocalDateTime attemptDate) { this.attemptDate = attemptDate; }
-    }
+    public LocalDateTime getAttemptDate() { return attemptDate; }
+    public void setAttemptDate(LocalDateTime attemptDate) { this.attemptDate = attemptDate; }
+}

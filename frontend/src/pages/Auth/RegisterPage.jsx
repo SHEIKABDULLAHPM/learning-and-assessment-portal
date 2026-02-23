@@ -18,22 +18,20 @@ export default function RegisterPage() {
     resolver: zodResolver(registerSchema),
   });
 
-const onSubmit = async (data) => {
-  try {
-    // Matches the DTO structure in Java
-    const response = await api.post('/auth/register', {
-      fullName: data.fullName,
-      email: data.email,
-      password: data.password
-    });
-    
-    toast.success(response.data?.message || 'Account created! Please login.');
-    navigate('/login'); // Redirect to login
-  } catch (error) {
-    const apiMessage = error.response?.data?.message || error.response?.data || 'Registration failed';
-    toast.error(apiMessage);
-  }
-};
+  const onSubmit = async (data) => {
+    try {
+      const response = await api.post('/auth/register', {
+        fullName: data.fullName,
+        email: data.email,
+        password: data.password,
+      });
+      toast.success(response.data?.message || 'Account created! Please login.');
+      navigate('/login');
+    } catch (error) {
+      const apiMessage = error.response?.data?.message || error.response?.data || 'Registration failed';
+      toast.error(apiMessage);
+    }
+  };
 
   return (
     <AuthLayout 

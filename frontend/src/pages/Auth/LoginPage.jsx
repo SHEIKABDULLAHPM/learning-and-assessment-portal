@@ -55,17 +55,12 @@ export default function LoginPage() {
     }
   };
 
-  // Function to handle Google Success
   const handleGoogleSuccess = async (credentialResponse) => {
     try {
-      console.log("Google Token:", credentialResponse.credential);
-      
-      // Send the Google Token to YOUR Backend
       const res = await api.post('/auth/google', {
         token: credentialResponse.credential
       });
 
-      // Save YOUR app's token (not Google's)
       localStorage.setItem('token', res.data.token);
       if (res.data.userId) {
         localStorage.setItem('userId', res.data.userId);
@@ -79,7 +74,6 @@ export default function LoginPage() {
       toast.success('Google Login Successful!');
       
     } catch (error) {
-      console.error("Login failed", error);
       toast.error('Google authentication failed');
     }
   };

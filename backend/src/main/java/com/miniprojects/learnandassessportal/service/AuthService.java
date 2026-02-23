@@ -34,7 +34,6 @@ public class AuthService {
     @Autowired
     private JwtUtils jwtUtils;
 
-    // REPLACE WITH YOUR CLIENT ID
     private static final String GOOGLE_CLIENT_ID = "179579451755-pi8s5oc9057drsoophil46p5vdpp22cc.apps.googleusercontent.com";
 
     public User register(RegisterRequest request) {
@@ -86,13 +85,11 @@ public class AuthService {
                 String email = payload.getEmail();
                 String name = (String) payload.get("name");
 
-                // Check if user exists
                 User user = userRepository.findByEmail(email).orElse(null);
 
                 User.Role determinedRole = determineRole(email);
 
                 if (user == null) {
-                    // Register new user automatically
                     user = new User();
                     user.setEmail(email);
                     user.setFullName(name);
@@ -106,7 +103,6 @@ public class AuthService {
                     userRepository.save(user);
                 }
 
-                // Generate JWT Token for your application
                 String token = jwtUtils.generateToken(user);
                 AuthResponse response = new AuthResponse("Login Successful", user.getRole().name(), token);
                 response.setUserId(user.getUserId());

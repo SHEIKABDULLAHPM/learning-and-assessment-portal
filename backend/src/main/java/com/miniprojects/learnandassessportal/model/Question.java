@@ -20,14 +20,13 @@ public class Question {
     private String optionD;
 
     @Column(nullable = false)
-    private String correctOption; // "A", "B", "C", or "D"
+    private String correctOption;
 
     @ManyToOne
     @JoinColumn(name = "quiz_id", nullable = false)
     @JsonIgnore
     private Quiz quiz;
 
-    // --- Getters and Setters ---
     public Long getQuestionId() { return questionId; }
     public void setQuestionId(Long questionId) { this.questionId = questionId; }
 

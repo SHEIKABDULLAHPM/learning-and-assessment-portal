@@ -3,7 +3,7 @@ import {
   Loader2, CheckCircle, XCircle, HelpCircle, Save, Upload,
   FileText, Trash2, AlertCircle, Download, Eye,
 } from 'lucide-react';
-import api from '../../services/api';
+import api from '../../lib/axios';
 import toast from 'react-hot-toast';
 import Modal from '../../components/ui/Modal';
 

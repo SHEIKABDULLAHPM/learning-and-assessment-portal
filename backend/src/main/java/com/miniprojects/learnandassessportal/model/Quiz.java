@@ -20,19 +20,16 @@ public class Quiz {
     @Column(columnDefinition = "TEXT")
     private String description;
 
-    // Link: Many Quizzes can belong to One Module
     @ManyToOne
     @JoinColumn(name = "module_id", nullable = false)
-    @JsonIgnore // Prevents infinite JSON loops
+    @JsonIgnore
     private Module module;
 
-    // Link: One Quiz has Many Questions
     @OneToMany(mappedBy = "quiz", cascade = CascadeType.ALL, orphanRemoval = true)
     private List<Question> questions;
 
     public Quiz() {}
 
-    // --- Getters and Setters ---
     public Long getQuizId() { return quizId; }
     public void setQuizId(Long quizId) { this.quizId = quizId; }
 
@@ -48,8 +45,7 @@ public class Quiz {
     public List<Question> getQuestions() { return questions; }
     public void setQuestions(List<Question> questions) {
         this.questions = questions;
-        // Important: Link each question back to this quiz when setting the list
-        if(questions != null) {
+        if (questions != null) {
             for(Question q : questions) {
                 q.setQuiz(this);
             }

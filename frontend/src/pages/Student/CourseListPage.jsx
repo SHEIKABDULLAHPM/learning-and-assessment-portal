@@ -2,7 +2,6 @@ import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { BookOpen, Users, PlayCircle } from 'lucide-react';
 import api from '../../lib/axios';
-import Badge from '../../components/ui/Badge';
 import EmptyState from '../../components/ui/EmptyState';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
 import CourseCard from '../../components/common/CourseCard';
@@ -63,7 +62,6 @@ export default function CourseListPage() {
               <CourseCard
                 key={course.courseId}
                 course={course}
-                badge={<Badge variant="purple">{course.category || 'General'}</Badge>}
                 meta={
                   <div className="mt-4 flex items-center gap-2 text-xs text-gray-400">
                     <Users className="h-3.5 w-3.5" />
