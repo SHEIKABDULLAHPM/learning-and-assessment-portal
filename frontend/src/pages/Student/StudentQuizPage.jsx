@@ -4,12 +4,15 @@ import { useQuery } from '@tanstack/react-query';
 import { Loader2, AlertCircle, ArrowLeft } from 'lucide-react';
 import api from '../../lib/axios';
 import toast from 'react-hot-toast';
+import { useAuth } from '../../hooks/useAuth';
 import QuizIntro from '../../components/student/QuizIntro';
 import QuizResults from '../../components/student/QuizResults';
 import QuizInProgress from '../../components/student/QuizInProgress';
 
 export default function StudentQuizPage() {
   const { courseId, moduleId } = useParams();
+  const { user } = useAuth();
+  const userId = user?.userId;
   const [selectedAnswers, setSelectedAnswers] = useState({});
   const [submitted, setSubmitted] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -18,8 +21,6 @@ export default function StudentQuizPage() {
   const [timeElapsed, setTimeElapsed] = useState(0);
   const [timerRef, setTimerRef] = useState(null);
   const [currentQuestionIndex, setCurrentQuestionIndex] = useState(0);
-
-  const userId = localStorage.getItem('userId');
 
   // Fetch previous attempts for this module
   const { data: previousAttempts = [], refetch: refetchAttempts } = useQuery({
@@ -34,6 +35,21 @@ export default function StudentQuizPage() {
     retry: false,
     refetchOnWindowFocus: false,
   });
+
+  // Check if the student has already passed this module's quiz
+  const { data: passStatus } = useQuery({
+    queryKey: ['quiz-pass-status', moduleId, userId],
+    queryFn: async () => {
+      if (!userId) return { passed: false };
+      const res = await api.get(`/modules/${moduleId}/quizzes/pass-status`, {
+        params: { userId: parseInt(userId) },
+      });
+      return res.data;
+    },
+    retry: false,
+    refetchOnWindowFocus: false,
+  });
+  const alreadyPassed = passStatus?.passed ?? false;
 
   // Fetch a randomized quiz from the question pool
   const { data: quiz, isLoading, isError, refetch } = useQuery({
@@ -69,18 +85,29 @@ export default function StudentQuizPage() {
   };
 
   const handleSubmit = async () => {
-    if (Object.keys(selectedAnswers).length < questions.length) {
-      toast.error('Please answer all questions before submitting.');
+    const answeredCount = Object.keys(selectedAnswers).length;
+    if (answeredCount === 0) {
+      toast.error('Please answer at least one question before submitting.');
       return;
     }
     if (timerRef) clearInterval(timerRef);
     setSubmitting(true);
 
     try {
+      // Transform option keys to full answer text for each question.
+      // Send all served questions: answered ones with text, unanswered with empty string.
+      // This ensures the backend knows the total question count and can distinguish
+      // attempted vs unattempted questions via text-based comparison.
+      const textAnswers = {};
+      for (const q of questions) {
+        const optKey = selectedAnswers[q.questionId];
+        textAnswers[q.questionId] = optKey ? (q[`option${optKey}`] || '') : '';
+      }
+
       const { data } = await api.post(
         `/modules/${moduleId}/quizzes/${quiz.quizId}/submit`,
         {
-          answers: selectedAnswers,
+          answers: textAnswers,
           userId: userId ? parseInt(userId) : null,
         }
       );
@@ -88,6 +115,8 @@ export default function StudentQuizPage() {
       setResult(data);
       setSubmitted(true);
       refetchAttempts();
+      // Re-check pass status so UI updates if this attempt was a pass
+      // (queryClient will refetch on next render)
 
       const pct = data.percentage;
       if (pct >= 80) toast.success(`Excellent! You scored ${pct}%`);
@@ -95,7 +124,8 @@ export default function StudentQuizPage() {
       else toast('Keep studying and try again!', { icon: '\uD83D\uDCD6' });
     } catch (error) {
       console.error('Quiz submission error:', error);
-      toast.error('Failed to submit quiz. Please try again.');
+      const msg = error?.response?.data?.message || 'Failed to submit quiz. Please try again.';
+      toast.error(msg);
     } finally {
       setSubmitting(false);
     }
@@ -147,7 +177,7 @@ export default function StudentQuizPage() {
     );
   }
 
-  // Quiz Intro
+  // Quiz Intro (or locked if already passed)
   if (!quizStarted) {
     return (
       <QuizIntro
@@ -155,6 +185,7 @@ export default function StudentQuizPage() {
         quiz={quiz}
         previousAttempts={previousAttempts}
         onStart={startQuiz}
+        alreadyPassed={alreadyPassed}
       />
     );
   }
@@ -169,6 +200,7 @@ export default function StudentQuizPage() {
         previousAttempts={previousAttempts}
         timeElapsed={timeElapsed}
         onRetry={handleRetry}
+        alreadyPassed={alreadyPassed || result?.passed}
       />
     );
   }

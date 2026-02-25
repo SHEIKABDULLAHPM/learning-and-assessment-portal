@@ -1,6 +1,7 @@
 import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { LayoutDashboard, PlusCircle, BookOpen, LogOut } from 'lucide-react';
 import { clsx } from 'clsx';
+import { useAuth } from '../../hooks/useAuth';
 
 const navItems = [
   { icon: LayoutDashboard, label: 'Dashboard', path: '/instructor/dashboard' },
@@ -11,9 +12,10 @@ const navItems = [
 export default function InstructorLayout() {
   const location = useLocation();
   const navigate = useNavigate();
+  const { logout } = useAuth();
 
-  const handleLogout = () => {
-    localStorage.clear();
+  const handleLogout = async () => {
+    await logout();
     navigate('/login');
   };
 

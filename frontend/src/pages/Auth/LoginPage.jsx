@@ -8,9 +8,11 @@ import Input from '../../components/ui/Input';
 import toast from 'react-hot-toast';
 import api from '../../lib/axios';
 import { GoogleLogin } from '@react-oauth/google';
+import { useAuth } from '../../hooks/useAuth';
 
 export default function LoginPage() {
   const navigate = useNavigate();
+  const { login } = useAuth();
   const {
     register,
     handleSubmit,
@@ -34,15 +36,10 @@ export default function LoginPage() {
         password: data.password
       });
 
-      const { role, message, token, userId } = response.data || {};
-      if (token) {
-        localStorage.setItem('token', token);
-      }
-      if (userId) {
-        localStorage.setItem('userId', userId);
-      }
+      const { role, message, userId } = response.data || {};
+      login({ role, userId, email: data.email });
+
       if (role) {
-        localStorage.setItem('role', role);
         toast.success(message || 'Welcome back!');
         redirectByRole(role);
       } else {
@@ -61,20 +58,18 @@ export default function LoginPage() {
         token: credentialResponse.credential
       });
 
-      localStorage.setItem('token', res.data.token);
-      if (res.data.userId) {
-        localStorage.setItem('userId', res.data.userId);
-      }
-      if (res.data.role) {
-        localStorage.setItem('role', res.data.role);
-        redirectByRole(res.data.role);
+      const { role, userId } = res.data || {};
+      login({ role, userId });
+
+      if (role) {
+        redirectByRole(role);
       } else {
         navigate('/student/dashboard');
       }
       toast.success('Google Login Successful!');
       
     } catch (error) {
-      toast.error('Google authentication failed');
+      toast.error('Google authentication failed' + (error.response?.data?.message ? `: ${error.response.data.message}` : ''));
     }
   };
 
