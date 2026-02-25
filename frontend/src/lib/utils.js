@@ -16,8 +16,7 @@ export function getGoogleDriveEmbedUrl(url) {
 }
 
 /** localStorage key for completed lessons scoped by user + course */
-export function getCompletedLessonsKey(courseId) {
-  const userId = localStorage.getItem('userId');
+export function getCompletedLessonsKey(courseId, userId) {
   return `completedLessons-${userId}-${courseId}`;
 }
 

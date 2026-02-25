@@ -1,8 +1,24 @@
 import { Link } from 'react-router-dom';
 import {
-  CheckCircle, ArrowLeft, Loader2, Clock, ChevronLeft, ChevronRight,
+  CheckCircle, ArrowLeft, Loader2, Clock, ChevronLeft, ChevronRight, Code,
 } from 'lucide-react';
 import { formatTime } from '../../lib/utils';
+
+/** Code block component for displaying code snippets in questions */
+function CodeBlock({ code }) {
+  if (!code) return null;
+  return (
+    <div className="my-4 rounded-lg overflow-hidden border border-gray-700">
+      <div className="flex items-center gap-2 px-4 py-2 bg-gray-800 border-b border-gray-700">
+        <Code className="h-3.5 w-3.5 text-gray-400" />
+        <span className="text-xs font-medium text-gray-400">Code</span>
+      </div>
+      <pre className="bg-gray-900 text-gray-100 p-4 overflow-x-auto text-sm leading-relaxed">
+        <code className="font-mono whitespace-pre">{code}</code>
+      </pre>
+    </div>
+  );
+}
 
 /**
  * Active quiz view – shows one question at a time with navigation.
@@ -113,7 +129,7 @@ export default function QuizInProgress({
             className="bg-white rounded-2xl border-2 border-gray-200 p-8 shadow-sm transition-all duration-300"
           >
             {/* Question header */}
-            <div className="flex items-start gap-4 mb-6">
+            <div className="flex items-start gap-4 mb-2">
               <span className="inline-flex items-center justify-center w-10 h-10 rounded-full text-sm font-bold shrink-0 bg-gray-200 text-gray-700">
                 {currentQuestionIndex + 1}
               </span>
@@ -121,6 +137,13 @@ export default function QuizInProgress({
                 {currentQuestion.questionText}
               </p>
             </div>
+
+            {/* Code block */}
+            {currentQuestion.code && (
+              <div className="pl-14 mb-4">
+                <CodeBlock code={currentQuestion.code} />
+              </div>
+            )}
 
             {/* Options */}
             <div className="grid gap-3 pl-14">
@@ -173,7 +196,7 @@ export default function QuizInProgress({
           {isLastQuestion ? (
             <button
               onClick={onSubmit}
-              disabled={answeredCount < questions.length || submitting}
+              disabled={answeredCount === 0 || submitting}
               className="inline-flex items-center px-6 py-2.5 bg-gray-900 text-white rounded-xl hover:bg-gray-800 font-semibold text-sm disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
             >
               {submitting ? (

@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom';
-import { HelpCircle, ArrowLeft, Clock, BookOpen, BarChart2 } from 'lucide-react';
+import { HelpCircle, ArrowLeft, Clock, BookOpen, BarChart2, ShieldCheck } from 'lucide-react';
 
 /**
  * Quiz intro screen displayed before the student starts the quiz.
@@ -9,9 +9,10 @@ import { HelpCircle, ArrowLeft, Clock, BookOpen, BarChart2 } from 'lucide-react'
  *   quiz: { title?: string, description?: string, questions: object[] },
  *   previousAttempts: object[],
  *   onStart: () => void,
+ *   alreadyPassed: boolean,
  * }} props
  */
-export default function QuizIntro({ courseId, quiz, previousAttempts, onStart }) {
+export default function QuizIntro({ courseId, quiz, previousAttempts, onStart, alreadyPassed = false }) {
   const questions = quiz?.questions || [];
   const bestAttempt =
     previousAttempts.length > 0
@@ -71,13 +72,27 @@ export default function QuizIntro({ courseId, quiz, previousAttempts, onStart })
               </div>
             )}
 
+            {/* Locked banner when already passed */}
+            {alreadyPassed && (
+              <div className="bg-green-50 border border-green-200 rounded-xl p-4 flex items-start gap-3">
+                <ShieldCheck className="h-5 w-5 text-green-600 shrink-0 mt-0.5" />
+                <div>
+                  <h3 className="text-sm font-semibold text-green-800">Quiz Passed</h3>
+                  <p className="text-xs text-green-600 mt-0.5">
+                    You have successfully passed this quiz. Reattempt is not allowed.
+                  </p>
+                </div>
+              </div>
+            )}
+
             <div className="bg-gray-50 border border-gray-200 rounded-xl p-4">
               <h3 className="text-sm font-semibold text-gray-700 mb-2">Instructions</h3>
               <ul className="text-xs text-gray-500 space-y-1.5">
                 <li>• Read each question carefully before selecting an answer.</li>
-                <li>• You must answer all questions before submitting.</li>
                 <li>• Results will be shown immediately after submission.</li>
-                <li>• You can retry the quiz as many times as you want.</li>
+                {!alreadyPassed && (
+                  <li>• You can retry the quiz until you pass. Once passed, the quiz is locked.</li>
+                )}
               </ul>
             </div>
 
@@ -88,12 +103,14 @@ export default function QuizIntro({ courseId, quiz, previousAttempts, onStart })
               >
                 <ArrowLeft className="h-4 w-4 inline mr-1" /> Back
               </Link>
-              <button
-                onClick={onStart}
-                className="flex-1 px-4 py-3 bg-gray-900 text-white rounded-xl hover:bg-gray-800 font-semibold text-sm transition-colors"
-              >
-                {previousAttempts.length > 0 ? 'Retake Quiz' : 'Start Quiz'}
-              </button>
+              {!alreadyPassed && (
+                <button
+                  onClick={onStart}
+                  className="flex-1 px-4 py-3 bg-gray-900 text-white rounded-xl hover:bg-gray-800 font-semibold text-sm transition-colors"
+                >
+                  {previousAttempts.length > 0 ? 'Retake Quiz' : 'Start Quiz'}
+                </button>
+              )}
             </div>
           </div>
         </div>

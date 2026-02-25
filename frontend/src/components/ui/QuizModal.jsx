@@ -1,14 +1,13 @@
 import { useState, useRef, useCallback } from 'react';
 import {
   Loader2, CheckCircle, XCircle, HelpCircle, Save, Upload,
-  FileText, Trash2, AlertCircle, Download, Eye,
+  FileText, Trash2, AlertCircle, Download, Eye, Code,
 } from 'lucide-react';
 import api from '../../lib/axios';
 import toast from 'react-hot-toast';
 import Modal from '../../components/ui/Modal';
 
 const MAX_UPLOAD_SIZE_MB = 50;
-const SUPPORTED_EXTENSIONS = ['pdf', 'docx'];
 
 function formatFileSize(bytes) {
   if (bytes < 1024) return bytes + ' B';
@@ -16,52 +15,38 @@ function formatFileSize(bytes) {
   return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
 }
 
-function downloadSampleFile() {
-  const sampleContent = `Quiz Questions - Sample Format
-
-1. What is the primary purpose of the Java Virtual Machine (JVM)?
-A) To compile Java source code into machine code
-B) To provide a platform-independent execution environment
-C) To manage database connections
-D) To design user interfaces
-Answer: B
-
-2. Which of the following is NOT a primitive data type in Java?
-A) int
-B) String
-C) boolean
-D) double
-Answer: B
-
-3. What does the 'static' keyword mean in Java?
-A) The variable cannot be changed
-B) The member belongs to the class rather than any instance
-C) The method runs at compile time
-D) The class cannot be extended
-Answer: B
-
-4. Which access modifier makes a member accessible only within the same class?
-A) public
-B) protected
-C) private
-D) default
-Answer: C
-
-5. What is the output of: System.out.println(10 + 20 + "Hello")?
-A) 1020Hello
-B) 30Hello
-C) Hello1020
-D) Hello30
-Answer: B
+function downloadSampleCSV() {
+  const csvContent = `Question,Code,Option 1,Option 2,Option 3,Option 4,Answer
+"What is the primary purpose of the JVM?","","To compile Java source code into machine code","To provide a platform-independent execution environment","To manage database connections","To design user interfaces",B
+"What is the output of this code?","public class Main {\n    public static void main(String[] args) {\n        System.out.println(10 + 20 + ""Hello"");\n    }\n}","1020Hello","30Hello","Hello1020","Hello30",B
+"Which keyword is used to prevent a class from being inherited?","","static","final","abstract","private",B
+"What does this code print?","int x = 5;\nSystem.out.println(x++ + ++x);","10","12","11","13",B
+"Which is NOT a primitive data type in Java?","","int","String","boolean","double",B
 `;
 
-  const blob = new Blob([sampleContent], { type: 'text/plain;charset=utf-8;' });
+  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;
-  link.download = 'quiz_questions_template.txt';
+  link.download = 'quiz_questions_template.csv';
   link.click();
   URL.revokeObjectURL(url);
+}
+
+/** Code block component for displaying code snippets in questions */
+function CodeBlock({ code }) {
+  if (!code) return null;
+  return (
+    <div className="my-3 rounded-lg overflow-hidden border border-gray-700">
+      <div className="flex items-center gap-2 px-4 py-2 bg-gray-800 border-b border-gray-700">
+        <Code className="h-3.5 w-3.5 text-gray-400" />
+        <span className="text-xs font-medium text-gray-400">Code</span>
+      </div>
+      <pre className="bg-gray-900 text-gray-100 p-4 overflow-x-auto text-sm leading-relaxed">
+        <code className="font-mono whitespace-pre">{code}</code>
+      </pre>
+    </div>
+  );
 }
 
 export default function QuizModal({ moduleId, moduleTitle, onClose }) {
@@ -87,8 +72,8 @@ export default function QuizModal({ moduleId, moduleTitle, onClose }) {
     if (!file) return;
 
     const ext = file.name.split('.').pop()?.toLowerCase();
-    if (!SUPPORTED_EXTENSIONS.includes(ext)) {
-      setErrorMessage(`Unsupported file type: .${ext}. Only PDF and DOCX files are supported.`);
+    if (ext !== 'csv') {
+      setErrorMessage(`Unsupported file type: .${ext}. Only CSV files are supported.`);
       e.target.value = '';
       return;
     }
@@ -201,6 +186,7 @@ export default function QuizModal({ moduleId, moduleTitle, onClose }) {
         description,
         questions: questions.map((q) => ({
           questionText: q.questionText,
+          code: q.code || null,
           optionA: q.optionA,
           optionB: q.optionB,
           optionC: q.optionC,
@@ -318,14 +304,14 @@ export default function QuizModal({ moduleId, moduleTitle, onClose }) {
             <div className="space-y-3">
               <label className="block text-sm font-semibold text-gray-700">
                 <Upload className="inline h-4 w-4 mr-1" />
-                Upload Quiz Questions File
-                <span className="text-gray-400 font-normal ml-1">(PDF or DOCX, max {MAX_UPLOAD_SIZE_MB} MB)</span>
+                Upload Quiz Questions (CSV)
+                <span className="text-gray-400 font-normal ml-1">(max {MAX_UPLOAD_SIZE_MB} MB)</span>
               </label>
 
               <input
                 ref={fileInputRef}
                 type="file"
-                accept=".pdf,.docx"
+                accept=".csv"
                 onChange={handleFileSelected}
                 className="hidden"
               />
@@ -336,10 +322,10 @@ export default function QuizModal({ moduleId, moduleTitle, onClose }) {
               >
                 <Upload className="h-10 w-10 text-gray-300 mx-auto mb-3" />
                 <p className="text-sm text-gray-600 font-medium">
-                  Click to select a PDF or DOCX file
+                  Click to select a CSV file
                 </p>
                 <p className="text-xs text-gray-400 mt-1.5">
-                  File should contain questions with options A-D and correct answers
+                  Required columns: Question, Code, Option 1, Option 2, Option 3, Option 4, Answer
                 </p>
               </div>
 
@@ -363,29 +349,47 @@ export default function QuizModal({ moduleId, moduleTitle, onClose }) {
 
             {/* Format Guide */}
             <div className="bg-amber-50 border border-amber-200 rounded-lg p-4">
-              <h4 className="text-sm font-semibold text-amber-800 mb-2">Expected File Format</h4>
+              <h4 className="text-sm font-semibold text-amber-800 mb-2">CSV Format Guide</h4>
               <div className="text-xs text-amber-700 space-y-1">
-                <p>Each question should follow this pattern:</p>
-                <pre className="bg-amber-100 rounded p-2 mt-1 text-xs leading-relaxed">
-{`1. What is the capital of France?
-A) London
-B) Paris
-C) Berlin
-D) Madrid
-Answer: B`}
-                </pre>
+                <p>Your CSV file must have these column headers:</p>
+                <div className="bg-amber-100 rounded p-2 mt-1 overflow-x-auto">
+                  <table className="text-xs w-full">
+                    <thead>
+                      <tr className="border-b border-amber-300">
+                        <th className="text-left py-1 px-2 font-bold">Question</th>
+                        <th className="text-left py-1 px-2 font-bold">Code</th>
+                        <th className="text-left py-1 px-2 font-bold">Option 1</th>
+                        <th className="text-left py-1 px-2 font-bold">Option 2</th>
+                        <th className="text-left py-1 px-2 font-bold">Option 3</th>
+                        <th className="text-left py-1 px-2 font-bold">Option 4</th>
+                        <th className="text-left py-1 px-2 font-bold">Answer</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr>
+                        <td className="py-1 px-2">What is JVM?</td>
+                        <td className="py-1 px-2 text-amber-500 italic">(optional)</td>
+                        <td className="py-1 px-2">Compiler</td>
+                        <td className="py-1 px-2">Runtime env</td>
+                        <td className="py-1 px-2">Database</td>
+                        <td className="py-1 px-2">Editor</td>
+                        <td className="py-1 px-2">B</td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
                 <p className="mt-2">
-                  Supported patterns: <code>1.</code>, <code>Q1:</code>, <code>Q:</code> for questions;{' '}
-                  <code>A)</code>, <code>A.</code>, <code>(A)</code> for options.
+                  <strong>Answer</strong> accepts: <code>A-D</code>, <code>1-4</code>, or <code>Option 1-4</code>.{' '}
+                  <strong>Code</strong> column is optional — leave empty if no code snippet.
                 </p>
               </div>
               <button
                 type="button"
-                onClick={downloadSampleFile}
+                onClick={downloadSampleCSV}
                 className="mt-3 inline-flex items-center text-xs font-medium text-amber-700 hover:text-amber-900"
               >
                 <Download className="h-3.5 w-3.5 mr-1" />
-                Download sample format file
+                Download sample CSV template
               </button>
             </div>
 
@@ -510,6 +514,8 @@ Answer: B`}
                   </span>
                   <p className="text-gray-800 font-medium leading-relaxed">{q.questionText}</p>
                 </div>
+
+                {q.code && <div className="pl-10"><CodeBlock code={q.code} /></div>}
 
                 <div className="grid gap-2 pl-10">
                   {['A', 'B', 'C', 'D'].map((optKey) => {

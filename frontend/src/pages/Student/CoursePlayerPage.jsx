@@ -4,6 +4,7 @@ import { useQuery } from '@tanstack/react-query';
 import { BookOpen, Menu, ChevronLeft, ChevronRight, FileText } from 'lucide-react';
 import api from '../../lib/axios';
 import { getCompletedLessonsKey } from '../../lib/utils';
+import { useAuth } from '../../hooks/useAuth';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
 import ContentRenderer from '../../components/student/ContentRenderer';
 import NotesDownloadModal from '../../components/student/NotesDownloadModal';
@@ -11,21 +12,25 @@ import CourseSidebar from '../../components/student/CourseSidebar';
 
 export default function CoursePlayerPage() {
   const { courseId } = useParams();
+  const { user } = useAuth();
+  const userId = user?.userId;
   const [activeLesson, setActiveLesson] = useState(null);
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [notesModalOpen, setNotesModalOpen] = useState(false);
   const [expandedModules, setExpandedModules] = useState({});
   const [completedLessons, setCompletedLessons] = useState(() => {
     try {
-      const saved = localStorage.getItem(getCompletedLessonsKey(courseId));
+      const saved = localStorage.getItem(getCompletedLessonsKey(courseId, userId));
       return saved ? new Set(JSON.parse(saved)) : new Set();
     } catch { return new Set(); }
   });
 
   // Persist completed lessons to localStorage
   useEffect(() => {
-    localStorage.setItem(getCompletedLessonsKey(courseId), JSON.stringify([...completedLessons]));
-  }, [completedLessons, courseId]);
+    if (userId) {
+      localStorage.setItem(getCompletedLessonsKey(courseId, userId), JSON.stringify([...completedLessons]));
+    }
+  }, [completedLessons, courseId, userId]);
 
   const toggleLessonComplete = useCallback((lessonId, e) => {
     e.stopPropagation();
@@ -48,7 +53,6 @@ export default function CoursePlayerPage() {
   });
 
   // Fetch quiz attempts for all modules to determine module unlock status
-  const userId = localStorage.getItem('userId');
   const { data: moduleAttempts = {} } = useQuery({
     queryKey: ['course-module-attempts', courseId, userId],
     queryFn: async () => {
@@ -109,6 +113,7 @@ export default function CoursePlayerPage() {
     if (course?.modules?.length && !activeLesson) {
       const initial = {};
       course.modules.forEach((m) => { initial[m.moduleId] = true; });
+      // eslint-disable-next-line react-hooks/set-state-in-effect
       setExpandedModules(initial);
       if (course.modules[0].lessons?.length) {
         const first = course.modules[0].lessons[0];
