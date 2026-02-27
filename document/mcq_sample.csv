@@ -1,0 +1,97 @@
+Questions,Code,Options 1,Options 2,Options 3,Options 4,Answer
+"Which statement best describes how memory is allocated for objects in Java?","","Objects are stored in stack memory.","Objects are stored in heap memory and referenced from the stack.","Objects are stored in method area only.","Objects are stored in CPU cache.","Objects are stored in heap memory and referenced from the stack."
+"What will be the output of the following code?","int x = 10;
+System.out.println(x++ + ++x);","21","22","23","24","22"
+"Which principle of Object-Oriented Programming allows multiple methods to have the same name but different parameters?","","Encapsulation","Abstraction","Overloading","Overriding","Overloading"
+"What happens if a constructor is declared as private?","","The class cannot be instantiated from outside the class.","The class cannot be extended.","The constructor becomes static automatically.","The JVM throws a compilation error.","The class cannot be instantiated from outside the class."
+"Which collection guarantees insertion order and allows duplicates?","","HashSet","TreeSet","LinkedHashSet","ArrayList","ArrayList"
+"What will be the output of the following code?","String s1 = ""Java"";
+String s2 = new String(""Java"");
+System.out.println(s1 == s2);","true","false","Compilation error","Runtime exception","false"
+"Which keyword prevents a method from being overridden?","","static","abstract","final","private","final"
+"Which exception is thrown when dividing an integer by zero?","","NullPointerException","ArithmeticException","IOException","NumberFormatException","ArithmeticException"
+"What is the time complexity of searching for an element in a HashMap in average case?","","O(n)","O(log n)","O(1)","O(n log n)","O(1)"
+"Which of the following is not a feature of the JVM?","","Platform independence","Automatic memory management","Direct hardware execution","Bytecode interpretation","Direct hardware execution"
+"What will be the output of the following code?","int[] arr = {1, 2, 3};
+System.out.println(arr[1] + arr.length);","3","4","5","6","4"
+"Which interface must be implemented to create a thread in Java?","","Runnable","Serializable","Cloneable","Comparator","Runnable"
+"What is the default value of an instance variable of type boolean?","","true","false","null","0","false"
+"What will be the result of the following code?","Integer a = 128;
+Integer b = 128;
+System.out.println(a == b);","true","false","Compilation error","Runtime exception","false"
+"Which access modifier provides the widest accessibility?","","private","protected","default","public","public"
+"What is the purpose of the finally block in exception handling?","","To catch runtime exceptions only","To execute code whether an exception occurs or not","To rethrow exceptions","To declare checked exceptions","To execute code whether an exception occurs or not"
+"Which data structure uses a FIFO (First-In-First-Out) principle?","","Stack","Queue","Tree","Graph","Queue"
+"What will be the output of the following code?","String str = ""Hello"";
+str.concat(""World"");
+System.out.println(str);","HelloWorld","Hello","Compilation error","Runtime exception","Hello"
+"Which of the following statements about abstract classes is correct?","","An abstract class can be instantiated directly.","An abstract class cannot contain implemented methods.","An abstract class can have both abstract and non-abstract methods.","An abstract class must contain at least one constructor with parameters.","An abstract class can have both abstract and non-abstract methods."
+"What will be the output of the following code?","try {
+    int[] arr = new int[2];
+    arr[3] = 10;
+} catch (Exception e) {
+    System.out.print(""Exception "");
+} finally {
+    System.out.print(""Finally"");
+}","Exception","Finally","Exception Finally","Compilation error","Exception Finally"
+"What will be the output of the following code?","int a = 5;
+int b = 10;
+System.out.println(a += b -= a);","5","10","15","20","10"
+"Which of the following statements about Java’s pass-by mechanism is correct?","","Java uses pass-by-reference for objects.","Java uses pass-by-value for primitives and objects.","Java uses pass-by-reference for arrays only.","Java supports both pass-by-value and pass-by-reference.","Java uses pass-by-value for primitives and objects."
+"What is the time complexity of accessing an element in an ArrayList by index?","","O(1)","O(n)","O(log n)","O(n log n)","O(1)"
+"Which of the following is true about the String class?","","It is mutable.","It is thread-safe because it is immutable.","It cannot be compared using equals().","It stores characters in stack memory.","It is thread-safe because it is immutable."
+"What will be the output of the following code?","String s = ""abc"";
+s.toUpperCase();
+System.out.println(s);","ABC","abc","Compilation error","Runtime exception","abc"
+"Which collection does not allow duplicate elements?","","ArrayList","LinkedList","HashSet","Vector","HashSet"
+"What happens if the main method is declared as private?","","Program runs normally.","Compilation error occurs.","Runtime error occurs because JVM cannot access main.","JVM ignores main method.","Runtime error occurs because JVM cannot access main."
+"Which of the following is a functional interface?","","Comparable","List","Map","Set","Comparable"
+"What is the worst-case time complexity of quicksort?","","O(n)","O(n log n)","O(n²)","O(log n)","O(n²)"
+"Which keyword is used to explicitly prevent inheritance?","","static","final","private","const","final"
+"What will be the output?","int x = 3;
+System.out.println(++x * 5 / x-- + --x);","7","8","9","10","9"
+"Which exception must be either caught or declared?","","RuntimeException","NullPointerException","IOException","ArithmeticException","IOException"
+"What is the result of comparing two Strings using equals()?","","Compares references","Compares memory addresses","Compares content","Always returns false","Compares content"
+"What is the default capacity of an ArrayList in Java 8?","","5","10","16","0","10"
+"Which of the following is not thread-safe?","","StringBuffer","Hashtable","ArrayList","Vector","ArrayList"
+"What will happen if hashCode() is not overridden along with equals()?","","Compilation error","Hash-based collections may not work correctly","JVM crashes","No effect","Hash-based collections may not work correctly"
+"Which traversal of a binary search tree gives sorted order?","","Preorder","Postorder","Inorder","Level order","Inorder"
+"What is the output?","Integer i1 = 127;
+Integer i2 = 127;
+System.out.println(i1 == i2);","true","false","Compilation error","Runtime exception","true"
+"Which feature is introduced in Java 8?","","Generics","Lambda expressions","Multithreading","Serialization","Lambda expressions"
+"What is the result of dividing a double by zero?","","ArithmeticException","Infinity","Compilation error","NaN only","Infinity"
+"Which data structure is best for LRU cache implementation?","","Stack","Queue","HashMap + Doubly LinkedList","TreeSet","HashMap + Doubly LinkedList"
+"Which method is called before garbage collection?","","delete()","finalize()","dispose()","destroy()","finalize()"
+"What will be the output?","System.out.println(10 + 20 + ""Java"");","30Java","Java30","1020Java","Compilation error","30Java"
+"Which interface provides natural ordering?","","Comparator","Comparable","Cloneable","Iterable","Comparable"
+"What is the space complexity of merge sort?","","O(1)","O(log n)","O(n)","O(n²)","O(n)"
+"What will be the output?","String s = null;
+System.out.println(s);","null","NullPointerException","Compilation error","Empty line","null"
+"Which keyword ensures visibility of variable changes across threads?","","transient","static","volatile","final","volatile"
+"Which is not a Java access modifier?","","public","private","protected","internal","internal"
+"What will be the output?","int[] arr = new int[3];
+System.out.println(arr[0]);","0","null","Garbage value","Compilation error","0"
+"Which data structure provides O(log n) insertion and search?","","HashMap","TreeMap","ArrayList","Stack","TreeMap"
+"Which keyword is used for abstraction?","","interface","abstract","both A and B","none","both A and B"
+"What will be the output?","System.out.println(5 + 3 + ""8"" + 2 + 2);","8822","88222","88 2 2","Compilation error","88222"
+"What is the root class of all Java classes?","","Object","Class","String","System","Object"
+"Which collection is synchronized?","","ArrayList","LinkedList","Vector","HashSet","Vector"
+"What will happen if a thread’s run() method is called directly?","","New thread starts","It executes in the same thread","Compilation error","Runtime exception","It executes in the same thread"
+"Which is used for runtime polymorphism?","","Method overloading","Method overriding","Constructor","Static method","Method overriding"
+"What is the output?","System.out.println(Math.round(2.5));","2","3","2.5","Compilation error","3"
+"Which collection maintains sorted order?","","HashSet","LinkedHashSet","TreeSet","ArrayList","TreeSet"
+"What is the time complexity of binary search?","","O(n)","O(log n)","O(n log n)","O(1)","O(log n)"
+"Which operator is used for bitwise AND?","","&&","&","||","|","&"
+"What will be the output?","char c = 'A';
+System.out.println(c + 1);","B","66","A1","Compilation error","66"
+"Which is a marker interface?","","Runnable","Serializable","Comparable","List","Serializable"
+"What will be the output?","System.out.println(1 << 3);","3","6","8","16","8"
+"Which method is used to start a thread?","","run()","start()","execute()","init()","start()"
+"Which collection allows null keys?","","HashMap","Hashtable","TreeMap","ConcurrentHashMap","HashMap"
+"What is the output?","System.out.println(""Java"".substring(1,3));","av","ava","av a","Compilation error","av"
+"Which principle hides internal implementation details?","","Encapsulation","Inheritance","Polymorphism","Overloading","Encapsulation"
+"What is the default value of instance int variable?","","1","0","null","Garbage value","0"
+"Which sorting algorithm is stable?","","QuickSort","HeapSort","MergeSort","SelectionSort","MergeSort"
+"What will be the output?","int x = 0;
+System.out.println(x++ + ++x);","1","2","3","4","2"

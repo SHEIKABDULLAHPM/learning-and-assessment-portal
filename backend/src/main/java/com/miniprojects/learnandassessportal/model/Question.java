@@ -4,7 +4,7 @@ import com.fasterxml.jackson.annotation.JsonIgnore;
 import jakarta.persistence.*;
 
 @Entity
-@Table(name = "Questions")
+@Table(name = "questions")
 public class Question {
 
     @Id
@@ -13,6 +13,9 @@ public class Question {
 
     @Column(columnDefinition = "TEXT", nullable = false)
     private String questionText;
+
+    @Column(columnDefinition = "TEXT")
+    private String code;
 
     private String optionA;
     private String optionB;
@@ -32,6 +35,9 @@ public class Question {
 
     public String getQuestionText() { return questionText; }
     public void setQuestionText(String questionText) { this.questionText = questionText; }
+
+    public String getCode() { return code; }
+    public void setCode(String code) { this.code = code; }
 
     public String getOptionA() { return optionA; }
     public void setOptionA(String optionA) { this.optionA = optionA; }

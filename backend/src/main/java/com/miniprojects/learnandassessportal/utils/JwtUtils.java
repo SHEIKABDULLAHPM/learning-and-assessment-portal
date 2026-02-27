@@ -20,6 +20,7 @@ public class JwtUtils {
         return Jwts.builder()
                 .subject(user.getEmail())
                 .claim("role", user.getRole().toString())
+                .claim("userId", user.getUserId())
                 .issuedAt(new Date())
                 .expiration(new Date((new Date()).getTime() + jwtExpirationMs))
                 .signWith(jwtSecretKey)
@@ -54,5 +55,21 @@ public class JwtUtils {
         } catch (Exception e) {
             return false;
         }
+    }
+
+    public Integer getUserIdFromToken(String token) {
+        Claims claims = Jwts.parser()
+                .verifyWith(jwtSecretKey)
+                .build()
+                .parseSignedClaims(token)
+                .getPayload();
+        Object userIdClaim = claims.get("userId");
+        if (userIdClaim instanceof Integer) {
+            return (Integer) userIdClaim;
+        }
+        if (userIdClaim instanceof Number) {
+            return ((Number) userIdClaim).intValue();
+        }
+        return null;
     }
 }
