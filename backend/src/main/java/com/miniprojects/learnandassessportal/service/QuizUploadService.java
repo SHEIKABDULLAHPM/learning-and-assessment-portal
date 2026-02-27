@@ -1,49 +1,34 @@
 package com.miniprojects.learnandassessportal.service;
 
 import com.miniprojects.learnandassessportal.model.Question;
-import org.apache.pdfbox.pdmodel.PDDocument;
-import org.apache.pdfbox.text.PDFTextStripper;
-import org.apache.poi.xwpf.usermodel.XWPFDocument;
-import org.apache.poi.xwpf.usermodel.XWPFParagraph;
+import org.apache.commons.csv.CSVFormat;
+import org.apache.commons.csv.CSVParser;
+import org.apache.commons.csv.CSVRecord;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
 
-import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.Reader;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Service for parsing quiz questions from uploaded PDF or DOCX files.
+ * Service for parsing quiz questions from uploaded CSV files.
  *
- * Expected file format (one of these patterns per question):
+ * Required CSV columns:
+ *   Question, Code, Option 1, Option 2, Option 3, Option 4, Answer
  *
- * Pattern 1 (numbered):
- *   1. What is Java?
- *   A) A programming language
- *   B) A coffee brand
- *   C) An operating system
- *   D) A database
- *   Answer: A
- *
- * Pattern 2 (Q prefix):
- *   Q1: What is Java?
- *   A. A programming language
- *   B. A coffee brand
- *   C. An operating system
- *   D. A database
- *   Answer: A
- *
- * Pattern 3 (Q prefix with parentheses options):
- *   Q: What is Java?
- *   (A) A programming language
- *   (B) A coffee brand
- *   (C) An operating system
- *   (D) A database
- *   Correct Answer: A
+ * - "Question" (required): The question text.
+ * - "Code" (optional): A code snippet associated with the question.
+ * - "Option 1" through "Option 4" (required): The four answer choices.
+ * - "Answer" (required): The correct option number (1-4) or letter (A-D).
  */
 @Service
 public class QuizUploadService {
@@ -51,7 +36,12 @@ public class QuizUploadService {
     @Value("${quiz.upload.max-size-mb:50}")
     private int maxUploadSizeMb;
 
-    private static final List<String> SUPPORTED_EXTENSIONS = List.of("pdf", "docx");
+    private static final Set<String> REQUIRED_LOGICAL_HEADERS = Set.of(
+            "question", "option 1", "option 2", "option 3", "option 4", "answer");
+
+    private static final String LOGICAL_CODE = "code";
+    private static final Pattern ANSWER_LETTER_PATTERN =
+            Pattern.compile("^(?:OPTION\\s*)?\\(?\\s*([A-D])\\s*\\)?[\\)\\.\\-:]?$");
 
     /**
      * Validates the uploaded file: checks extension, emptiness, and size.
@@ -67,9 +57,9 @@ public class QuizUploadService {
         }
 
         String ext = originalName.substring(originalName.lastIndexOf('.') + 1).toLowerCase();
-        if (!SUPPORTED_EXTENSIONS.contains(ext)) {
+        if (!ext.equals("csv")) {
             throw new IllegalArgumentException(
-                    "Unsupported file type: ." + ext + ". Only PDF and DOCX files are supported.");
+                    "Unsupported file type: ." + ext + ". Only CSV files are supported.");
         }
 
         long maxBytes = (long) maxUploadSizeMb * 1024 * 1024;
@@ -81,239 +71,183 @@ public class QuizUploadService {
     }
 
     /**
-     * Extracts text content from the uploaded file (PDF or DOCX).
+     * Parses CSV file into a list of Question objects.
+     * Validates that required column headers are present.
      */
-    public String extractText(MultipartFile file) throws Exception {
-        String originalName = file.getOriginalFilename();
-        if (originalName == null) throw new IllegalArgumentException("File name is missing.");
-
-        String lowerName = originalName.toLowerCase();
-
-        if (lowerName.endsWith(".pdf")) {
-            return extractFromPdf(file.getInputStream());
-        } else if (lowerName.endsWith(".docx")) {
-            return extractFromDocx(file.getInputStream());
-        } else {
-            throw new IllegalArgumentException("Unsupported file type. Only PDF and DOCX are supported.");
-        }
-    }
-
-    private String extractFromPdf(InputStream inputStream) throws Exception {
-        try (PDDocument document = PDDocument.load(inputStream)) {
-            PDFTextStripper stripper = new PDFTextStripper();
-            return stripper.getText(document);
-        }
-    }
-
-    private String extractFromDocx(InputStream inputStream) throws Exception {
-        try (XWPFDocument document = new XWPFDocument(inputStream)) {
-            StringBuilder text = new StringBuilder();
-            for (XWPFParagraph paragraph : document.getParagraphs()) {
-                text.append(paragraph.getText()).append("\n");
-            }
-            return text.toString();
-        }
-    }
-
-    /**
-     * Parses the extracted text into a list of Question objects.
-     * Supports multiple common quiz file formats.
-     */
-    public List<Question> parseQuestions(String text) {
-        if (text == null || text.isBlank()) {
-            throw new IllegalArgumentException("The uploaded file contains no readable text content.");
-        }
-
+    public List<Question> parseCSV(MultipartFile file) throws Exception {
         List<Question> questions = new ArrayList<>();
 
-        // Normalize line endings
-        text = text.replace("\r\n", "\n").replace("\r", "\n");
+        try (Reader reader = new InputStreamReader(file.getInputStream(), StandardCharsets.UTF_8);
+             CSVParser parser = CSVFormat.DEFAULT
+                     .builder()
+                     .setHeader()
+                     .setSkipHeaderRecord(true)
+                     .setIgnoreHeaderCase(true)
+                     .setTrim(true)
+                     .setIgnoreEmptyLines(true)
+                     .build()
+                     .parse(reader)) {
 
-        // Split text into question blocks.
-        // A question block starts with a question pattern.
-        // Question patterns:
-        //   - 1. question text  OR  1) question text
-        //   - Q1: question text  OR  Q1. question text
-        //   - Q: question text
-        //   - Question 1: question text
-        Pattern questionStartPattern = Pattern.compile(
-                "(?m)^\\s*(?:(?:Q(?:uestion)?\\s*\\d*\\s*[:.)])|(?:\\d+\\s*[.)]))\\s*",
-                Pattern.CASE_INSENSITIVE
-        );
+            Map<String, String> resolvedHeaders = resolveHeaders(parser.getHeaderNames());
 
-        // Split into blocks by finding question starts
-        Matcher startMatcher = questionStartPattern.matcher(text);
-        List<Integer> questionStarts = new ArrayList<>();
-        while (startMatcher.find()) {
-            questionStarts.add(startMatcher.start());
-        }
+            List<String> missingHeaders = REQUIRED_LOGICAL_HEADERS.stream()
+                    .filter(h -> !resolvedHeaders.containsKey(h))
+                    .sorted()
+                    .toList();
 
-        if (questionStarts.isEmpty()) {
-            // Try alternate parsing: look for answer patterns to detect question blocks
-            return parseQuestionsFallback(text);
-        }
-
-        for (int i = 0; i < questionStarts.size(); i++) {
-            int blockStart = questionStarts.get(i);
-            int blockEnd = (i + 1 < questionStarts.size()) ? questionStarts.get(i + 1) : text.length();
-            String block = text.substring(blockStart, blockEnd).trim();
-
-            Question q = parseQuestionBlock(block);
-            if (q != null) {
-                questions.add(q);
+            if (!missingHeaders.isEmpty()) {
+                throw new IllegalArgumentException(
+                        "CSV is missing required columns: " + String.join(", ", missingHeaders) +
+                        ". Required columns are: Question, Code, Option 1, Option 2, Option 3, Option 4, Answer");
             }
-        }
 
-        if (questions.isEmpty()) {
-            throw new IllegalArgumentException(
-                    "Could not parse any valid questions from the file. " +
-                    "Please ensure questions follow the expected format: " +
-                    "numbered question, options A-D, and an answer line (e.g., 'Answer: A').");
-        }
+            boolean hasCodeColumn = resolvedHeaders.containsKey(LOGICAL_CODE);
 
-        return questions;
-    }
+            int rowNum = 1;
+            for (CSVRecord record : parser) {
+                rowNum++;
+                String questionText = record.get(resolvedHeaders.get("question")).trim();
+                String option1 = record.get(resolvedHeaders.get("option 1")).trim();
+                String option2 = record.get(resolvedHeaders.get("option 2")).trim();
+                String option3 = record.get(resolvedHeaders.get("option 3")).trim();
+                String option4 = record.get(resolvedHeaders.get("option 4")).trim();
+                String answer = record.get(resolvedHeaders.get("answer")).trim();
+                String code = hasCodeColumn ? record.get(resolvedHeaders.get(LOGICAL_CODE)).trim() : "";
 
-    /**
-     * Parses a single question block into a Question object.
-     */
-    private Question parseQuestionBlock(String block) {
-        // Extract question text (everything before the first option)
-        Pattern optionPattern = Pattern.compile(
-                "(?m)^\\s*(?:\\(?([A-Da-d])\\)?[.):\\s]|([A-Da-d])\\s*[.):]\\s*)(.+)",
-                Pattern.CASE_INSENSITIVE
-        );
-
-        // Find first option to split question text from options
-        Matcher firstOptionMatcher = optionPattern.matcher(block);
-        if (!firstOptionMatcher.find()) {
-            return null; // No options found
-        }
-
-        // Question text is everything before the first option
-        String questionText = block.substring(0, firstOptionMatcher.start()).trim();
-        // Remove the question number prefix
-        questionText = questionText.replaceFirst(
-                "^\\s*(?:Q(?:uestion)?\\s*\\d*\\s*[:.)]|\\d+\\s*[.)])\\s*", "").trim();
-
-        if (questionText.isEmpty()) {
-            return null;
-        }
-
-        // Extract all options
-        String optionA = null, optionB = null, optionC = null, optionD = null;
-        Matcher optMatcher = optionPattern.matcher(block);
-        while (optMatcher.find()) {
-            String optionLetter = (optMatcher.group(1) != null ? optMatcher.group(1) : optMatcher.group(2))
-                    .toUpperCase();
-            String optionText = optMatcher.group(3).trim();
-
-            switch (optionLetter) {
-                case "A" -> optionA = optionText;
-                case "B" -> optionB = optionText;
-                case "C" -> optionC = optionText;
-                case "D" -> optionD = optionText;
-            }
-        }
-
-        // Must have at least options A and B
-        if (optionA == null || optionB == null) {
-            return null;
-        }
-
-        // Extract the correct answer
-        Pattern answerPattern = Pattern.compile(
-                "(?mi)^\\s*(?:correct\\s+)?answer\\s*[:\\-=]\\s*(?:\\(?([A-Da-d])\\)?|option\\s+([A-Da-d]))",
-                Pattern.CASE_INSENSITIVE
-        );
-        Matcher answerMatcher = answerPattern.matcher(block);
-        String correctOption = null;
-        if (answerMatcher.find()) {
-            correctOption = (answerMatcher.group(1) != null ? answerMatcher.group(1) : answerMatcher.group(2))
-                    .toUpperCase();
-        }
-
-        if (correctOption == null) {
-            // Try to find answer marked with asterisk (*) or bold
-            Pattern asteriskPattern = Pattern.compile(
-                    "(?m)^\\s*(?:\\(?([A-Da-d])\\)?[.):\\s])\\s*\\*(.+?)\\*?$",
-                    Pattern.CASE_INSENSITIVE
-            );
-            Matcher asteriskMatcher = asteriskPattern.matcher(block);
-            if (asteriskMatcher.find()) {
-                correctOption = asteriskMatcher.group(1).toUpperCase();
-            }
-        }
-
-        if (correctOption == null) {
-            return null; // Can't determine correct answer
-        }
-
-        // Clean up option text — remove trailing "Answer: X" lines from D option
-        if (optionD != null) {
-            optionD = optionD.replaceAll("(?i)\\s*(?:correct\\s+)?answer\\s*[:\\-=].*$", "").trim();
-        }
-
-        Question question = new Question();
-        question.setQuestionText(questionText);
-        question.setOptionA(optionA);
-        question.setOptionB(optionB);
-        question.setOptionC(optionC != null ? optionC : "");
-        question.setOptionD(optionD != null ? optionD : "");
-        question.setCorrectOption(correctOption);
-
-        return question;
-    }
-
-    /**
-     * Fallback parser for files that don't follow the standard numbering.
-     * Looks for blocks separated by blank lines that contain options and answers.
-     */
-    private List<Question> parseQuestionsFallback(String text) {
-        List<Question> questions = new ArrayList<>();
-
-        // Split on double newlines (blank lines between question blocks)
-        String[] blocks = text.split("\\n\\s*\\n");
-
-        for (String block : blocks) {
-            block = block.trim();
-            if (block.isEmpty()) continue;
-
-            // Check if this block has option patterns
-            Pattern optionCheck = Pattern.compile(
-                    "(?m)^\\s*(?:\\(?[A-Da-d]\\)?[.):\\s]|[A-Da-d]\\s*[.):])\\s*",
-                    Pattern.CASE_INSENSITIVE
-            );
-            if (optionCheck.matcher(block).find()) {
-                Question q = parseQuestionBlock(block);
-                if (q != null) {
-                    questions.add(q);
+                // Validate required fields
+                if (questionText.isEmpty()) {
+                    throw new IllegalArgumentException("Row " + rowNum + ": Question text is empty.");
                 }
+                if (option1.isEmpty() || option2.isEmpty() || option3.isEmpty() || option4.isEmpty()) {
+                    throw new IllegalArgumentException("Row " + rowNum + ": All four options are required.");
+                }
+                if (answer.isEmpty()) {
+                    throw new IllegalArgumentException("Row " + rowNum + ": Answer is missing.");
+                }
+
+                // Normalize answer to A-D
+                String correctOption = normalizeAnswer(answer, rowNum, option1, option2, option3, option4);
+
+                Question question = new Question();
+                question.setQuestionText(questionText);
+                question.setCode(code.isEmpty() ? null : code);
+                question.setOptionA(stripOptionPrefix(option1));
+                question.setOptionB(stripOptionPrefix(option2));
+                question.setOptionC(stripOptionPrefix(option3));
+                question.setOptionD(stripOptionPrefix(option4));
+                question.setCorrectOption(correctOption);
+
+                questions.add(question);
             }
         }
 
         if (questions.isEmpty()) {
             throw new IllegalArgumentException(
-                    "Could not parse any valid questions from the file. " +
-                    "Expected format: question text, followed by options A-D, " +
-                    "and a line like 'Answer: A'. Questions should be separated by blank lines.");
+                    "The CSV file contains no data rows. Please add questions after the header row.");
         }
 
         return questions;
     }
 
+    private Map<String, String> resolveHeaders(List<String> headerNames) {
+        Map<String, String> normalizedToActual = new LinkedHashMap<>();
+        for (String header : headerNames) {
+            if (header != null && !header.isBlank()) {
+                normalizedToActual.putIfAbsent(normalizeHeader(header), header);
+            }
+        }
+
+        Map<String, String> resolved = new LinkedHashMap<>();
+        resolvedHeader(resolved, normalizedToActual, "question", "question", "questions", "questiontext");
+        resolvedHeader(resolved, normalizedToActual, "option 1", "option1", "options1", "option 1", "options 1", "a");
+        resolvedHeader(resolved, normalizedToActual, "option 2", "option2", "options2", "option 2", "options 2", "b");
+        resolvedHeader(resolved, normalizedToActual, "option 3", "option3", "options3", "option 3", "options 3", "c");
+        resolvedHeader(resolved, normalizedToActual, "option 4", "option4", "options4", "option 4", "options 4", "d");
+        resolvedHeader(resolved, normalizedToActual, "answer", "answer", "answers", "correctanswer", "correctoption");
+        resolvedHeader(resolved, normalizedToActual, LOGICAL_CODE, "code", "codesnippet");
+        return resolved;
+    }
+
+    private void resolvedHeader(Map<String, String> resolved,
+                                Map<String, String> normalizedToActual,
+                                String logicalName,
+                                String... aliases) {
+        for (String alias : aliases) {
+            String actual = normalizedToActual.get(normalizeHeader(alias));
+            if (actual != null) {
+                resolved.put(logicalName, actual);
+                return;
+            }
+        }
+    }
+
+    private String normalizeHeader(String header) {
+        return header
+                .replace("\uFEFF", "")
+                .toLowerCase()
+                .replaceAll("[^a-z0-9]+", "");
+    }
+
     /**
-     * Full pipeline: validate file, extract text, and parse into questions.
+     * Strips leading option prefixes like "A)", "A.", "(A)", "a -" from option text.
+     */
+    private String stripOptionPrefix(String option) {
+        if (option == null) return option;
+        return option.replaceFirst("^\\s*(?:\\([A-Da-d]\\)\\s*|[A-Da-d][\\)\\.:\\-]\\s+|[A-Da-d]\\s*-\\s+)", "").trim();
+    }
+
+    /**
+     * Normalizes the answer value to a letter (A-D).
+     * Accepts: 1-4, A-D (case-insensitive), "Option 1"-"Option 4"
+     */
+    private String normalizeAnswer(String answer, int rowNum,
+                                   String option1, String option2, String option3, String option4) {
+        String upper = answer.toUpperCase().trim();
+        String compact = upper.replaceAll("\\s+", " ");
+
+        // Direct letter match
+        if (compact.matches("^[A-D]$")) {
+            return compact;
+        }
+
+        // Letter with wrappers/prefixes like "Option A", "A)", "(B)"
+        Matcher letterMatcher = ANSWER_LETTER_PATTERN.matcher(compact);
+        if (letterMatcher.matches()) {
+            return letterMatcher.group(1);
+        }
+
+        // Numeric match 1-4
+        return switch (compact) {
+            case "1", "OPTION 1" -> "A";
+            case "2", "OPTION 2" -> "B";
+            case "3", "OPTION 3" -> "C";
+            case "4", "OPTION 4" -> "D";
+            default -> mapAnswerTextToOption(answer, rowNum, option1, option2, option3, option4);
+        };
+    }
+
+    private String mapAnswerTextToOption(String answer, int rowNum,
+                                         String option1, String option2, String option3, String option4) {
+        if (answer.equalsIgnoreCase(option1)) return "A";
+        if (answer.equalsIgnoreCase(option2)) return "B";
+        if (answer.equalsIgnoreCase(option3)) return "C";
+        if (answer.equalsIgnoreCase(option4)) return "D";
+        throw new IllegalArgumentException(
+                "Row " + rowNum + ": Invalid answer '" + answer +
+                "'. Expected 1-4, A-D, 'Option 1'-'Option 4', or exact option text.");
+    }
+
+    /**
+     * Full pipeline: validate file and parse CSV into questions.
      */
     public List<Question> processUploadedFile(MultipartFile file) {
         validateFile(file);
         try {
-            String text = extractText(file);
-            return parseQuestions(text);
+            return parseCSV(file);
         } catch (IllegalArgumentException e) {
             throw e;
         } catch (Exception e) {
-            throw new RuntimeException("Failed to process uploaded file: " + e.getMessage(), e);
+            throw new RuntimeException("Failed to process uploaded CSV file: " + e.getMessage(), e);
         }
     }
 }

@@ -6,6 +6,7 @@ public class QuizResultResponse {
 
     private int score;
     private int totalQuestions;
+    private int totalAttempted;
     private double percentage;
     private boolean passed;
     private Long attemptId;
@@ -13,9 +14,10 @@ public class QuizResultResponse {
 
     public QuizResultResponse() {}
 
-    public QuizResultResponse(int score, int totalQuestions, double percentage, boolean passed, List<QuestionResult> questionResults) {
+    public QuizResultResponse(int score, int totalQuestions, int totalAttempted, double percentage, boolean passed, List<QuestionResult> questionResults) {
         this.score = score;
         this.totalQuestions = totalQuestions;
+        this.totalAttempted = totalAttempted;
         this.percentage = percentage;
         this.passed = passed;
         this.questionResults = questionResults;
@@ -26,6 +28,9 @@ public class QuizResultResponse {
 
     public int getTotalQuestions() { return totalQuestions; }
     public void setTotalQuestions(int totalQuestions) { this.totalQuestions = totalQuestions; }
+
+    public int getTotalAttempted() { return totalAttempted; }
+    public void setTotalAttempted(int totalAttempted) { this.totalAttempted = totalAttempted; }
 
     public double getPercentage() { return percentage; }
     public void setPercentage(double percentage) { this.percentage = percentage; }
@@ -44,16 +49,25 @@ public class QuizResultResponse {
         private String questionText;
         private String selectedOption;
         private String correctOption;
+        private String selectedText;
+        private String correctText;
         private boolean correct;
+        private boolean attempted;
 
         public QuestionResult() {}
 
-        public QuestionResult(Long questionId, String questionText, String selectedOption, String correctOption, boolean correct) {
+        public QuestionResult(Long questionId, String questionText,
+                              String selectedOption, String correctOption,
+                              String selectedText, String correctText,
+                              boolean correct, boolean attempted) {
             this.questionId = questionId;
             this.questionText = questionText;
             this.selectedOption = selectedOption;
             this.correctOption = correctOption;
+            this.selectedText = selectedText;
+            this.correctText = correctText;
             this.correct = correct;
+            this.attempted = attempted;
         }
 
         public Long getQuestionId() { return questionId; }
@@ -68,7 +82,16 @@ public class QuizResultResponse {
         public String getCorrectOption() { return correctOption; }
         public void setCorrectOption(String correctOption) { this.correctOption = correctOption; }
 
+        public String getSelectedText() { return selectedText; }
+        public void setSelectedText(String selectedText) { this.selectedText = selectedText; }
+
+        public String getCorrectText() { return correctText; }
+        public void setCorrectText(String correctText) { this.correctText = correctText; }
+
         public boolean isCorrect() { return correct; }
         public void setCorrect(boolean correct) { this.correct = correct; }
+
+        public boolean isAttempted() { return attempted; }
+        public void setAttempted(boolean attempted) { this.attempted = attempted; }
     }
 }

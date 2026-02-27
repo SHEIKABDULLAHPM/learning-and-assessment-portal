@@ -26,9 +26,9 @@ public class QuizController {
     private QuizUploadService quizUploadService;
 
     /**
-     * Bulk upload quiz questions from a PDF or DOCX file.
-     * Parses questions, options, and correct answers from the file
-     * and saves them as a quiz mapped to the given module.
+     * Bulk upload quiz questions from a CSV file.
+     * Required columns: Question, Code, Option 1, Option 2, Option 3, Option 4, Answer.
+     * Parses questions from the CSV and saves them as a quiz mapped to the given module.
      */
     @PostMapping("/upload")
     public ResponseEntity<?> uploadQuizFile(
@@ -139,7 +139,7 @@ public class QuizController {
             @PathVariable Integer moduleId,
             @PathVariable Long quizId,
             @RequestBody QuizSubmissionRequest submission) {
-        QuizResultResponse result = quizService.evaluateAndSaveAttempt(quizId, submission);
+        QuizResultResponse result = quizService.evaluateAndSaveAttempt(moduleId, quizId, submission);
         return ResponseEntity.ok(result);
     }
 
@@ -152,6 +152,17 @@ public class QuizController {
             @RequestParam Integer userId) {
         List<QuizAttempt> attempts = quizService.getAttemptsByStudentAndModule(userId, moduleId);
         return ResponseEntity.ok(attempts);
+    }
+
+    /**
+     * Check whether the student has already passed this module's quiz.
+     */
+    @GetMapping("/pass-status")
+    public ResponseEntity<Map<String, Boolean>> checkPassStatus(
+            @PathVariable Integer moduleId,
+            @RequestParam Integer userId) {
+        boolean passed = quizService.hasStudentPassedModule(userId, moduleId);
+        return ResponseEntity.ok(Map.of("passed", passed));
     }
 
     /**
@@ -170,7 +181,7 @@ public class QuizController {
      */
     @DeleteMapping("/{quizId}")
     public ResponseEntity<Void> deleteQuiz(@PathVariable Integer moduleId, @PathVariable Long quizId) {
-        quizService.deleteQuiz(quizId);
+        quizService.deleteQuiz(moduleId, quizId);
         return ResponseEntity.noContent().build();
     }
 }
