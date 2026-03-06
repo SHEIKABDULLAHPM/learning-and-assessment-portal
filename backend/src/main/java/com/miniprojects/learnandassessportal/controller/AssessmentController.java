@@ -1,0 +1,241 @@
+package com.miniprojects.learnandassessportal.controller;
+
+import com.miniprojects.learnandassessportal.dto.*;
+import com.miniprojects.learnandassessportal.model.*;
+import com.miniprojects.learnandassessportal.service.AssessmentService;
+import com.miniprojects.learnandassessportal.service.AssessmentQuestionUploadService;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.core.userdetails.UserDetails;
+import org.springframework.web.bind.annotation.*;
+import org.springframework.web.multipart.MultipartFile;
+import org.springframework.web.server.ResponseStatusException;
+
+import java.util.List;
+import java.util.Map;
+
+@RestController
+@RequestMapping("/api/assessments")
+public class AssessmentController {
+
+    @Autowired
+    private AssessmentService assessmentService;
+
+    @Autowired
+    private AssessmentQuestionUploadService assessmentQuestionUploadService;
+
+    // ─── Assessment CRUD (Instructor) ─────────────────────────────
+
+    @PostMapping
+    public ResponseEntity<Assessment> createAssessment(
+            @RequestBody CreateAssessmentRequest request,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        if (userDetails == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        }
+        Assessment assessment = assessmentService.createAssessment(request, userDetails.getUsername());
+        return ResponseEntity.status(HttpStatus.CREATED).body(assessment);
+    }
+
+    @GetMapping
+    public ResponseEntity<List<Assessment>> getAllAssessments() {
+        return ResponseEntity.ok(assessmentService.getAllAssessments());
+    }
+
+    @GetMapping("/available")
+    public ResponseEntity<List<Assessment>> getAvailableAssessments() {
+        return ResponseEntity.ok(assessmentService.getAvailableAssessments());
+    }
+
+    @GetMapping("/mine")
+    public ResponseEntity<List<Assessment>> getMyAssessments(
+            @AuthenticationPrincipal UserDetails userDetails) {
+        if (userDetails == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        }
+        return ResponseEntity.ok(assessmentService.getAssessmentsByInstructor(userDetails.getUsername()));
+    }
+
+    @GetMapping("/{assessmentId}")
+    public ResponseEntity<Assessment> getAssessment(@PathVariable Long assessmentId) {
+        return ResponseEntity.ok(assessmentService.getAssessmentById(assessmentId));
+    }
+
+    @GetMapping("/by-course/{courseId}")
+    public ResponseEntity<?> getAssessmentByCourse(@PathVariable Integer courseId) {
+        Assessment assessment = assessmentService.getAssessmentByCourse(courseId);
+        if (assessment == null) {
+            return ResponseEntity.ok(Map.of("exists", false));
+        }
+        return ResponseEntity.ok(assessment);
+    }
+
+    @PostMapping("/ensure-for-course/{courseId}")
+    public ResponseEntity<Assessment> ensureAssessmentForCourse(
+            @PathVariable Integer courseId,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        if (userDetails == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        }
+        Assessment assessment = assessmentService.ensureAssessmentForCourse(courseId, userDetails.getUsername());
+        return ResponseEntity.ok(assessment);
+    }
+
+    @DeleteMapping("/{assessmentId}")
+    public ResponseEntity<?> deleteAssessment(
+            @PathVariable Long assessmentId,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        if (userDetails == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        }
+        assessmentService.deleteAssessment(assessmentId, userDetails.getUsername());
+        return ResponseEntity.ok(Map.of("message", "Assessment deleted successfully"));
+    }
+
+    @PutMapping("/{assessmentId}/settings")
+    public ResponseEntity<Assessment> updateAssessmentSettings(
+            @PathVariable Long assessmentId,
+            @RequestBody CreateAssessmentRequest request,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        if (userDetails == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        }
+        Assessment assessment = assessmentService.updateAssessmentSettings(
+                assessmentId, request, userDetails.getUsername());
+        return ResponseEntity.ok(assessment);
+    }
+
+    // ─── Question Management (Instructor) ─────────────────────────
+
+    @PostMapping("/{assessmentId}/questions")
+    public ResponseEntity<AssessmentQuestion> addQuestion(
+            @PathVariable Long assessmentId,
+            @RequestBody AssessmentQuestionRequest request) {
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(assessmentService.addQuestion(assessmentId, request));
+    }
+
+    @GetMapping("/{assessmentId}/questions")
+    public ResponseEntity<List<AssessmentQuestion>> getQuestions(@PathVariable Long assessmentId) {
+        return ResponseEntity.ok(assessmentService.getQuestions(assessmentId));
+    }
+
+    @DeleteMapping("/questions/{questionId}")
+    public ResponseEntity<?> deleteQuestion(@PathVariable Long questionId) {
+        assessmentService.deleteQuestion(questionId);
+        return ResponseEntity.ok(Map.of("message", "Question deleted successfully"));
+    }
+
+    @PostMapping("/{assessmentId}/questions/upload-csv")
+    public ResponseEntity<?> uploadQuestionsCsv(
+            @PathVariable Long assessmentId,
+            @RequestParam("file") MultipartFile file) {
+        try {
+            Map<String, Object> result = assessmentQuestionUploadService.uploadQuestions(assessmentId, file);
+            return ResponseEntity.ok(result);
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(Map.of("error", e.getMessage()));
+        } catch (Exception e) {
+            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
+                    .body(Map.of("error", "Failed to process CSV: " + e.getMessage()));
+        }
+    }
+
+    // ─── Student Question Assignment ──────────────────────────────
+
+    @GetMapping("/{assessmentId}/my-questions")
+    public ResponseEntity<List<AssessmentQuestion>> getMyQuestions(
+            @PathVariable Long assessmentId,
+            @RequestParam Integer userId) {
+        return ResponseEntity.ok(assessmentService.getStudentQuestions(assessmentId, userId));
+    }
+
+    // ─── Slot Booking (Student) ───────────────────────────────────
+
+    @PostMapping("/{assessmentId}/book")
+    public ResponseEntity<AssessmentSlot> bookSlot(
+            @PathVariable Long assessmentId,
+            @RequestParam Integer userId) {
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(assessmentService.bookSlot(assessmentId, userId));
+    }
+
+    @GetMapping("/my-slots")
+    public ResponseEntity<List<AssessmentSlot>> getMySlots(@RequestParam Integer userId) {
+        return ResponseEntity.ok(assessmentService.getStudentSlots(userId));
+    }
+
+    @GetMapping("/{assessmentId}/slots")
+    public ResponseEntity<List<AssessmentSlot>> getAssessmentSlots(@PathVariable Long assessmentId) {
+        return ResponseEntity.ok(assessmentService.getAssessmentSlots(assessmentId));
+    }
+
+    // ─── Code Execution (Student) ─────────────────────────────────
+
+    @PostMapping("/run")
+    public ResponseEntity<AssessmentCodeRunResponse> runCode(
+            @RequestBody AssessmentCodeSubmitRequest request) {
+        return ResponseEntity.ok(assessmentService.runCode(request));
+    }
+
+    @PostMapping("/submit")
+    public ResponseEntity<AssessmentCodeRunResponse> submitCode(
+            @RequestBody AssessmentCodeSubmitRequest request) {
+        return ResponseEntity.ok(assessmentService.submitCode(request));
+    }
+
+    // ─── Finish Assessment (Student) ──────────────────────────────
+
+    @PostMapping("/{assessmentId}/finish")
+    public ResponseEntity<AssessmentResultResponse> finishAssessment(
+            @PathVariable Long assessmentId,
+            @RequestParam Integer userId) {
+        return ResponseEntity.ok(assessmentService.finishAssessment(assessmentId, userId));
+    }
+
+    // ─── Results ──────────────────────────────────────────────────
+
+    @GetMapping("/{assessmentId}/result")
+    public ResponseEntity<AssessmentResultResponse> getResult(
+            @PathVariable Long assessmentId,
+            @RequestParam Integer userId) {
+        return ResponseEntity.ok(assessmentService.getResult(assessmentId, userId));
+    }
+
+    @GetMapping("/my-results")
+    public ResponseEntity<List<AssessmentResult>> getMyResults(@RequestParam Integer userId) {
+        return ResponseEntity.ok(assessmentService.getStudentResults(userId));
+    }
+
+    @GetMapping("/{assessmentId}/results")
+    public ResponseEntity<List<AssessmentResult>> getAssessmentResults(@PathVariable Long assessmentId) {
+        return ResponseEntity.ok(assessmentService.getAssessmentResults(assessmentId));
+    }
+
+    // ─── Code Review ──────────────────────────────────────────────
+
+    @PostMapping("/review/request")
+    public ResponseEntity<AssessmentResult> requestCodeReview(
+            @RequestBody CodeReviewRequest request) {
+        return ResponseEntity.ok(
+                assessmentService.submitCodeReviewRequest(request.getResultId(), request.getStudentComment()));
+    }
+
+    @PostMapping("/review/feedback")
+    public ResponseEntity<AssessmentResult> submitFeedback(
+            @RequestBody InstructorFeedbackRequest request) {
+        return ResponseEntity.ok(
+                assessmentService.submitInstructorFeedback(request.getResultId(), request.getFeedback()));
+    }
+
+    @GetMapping("/review/submissions")
+    public ResponseEntity<List<AssessmentResult>> getReviewableSubmissions(
+            @AuthenticationPrincipal UserDetails userDetails) {
+        if (userDetails == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        }
+        return ResponseEntity.ok(assessmentService.getReviewableSubmissions(userDetails.getUsername()));
+    }
+}

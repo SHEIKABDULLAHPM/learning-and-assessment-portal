@@ -1,0 +1,22 @@
+package com.miniprojects.learnandassessportal.dto;
+
+import lombok.Data;
+import lombok.NoArgsConstructor;
+import lombok.AllArgsConstructor;
+
+import java.time.LocalDateTime;
+import java.util.List;
+
+@Data
+@NoArgsConstructor
+@AllArgsConstructor
+public class CreateAssessmentRequest {
+    private String title;
+    private String description;
+    private Integer courseId;
+    private LocalDateTime scheduledAt;
+    private Integer durationMinutes;
+    private String venue;
+    private Integer totalSlots;
+    private List<AssessmentQuestionRequest> questions;
+}

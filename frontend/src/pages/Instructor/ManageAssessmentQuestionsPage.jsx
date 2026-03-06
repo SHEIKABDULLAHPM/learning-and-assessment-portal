@@ -1,0 +1,154 @@
+import { useParams, Link } from 'react-router-dom';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { ArrowLeft, Code2, Trash2, PlusCircle, Eye, EyeOff } from 'lucide-react';
+import { getAssessmentQuestions, deleteAssessmentQuestion } from '../../features/assessment/assessmentService';
+import AssessmentCSVUpload from '../../components/instructor/AssessmentCSVUpload';
+import LoadingSpinner from '../../components/common/LoadingSpinner';
+import toast from 'react-hot-toast';
+
+export default function ManageAssessmentQuestionsPage() {
+  const { assessmentId } = useParams();
+  const queryClient = useQueryClient();
+
+  const { data: questions = [], isLoading } = useQuery({
+    queryKey: ['assessment-questions', assessmentId],
+    queryFn: () => getAssessmentQuestions(assessmentId),
+  });
+
+  const deleteMutation = useMutation({
+    mutationFn: (questionId) => deleteAssessmentQuestion(questionId),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['assessment-questions', assessmentId] });
+      toast.success('Question deleted');
+    },
+    onError: (err) => toast.error(err.response?.data?.message || 'Delete failed'),
+  });
+
+  const diffColors = {
+    EASY: 'bg-green-100 text-green-700',
+    MEDIUM: 'bg-yellow-100 text-yellow-700',
+    HARD: 'bg-red-100 text-red-700',
+  };
+
+  if (isLoading) {
+    return <LoadingSpinner message="Loading questions..." className="h-64" />;
+  }
+
+  return (
+    <div className="space-y-6">
+      {/* Header */}
+      <div>
+        <Link
+          to="/instructor/assessments"
+          className="inline-flex items-center text-sm text-gray-500 hover:text-gray-900 mb-4"
+        >
+          <ArrowLeft className="h-4 w-4 mr-1" /> Back to Assessments
+        </Link>
+        <div className="flex items-center justify-between">
+          <div>
+            <h1 className="text-2xl font-bold text-gray-900">Assessment Questions</h1>
+            <p className="text-gray-500 text-sm mt-1">{questions.length} question(s) configured</p>
+          </div>
+          <Link
+            to={`/instructor/assessments/${assessmentId}/questions/add`}
+            className="inline-flex items-center gap-1.5 px-4 py-2 bg-blue-600 text-white text-sm font-medium rounded-lg hover:bg-blue-700 transition-colors"
+          >
+            <PlusCircle className="h-4 w-4" /> Add Question
+          </Link>
+        </div>
+      </div>
+
+      {/* CSV Bulk Upload */}
+      <AssessmentCSVUpload
+        assessmentId={assessmentId}
+        onUploadSuccess={() =>
+          queryClient.invalidateQueries({ queryKey: ['assessment-questions', assessmentId] })
+        }
+      />
+
+      {/* Statistics */}
+      <div className="grid grid-cols-3 gap-4">
+        {['EASY', 'MEDIUM', 'HARD'].map((d) => {
+          const count = questions.filter((q) => q.difficulty === d).length;
+          return (
+            <div key={d} className="bg-white rounded-lg border border-gray-200 p-4 text-center">
+              <p className="text-2xl font-bold text-gray-900">{count}</p>
+              <p className={`text-xs font-semibold ${diffColors[d].split(' ')[1]}`}>{d}</p>
+            </div>
+          );
+        })}
+      </div>
+
+      {/* Questions List */}
+      {questions.length === 0 ? (
+        <div className="text-center py-16 bg-white rounded-xl border border-gray-200">
+          <Code2 className="h-10 w-10 text-gray-300 mx-auto mb-3" />
+          <p className="text-gray-500">No questions yet. Add questions to this assessment.</p>
+        </div>
+      ) : (
+        <div className="space-y-4">
+          {questions.map((q, idx) => (
+            <div key={q.questionId} className="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden">
+              <div className="p-5 space-y-3">
+                <div className="flex items-start justify-between">
+                  <div className="flex items-center gap-3">
+                    <span className="text-sm font-bold text-gray-400">#{idx + 1}</span>
+                    <h3 className="font-semibold text-gray-900">{q.title}</h3>
+                    <span className={`px-2 py-0.5 text-xs font-semibold rounded-full ${diffColors[q.difficulty]}`}>
+                      {q.difficulty}
+                    </span>
+                  </div>
+                  <button
+                    onClick={() => {
+                      if (confirm('Delete this question?')) {
+                        deleteMutation.mutate(q.questionId);
+                      }
+                    }}
+                    className="p-1.5 text-red-400 hover:text-red-600 hover:bg-red-50 rounded-lg"
+                  >
+                    <Trash2 className="h-4 w-4" />
+                  </button>
+                </div>
+
+                <p className="text-sm text-gray-600 line-clamp-2">{q.description}</p>
+
+                {/* Test Cases Summary */}
+                <div className="flex items-center gap-4 text-xs text-gray-500">
+                  <span className="inline-flex items-center gap-1">
+                    <Eye className="h-3.5 w-3.5 text-green-500" />
+                    {q.testCases?.filter((tc) => !tc.isHidden).length || 0} visible
+                  </span>
+                  <span className="inline-flex items-center gap-1">
+                    <EyeOff className="h-3.5 w-3.5 text-amber-500" />
+                    {q.testCases?.filter((tc) => tc.isHidden).length || 0} hidden
+                  </span>
+                  <span>
+                    {q.testCases?.length || 0} total test cases
+                  </span>
+                </div>
+
+                {/* Sample I/O Preview */}
+                {(q.sampleInput || q.sampleOutput) && (
+                  <div className="grid grid-cols-2 gap-3 mt-2">
+                    {q.sampleInput && (
+                      <div className="bg-gray-50 rounded-lg p-3">
+                        <p className="text-xs font-medium text-gray-400 mb-1">Sample Input</p>
+                        <pre className="text-xs text-gray-700 font-mono whitespace-pre-wrap">{q.sampleInput}</pre>
+                      </div>
+                    )}
+                    {q.sampleOutput && (
+                      <div className="bg-gray-50 rounded-lg p-3">
+                        <p className="text-xs font-medium text-gray-400 mb-1">Sample Output</p>
+                        <pre className="text-xs text-gray-700 font-mono whitespace-pre-wrap">{q.sampleOutput}</pre>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}

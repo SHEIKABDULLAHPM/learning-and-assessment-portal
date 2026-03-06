@@ -18,6 +18,7 @@ import EditModuleModal from '../../components/instructor/EditModuleModal';
 import EditLessonModal from '../../components/instructor/EditLessonModal';
 import ModuleAccordion from '../../components/instructor/ModuleAccordion';
 import CSVUploadToolbar from '../../components/instructor/CSVUploadToolbar';
+import PracticeProblemsSection from '../../components/instructor/PracticeProblemsSection';
 
 export default function CourseManagerPage() {
   const { courseId } = useParams();
@@ -145,6 +146,9 @@ export default function CourseManagerPage() {
           ))
         )}
       </div>
+
+      {/* Practice Problems Section */}
+      <PracticeProblemsSection />
 
       {/* ===== MODALS ===== */}
       {isModuleModalOpen && (
