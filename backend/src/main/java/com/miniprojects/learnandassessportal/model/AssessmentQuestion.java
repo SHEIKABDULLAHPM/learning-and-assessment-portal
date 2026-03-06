@@ -1,0 +1,62 @@
+package com.miniprojects.learnandassessportal.model;
+
+import jakarta.persistence.*;
+import lombok.*;
+import com.fasterxml.jackson.annotation.JsonIgnore;
+
+import java.util.ArrayList;
+import java.util.List;
+
+@Entity
+@Table(name = "assessment_questions")
+@Data
+@Builder
+@NoArgsConstructor
+@AllArgsConstructor
+public class AssessmentQuestion {
+
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long questionId;
+
+    @Column(nullable = false)
+    private String title;
+
+    @Column(columnDefinition = "TEXT", nullable = false)
+    private String description;
+
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false)
+    private Difficulty difficulty;
+
+    @Column(columnDefinition = "TEXT")
+    private String inputFormat;
+
+    @Column(columnDefinition = "TEXT")
+    private String outputFormat;
+
+    @Column(columnDefinition = "TEXT")
+    private String constraints;
+
+    @Column(columnDefinition = "TEXT")
+    private String sampleInput;
+
+    @Column(columnDefinition = "TEXT")
+    private String sampleOutput;
+
+    @Column(columnDefinition = "TEXT")
+    private String starterCode;
+
+    @ManyToOne
+    @JoinColumn(name = "assessment_id", nullable = false)
+    @JsonIgnore
+    private Assessment assessment;
+
+    @OneToMany(mappedBy = "question", cascade = CascadeType.ALL, orphanRemoval = true)
+    @Builder.Default
+    private List<AssessmentTestCase> testCases = new ArrayList<>();
+
+    public enum Difficulty {
+        EASY, MEDIUM, HARD
+    }
+}

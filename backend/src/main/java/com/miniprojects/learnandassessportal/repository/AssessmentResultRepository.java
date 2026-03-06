@@ -1,0 +1,15 @@
+package com.miniprojects.learnandassessportal.repository;
+
+import com.miniprojects.learnandassessportal.model.AssessmentResult;
+import org.springframework.data.jpa.repository.JpaRepository;
+
+import java.util.List;
+import java.util.Optional;
+
+public interface AssessmentResultRepository extends JpaRepository<AssessmentResult, Long> {
+    Optional<AssessmentResult> findByAssessment_AssessmentIdAndStudent_UserId(Long assessmentId, Integer userId);
+    List<AssessmentResult> findByStudent_UserIdOrderByCompletedAtDesc(Integer userId);
+    List<AssessmentResult> findByAssessment_AssessmentIdOrderByPercentageDesc(Long assessmentId);
+    List<AssessmentResult> findByAssessment_AssessmentIdAndCodeReviewEligibleTrueOrderByPercentageDesc(Long assessmentId);
+    List<AssessmentResult> findByAssessment_Instructor_EmailOrderByCompletedAtDesc(String instructorEmail);
+}

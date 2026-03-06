@@ -27,8 +27,8 @@ export default function CodeEditor() {
 
   const getStatusColor = () => {
     if (!result) return '';
-    if (result.statusId === 3) return 'text-green-400'; // Accepted
-    if (result.statusId === 6) return 'text-red-400';   // Compilation Error
+    if (result.statusCode === 200 && result.statusDescription === 'Success') return 'text-green-400';
+    if (result.error) return 'text-red-400';
     return 'text-yellow-400';
   };
 
@@ -43,7 +43,7 @@ export default function CodeEditor() {
             <select
               value={selectedLanguage.id}
               onChange={(e) => {
-                const lang = POPULAR_LANGUAGES.find(l => l.id === Number(e.target.value));
+                const lang = POPULAR_LANGUAGES.find(l => l.id === e.target.value);
                 if (lang) setSelectedLanguage(lang);
               }}
               className="bg-gray-800 border border-gray-600 rounded-lg px-3 py-2 text-sm"
@@ -118,34 +118,26 @@ export default function CodeEditor() {
                     Status: {result.statusDescription}
                   </div>
 
-                  {/* Stdout */}
-                  {result.stdout && (
+                  {/* Output */}
+                  {result.output && (
                     <div className="mb-3">
                       <p className="text-gray-400 text-xs mb-1">Output:</p>
-                      <pre className="whitespace-pre-wrap text-green-300">{result.stdout}</pre>
+                      <pre className="whitespace-pre-wrap text-green-300">{result.output}</pre>
                     </div>
                   )}
 
-                  {/* Stderr */}
-                  {result.stderr && (
+                  {/* Error */}
+                  {result.error && (
                     <div className="mb-3">
-                      <p className="text-gray-400 text-xs mb-1">Errors:</p>
-                      <pre className="whitespace-pre-wrap text-red-300">{result.stderr}</pre>
-                    </div>
-                  )}
-
-                  {/* Compile Output */}
-                  {result.compileOutput && (
-                    <div className="mb-3">
-                      <p className="text-gray-400 text-xs mb-1">Compilation:</p>
-                      <pre className="whitespace-pre-wrap text-yellow-300">{result.compileOutput}</pre>
+                      <p className="text-gray-400 text-xs mb-1">Error:</p>
+                      <pre className="whitespace-pre-wrap text-red-300">{result.error}</pre>
                     </div>
                   )}
 
                   {/* Execution Info */}
                   <div className="mt-4 pt-3 border-t border-gray-700 text-xs text-gray-500">
-                    {result.time && <span className="mr-4">Time: {result.time}s</span>}
-                    {result.memory > 0 && <span>Memory: {(result.memory / 1024).toFixed(2)} MB</span>}
+                    {result.cpuTime && <span className="mr-4">CPU Time: {result.cpuTime}s</span>}
+                    {result.memory && <span>Memory: {result.memory} KB</span>}
                   </div>
                 </div>
               )}

@@ -1,0 +1,23 @@
+package com.miniprojects.learnandassessportal.dto;
+
+import lombok.Data;
+import lombok.NoArgsConstructor;
+import lombok.AllArgsConstructor;
+
+import java.util.List;
+
+@Data
+@NoArgsConstructor
+@AllArgsConstructor
+public class AssessmentQuestionRequest {
+    private String title;
+    private String description;
+    private String difficulty; // EASY, MEDIUM, HARD
+    private String inputFormat;
+    private String outputFormat;
+    private String constraints;
+    private String sampleInput;
+    private String sampleOutput;
+    private String starterCode;
+    private List<TestCaseRequest> testCases;
+}

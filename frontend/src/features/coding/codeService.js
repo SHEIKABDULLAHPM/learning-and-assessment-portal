@@ -1,24 +1,35 @@
 import api from '../../lib/axios';
 
 /**
- * Execute code via the Spring Boot backend (which proxies to Judge0).
+ * Execute code via the Spring Boot backend (which proxies to JDoodle API).
  * @param {string} sourceCode - The source code to execute
- * @param {number} languageId - Judge0 language ID (e.g., 62 for Java, 71 for Python 3, 54 for C++)
+ * @param {string} language - JDoodle language key (e.g., 'java', 'python3', 'cpp')
  * @param {string} stdin - Optional standard input
  * @returns {Promise<Object>} - Execution result
  */
-export const executeCode = async (sourceCode, languageId, stdin = '') => {
+export const executeCode = async (sourceCode, language, stdin = '') => {
+  const normalizedSourceCode = typeof sourceCode === 'string' ? sourceCode : '';
+  const normalizedLanguage = typeof language === 'string' ? language.trim() : '';
+
+  if (!normalizedSourceCode.trim()) {
+    throw new Error('Source code cannot be empty.');
+  }
+
+  if (!normalizedLanguage) {
+    throw new Error('Please select a valid programming language.');
+  }
+
   const response = await api.post('/code/execute', {
-    sourceCode,
-    languageId,
+    sourceCode: normalizedSourceCode,
+    language: normalizedLanguage,
     stdin,
   });
   return response.data;
 };
 
 /**
- * Get the list of supported languages from Judge0.
- * @returns {Promise<Array>} - Array of { id, name } objects
+ * Get the list of supported languages from backend.
+ * @returns {Promise<Array>} - Array of { id, name, monacoId } objects
  */
 export const getLanguages = async () => {
   const response = await api.get('/code/languages');
@@ -26,20 +37,43 @@ export const getLanguages = async () => {
 };
 
 /**
- * Common language IDs for quick reference:
- * 50 - C (GCC 9.2.0)
- * 54 - C++ (GCC 9.2.0)
- * 62 - Java (OpenJDK 13.0.1)
- * 71 - Python (3.8.1)
- * 63 - JavaScript (Node.js 12.14.0)
- * 72 - Ruby (2.7.0)
- * 60 - Go (1.13.5)
- * 78 - Kotlin (1.3.70)
+ * Check JDoodle API credits.
+ * @returns {Promise<Object>} - Credit info
+ */
+export const checkCredits = async () => {
+  const response = await api.get('/code/credits');
+  return response.data;
+};
+
+/**
+ * Get execution history for the current user.
+ * @returns {Promise<Array>} - Array of execution records
+ */
+export const getHistory = async () => {
+  const response = await api.get('/code/history');
+  return response.data;
+};
+
+/**
+ * Supported languages for JDoodle:
+ * java     - Java (JDK 17+)
+ * python3  - Python 3
+ * cpp      - C++ 17
+ * c        - C (GCC)
+ * javascript - JavaScript (Node.js)
+ * go       - Go
+ * ruby     - Ruby
+ * kotlin   - Kotlin
+ * csharp   - C#
+ * php      - PHP
+ * typescript - TypeScript
+ * rust     - Rust
+ * swift    - Swift
  */
 export const POPULAR_LANGUAGES = [
-  { id: 62, name: 'Java', monacoId: 'java' },
-  { id: 71, name: 'Python 3', monacoId: 'python' },
-  { id: 54, name: 'C++', monacoId: 'cpp' },
-  { id: 50, name: 'C', monacoId: 'c' },
-  { id: 63, name: 'JavaScript', monacoId: 'javascript' },
+  { id: 'java', name: 'Java', monacoId: 'java' },
+  { id: 'python3', name: 'Python 3', monacoId: 'python' },
+  { id: 'cpp', name: 'C++ 17', monacoId: 'cpp' },
+  { id: 'c', name: 'C', monacoId: 'c' },
+  { id: 'javascript', name: 'JavaScript', monacoId: 'javascript' },
 ];

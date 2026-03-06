@@ -1,11 +1,13 @@
 import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom';
-import { LayoutDashboard, BookOpen, LogOut } from 'lucide-react';
+import { LayoutDashboard, BookOpen, LogOut, Code2, ShieldCheck } from 'lucide-react';
 import { clsx } from 'clsx';
 import { useAuth } from '../../hooks/useAuth';
 
 const navItems = [
   { icon: LayoutDashboard, label: 'Dashboard', path: '/student/dashboard' },
-  { icon: BookOpen, label: 'Browse Courses', path: '/student/courses' },
+  { icon: BookOpen, label: 'Courses', path: '/student/courses' },
+  { icon: Code2, label: 'Practice', path: '/student/practice' },
+  { icon: ShieldCheck, label: 'Assessments', path: '/student/assessments' },
 ];
 
 export default function StudentLayout() {
@@ -33,7 +35,7 @@ export default function StudentLayout() {
               to={item.path}
               className={clsx(
                 'flex items-center space-x-3 px-4 py-3 rounded-lg transition-colors',
-                location.pathname === item.path
+                location.pathname === item.path || location.pathname.startsWith(item.path + '/')
                   ? 'bg-green-50 text-green-600'
                   : 'text-gray-600 hover:bg-gray-50'
               )}

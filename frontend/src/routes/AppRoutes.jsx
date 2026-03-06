@@ -12,7 +12,24 @@ import CreateCourseForm from '../pages/Instructor/CreateCourseForm';
 import CourseManagerPage from '../pages/Instructor/CourseManagerPage';
 import EditCoursePage from '../pages/Instructor/EditCoursePage';
 import StudentQuizPage from '../pages/Student/StudentQuizPage';
+import PracticePage from '../pages/Student/PracticePage';
+import PracticeProblemsPage from '../pages/Instructor/PracticeProblemsPage';
 import ProtectedRoute from '../components/common/ProtectedRoute';
+
+// Assessment pages - Student
+import AssessmentSlotsPage from '../pages/Student/AssessmentSlotsPage';
+import AssessmentGuidelinesPage from '../pages/Student/AssessmentGuidelinesPage';
+import SecureAssessmentPage from '../pages/Student/SecureAssessmentPage';
+import AssessmentResultPage from '../pages/Student/AssessmentResultPage';
+
+// Assessment pages - Instructor
+import ManageAssessmentsPage from '../pages/Instructor/ManageAssessmentsPage';
+import CreateAssessmentPage from '../pages/Instructor/CreateAssessmentPage';
+import AssessmentSettingsPage from '../pages/Instructor/AssessmentSettingsPage';
+import ManageAssessmentQuestionsPage from '../pages/Instructor/ManageAssessmentQuestionsPage';
+import StudentAllocationsPage from '../pages/Instructor/StudentAllocationsPage';
+import AssessmentResultsPage from '../pages/Instructor/AssessmentResultsPage';
+import ReviewSubmissionsPage from '../pages/Instructor/ReviewSubmissionsPage';
 
 export default function AppRoutes() {
   return (
@@ -27,11 +44,19 @@ export default function AppRoutes() {
           <Route index element={<Navigate to="dashboard" replace />} />
           <Route path="dashboard" element={<StudentDashboard />} />
           <Route path="courses" element={<CourseListPage />} />
+          <Route path="assessments" element={<AssessmentSlotsPage />} />
+          <Route path="assessment/:assessmentId/result" element={<AssessmentResultPage />} />
         </Route>
         {/* CoursePlayerPage uses its own full-screen layout */}
         <Route path="/student/courses/:courseId/learn" element={<CoursePlayerPage />} />
         {/* Student Quiz Page – full-screen quiz experience */}
         <Route path="/student/courses/:courseId/modules/:moduleId/quiz" element={<StudentQuizPage />} />
+        {/* Practice – standalone full-screen coding practice */}
+        <Route path="/student/practice" element={<PracticePage />} />
+        {/* Assessment – guidelines page */}
+        <Route path="/student/assessment/:assessmentId/guidelines" element={<AssessmentGuidelinesPage />} />
+        {/* Assessment – secure exam (full-screen) */}
+        <Route path="/student/assessment/:assessmentId/exam" element={<SecureAssessmentPage />} />
       </Route>
 
       {/* Instructor routes – only INSTRUCTOR role */}
@@ -43,6 +68,14 @@ export default function AppRoutes() {
           <Route path="courses/:courseId" element={<CourseManagerPage />} />
           <Route path="create-course" element={<CreateCourseForm />} />
           <Route path="edit-course/:courseId" element={<EditCoursePage />} />
+          <Route path="practice" element={<PracticeProblemsPage />} />
+          <Route path="assessments" element={<ManageAssessmentsPage />} />
+          <Route path="assessments/create" element={<CreateAssessmentPage />} />
+          <Route path="assessments/:assessmentId/settings" element={<AssessmentSettingsPage />} />
+          <Route path="assessments/:assessmentId/questions" element={<ManageAssessmentQuestionsPage />} />
+          <Route path="assessments/:assessmentId/students" element={<StudentAllocationsPage />} />
+          <Route path="assessments/:assessmentId/results" element={<AssessmentResultsPage />} />
+          <Route path="assessments/reviews" element={<ReviewSubmissionsPage />} />
         </Route>
       </Route>
 

@@ -1,5 +1,5 @@
 import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom';
-import { LayoutDashboard, PlusCircle, BookOpen, LogOut } from 'lucide-react';
+import { LayoutDashboard, PlusCircle, BookOpen, LogOut, Code2, ShieldCheck, MessageSquareText } from 'lucide-react';
 import { clsx } from 'clsx';
 import { useAuth } from '../../hooks/useAuth';
 
@@ -7,6 +7,9 @@ const navItems = [
   { icon: LayoutDashboard, label: 'Dashboard', path: '/instructor/dashboard' },
   { icon: BookOpen, label: 'My Courses', path: '/instructor/courses' },
   { icon: PlusCircle, label: 'Create Course', path: '/instructor/create-course' },
+  { icon: Code2, label: 'Practice Problems', path: '/instructor/practice' },
+  { icon: ShieldCheck, label: 'Assessments', path: '/instructor/assessments' },
+  { icon: MessageSquareText, label: 'Code Reviews', path: '/instructor/assessments/reviews' },
 ];
 
 export default function InstructorLayout() {
@@ -34,7 +37,7 @@ export default function InstructorLayout() {
               to={item.path}
               className={clsx(
                 "flex items-center space-x-3 px-4 py-3 rounded-lg transition-colors",
-                location.pathname === item.path 
+                location.pathname === item.path || location.pathname.startsWith(item.path + '/')
                   ? "bg-blue-50 text-blue-600" 
                   : "text-gray-600 hover:bg-gray-50"
               )}

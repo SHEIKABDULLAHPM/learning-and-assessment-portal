@@ -1,0 +1,269 @@
+import api from '../../lib/axios';
+
+// ─── Assessment CRUD ──────────────────────────────────────────
+
+export const createAssessment = async (data) => {
+  const response = await api.post('/assessments', data);
+  return response.data;
+};
+
+export const getAllAssessments = async () => {
+  const response = await api.get('/assessments');
+  return response.data;
+};
+
+export const getAvailableAssessments = async () => {
+  const response = await api.get('/assessments/available');
+  return response.data;
+};
+
+export const getMyAssessments = async () => {
+  const response = await api.get('/assessments/mine');
+  return response.data;
+};
+
+export const getAssessment = async (assessmentId) => {
+  const response = await api.get(`/assessments/${assessmentId}`);
+  return response.data;
+};
+
+export const deleteAssessment = async (assessmentId) => {
+  const response = await api.delete(`/assessments/${assessmentId}`);
+  return response.data;
+};
+
+export const getAssessmentByCourse = async (courseId) => {
+  const response = await api.get(`/assessments/by-course/${courseId}`);
+  return response.data;
+};
+
+export const ensureAssessmentForCourse = async (courseId) => {
+  const response = await api.post(`/assessments/ensure-for-course/${courseId}`);
+  return response.data;
+};
+
+export const updateAssessmentSettings = async (assessmentId, data) => {
+  const response = await api.put(`/assessments/${assessmentId}/settings`, data);
+  return response.data;
+};
+
+// ─── Question Management ──────────────────────────────────────
+
+export const addQuestion = async (assessmentId, question) => {
+  const response = await api.post(`/assessments/${assessmentId}/questions`, question);
+  return response.data;
+};
+
+export const getQuestions = async (assessmentId) => {
+  const response = await api.get(`/assessments/${assessmentId}/questions`);
+  return response.data;
+};
+
+export const getAssessmentQuestions = getQuestions;
+
+export const deleteQuestion = async (questionId) => {
+  const response = await api.delete(`/assessments/questions/${questionId}`);
+  return response.data;
+};
+
+export const deleteAssessmentQuestion = deleteQuestion;
+
+// ─── CSV Bulk Upload ──────────────────────────────────────────
+
+export const uploadQuestionsCsv = async (assessmentId, file) => {
+  const formData = new FormData();
+  formData.append('file', file);
+  const response = await api.post(
+    `/assessments/${assessmentId}/questions/upload-csv`,
+    formData,
+    { headers: { 'Content-Type': 'multipart/form-data' } }
+  );
+  return response.data;
+};
+
+export const ASSESSMENT_QUESTION_CSV_HEADERS = [
+  'Question Title',
+  'Difficulty Level',
+  'Problem Description',
+  'Input Format',
+  'Output Format',
+  'Constraints',
+  'Sample Input',
+  'Sample Output',
+  'Test Case 1 Input',
+  'Test Case 1 Output',
+  'Test Case 2 Input',
+  'Test Case 2 Output',
+  'Hidden Test Case 1 Input',
+  'Hidden Test Case 1 Output',
+  'Hidden Test Case 2 Input',
+  'Hidden Test Case 2 Output',
+  'Hidden Test Case 3 Input',
+  'Hidden Test Case 3 Output',
+  'Hidden Test Case 4 Input',
+  'Hidden Test Case 4 Output',
+];
+
+export const downloadAssessmentQuestionTemplate = () => {
+  const header = ASSESSMENT_QUESTION_CSV_HEADERS.join(',');
+  const sampleRow = [
+    'Two Sum',
+    'Easy',
+    '"Given an array of integers nums and an integer target, return indices of the two numbers such that they add up to target."',
+    '"First line: n (size of array)\nSecond line: n space-separated integers\nThird line: target"',
+    '"Two space-separated indices"',
+    '"2 <= nums.length <= 10^4\n-10^9 <= nums[i] <= 10^9"',
+    '"4\n2 7 11 15\n9"',
+    '"0 1"',
+    '"3\n1 2 3\n5"',
+    '"1 2"',
+    '"5\n3 2 4 1 5\n6"',
+    '"1 2"',
+    '"4\n1 5 3 7\n8"',
+    '"1 3"',
+    '"6\n0 1 2 3 4 5\n9"',
+    '"4 5"',
+    '"3\n-1 0 1\n0"',
+    '"-1 0 — hidden"',
+    '"2\n1000000 999999\n1999999"',
+    '"0 1"',
+  ].join(',');
+  const csv = header + '\n' + sampleRow + '\n';
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = 'assessment_questions_template.csv';
+  link.click();
+  URL.revokeObjectURL(url);
+};
+
+// ─── Student Questions ────────────────────────────────────────
+
+export const getMyAssessmentQuestions = async (assessmentId, userId) => {
+  const response = await api.get(`/assessments/${assessmentId}/my-questions`, {
+    params: { userId },
+  });
+  return response.data;
+};
+
+// ─── Slot Booking ─────────────────────────────────────────────
+
+export const bookSlot = async (assessmentId, userId) => {
+  const response = await api.post(`/assessments/${assessmentId}/book`, null, {
+    params: { userId },
+  });
+  return response.data;
+};
+
+export const getMySlots = async (userId) => {
+  const response = await api.get('/assessments/my-slots', {
+    params: { userId },
+  });
+  return response.data;
+};
+
+export const getAssessmentSlots = async (assessmentId) => {
+  const response = await api.get(`/assessments/${assessmentId}/slots`);
+  return response.data;
+};
+
+// ─── Code Execution ───────────────────────────────────────────
+
+export const runAssessmentCode = async (data) => {
+  const response = await api.post('/assessments/run', data);
+  return response.data;
+};
+
+export const submitAssessmentCode = async (data) => {
+  const response = await api.post('/assessments/submit', data);
+  return response.data;
+};
+
+// ─── Finish Assessment ────────────────────────────────────────
+
+export const finishAssessment = async (assessmentId, userId) => {
+  const response = await api.post(`/assessments/${assessmentId}/finish`, null, {
+    params: { userId },
+  });
+  return response.data;
+};
+
+// ─── Results ──────────────────────────────────────────────────
+
+export const getAssessmentResult = async (assessmentId, userId) => {
+  const response = await api.get(`/assessments/${assessmentId}/result`, {
+    params: { userId },
+  });
+  return response.data;
+};
+
+export const getMyResults = async (userId) => {
+  const response = await api.get('/assessments/my-results', {
+    params: { userId },
+  });
+  return response.data;
+};
+
+export const getAssessmentResults = async (assessmentId) => {
+  const response = await api.get(`/assessments/${assessmentId}/results`);
+  return response.data;
+};
+
+// ─── Code Review ──────────────────────────────────────────────
+
+export const requestCodeReview = async (resultId, studentComment) => {
+  const response = await api.post('/assessments/review/request', {
+    resultId,
+    studentComment,
+  });
+  return response.data;
+};
+
+export const submitInstructorFeedback = async ({ resultId, feedback }) => {
+  const response = await api.post('/assessments/review/feedback', {
+    resultId,
+    feedback,
+  });
+  return response.data;
+};
+
+export const getReviewableSubmissions = async () => {
+  const response = await api.get('/assessments/review/submissions');
+  return response.data;
+};
+
+// ─── Constants ────────────────────────────────────────────────
+
+export const ASSESSMENT_STATUS = {
+  DRAFT: { label: 'Draft', color: 'text-gray-500', bg: 'bg-gray-100' },
+  SCHEDULED: { label: 'Scheduled', color: 'text-blue-600', bg: 'bg-blue-100' },
+  IN_PROGRESS: { label: 'In Progress', color: 'text-yellow-600', bg: 'bg-yellow-100' },
+  COMPLETED: { label: 'Completed', color: 'text-green-600', bg: 'bg-green-100' },
+  CANCELLED: { label: 'Cancelled', color: 'text-red-600', bg: 'bg-red-100' },
+};
+
+export const SLOT_STATUS = {
+  BOOKED: { label: 'Booked', color: 'text-blue-600', bg: 'bg-blue-100' },
+  CONFIRMED: { label: 'Confirmed', color: 'text-green-600', bg: 'bg-green-100' },
+  IN_PROGRESS: { label: 'In Progress', color: 'text-yellow-600', bg: 'bg-yellow-100' },
+  COMPLETED: { label: 'Completed', color: 'text-gray-600', bg: 'bg-gray-100' },
+  CANCELLED: { label: 'Cancelled', color: 'text-red-600', bg: 'bg-red-100' },
+};
+
+export const DIFFICULTY_BADGE = {
+  EASY: { label: 'Easy', color: 'text-green-400', bg: 'bg-green-500/10', border: 'border-green-500/30' },
+  MEDIUM: { label: 'Medium', color: 'text-yellow-400', bg: 'bg-yellow-500/10', border: 'border-yellow-500/30' },
+  HARD: { label: 'Hard', color: 'text-red-400', bg: 'bg-red-500/10', border: 'border-red-500/30' },
+};
+
+export const EXAM_GUIDELINES = [
+  { icon: '🖥️', text: 'Do not switch browser tabs during the assessment.' },
+  { icon: '📋', text: 'Copy and paste is disabled throughout the exam.' },
+  { icon: '👁️', text: 'Screen activity is continuously monitored.' },
+  { icon: '📷', text: 'Camera monitoring is enabled during the assessment.' },
+  { icon: '🌐', text: 'Internet restrictions apply — only the exam portal is accessible.' },
+  { icon: '⌨️', text: 'Keyboard shortcuts are restricted during the exam.' },
+  { icon: '🖱️', text: 'Right-click is disabled during the assessment.' },
+  { icon: '🔒', text: 'The exam runs in full-screen mode. Exiting fullscreen is flagged.' },
+];
