@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useMutation, useQueryClient, useQueries } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import {
   Calendar, Clock, MapPin, Users, BookOpen, CheckCircle2,
@@ -7,7 +7,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../../hooks/useAuth';
 import {
-  getAvailableAssessments, getMySlots, bookSlot, ASSESSMENT_STATUS, SLOT_STATUS
+  getAvailableAssessments, getMySlots, bookSlot, getSlotSchedule, ASSESSMENT_STATUS, SLOT_STATUS
 } from '../../features/assessment/assessmentService';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
 import toast from 'react-hot-toast';
@@ -16,6 +16,7 @@ export default function AssessmentSlotsPage() {
   const { user } = useAuth();
   const queryClient = useQueryClient();
   const [activeTab, setActiveTab] = useState('available');
+  const [selectedSlots, setSelectedSlots] = useState({});
 
   const { data: availableAssessments = [], isLoading: loadingAvailable } = useQuery({
     queryKey: ['available-assessments'],
@@ -28,8 +29,21 @@ export default function AssessmentSlotsPage() {
     enabled: !!user?.userId,
   });
 
+  const slotScheduleQueries = useQueries({
+    queries: availableAssessments.map((assessment) => ({
+      queryKey: ['slot-schedule', assessment.assessmentId],
+      queryFn: () => getSlotSchedule(assessment.assessmentId),
+      enabled: activeTab === 'available',
+    })),
+  });
+
+  const slotSchedulesByAssessment = availableAssessments.reduce((acc, assessment, idx) => {
+    acc[assessment.assessmentId] = slotScheduleQueries[idx]?.data || [];
+    return acc;
+  }, {});
+
   const bookMutation = useMutation({
-    mutationFn: ({ assessmentId }) => bookSlot(assessmentId, user.userId),
+    mutationFn: ({ assessmentId, payload }) => bookSlot(assessmentId, user.userId, payload),
     onSuccess: () => {
       toast.success('Slot booked successfully!');
       queryClient.invalidateQueries({ queryKey: ['available-assessments'] });
@@ -40,7 +54,12 @@ export default function AssessmentSlotsPage() {
     },
   });
 
-  const bookedAssessmentIds = new Set(mySlots.map((s) => s.assessment?.assessmentId));
+  const activeBookingStatuses = new Set(['BOOKED', 'CONFIRMED', 'IN_PROGRESS']);
+  const bookedAssessmentIds = new Set(
+    mySlots
+      .filter((s) => activeBookingStatuses.has(s.status))
+      .map((s) => s.assessment?.assessmentId)
+  );
 
   const formatDate = (dateStr) => {
     if (!dateStr) return '';
@@ -53,6 +72,14 @@ export default function AssessmentSlotsPage() {
   const formatTime = (dateStr) => {
     if (!dateStr) return '';
     const d = new Date(dateStr);
+    return d.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
+  };
+
+  const formatSlotTime = (timeStr) => {
+    if (!timeStr) return '';
+    const [h, m] = timeStr.split(':').map(Number);
+    const d = new Date();
+    d.setHours(h, m || 0, 0, 0);
     return d.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
   };
 
@@ -103,6 +130,11 @@ export default function AssessmentSlotsPage() {
             availableAssessments.map((assessment) => {
               const isBooked = bookedAssessmentIds.has(assessment.assessmentId);
               const slotsLeft = assessment.totalSlots - (assessment.bookedSlots || 0);
+              const schedule = slotSchedulesByAssessment[assessment.assessmentId] || [];
+
+              const selected = selectedSlots[assessment.assessmentId] || {};
+              const dateSchedule = schedule.find((d) => d.date === selected.slotDate);
+              const slotSchedule = dateSchedule?.slots?.find((s) => s.slotIndex === Number(selected.slotIndex));
 
               return (
                 <div
@@ -148,6 +180,47 @@ export default function AssessmentSlotsPage() {
                       )}
                     </div>
 
+                    <div className="mt-4 space-y-2">
+                      <label className="block text-xs font-semibold text-gray-500 uppercase">Select Date</label>
+                      <select
+                        value={selected.slotDate || ''}
+                        onChange={(e) => setSelectedSlots((prev) => ({
+                          ...prev,
+                          [assessment.assessmentId]: { slotDate: e.target.value, slotIndex: '' },
+                        }))}
+                        className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm"
+                        disabled={isBooked}
+                      >
+                        <option value="">Choose date</option>
+                        {schedule.map((day) => (
+                          <option key={day.date} value={day.date}>{day.date}</option>
+                        ))}
+                      </select>
+
+                      <label className="block text-xs font-semibold text-gray-500 uppercase">Select Time Slot</label>
+                      <select
+                        value={selected.slotIndex || ''}
+                        onChange={(e) => setSelectedSlots((prev) => ({
+                          ...prev,
+                          [assessment.assessmentId]: {
+                            ...(prev[assessment.assessmentId] || {}),
+                            slotIndex: e.target.value,
+                          },
+                        }))}
+                        className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm"
+                        disabled={!selected.slotDate || isBooked}
+                      >
+                        <option value="">Choose slot</option>
+                        {(dateSchedule?.slots || [])
+                          .filter((slot) => slot.available)
+                          .map((slot) => (
+                            <option key={slot.slotIndex} value={slot.slotIndex}>
+                              {slot.label}
+                            </option>
+                          ))}
+                      </select>
+                    </div>
+
                     <div className="mt-4 flex items-center justify-between">
                       <span className={`text-xs font-medium ${
                         slotsLeft > 5 ? 'text-green-600' : slotsLeft > 0 ? 'text-yellow-600' : 'text-red-600'
@@ -162,8 +235,14 @@ export default function AssessmentSlotsPage() {
                         </span>
                       ) : (
                         <button
-                          onClick={() => bookMutation.mutate({ assessmentId: assessment.assessmentId })}
-                          disabled={slotsLeft <= 0 || bookMutation.isPending}
+                          onClick={() => bookMutation.mutate({
+                            assessmentId: assessment.assessmentId,
+                            payload: {
+                              slotDate: selected.slotDate,
+                              slotIndex: Number(selected.slotIndex),
+                            },
+                          })}
+                          disabled={slotsLeft <= 0 || bookMutation.isPending || !selected.slotDate || !selected.slotIndex || !slotSchedule?.available}
                           className="px-4 py-1.5 text-sm font-medium text-white bg-green-600 hover:bg-green-700 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                         >
                           {bookMutation.isPending ? 'Booking...' : 'Book Slot'}
@@ -206,11 +285,11 @@ export default function AssessmentSlotsPage() {
                   <div className="flex items-center gap-6 text-sm text-gray-500">
                     <div className="flex items-center gap-1.5">
                       <Calendar className="h-3.5 w-3.5" />
-                      {formatDate(slot.assessment?.scheduledAt)}
+                      {slot.slotDate ? formatDate(`${slot.slotDate}T00:00:00`) : formatDate(slot.assessment?.scheduledAt)}
                     </div>
                     <div className="flex items-center gap-1.5">
                       <Clock className="h-3.5 w-3.5" />
-                      {formatTime(slot.assessment?.scheduledAt)}
+                      {slot.slotTime ? formatSlotTime(slot.slotTime) : formatTime(slot.assessment?.scheduledAt)}
                     </div>
                     {slot.assessment?.venue && (
                       <div className="flex items-center gap-1.5">

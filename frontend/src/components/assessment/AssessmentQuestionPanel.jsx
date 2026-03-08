@@ -97,14 +97,14 @@ export default function AssessmentQuestionPanel({ question }) {
       </div>
 
       {/* Visible Test Cases */}
-      {question.testCases && question.testCases.filter((tc) => !tc.hidden).length > 0 && (
+      {question.testCases && question.testCases.filter((tc) => !tc.isHidden).length > 0 && (
         <div className="mb-4">
           <h3 className="text-sm font-semibold text-gray-400 uppercase tracking-wide mb-2">
             Visible Test Cases
           </h3>
           <div className="space-y-3">
             {question.testCases
-              .filter((tc) => !tc.hidden)
+              .filter((tc) => !tc.isHidden)
               .map((tc, idx) => (
                 <div key={tc.testCaseId || idx} className="bg-gray-800/50 border border-gray-700 rounded-lg p-3">
                   <div className="grid grid-cols-2 gap-3">
@@ -120,15 +120,6 @@ export default function AssessmentQuestionPanel({ question }) {
                 </div>
               ))}
           </div>
-        </div>
-      )}
-
-      {/* Hidden test cases indicator */}
-      {question.testCases && question.testCases.filter((tc) => tc.hidden).length > 0 && (
-        <div className="bg-gray-800/30 border border-gray-700 rounded-lg p-3 text-center">
-          <p className="text-xs text-gray-500">
-            + {question.testCases.filter((tc) => tc.hidden).length} hidden test cases
-          </p>
         </div>
       )}
     </div>

@@ -52,6 +52,56 @@ public class AssessmentQuestionUploadService {
             "hidden test case 4 input", "hidden test case 4 output"
     );
 
+            public String getTemplateCsv() {
+            String header = String.join(",", List.of(
+                "Question Title",
+                "Difficulty Level",
+                "Problem Description",
+                "Input Format",
+                "Output Format",
+                "Constraints",
+                "Sample Input",
+                "Sample Output",
+                "Test Case 1 Input",
+                "Test Case 1 Output",
+                "Test Case 2 Input",
+                "Test Case 2 Output",
+                "Hidden Test Case 1 Input",
+                "Hidden Test Case 1 Output",
+                "Hidden Test Case 2 Input",
+                "Hidden Test Case 2 Output",
+                "Hidden Test Case 3 Input",
+                "Hidden Test Case 3 Output",
+                "Hidden Test Case 4 Input",
+                "Hidden Test Case 4 Output"
+            ));
+
+            String row = String.join(",", List.of(
+                csv("Two Sum"),
+                csv("EASY"),
+                csv("Given an array of integers nums and an integer target, return indices of the two numbers such that they add up to target."),
+                csv("First line: n\\nSecond line: n space-separated integers\\nThird line: target"),
+                csv("Two space-separated indices"),
+                csv("2 <= nums.length <= 10^4\\n-10^9 <= nums[i] <= 10^9"),
+                csv("4\\n2 7 11 15\\n9"),
+                csv("0 1"),
+                csv("3\\n1 2 3\\n5"),
+                csv("1 2"),
+                csv("5\\n3 2 4 1 5\\n6"),
+                csv("1 2"),
+                csv("4\\n1 5 3 7\\n8"),
+                csv("1 3"),
+                csv("6\\n0 1 2 3 4 5\\n9"),
+                csv("4 5"),
+                csv("3\\n-1 0 1\\n0"),
+                csv("0 2"),
+                csv("2\\n1000000 999999\\n1999999"),
+                csv("0 1")
+            ));
+
+            return header + "\n" + row + "\n";
+            }
+
     /**
      * Validates the uploaded CSV file (type, size, non-empty).
      */
@@ -231,5 +281,9 @@ public class AssessmentQuestionUploadService {
             }
         }
         return resolved;
+    }
+
+    private String csv(String value) {
+        return "\"" + value.replace("\"", "\"\"") + "\"";
     }
 }

@@ -5,10 +5,14 @@ import com.miniprojects.learnandassessportal.model.*;
 import com.miniprojects.learnandassessportal.repository.*;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.LocalTime;
 import java.util.*;
 import java.util.stream.Collectors;
 
@@ -45,8 +49,15 @@ public class AssessmentService {
                 .instructor(instructor)
                 .scheduledAt(request.getScheduledAt())
                 .durationMinutes(request.getDurationMinutes())
-                .venue(request.getVenue())
+                .venue("ONLINE")
                 .totalSlots(request.getTotalSlots())
+            .slotStartDate(request.getSlotStartDate() != null
+                ? request.getSlotStartDate()
+                : request.getScheduledAt().toLocalDate())
+            .slotEndDate(request.getSlotEndDate() != null
+                ? request.getSlotEndDate()
+                : request.getScheduledAt().toLocalDate())
+            .slotStartHour(request.getSlotStartHour() != null ? request.getSlotStartHour() : 9)
                 .status(Assessment.AssessmentStatus.SCHEDULED)
                 .build();
 
@@ -102,8 +113,11 @@ public class AssessmentService {
                 .instructor(instructor)
                 .scheduledAt(java.time.LocalDateTime.now().plusDays(7))
                 .durationMinutes(60)
-                .venue("")
+                .venue("ONLINE")
                 .totalSlots(30)
+            .slotStartDate(java.time.LocalDate.now().plusDays(7))
+            .slotEndDate(java.time.LocalDate.now().plusDays(7))
+            .slotStartHour(9)
                 .status(Assessment.AssessmentStatus.DRAFT)
                 .build();
 
@@ -130,8 +144,26 @@ public class AssessmentService {
         if (request.getDescription() != null) assessment.setDescription(request.getDescription());
         if (request.getScheduledAt() != null) assessment.setScheduledAt(request.getScheduledAt());
         if (request.getDurationMinutes() != null) assessment.setDurationMinutes(request.getDurationMinutes());
-        if (request.getVenue() != null) assessment.setVenue(request.getVenue());
+        assessment.setVenue("ONLINE");
         if (request.getTotalSlots() != null) assessment.setTotalSlots(request.getTotalSlots());
+        if (request.getSlotStartDate() != null) assessment.setSlotStartDate(request.getSlotStartDate());
+        if (request.getSlotEndDate() != null) assessment.setSlotEndDate(request.getSlotEndDate());
+        if (request.getSlotStartHour() != null) assessment.setSlotStartHour(request.getSlotStartHour());
+
+        if (assessment.getSlotStartDate() == null && assessment.getScheduledAt() != null) {
+            assessment.setSlotStartDate(assessment.getScheduledAt().toLocalDate());
+        }
+        if (assessment.getSlotEndDate() == null && assessment.getScheduledAt() != null) {
+            assessment.setSlotEndDate(assessment.getScheduledAt().toLocalDate());
+        }
+        if (assessment.getSlotStartHour() == null) {
+            assessment.setSlotStartHour(9);
+        }
+
+        if (assessment.getSlotEndDate() != null && assessment.getSlotStartDate() != null
+                && assessment.getSlotEndDate().isBefore(assessment.getSlotStartDate())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Slot end date cannot be before slot start date");
+        }
 
         // If all scheduling fields are set, promote from DRAFT to SCHEDULED
         if (assessment.getStatus() == Assessment.AssessmentStatus.DRAFT
@@ -198,6 +230,53 @@ public class AssessmentService {
         questionRepository.deleteById(questionId);
     }
 
+    @Transactional
+    public AssessmentQuestion updateQuestion(Long questionId, AssessmentQuestionRequest request) {
+        AssessmentQuestion question = questionRepository.findById(questionId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Question not found"));
+
+        if (request.getTitle() != null) question.setTitle(request.getTitle());
+        if (request.getDescription() != null) question.setDescription(request.getDescription());
+        if (request.getDifficulty() != null) {
+            question.setDifficulty(AssessmentQuestion.Difficulty.valueOf(request.getDifficulty().toUpperCase()));
+        }
+        question.setInputFormat(request.getInputFormat());
+        question.setOutputFormat(request.getOutputFormat());
+        question.setConstraints(request.getConstraints());
+        question.setSampleInput(request.getSampleInput());
+        question.setSampleOutput(request.getSampleOutput());
+        question.setStarterCode(request.getStarterCode());
+
+        AssessmentQuestion saved = questionRepository.save(question);
+
+        if (request.getTestCases() != null) {
+            List<AssessmentTestCase> existingCases = testCaseRepository
+                    .findByQuestion_QuestionIdOrderByTestCaseOrderAsc(questionId);
+            if (!existingCases.isEmpty()) {
+                testCaseRepository.deleteAll(existingCases);
+            }
+
+            int order = 1;
+            for (TestCaseRequest tcReq : request.getTestCases()) {
+                if (tcReq.getInput() == null || tcReq.getExpectedOutput() == null
+                        || tcReq.getInput().isBlank() || tcReq.getExpectedOutput().isBlank()) {
+                    continue;
+                }
+
+                AssessmentTestCase tc = AssessmentTestCase.builder()
+                        .input(tcReq.getInput())
+                        .expectedOutput(tcReq.getExpectedOutput())
+                        .isHidden(tcReq.getIsHidden() != null ? tcReq.getIsHidden() : false)
+                        .testCaseOrder(order++)
+                        .question(saved)
+                        .build();
+                testCaseRepository.save(tc);
+            }
+        }
+
+        return questionRepository.findById(questionId).orElse(saved);
+    }
+
     // ─── Student Question Assignment (1 Easy + 1 Medium) ─────────
 
     public List<AssessmentQuestion> getStudentQuestions(Long assessmentId, Integer userId) {
@@ -217,21 +296,73 @@ public class AssessmentService {
             assigned.add(mediumQuestions.get(random.nextInt(mediumQuestions.size())));
         }
 
-        return assigned;
+        return assigned.stream()
+                .map(this::toStudentSafeQuestion)
+                .collect(Collectors.toList());
+    }
+
+    private AssessmentQuestion toStudentSafeQuestion(AssessmentQuestion question) {
+        List<AssessmentTestCase> visibleCases = testCaseRepository
+                .findByQuestion_QuestionIdAndIsHiddenOrderByTestCaseOrderAsc(question.getQuestionId(), false)
+                .stream()
+                .map(tc -> AssessmentTestCase.builder()
+                        .testCaseId(tc.getTestCaseId())
+                        .input(tc.getInput())
+                        .expectedOutput(tc.getExpectedOutput())
+                        .isHidden(false)
+                        .testCaseOrder(tc.getTestCaseOrder())
+                        .build())
+                .collect(Collectors.toList());
+
+        AssessmentQuestion safeQuestion = new AssessmentQuestion();
+        safeQuestion.setQuestionId(question.getQuestionId());
+        safeQuestion.setTitle(question.getTitle());
+        safeQuestion.setDescription(question.getDescription());
+        safeQuestion.setDifficulty(question.getDifficulty());
+        safeQuestion.setInputFormat(question.getInputFormat());
+        safeQuestion.setOutputFormat(question.getOutputFormat());
+        safeQuestion.setConstraints(question.getConstraints());
+        safeQuestion.setSampleInput(question.getSampleInput());
+        safeQuestion.setSampleOutput(question.getSampleOutput());
+        safeQuestion.setStarterCode(question.getStarterCode());
+        safeQuestion.setTestCases(visibleCases);
+        return safeQuestion;
     }
 
     // ─── Slot Booking ─────────────────────────────────────────────
 
     @Transactional
-    public AssessmentSlot bookSlot(Long assessmentId, Integer userId) {
+    public AssessmentSlot bookSlot(Long assessmentId, Integer userId, AssessmentSlotRequest request) {
         Assessment assessment = getAssessmentById(assessmentId);
 
-        if (assessment.getBookedSlots() >= assessment.getTotalSlots()) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "No slots available");
+        if (request == null || request.getSlotDate() == null || request.getSlotIndex() == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "slotDate and slotIndex are required");
         }
 
-        if (slotRepository.existsByAssessment_AssessmentIdAndStudent_UserId(assessmentId, userId)) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "You have already booked this assessment");
+        Optional<AssessmentResult> latestResult = resultRepository
+            .findTopByAssessment_AssessmentIdAndStudent_UserIdOrderByAttemptNumberDesc(assessmentId, userId);
+        if (latestResult.isPresent() && latestResult.get().getPercentage() != null
+            && latestResult.get().getPercentage() >= 100.0) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                "Assessment already passed with 100%. Reattempt is not allowed.");
+        }
+
+        List<AssessmentSlot.SlotStatus> activeStatuses = List.of(
+            AssessmentSlot.SlotStatus.BOOKED,
+            AssessmentSlot.SlotStatus.CONFIRMED,
+            AssessmentSlot.SlotStatus.IN_PROGRESS
+        );
+        if (slotRepository.existsByAssessment_AssessmentIdAndStudent_UserIdAndStatusIn(
+            assessmentId, userId, activeStatuses)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                "You already have an active booking for this assessment");
+        }
+
+        validateSlotSelection(assessment, request.getSlotDate(), request.getSlotIndex());
+
+        if (slotRepository.existsByAssessment_AssessmentIdAndSlotDateAndSlotIndex(
+                assessmentId, request.getSlotDate(), request.getSlotIndex())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Selected slot is already booked");
         }
 
         User student = userRepository.findById(userId)
@@ -241,9 +372,12 @@ public class AssessmentService {
                 .assessment(assessment)
                 .student(student)
                 .status(AssessmentSlot.SlotStatus.BOOKED)
+                .slotDate(request.getSlotDate())
+                .slotIndex(request.getSlotIndex())
+                .slotTime(resolveSlotTime(assessment, request.getSlotIndex()))
                 .build();
 
-        assessment.setBookedSlots(assessment.getBookedSlots() + 1);
+        assessment.setBookedSlots(slotRepository.findByAssessment_AssessmentIdOrderByBookedAtDesc(assessmentId).size() + 1);
         assessmentRepository.save(assessment);
 
         return slotRepository.save(slot);
@@ -254,7 +388,162 @@ public class AssessmentService {
     }
 
     public List<AssessmentSlot> getAssessmentSlots(Long assessmentId) {
-        return slotRepository.findByAssessment_AssessmentIdOrderByBookedAtDesc(assessmentId);
+        List<AssessmentSlot> slots = slotRepository.findByAssessment_AssessmentIdOrderByBookedAtDesc(assessmentId);
+        slots.forEach(slot -> slot.setAttemptCount(
+                resultRepository.countByAssessment_AssessmentIdAndStudent_UserId(
+                        assessmentId, slot.getStudent().getUserId())
+        ));
+        return slots;
+    }
+
+    public List<AssessmentSlot> getAssessmentSlots(Long assessmentId, String search, String status, LocalDate slotDate) {
+        List<AssessmentSlot> slots = slotRepository.findByAssessment_AssessmentIdOrderByBookedAtDesc(assessmentId);
+
+        slots.forEach(slot -> slot.setAttemptCount(
+            resultRepository.countByAssessment_AssessmentIdAndStudent_UserId(
+                assessmentId, slot.getStudent().getUserId())
+        ));
+
+        return slots.stream()
+                .filter(slot -> {
+                    if (search == null || search.isBlank()) return true;
+                    String q = search.toLowerCase();
+                    String name = slot.getStudent() != null && slot.getStudent().getFullName() != null
+                            ? slot.getStudent().getFullName().toLowerCase() : "";
+                    String email = slot.getStudent() != null && slot.getStudent().getEmail() != null
+                            ? slot.getStudent().getEmail().toLowerCase() : "";
+                    return name.contains(q) || email.contains(q);
+                })
+                .filter(slot -> {
+                    if (status == null || status.isBlank()) return true;
+                    return slot.getStatus().name().equalsIgnoreCase(status);
+                })
+                .filter(slot -> slotDate == null || slotDate.equals(slot.getSlotDate()))
+                .collect(Collectors.toList());
+    }
+
+    public List<Map<String, Object>> getSlotSchedule(Long assessmentId) {
+        Assessment assessment = getAssessmentById(assessmentId);
+        List<Map<String, Object>> days = new ArrayList<>();
+
+        LocalDate startDate = assessment.getSlotStartDate() != null
+                ? assessment.getSlotStartDate()
+                : assessment.getScheduledAt().toLocalDate();
+        LocalDate endDate = assessment.getSlotEndDate() != null
+                ? assessment.getSlotEndDate()
+                : startDate;
+
+        LocalDate dateCursor = startDate;
+        while (!dateCursor.isAfter(endDate)) {
+            List<Map<String, Object>> slots = new ArrayList<>();
+            for (int idx = 1; idx <= 12; idx++) {
+                LocalTime slotTime = resolveSlotTime(assessment, idx);
+                boolean isBooked = slotRepository.existsByAssessment_AssessmentIdAndSlotDateAndSlotIndex(
+                        assessmentId, dateCursor, idx);
+
+                Map<String, Object> slot = new LinkedHashMap<>();
+                slot.put("slotIndex", idx);
+                slot.put("slotTime", slotTime.toString());
+                slot.put("label", slotTime + " - " + slotTime.plusHours(1));
+                slot.put("booked", isBooked);
+                slot.put("available", !isBooked);
+                slots.add(slot);
+            }
+
+            Map<String, Object> day = new LinkedHashMap<>();
+            day.put("date", dateCursor.toString());
+            day.put("slots", slots);
+            days.add(day);
+            dateCursor = dateCursor.plusDays(1);
+        }
+        return days;
+    }
+
+    @Transactional
+    public AssessmentSlot createSlotBookingByInstructor(Long assessmentId, AssessmentSlotRequest request) {
+        if (request == null || request.getSlotDate() == null || request.getSlotIndex() == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "slotDate and slotIndex are required");
+        }
+
+        Integer userId = request.getUserId();
+        if (userId == null && request.getStudentEmail() != null && !request.getStudentEmail().isBlank()) {
+            userId = userRepository.findByEmail(request.getStudentEmail())
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Student not found"))
+                    .getUserId();
+        }
+
+        if (userId == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "userId or studentEmail is required");
+        }
+
+        return bookSlot(assessmentId, userId, request);
+    }
+
+    @Transactional
+    public AssessmentSlot updateAssessmentSlot(Long slotId, AssessmentSlotRequest request) {
+        AssessmentSlot slot = slotRepository.findById(slotId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Slot booking not found"));
+
+        Assessment assessment = slot.getAssessment();
+
+        if (request.getSlotDate() != null || request.getSlotIndex() != null) {
+            LocalDate targetDate = request.getSlotDate() != null ? request.getSlotDate() : slot.getSlotDate();
+            Integer targetIndex = request.getSlotIndex() != null ? request.getSlotIndex() : slot.getSlotIndex();
+
+            validateSlotSelection(assessment, targetDate, targetIndex);
+
+            boolean occupied = slotRepository.existsByAssessment_AssessmentIdAndSlotDateAndSlotIndex(
+                    assessment.getAssessmentId(), targetDate, targetIndex);
+            boolean sameSlot = targetDate.equals(slot.getSlotDate()) && targetIndex.equals(slot.getSlotIndex());
+            if (occupied && !sameSlot) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "Selected slot is already booked");
+            }
+
+            slot.setSlotDate(targetDate);
+            slot.setSlotIndex(targetIndex);
+            slot.setSlotTime(resolveSlotTime(assessment, targetIndex));
+        }
+
+        if (request.getStatus() != null && !request.getStatus().isBlank()) {
+            slot.setStatus(AssessmentSlot.SlotStatus.valueOf(request.getStatus().toUpperCase()));
+        }
+
+        return slotRepository.save(slot);
+    }
+
+    @Transactional
+    public void deleteAssessmentSlot(Long slotId) {
+        AssessmentSlot slot = slotRepository.findById(slotId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Slot booking not found"));
+
+        Long assessmentId = slot.getAssessment().getAssessmentId();
+        slotRepository.delete(slot);
+
+        Assessment assessment = getAssessmentById(assessmentId);
+        int currentBookings = slotRepository.findByAssessment_AssessmentIdOrderByBookedAtDesc(assessmentId).size();
+        assessment.setBookedSlots(currentBookings);
+        assessmentRepository.save(assessment);
+    }
+
+    @Scheduled(cron = "0 0 * * * *")
+    @Transactional
+    public void cleanupExpiredSlotBookings() {
+        LocalDateTime cutoff = LocalDateTime.now().minusHours(48);
+        List<AssessmentSlot> expired = slotRepository.findByBookedAtBefore(cutoff);
+        if (expired.isEmpty()) return;
+
+        Set<Long> assessmentIds = expired.stream()
+                .map(slot -> slot.getAssessment().getAssessmentId())
+                .collect(Collectors.toSet());
+
+        slotRepository.deleteAll(expired);
+
+        for (Long assessmentId : assessmentIds) {
+            Assessment assessment = getAssessmentById(assessmentId);
+            int currentBookings = slotRepository.findByAssessment_AssessmentIdOrderByBookedAtDesc(assessmentId).size();
+            assessment.setBookedSlots(currentBookings);
+            assessmentRepository.save(assessment);
+        }
     }
 
     // ─── Code Run (visible test cases only) ──────────────────────
@@ -282,17 +571,6 @@ public class AssessmentService {
         List<AssessmentTestCase> allTests = testCaseRepository
                 .findByQuestion_QuestionIdOrderByTestCaseOrderAsc(question.getQuestionId());
 
-        AssessmentCodeRunResponse result = executeAgainstTestCases(
-                request.getSourceCode(), request.getLanguage(), allTests, true);
-
-        int visiblePassed = 0, hiddenPassed = 0;
-        for (AssessmentCodeRunResponse.TestCaseResult tcr : result.getTestResults()) {
-            if (tcr.getPassed()) {
-                if (tcr.getIsHidden()) hiddenPassed++;
-                else visiblePassed++;
-            }
-        }
-
         // Save or update submission
         AssessmentSubmission submission = submissionRepository
                 .findByAssessment_AssessmentIdAndQuestion_QuestionIdAndStudent_UserId(
@@ -303,21 +581,46 @@ public class AssessmentService {
                         .student(student)
                         .build());
 
+        // Step 1: Persist submitted code before compilation/execution
         submission.setSourceCode(request.getSourceCode());
         submission.setLanguage(request.getLanguage());
-        submission.setVisibleTestsPassed(visiblePassed);
-        submission.setHiddenTestsPassed(hiddenPassed);
-        submission.setTotalTestCases(allTests.size());
-        submission.setTotalPassed(visiblePassed + hiddenPassed);
-        submission.setScore(allTests.isEmpty() ? 0.0 :
-                (double) (visiblePassed + hiddenPassed) / allTests.size() * 100);
-        submission.setStatus(determineStatus(submission));
-        submission.setOutput(result.getOutput());
-        submission.setError(result.getError());
+        submission.setStatus(AssessmentSubmission.SubmissionStatus.RUNNING);
+        submission.setOutput(null);
+        submission.setError(null);
+        submission = submissionRepository.save(submission);
 
-        submissionRepository.save(submission);
+        try {
+            // Step 2: Compile and execute against all test cases (visible + hidden)
+            AssessmentCodeRunResponse result = executeAgainstTestCases(
+                    request.getSourceCode(), request.getLanguage(), allTests, true);
 
-        return result;
+            int visiblePassed = 0, hiddenPassed = 0;
+            for (AssessmentCodeRunResponse.TestCaseResult tcr : result.getTestResults()) {
+                if (tcr.getPassed()) {
+                    if (tcr.getIsHidden()) hiddenPassed++;
+                    else visiblePassed++;
+                }
+            }
+
+            // Step 3: Update saved submission with evaluation outcome
+            submission.setVisibleTestsPassed(visiblePassed);
+            submission.setHiddenTestsPassed(hiddenPassed);
+            submission.setTotalTestCases(allTests.size());
+            submission.setTotalPassed(visiblePassed + hiddenPassed);
+            submission.setScore(allTests.isEmpty() ? 0.0 :
+                    (double) (visiblePassed + hiddenPassed) / allTests.size() * 100);
+            submission.setStatus(determineStatus(submission));
+            submission.setOutput(result.getOutput());
+            submission.setError(result.getError());
+
+            submissionRepository.save(submission);
+            return result;
+        } catch (Exception ex) {
+            submission.setStatus(AssessmentSubmission.SubmissionStatus.ERROR);
+            submission.setError(ex.getMessage());
+            submissionRepository.save(submission);
+            throw ex;
+        }
     }
 
     // ─── Finish Assessment ───────────────────────────────────────
@@ -354,19 +657,20 @@ public class AssessmentService {
         boolean codeReviewEligible = percentage >= 90;
 
         // Update slot status
-        slotRepository.findByAssessment_AssessmentIdAndStudent_UserId(assessmentId, userId)
+        slotRepository.findTopByAssessment_AssessmentIdAndStudent_UserIdOrderByBookedAtDesc(assessmentId, userId)
                 .ifPresent(slot -> {
                     slot.setStatus(AssessmentSlot.SlotStatus.COMPLETED);
                     slotRepository.save(slot);
                 });
 
-        // Save/update result
-        AssessmentResult result = resultRepository
-                .findByAssessment_AssessmentIdAndStudent_UserId(assessmentId, userId)
-                .orElse(AssessmentResult.builder()
-                        .assessment(assessment)
-                        .student(student)
-                        .build());
+        long existingAttempts = resultRepository
+            .countByAssessment_AssessmentIdAndStudent_UserId(assessmentId, userId);
+
+        AssessmentResult result = AssessmentResult.builder()
+            .assessment(assessment)
+            .student(student)
+            .attemptNumber((int) existingAttempts + 1)
+            .build();
 
         result.setTotalScore(totalScore);
         result.setMaxScore(maxScore);
@@ -393,7 +697,7 @@ public class AssessmentService {
 
     public AssessmentResultResponse getResult(Long assessmentId, Integer userId) {
         AssessmentResult result = resultRepository
-                .findByAssessment_AssessmentIdAndStudent_UserId(assessmentId, userId)
+                .findTopByAssessment_AssessmentIdAndStudent_UserIdOrderByAttemptNumberDesc(assessmentId, userId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Result not found"));
 
         List<AssessmentSubmission> submissions = submissionRepository
@@ -533,5 +837,26 @@ public class AssessmentService {
         } else {
             return AssessmentSubmission.SubmissionStatus.FAILED;
         }
+    }
+
+    private void validateSlotSelection(Assessment assessment, LocalDate slotDate, Integer slotIndex) {
+        LocalDate startDate = assessment.getSlotStartDate() != null
+                ? assessment.getSlotStartDate()
+                : assessment.getScheduledAt().toLocalDate();
+        LocalDate endDate = assessment.getSlotEndDate() != null
+                ? assessment.getSlotEndDate()
+                : startDate;
+
+        if (slotDate.isBefore(startDate) || slotDate.isAfter(endDate)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Selected date is outside allowed slot schedule");
+        }
+        if (slotIndex < 1 || slotIndex > 12) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "slotIndex must be between 1 and 12");
+        }
+    }
+
+    private LocalTime resolveSlotTime(Assessment assessment, Integer slotIndex) {
+        int startHour = assessment.getSlotStartHour() != null ? assessment.getSlotStartHour() : 9;
+        return LocalTime.of(startHour, 0).plusHours(slotIndex - 1L);
     }
 }

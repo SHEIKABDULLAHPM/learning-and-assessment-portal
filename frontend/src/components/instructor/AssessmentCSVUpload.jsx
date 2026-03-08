@@ -3,7 +3,10 @@ import { Download, UploadCloud, Loader2, CheckCircle2, XCircle, AlertTriangle, X
 import {
   uploadQuestionsCsv,
   downloadAssessmentQuestionTemplate,
+  ASSESSMENT_QUESTION_CSV_HEADERS,
+  ASSESSMENT_QUESTION_SAMPLE_ROW,
 } from '../../features/assessment/assessmentService';
+import Modal from '../ui/Modal';
 import toast from 'react-hot-toast';
 
 /**
@@ -14,6 +17,7 @@ export default function AssessmentCSVUpload({ assessmentId, onUploadSuccess }) {
   const fileInputRef = useRef(null);
   const [isUploading, setIsUploading] = useState(false);
   const [report, setReport] = useState(null);
+  const [showFormatModal, setShowFormatModal] = useState(false);
 
   const handleFileChange = async (event) => {
     const file = event.target.files[0];
@@ -64,7 +68,7 @@ export default function AssessmentCSVUpload({ assessmentId, onUploadSuccess }) {
       {/* Action buttons */}
       <div className="flex items-center gap-3">
         <button
-          onClick={downloadAssessmentQuestionTemplate}
+          onClick={() => downloadAssessmentQuestionTemplate()}
           className="inline-flex items-center gap-1.5 px-3.5 py-2 border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 font-medium text-sm transition-colors"
         >
           <Download className="h-4 w-4" />
@@ -80,7 +84,7 @@ export default function AssessmentCSVUpload({ assessmentId, onUploadSuccess }) {
         />
 
         <button
-          onClick={() => fileInputRef.current.click()}
+          onClick={() => setShowFormatModal(true)}
           disabled={isUploading}
           className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 disabled:opacity-50 font-medium text-sm transition-colors shadow-sm"
         >
@@ -92,6 +96,68 @@ export default function AssessmentCSVUpload({ assessmentId, onUploadSuccess }) {
           {isUploading ? 'Uploading...' : 'Bulk Upload CSV'}
         </button>
       </div>
+
+      <Modal
+        isOpen={showFormatModal}
+        onClose={() => setShowFormatModal(false)}
+        title="Assessment CSV Format Preview"
+        size="2xl"
+      >
+        <div className="space-y-4">
+          <p className="text-sm text-gray-600">
+            Review this sample format before upload. Keep headers unchanged and quote values containing commas or new lines.
+          </p>
+
+          <div className="overflow-x-auto border border-gray-200 rounded-lg">
+            <table className="min-w-full text-xs">
+              <thead className="bg-gray-50">
+                <tr>
+                  {ASSESSMENT_QUESTION_CSV_HEADERS.map((header) => (
+                    <th key={header} className="px-2 py-2 text-left font-semibold text-gray-600 whitespace-nowrap">
+                      {header}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                <tr className="border-t border-gray-200">
+                  {ASSESSMENT_QUESTION_SAMPLE_ROW.map((cell, idx) => (
+                    <td key={idx} className="px-2 py-2 text-gray-600 whitespace-nowrap">
+                      {cell}
+                    </td>
+                  ))}
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div className="flex items-center justify-end gap-2 pt-2">
+            <button
+              onClick={() => downloadAssessmentQuestionTemplate()}
+              className="inline-flex items-center gap-1.5 px-3 py-2 border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 text-sm font-medium"
+            >
+              <Download className="h-4 w-4" />
+              Download Template
+            </button>
+            <button
+              onClick={() => setShowFormatModal(false)}
+              className="px-3 py-2 border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 text-sm font-medium"
+            >
+              Cancel
+            </button>
+            <button
+              onClick={() => {
+                setShowFormatModal(false);
+                fileInputRef.current?.click();
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 text-sm font-medium"
+            >
+              <UploadCloud className="h-4 w-4" />
+              Continue to Upload
+            </button>
+          </div>
+        </div>
+      </Modal>
 
       {/* Upload report */}
       {report && (

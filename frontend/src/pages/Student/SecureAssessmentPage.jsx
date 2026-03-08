@@ -193,6 +193,8 @@ export default function SecureAssessmentPage() {
   const currentCode = codeMap[currentQuestionId] || '';
   const currentResult = testResults[currentQuestionId];
   const isRunning = runMutation.isPending || submitMutation.isPending;
+  const visibleResultRows = currentResult?.testResults?.filter((tr) => !tr.isHidden) || [];
+  const hiddenResultCount = currentResult?.testResults?.filter((tr) => tr.isHidden).length || 0;
 
   return (
     <div className="h-screen flex flex-col bg-[#1e1e1e] overflow-hidden select-none">
@@ -366,7 +368,7 @@ export default function SecureAssessmentPage() {
                   </div>
 
                   {/* Individual test results */}
-                  {currentResult.testResults?.map((tr, idx) => (
+                  {visibleResultRows.map((tr, idx) => (
                     <div
                       key={tr.testCaseId || idx}
                       className={`border rounded-lg p-3 ${
@@ -376,28 +378,33 @@ export default function SecureAssessmentPage() {
                       <div className="flex items-center justify-between mb-1">
                         <span className="text-xs text-gray-400">
                           Test Case {tr.testCaseOrder || idx + 1}
-                          {tr.isHidden && ' (Hidden)'}
                         </span>
                         <span className={`text-xs font-semibold ${tr.passed ? 'text-green-400' : 'text-red-400'}`}>
                           {tr.passed ? 'PASSED' : 'FAILED'}
                         </span>
                       </div>
-                      {!tr.isHidden && (
-                        <div className="grid grid-cols-2 gap-2 mt-2">
-                          <div>
-                            <span className="text-[10px] text-gray-500 uppercase">Expected</span>
-                            <pre className="text-xs text-gray-300 mt-0.5">{tr.expectedOutput}</pre>
-                          </div>
-                          <div>
-                            <span className="text-[10px] text-gray-500 uppercase">Actual</span>
-                            <pre className={`text-xs mt-0.5 ${tr.passed ? 'text-green-400' : 'text-red-400'}`}>
-                              {tr.actualOutput || '(empty)'}
-                            </pre>
-                          </div>
+                      <div className="grid grid-cols-2 gap-2 mt-2">
+                        <div>
+                          <span className="text-[10px] text-gray-500 uppercase">Expected</span>
+                          <pre className="text-xs text-gray-300 mt-0.5">{tr.expectedOutput}</pre>
                         </div>
-                      )}
+                        <div>
+                          <span className="text-[10px] text-gray-500 uppercase">Actual</span>
+                          <pre className={`text-xs mt-0.5 ${tr.passed ? 'text-green-400' : 'text-red-400'}`}>
+                            {tr.actualOutput || '(empty)'}
+                          </pre>
+                        </div>
+                      </div>
                     </div>
                   ))}
+
+                  {hiddenResultCount > 0 && (
+                    <div className="border border-gray-700 bg-gray-800/40 rounded-lg p-3">
+                      <p className="text-xs text-gray-400">
+                        Hidden test cases were evaluated during submission and included in the final result.
+                      </p>
+                    </div>
+                  )}
 
                   {/* Errors */}
                   {currentResult.error && (
