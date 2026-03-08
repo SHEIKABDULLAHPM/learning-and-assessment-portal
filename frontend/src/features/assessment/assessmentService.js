@@ -68,6 +68,11 @@ export const deleteQuestion = async (questionId) => {
 
 export const deleteAssessmentQuestion = deleteQuestion;
 
+export const updateAssessmentQuestion = async (questionId, question) => {
+  const response = await api.put(`/assessments/questions/${questionId}`, question);
+  return response.data;
+};
+
 // ─── CSV Bulk Upload ──────────────────────────────────────────
 
 export const uploadQuestionsCsv = async (assessmentId, file) => {
@@ -104,32 +109,35 @@ export const ASSESSMENT_QUESTION_CSV_HEADERS = [
   'Hidden Test Case 4 Output',
 ];
 
-export const downloadAssessmentQuestionTemplate = () => {
-  const header = ASSESSMENT_QUESTION_CSV_HEADERS.join(',');
-  const sampleRow = [
-    'Two Sum',
-    'Easy',
-    '"Given an array of integers nums and an integer target, return indices of the two numbers such that they add up to target."',
-    '"First line: n (size of array)\nSecond line: n space-separated integers\nThird line: target"',
-    '"Two space-separated indices"',
-    '"2 <= nums.length <= 10^4\n-10^9 <= nums[i] <= 10^9"',
-    '"4\n2 7 11 15\n9"',
-    '"0 1"',
-    '"3\n1 2 3\n5"',
-    '"1 2"',
-    '"5\n3 2 4 1 5\n6"',
-    '"1 2"',
-    '"4\n1 5 3 7\n8"',
-    '"1 3"',
-    '"6\n0 1 2 3 4 5\n9"',
-    '"4 5"',
-    '"3\n-1 0 1\n0"',
-    '"-1 0 — hidden"',
-    '"2\n1000000 999999\n1999999"',
-    '"0 1"',
-  ].join(',');
-  const csv = header + '\n' + sampleRow + '\n';
-  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+export const ASSESSMENT_QUESTION_SAMPLE_ROW = [
+  'Two Sum',
+  'Easy',
+  'Given an array nums and target, return indices of two numbers adding to target.',
+  'First line n, second line values, third line target',
+  'Two space-separated indices',
+  '2 <= n <= 10^4',
+  '4\\n2 7 11 15\\n9',
+  '0 1',
+  '3\\n1 2 3\\n5',
+  '1 2',
+  '5\\n3 2 4 1 5\\n6',
+  '1 2',
+  '4\\n1 5 3 7\\n8',
+  '1 3',
+  '6\\n0 1 2 3 4 5\\n9',
+  '4 5',
+  '3\\n-1 0 1\\n0',
+  '0 2',
+  '2\\n1000000 999999\\n1999999',
+  '0 1',
+];
+
+export const downloadAssessmentQuestionTemplate = async () => {
+  const response = await api.get('/assessments/questions/template-csv', {
+    responseType: 'blob',
+  });
+
+  const blob = new Blob([response.data], { type: 'text/csv;charset=utf-8;' });
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;
@@ -149,8 +157,13 @@ export const getMyAssessmentQuestions = async (assessmentId, userId) => {
 
 // ─── Slot Booking ─────────────────────────────────────────────
 
-export const bookSlot = async (assessmentId, userId) => {
-  const response = await api.post(`/assessments/${assessmentId}/book`, null, {
+export const getSlotSchedule = async (assessmentId) => {
+  const response = await api.get(`/assessments/${assessmentId}/slot-schedule`);
+  return response.data;
+};
+
+export const bookSlot = async (assessmentId, userId, slotPayload) => {
+  const response = await api.post(`/assessments/${assessmentId}/book`, slotPayload, {
     params: { userId },
   });
   return response.data;
@@ -163,8 +176,25 @@ export const getMySlots = async (userId) => {
   return response.data;
 };
 
-export const getAssessmentSlots = async (assessmentId) => {
-  const response = await api.get(`/assessments/${assessmentId}/slots`);
+export const getAssessmentSlots = async (assessmentId, filters = {}) => {
+  const response = await api.get(`/assessments/${assessmentId}/slots`, {
+    params: filters,
+  });
+  return response.data;
+};
+
+export const createAssessmentSlot = async (assessmentId, data) => {
+  const response = await api.post(`/assessments/${assessmentId}/slots`, data);
+  return response.data;
+};
+
+export const updateAssessmentSlot = async (slotId, data) => {
+  const response = await api.put(`/assessments/slots/${slotId}`, data);
+  return response.data;
+};
+
+export const deleteAssessmentSlot = async (slotId) => {
+  const response = await api.delete(`/assessments/slots/${slotId}`);
   return response.data;
 };
 

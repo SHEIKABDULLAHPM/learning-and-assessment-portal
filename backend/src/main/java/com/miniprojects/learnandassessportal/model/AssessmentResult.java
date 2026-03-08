@@ -44,6 +44,10 @@ public class AssessmentResult {
     @Builder.Default
     private Boolean codeReviewEligible = false;
 
+    @Column(nullable = false)
+    @Builder.Default
+    private Integer attemptNumber = 1;
+
     @Column(columnDefinition = "TEXT")
     private String studentComment;
 

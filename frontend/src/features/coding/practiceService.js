@@ -29,6 +29,72 @@ export const deletePracticeProblem = async (problemId) => {
   return response.data;
 };
 
+export const uploadPracticeProblemsCsv = async (file) => {
+  const formData = new FormData();
+  formData.append('file', file);
+  const response = await api.post('/practice-problems/upload-csv', formData, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+  });
+  return response.data;
+};
+
+export const downloadPracticeQuestionTemplate = async () => {
+  const response = await api.get('/practice-problems/template-csv', {
+    responseType: 'blob',
+  });
+
+  const blob = new Blob([response.data], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = 'practice_questions_template.csv';
+  link.click();
+  URL.revokeObjectURL(url);
+};
+
+export const PRACTICE_QUESTION_SAMPLE_PREVIEW = {
+  headers: [
+    'Title',
+    'Difficulty',
+    'Platform',
+    'Problem URL',
+    'Description',
+    'Tags',
+    'Constraints',
+    'Sample Input',
+    'Expected Output',
+    'Examples',
+    'Example 1 Input',
+    'Example 1 Output',
+    'Example 1 Explanation',
+    'Starter Code Java',
+    'Starter Code Python',
+    'Starter Code Cpp',
+    'Starter Code C',
+    'Starter Code JavaScript',
+  ],
+  row: [
+    'Two Sum',
+    'EASY',
+    'LEETCODE',
+    'https://leetcode.com/problems/two-sum/',
+    'Given nums and target, return two indices',
+    'Array, Hash Table',
+    '2 <= nums.length <= 10^4',
+    '4\\n2 7 11 15\\n9',
+    '0 1',
+    'Classic hash map lookup problem',
+    'nums=[2,7,11,15], target=9',
+    '[0,1]',
+    'nums[0] + nums[1] = 9',
+    'public class Main { ... }',
+    'def solve(): pass',
+    'int main(){ return 0; }',
+    'int main(){ return 0; }',
+    'function solve(input) { }',
+  ],
+};
+
 /**
  * Difficulty color mapping
  */

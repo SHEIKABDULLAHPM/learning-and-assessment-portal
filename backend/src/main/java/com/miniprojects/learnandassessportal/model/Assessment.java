@@ -4,6 +4,7 @@ import jakarta.persistence.*;
 import lombok.*;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
@@ -46,6 +47,16 @@ public class Assessment {
 
     @Column(nullable = false)
     private Integer totalSlots;
+
+    @Column(nullable = false)
+    private LocalDate slotStartDate;
+
+    @Column(nullable = false)
+    private LocalDate slotEndDate;
+
+    @Column(nullable = false)
+    @Builder.Default
+    private Integer slotStartHour = 9;
 
     @Column(nullable = false)
     @Builder.Default

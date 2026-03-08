@@ -5,7 +5,9 @@ import com.miniprojects.learnandassessportal.model.*;
 import com.miniprojects.learnandassessportal.service.AssessmentService;
 import com.miniprojects.learnandassessportal.service.AssessmentQuestionUploadService;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.core.userdetails.UserDetails;
@@ -13,6 +15,7 @@ import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
 
@@ -128,6 +131,13 @@ public class AssessmentController {
         return ResponseEntity.ok(Map.of("message", "Question deleted successfully"));
     }
 
+    @PutMapping("/questions/{questionId}")
+    public ResponseEntity<AssessmentQuestion> updateQuestion(
+            @PathVariable Long questionId,
+            @RequestBody AssessmentQuestionRequest request) {
+        return ResponseEntity.ok(assessmentService.updateQuestion(questionId, request));
+    }
+
     @PostMapping("/{assessmentId}/questions/upload-csv")
     public ResponseEntity<?> uploadQuestionsCsv(
             @PathVariable Long assessmentId,
@@ -141,6 +151,15 @@ public class AssessmentController {
             return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
                     .body(Map.of("error", "Failed to process CSV: " + e.getMessage()));
         }
+    }
+
+    @GetMapping(value = "/questions/template-csv", produces = "text/csv")
+    public ResponseEntity<String> downloadAssessmentTemplateCsv() {
+        String csv = assessmentQuestionUploadService.getTemplateCsv();
+        return ResponseEntity.ok()
+                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=assessment_questions_template.csv")
+                .contentType(new MediaType("text", "csv"))
+                .body(csv);
     }
 
     // ─── Student Question Assignment ──────────────────────────────
@@ -157,9 +176,15 @@ public class AssessmentController {
     @PostMapping("/{assessmentId}/book")
     public ResponseEntity<AssessmentSlot> bookSlot(
             @PathVariable Long assessmentId,
-            @RequestParam Integer userId) {
+            @RequestParam Integer userId,
+            @RequestBody AssessmentSlotRequest request) {
         return ResponseEntity.status(HttpStatus.CREATED)
-                .body(assessmentService.bookSlot(assessmentId, userId));
+                .body(assessmentService.bookSlot(assessmentId, userId, request));
+    }
+
+    @GetMapping("/{assessmentId}/slot-schedule")
+    public ResponseEntity<List<Map<String, Object>>> getSlotSchedule(@PathVariable Long assessmentId) {
+        return ResponseEntity.ok(assessmentService.getSlotSchedule(assessmentId));
     }
 
     @GetMapping("/my-slots")
@@ -168,8 +193,33 @@ public class AssessmentController {
     }
 
     @GetMapping("/{assessmentId}/slots")
-    public ResponseEntity<List<AssessmentSlot>> getAssessmentSlots(@PathVariable Long assessmentId) {
-        return ResponseEntity.ok(assessmentService.getAssessmentSlots(assessmentId));
+    public ResponseEntity<List<AssessmentSlot>> getAssessmentSlots(
+            @PathVariable Long assessmentId,
+            @RequestParam(required = false) String search,
+            @RequestParam(required = false) String status,
+            @RequestParam(required = false) LocalDate slotDate) {
+        return ResponseEntity.ok(assessmentService.getAssessmentSlots(assessmentId, search, status, slotDate));
+    }
+
+    @PostMapping("/{assessmentId}/slots")
+    public ResponseEntity<AssessmentSlot> createAssessmentSlot(
+            @PathVariable Long assessmentId,
+            @RequestBody AssessmentSlotRequest request) {
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(assessmentService.createSlotBookingByInstructor(assessmentId, request));
+    }
+
+    @PutMapping("/slots/{slotId}")
+    public ResponseEntity<AssessmentSlot> updateAssessmentSlot(
+            @PathVariable Long slotId,
+            @RequestBody AssessmentSlotRequest request) {
+        return ResponseEntity.ok(assessmentService.updateAssessmentSlot(slotId, request));
+    }
+
+    @DeleteMapping("/slots/{slotId}")
+    public ResponseEntity<?> deleteAssessmentSlot(@PathVariable Long slotId) {
+        assessmentService.deleteAssessmentSlot(slotId);
+        return ResponseEntity.ok(Map.of("message", "Slot booking deleted successfully"));
     }
 
     // ─── Code Execution (Student) ─────────────────────────────────

@@ -1,12 +1,29 @@
+import { useMemo, useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
-import { ArrowLeft, Users, Calendar, MapPin, Clock, UserCheck, UserX } from 'lucide-react';
-import { getAssessmentSlots, SLOT_STATUS } from '../../features/assessment/assessmentService';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { ArrowLeft, Users, Calendar, MapPin, Clock, UserCheck, UserX, Trash2, Save, Plus } from 'lucide-react';
+import {
+  getAssessmentSlots,
+  updateAssessmentSlot,
+  deleteAssessmentSlot,
+  createAssessmentSlot,
+  SLOT_STATUS,
+} from '../../features/assessment/assessmentService';
 import api from '../../lib/axios';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
+import toast from 'react-hot-toast';
 
 export default function StudentAllocationsPage() {
   const { assessmentId } = useParams();
+  const queryClient = useQueryClient();
+  const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState('');
+  const [dateFilter, setDateFilter] = useState('');
+  const [newBooking, setNewBooking] = useState({
+    studentEmail: '',
+    slotDate: '',
+    slotIndex: '',
+  });
 
   const { data: assessment } = useQuery({
     queryKey: ['assessment-detail', assessmentId],
@@ -17,9 +34,63 @@ export default function StudentAllocationsPage() {
   });
 
   const { data: slots = [], isLoading } = useQuery({
-    queryKey: ['assessment-slots', assessmentId],
-    queryFn: () => getAssessmentSlots(assessmentId),
+    queryKey: ['assessment-slots', assessmentId, search, statusFilter, dateFilter],
+    queryFn: () => getAssessmentSlots(assessmentId, {
+      search: search || undefined,
+      status: statusFilter || undefined,
+      slotDate: dateFilter || undefined,
+    }),
   });
+
+  const updateMutation = useMutation({
+    mutationFn: ({ slotId, data }) => updateAssessmentSlot(slotId, data),
+    onSuccess: () => {
+      toast.success('Booking updated');
+      queryClient.invalidateQueries({ queryKey: ['assessment-slots', assessmentId] });
+    },
+    onError: (err) => toast.error(err.response?.data?.message || 'Failed to update booking'),
+  });
+
+  const deleteMutation = useMutation({
+    mutationFn: (slotId) => deleteAssessmentSlot(slotId),
+    onSuccess: () => {
+      toast.success('Booking deleted');
+      queryClient.invalidateQueries({ queryKey: ['assessment-slots', assessmentId] });
+    },
+    onError: (err) => toast.error(err.response?.data?.message || 'Failed to delete booking'),
+  });
+
+  const createMutation = useMutation({
+    mutationFn: (data) => createAssessmentSlot(assessmentId, data),
+    onSuccess: () => {
+      toast.success('Booking created');
+      setNewBooking({ studentEmail: '', slotDate: '', slotIndex: '' });
+      queryClient.invalidateQueries({ queryKey: ['assessment-slots', assessmentId] });
+    },
+    onError: (err) => toast.error(err.response?.data?.message || 'Failed to create booking'),
+  });
+
+  const dailySlots = useMemo(() => {
+    const startHour = assessment?.slotStartHour ?? 9;
+    return Array.from({ length: 12 }).map((_, idx) => {
+      const hour = startHour + idx;
+      const from = `${String(hour).padStart(2, '0')}:00`;
+      const to = `${String(hour + 1).padStart(2, '0')}:00`;
+      return { slotIndex: idx + 1, label: `${from} - ${to}` };
+    });
+  }, [assessment]);
+
+  const handleCreateBooking = () => {
+    if (!newBooking.studentEmail || !newBooking.slotDate || !newBooking.slotIndex) {
+      toast.error('Email, date and slot are required');
+      return;
+    }
+    createMutation.mutate({
+      studentEmail: newBooking.studentEmail,
+      slotDate: newBooking.slotDate,
+      slotIndex: Number(newBooking.slotIndex),
+    });
+  };
 
   const slotStatusColors = {
     BOOKED: 'bg-blue-100 text-blue-700',
@@ -87,6 +158,70 @@ export default function StudentAllocationsPage() {
         </div>
       </div>
 
+      <div className="bg-white rounded-xl border border-gray-200 p-4 space-y-4">
+        <h3 className="text-sm font-semibold text-gray-800">Create Booking</h3>
+        <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
+          <input
+            type="email"
+            value={newBooking.studentEmail}
+            onChange={(e) => setNewBooking((prev) => ({ ...prev, studentEmail: e.target.value }))}
+            placeholder="Student email"
+            className="border border-gray-300 rounded-lg px-3 py-2 text-sm"
+          />
+          <input
+            type="date"
+            value={newBooking.slotDate}
+            onChange={(e) => setNewBooking((prev) => ({ ...prev, slotDate: e.target.value }))}
+            className="border border-gray-300 rounded-lg px-3 py-2 text-sm"
+          />
+          <select
+            value={newBooking.slotIndex}
+            onChange={(e) => setNewBooking((prev) => ({ ...prev, slotIndex: e.target.value }))}
+            className="border border-gray-300 rounded-lg px-3 py-2 text-sm"
+          >
+            <option value="">Select slot</option>
+            {dailySlots.map((slot) => (
+              <option key={slot.slotIndex} value={slot.slotIndex}>{slot.label}</option>
+            ))}
+          </select>
+          <button
+            onClick={handleCreateBooking}
+            disabled={createMutation.isPending}
+            className="inline-flex items-center justify-center gap-1.5 px-3 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50 text-sm"
+          >
+            <Plus className="h-4 w-4" /> Create
+          </button>
+        </div>
+      </div>
+
+      <div className="bg-white rounded-xl border border-gray-200 p-4">
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          <input
+            type="text"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search by student name/email"
+            className="border border-gray-300 rounded-lg px-3 py-2 text-sm"
+          />
+          <select
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value)}
+            className="border border-gray-300 rounded-lg px-3 py-2 text-sm"
+          >
+            <option value="">All Statuses</option>
+            {Object.keys(SLOT_STATUS).map((status) => (
+              <option key={status} value={status}>{SLOT_STATUS[status].label}</option>
+            ))}
+          </select>
+          <input
+            type="date"
+            value={dateFilter}
+            onChange={(e) => setDateFilter(e.target.value)}
+            className="border border-gray-300 rounded-lg px-3 py-2 text-sm"
+          />
+        </div>
+      </div>
+
       {/* Students Table */}
       {slots.length === 0 ? (
         <div className="text-center py-16 bg-white rounded-xl border border-gray-200">
@@ -102,7 +237,11 @@ export default function StudentAllocationsPage() {
                 <th className="px-5 py-3 text-left text-xs font-semibold text-gray-500 uppercase">Student</th>
                 <th className="px-5 py-3 text-left text-xs font-semibold text-gray-500 uppercase">Email</th>
                 <th className="px-5 py-3 text-left text-xs font-semibold text-gray-500 uppercase">Status</th>
+                <th className="px-5 py-3 text-left text-xs font-semibold text-gray-500 uppercase">Slot Date</th>
+                <th className="px-5 py-3 text-left text-xs font-semibold text-gray-500 uppercase">Slot Time</th>
+                <th className="px-5 py-3 text-left text-xs font-semibold text-gray-500 uppercase">Attempts</th>
                 <th className="px-5 py-3 text-left text-xs font-semibold text-gray-500 uppercase">Booked At</th>
+                <th className="px-5 py-3 text-right text-xs font-semibold text-gray-500 uppercase">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100">
@@ -113,27 +252,50 @@ export default function StudentAllocationsPage() {
                     <div className="flex items-center gap-2">
                       <div className="h-8 w-8 rounded-full bg-blue-100 flex items-center justify-center">
                         <span className="text-xs font-semibold text-blue-600">
-                          {(slot.studentName || slot.studentEmail || 'S').charAt(0).toUpperCase()}
+                          {(slot.student?.fullName || slot.student?.email || 'S').charAt(0).toUpperCase()}
                         </span>
                       </div>
                       <span className="text-sm font-medium text-gray-900">
-                        {slot.studentName || 'Student'}
+                        {slot.student?.fullName || 'Student'}
                       </span>
                     </div>
                   </td>
-                  <td className="px-5 py-3 text-sm text-gray-500">{slot.studentEmail || '—'}</td>
+                  <td className="px-5 py-3 text-sm text-gray-500">{slot.student?.email || '—'}</td>
                   <td className="px-5 py-3">
-                    <span className={`inline-flex items-center gap-1 px-2 py-0.5 text-xs font-semibold rounded-full ${slotStatusColors[slot.status] || 'bg-gray-100 text-gray-600'}`}>
-                      {slot.status === 'COMPLETED' || slot.status === 'CONFIRMED' ? (
-                        <UserCheck className="h-3 w-3" />
-                      ) : slot.status === 'CANCELLED' ? (
-                        <UserX className="h-3 w-3" />
-                      ) : null}
-                      {SLOT_STATUS[slot.status]?.label || slot.status}
-                    </span>
+                    <select
+                      value={slot.status}
+                      onChange={(e) => updateMutation.mutate({
+                        slotId: slot.slotId,
+                        data: { status: e.target.value },
+                      })}
+                      className={`text-xs font-semibold rounded-full px-2 py-1 border ${slotStatusColors[slot.status] || 'bg-gray-100 text-gray-600 border-gray-200'}`}
+                    >
+                      {Object.keys(SLOT_STATUS).map((status) => (
+                        <option key={status} value={status}>{SLOT_STATUS[status].label}</option>
+                      ))}
+                    </select>
+                  </td>
+                  <td className="px-5 py-3 text-sm text-gray-500">
+                    {slot.slotDate ? new Date(`${slot.slotDate}T00:00:00`).toLocaleDateString() : '—'}
+                  </td>
+                  <td className="px-5 py-3 text-sm text-gray-500">
+                    {slot.slotTime || '—'}
+                  </td>
+                  <td className="px-5 py-3 text-sm font-medium text-gray-700">
+                    {slot.attemptCount ?? 0}
                   </td>
                   <td className="px-5 py-3 text-sm text-gray-500">
                     {slot.bookedAt ? new Date(slot.bookedAt).toLocaleString() : '—'}
+                  </td>
+                  <td className="px-5 py-3 text-right">
+                    <button
+                      onClick={() => {
+                        if (confirm('Delete this booking?')) deleteMutation.mutate(slot.slotId);
+                      }}
+                      className="inline-flex items-center gap-1 px-2 py-1 text-xs text-red-600 hover:bg-red-50 rounded"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" /> Delete
+                    </button>
                   </td>
                 </tr>
               ))}

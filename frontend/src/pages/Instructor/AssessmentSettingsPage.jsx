@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 import { useParams, Link, useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
-  ArrowLeft, Calendar, Clock, MapPin, Users, Save, BookOpen
+  ArrowLeft, Calendar, Clock, Users, Save, BookOpen
 } from 'lucide-react';
 import {
   getAssessment, updateAssessmentSettings, ASSESSMENT_STATUS,
@@ -25,8 +25,10 @@ export default function AssessmentSettingsPage() {
     description: '',
     scheduledAt: '',
     durationMinutes: 60,
-    venue: '',
     totalSlots: 30,
+    slotStartDate: '',
+    slotEndDate: '',
+    slotStartHour: 9,
   });
 
   useEffect(() => {
@@ -38,8 +40,10 @@ export default function AssessmentSettingsPage() {
           ? new Date(assessment.scheduledAt).toISOString().slice(0, 16)
           : '',
         durationMinutes: assessment.durationMinutes || 60,
-        venue: assessment.venue || '',
         totalSlots: assessment.totalSlots || 30,
+        slotStartDate: assessment.slotStartDate || '',
+        slotEndDate: assessment.slotEndDate || '',
+        slotStartHour: assessment.slotStartHour ?? 9,
       });
     }
   }, [assessment]);
@@ -67,6 +71,7 @@ export default function AssessmentSettingsPage() {
       ...form,
       durationMinutes: Number(form.durationMinutes),
       totalSlots: Number(form.totalSlots),
+      slotStartHour: Number(form.slotStartHour),
     });
   };
 
@@ -158,19 +163,6 @@ export default function AssessmentSettingsPage() {
             </div>
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1">
-                <MapPin className="h-3.5 w-3.5 inline mr-1" />
-                Venue / Lab
-              </label>
-              <input
-                type="text"
-                value={form.venue}
-                onChange={(e) => setForm({ ...form, venue: e.target.value })}
-                className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-                placeholder="e.g., Lab 201"
-              />
-            </div>
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">
                 <Users className="h-3.5 w-3.5 inline mr-1" />
                 Total Slots
               </label>
@@ -182,6 +174,36 @@ export default function AssessmentSettingsPage() {
                 min="1"
                 max="500"
               />
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">Slot Start Date</label>
+              <input
+                type="date"
+                value={form.slotStartDate}
+                onChange={(e) => setForm({ ...form, slotStartDate: e.target.value })}
+                className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+              />
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">Slot End Date</label>
+              <input
+                type="date"
+                value={form.slotEndDate}
+                onChange={(e) => setForm({ ...form, slotEndDate: e.target.value })}
+                className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+              />
+            </div>
+            <div className="md:col-span-2">
+              <label className="block text-sm font-medium text-gray-700 mb-1">Daily Slot Start Hour</label>
+              <input
+                type="number"
+                min="0"
+                max="12"
+                value={form.slotStartHour}
+                onChange={(e) => setForm({ ...form, slotStartHour: e.target.value })}
+                className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+              />
+              <p className="text-xs text-gray-500 mt-1">12 hourly slots will be generated each day from this hour.</p>
             </div>
           </div>
         </div>

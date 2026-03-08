@@ -1,9 +1,10 @@
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Plus, Code2, ExternalLink, Edit2, Trash2, GripVertical } from 'lucide-react';
+import { Plus, Code2, ExternalLink, Edit2, Trash2 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { getPracticeProblems, deletePracticeProblem, DIFFICULTY_CONFIG, PLATFORM_CONFIG } from '../../features/coding/practiceService';
 import PracticeProblemsModal from './PracticeProblemsModal';
+import PracticeCSVUpload from './PracticeCSVUpload';
 import ConfirmDialog from '../common/ConfirmDialog';
 
 export default function PracticeProblemsSection() {
@@ -45,6 +46,8 @@ export default function PracticeProblemsSection() {
           <Plus className="h-4 w-4 mr-1.5" /> Add Problem
         </button>
       </div>
+
+      <PracticeCSVUpload onUploadSuccess={invalidate} />
 
       {isLoading ? (
         <div className="text-center py-8 text-gray-400 text-sm">Loading problems...</div>

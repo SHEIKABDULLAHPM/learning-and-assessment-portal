@@ -4,6 +4,7 @@ import lombok.Data;
 import lombok.NoArgsConstructor;
 import lombok.AllArgsConstructor;
 
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
 
@@ -18,5 +19,8 @@ public class CreateAssessmentRequest {
     private Integer durationMinutes;
     private String venue;
     private Integer totalSlots;
+    private LocalDate slotStartDate;
+    private LocalDate slotEndDate;
+    private Integer slotStartHour;
     private List<AssessmentQuestionRequest> questions;
 }
