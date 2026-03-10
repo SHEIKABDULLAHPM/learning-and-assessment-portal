@@ -50,7 +50,13 @@ export default function useSecureExam({ enabled = true, onViolation } = {}) {
     if (!enabled) return;
 
     // ── Copy / Cut / Paste ─────────────────────────────────
+    // Allow clipboard within the code editor (textarea, input, Monaco)
     const blockClipboard = (e) => {
+      const tag = e.target?.tagName?.toLowerCase();
+      const isEditable = tag === 'textarea' || tag === 'input'
+        || e.target?.isContentEditable
+        || e.target?.closest?.('.monaco-editor');
+      if (isEditable) return; // allow clipboard inside the editor
       e.preventDefault();
       addViolation('clipboard', `${e.type} action blocked`);
     };
@@ -81,6 +87,15 @@ export default function useSecureExam({ enabled = true, onViolation } = {}) {
 
     // ── Keyboard shortcuts ─────────────────────────────────
     const restrictedKeys = (e) => {
+      // Allow Ctrl+C/V/X inside the code editor (textarea, input, Monaco)
+      const tag = e.target?.tagName?.toLowerCase();
+      const isEditable = tag === 'textarea' || tag === 'input'
+        || e.target?.isContentEditable
+        || e.target?.closest?.('.monaco-editor');
+
+      const isClipboardKey = e.ctrlKey && ['c', 'v', 'x'].includes(e.key.toLowerCase());
+      if (isEditable && isClipboardKey) return; // allow within editor
+
       const blocked =
         // Ctrl+C, Ctrl+V, Ctrl+X, Ctrl+P, Ctrl+S, Ctrl+U, Ctrl+Shift+I
         (e.ctrlKey && ['c', 'v', 'x', 'p', 's', 'u'].includes(e.key.toLowerCase())) ||

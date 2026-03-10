@@ -22,7 +22,7 @@ export default function LoginPage() {
   });
 
   const redirectByRole = (role) => {
-    if (role === 'INSTRUCTOR') {
+    if (role === 'INSTRUCTOR' || role === 'FACULTY') {
       navigate('/instructor/dashboard');
     } else {
       navigate('/student/dashboard');

@@ -45,12 +45,12 @@ public class SchemaMigrationConfig {
                         "SET s.slot_time = TIME(a.scheduled_at) WHERE s.slot_time IS NULL");
                 jdbcTemplate.execute("UPDATE assessment_slots SET slot_index = 1 WHERE slot_index IS NULL");
                 jdbcTemplate.execute("UPDATE assessment_results r " +
-                        "SET attempt_number = (" +
-                        "  SELECT COUNT(*) FROM assessment_results r2 " +
-                        "  WHERE r2.assessment_id = r.assessment_id " +
-                        "    AND r2.student_id = r.student_id " +
-                        "    AND r2.result_id <= r.result_id" +
-                        ") WHERE r.attempt_number IS NULL");
+                        "JOIN (SELECT r2.result_id, COUNT(*) AS rn FROM assessment_results r2 " +
+                        "  JOIN assessment_results r3 ON r3.assessment_id = r2.assessment_id " +
+                        "    AND r3.student_id = r2.student_id AND r3.result_id <= r2.result_id " +
+                        "  WHERE r2.attempt_number IS NULL GROUP BY r2.result_id) tmp " +
+                        "ON r.result_id = tmp.result_id " +
+                        "SET r.attempt_number = tmp.rn");
                 jdbcTemplate.execute("UPDATE assessment_results SET attempt_number = 1 WHERE attempt_number IS NULL");
             } catch (Exception ex) {
                 log.warn("Schema migration guard skipped or partially applied: {}", ex.getMessage());

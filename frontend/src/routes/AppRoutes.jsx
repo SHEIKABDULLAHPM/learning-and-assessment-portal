@@ -59,8 +59,8 @@ export default function AppRoutes() {
         <Route path="/student/assessment/:assessmentId/exam" element={<SecureAssessmentPage />} />
       </Route>
 
-      {/* Instructor routes – only INSTRUCTOR role */}
-      <Route element={<ProtectedRoute allowedRoles="INSTRUCTOR" />}>
+      {/* Instructor routes – INSTRUCTOR and FACULTY roles */}
+      <Route element={<ProtectedRoute allowedRoles={['INSTRUCTOR', 'FACULTY']} />}>
         <Route path="/instructor" element={<InstructorLayout />}>
           <Route index element={<Navigate to="dashboard" replace />} />
           <Route path="dashboard" element={<InstructorDashboard />} />

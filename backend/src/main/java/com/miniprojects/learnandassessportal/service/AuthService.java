@@ -128,6 +128,12 @@ public class AuthService {
             return User.Role.INSTRUCTOR;
         }
 
+        if ("faculty@example.com".equals(normalized)
+                || normalized.startsWith("faculty.")
+                || normalized.contains("@faculty.")) {
+            return User.Role.FACULTY;
+        }
+
         if (normalized.endsWith("@bitsathy.ac.in")) {
             return User.Role.STUDENT;
         }

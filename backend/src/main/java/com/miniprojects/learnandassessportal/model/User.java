@@ -40,7 +40,7 @@ public class User {
     private LocalDateTime createdAt = LocalDateTime.now();
 
     public enum Role {
-        ADMIN, INSTRUCTOR, STUDENT
+        ADMIN, INSTRUCTOR, FACULTY, STUDENT
     }
 
     public enum AccountStatus {

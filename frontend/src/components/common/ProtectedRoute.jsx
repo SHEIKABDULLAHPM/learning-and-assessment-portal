@@ -24,7 +24,9 @@ export default function ProtectedRoute({ allowedRoles, children }) {
 
   // Logged in but wrong role → redirect to their own dashboard
   if (!roles.includes(user.role)) {
-    const home = user.role === 'INSTRUCTOR' ? '/instructor/dashboard' : '/student/dashboard';
+    const home = (user.role === 'INSTRUCTOR' || user.role === 'FACULTY')
+      ? '/instructor/dashboard'
+      : '/student/dashboard';
     return <Navigate to={home} replace />;
   }
 
