@@ -103,6 +103,43 @@ npm run build
 npm run preview
 ```
 
+### Docker Services
+
+`docker-compose.yml` includes:
+
+- `frontend`
+- `backend`
+- `mysql`
+
+### Start With Docker
+
+```bash
+docker compose up -d --build
+```
+
+## Run Complete Project (Frontend + Backend + MySQL)
+
+1. Ensure Docker Desktop is running.
+2. From repository root, create `.env` from `.env.example` and update values.
+3. Start all services:
+
+```bash
+docker compose up -d --build
+```
+
+4. Verify services:
+
+```bash
+docker compose ps
+docker compose logs -f mysql
+docker compose logs -f backend
+docker compose logs -f frontend
+```
+
+5. Access apps:
+- Frontend: `http://localhost:3000`
+- Backend API: `http://localhost:8081`
+
 ## 📁 Project Structure
 
 ```

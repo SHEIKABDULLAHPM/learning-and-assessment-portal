@@ -2,7 +2,7 @@
     "java.configuration.updateBuildConfiguration": "automatic",
     "java.import.maven.enabled": true,
     "java.import.gradle.enabled": false,
-    "java.jdt.ls.vmargs": "-Xmx2G",
+    "java.jdt.ls.vmargs": "-Xmx4G",
     "java.server.launchMode": "Standard",
     "java.import.exclusions": [
         "**/node_modules/**",

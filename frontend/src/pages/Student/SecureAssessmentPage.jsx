@@ -4,6 +4,7 @@ import { useQuery, useMutation } from '@tanstack/react-query';
 import {
   Play, Send, LogOut, ChevronLeft, ChevronRight, Shield, Code2, AlertTriangle
 } from 'lucide-react';
+import Editor from '@monaco-editor/react';
 import { useAuth } from '../../hooks/useAuth';
 import useSecureExam from '../../hooks/useSecureExam';
 import {
@@ -16,7 +17,6 @@ import {
 import { POPULAR_LANGUAGES } from '../../features/coding/codeService';
 import { DEFAULT_STARTER_CODE } from '../../features/coding/practiceService';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
-import WebcamMonitor from '../../components/assessment/WebcamMonitor';
 import ExamTimer from '../../components/assessment/ExamTimer';
 import ViolationAlert from '../../components/assessment/ViolationAlert';
 import AssessmentQuestionPanel from '../../components/assessment/AssessmentQuestionPanel';
@@ -248,8 +248,6 @@ export default function SecureAssessmentPage() {
             onTimeUp={handleTimeUp}
           />
 
-          <WebcamMonitor />
-
           <button
             onClick={handleFinish}
             disabled={finishMutation.isPending}
@@ -324,15 +322,21 @@ export default function SecureAssessmentPage() {
 
           {/* Code Editor */}
           <div className="flex-1 min-h-0" style={{ height: `${100 - outputHeight}%` }}>
-            <textarea
+            <Editor
+              language={currentLang.monacoId}
+              theme="vs-dark"
               value={currentCode}
-              onChange={(e) =>
-                setCodeMap((prev) => ({ ...prev, [currentQuestionId]: e.target.value }))
+              onChange={(value) =>
+                setCodeMap((prev) => ({ ...prev, [currentQuestionId]: value || '' }))
               }
-              className="w-full h-full bg-[#1e1e1e] text-gray-200 font-mono text-sm p-4 resize-none focus:outline-none border-none"
-              spellCheck={false}
-              placeholder="Write your code here..."
-              style={{ tabSize: 4 }}
+              options={{
+                minimap: { enabled: false },
+                fontSize: 14,
+                scrollBeyondLastLine: false,
+                automaticLayout: true,
+                tabSize: 4,
+                wordWrap: 'on',
+              }}
             />
           </div>
 
