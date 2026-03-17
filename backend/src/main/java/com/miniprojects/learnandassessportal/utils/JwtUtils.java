@@ -20,7 +20,7 @@ public class JwtUtils {
     private final String issuer;
 
     public JwtUtils(
-            @Value("${jwt.secret}") String jwtSecret,
+            @Value("${jwt.secret:change-me-to-a-long-64-byte-secret-for-dev-only-please-0123456789}") String jwtSecret,
             @Value("${jwt.access-minutes:15}") long accessMinutes,
             @Value("${jwt.issuer:lap-auth}") String issuer
     ) {
