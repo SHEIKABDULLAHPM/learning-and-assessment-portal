@@ -55,7 +55,7 @@ public class AuthService {
         user.setFullName(request.getFullName());
         user.setEmail(request.getEmail());
         user.setPasswordHash(passwordEncoder.encode(request.getPassword()));
-        user.setRole(determineRole(request.getEmail()));
+        user.setRole(determineRoleForNewUser(request.getEmail()));
 
         return userRepository.save(user);
     }
@@ -66,9 +66,9 @@ public class AuthService {
 
         validatePassword(request.getPassword(), user.getPasswordHash());
 
-        User.Role expectedRole = determineRole(user.getEmail());
-        if (user.getRole() != expectedRole) {
-            user.setRole(expectedRole);
+        // Keep persisted role assignment and only auto-promote to ADMIN when configured.
+        if (shouldAutoPromoteToAdmin(user.getEmail(), user.getRole())) {
+            user.setRole(User.Role.ADMIN);
             userRepository.save(user);
         }
 
@@ -113,19 +113,17 @@ public class AuthService {
 
                 User user = userRepository.findByEmail(email).orElse(null);
 
-                User.Role determinedRole = determineRole(email);
-
                 if (user == null) {
                     user = new User();
                     user.setEmail(email);
                     user.setFullName(name);
-                    user.setRole(determinedRole);
+                    user.setRole(determineRoleForNewUser(email));
                     user.setPasswordHash(
                             passwordEncoder.encode(UUID.randomUUID().toString())
                     );
                     userRepository.save(user);
-                } else if (user.getRole() != determinedRole) {
-                    user.setRole(determinedRole);
+                } else if (shouldAutoPromoteToAdmin(email, user.getRole())) {
+                    user.setRole(User.Role.ADMIN);
                     userRepository.save(user);
                 }
 
@@ -143,7 +141,7 @@ public class AuthService {
         }
     }
 
-    private User.Role determineRole(String email) {
+    private User.Role determineRoleForNewUser(String email) {
         if (email == null) {
             return User.Role.STUDENT;
         }
@@ -154,22 +152,11 @@ public class AuthService {
             return User.Role.ADMIN;
         }
 
-        if ("instructor@example.com".equals(normalized)) {
-            return User.Role.INSTRUCTOR;
-        }
-
-        if ("faculty@example.com".equals(normalized)
-                || normalized.startsWith("faculty.")
-                || normalized.startsWith("proctor.")
-                || normalized.contains("@faculty.")) {
-            return User.Role.FACULTY;
-        }
-
-        if (normalized.endsWith("@bitsathy.ac.in")) {
-            return User.Role.STUDENT;
-        }
-
         return User.Role.STUDENT;
+    }
+
+    private boolean shouldAutoPromoteToAdmin(String email, User.Role currentRole) {
+        return currentRole != User.Role.ADMIN && email != null && isAdminEmail(email.trim().toLowerCase());
     }
 
     private boolean isAdminEmail(String email) {

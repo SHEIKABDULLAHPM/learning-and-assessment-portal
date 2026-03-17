@@ -23,7 +23,7 @@ export default function LoginPage() {
 
   const redirectByRole = (role) => {
     if (role === 'ADMIN') {
-      navigate('/admin/dashboard');
+      navigate('/instructor/dashboard');
     } else if (role === 'INSTRUCTOR') {
       navigate('/instructor/dashboard');
     } else if (role === 'FACULTY') {
