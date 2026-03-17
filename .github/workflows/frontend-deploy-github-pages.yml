@@ -3,6 +3,9 @@ name: frontend-deploy-github-pages
 on:
   push:
     branches: ["main"]
+    paths:
+      - "frontend/**"
+      - ".github/workflows/frontend-deploy-github-pages.yml"
   workflow_dispatch:
 
 permissions:
@@ -45,6 +48,8 @@ jobs:
       - name: Build for GitHub Pages
         env:
           VITE_BASE_PATH: /${{ github.event.repository.name }}/
+          VITE_API_BASE_URL: ${{ secrets.VITE_API_BASE_URL }}
+          VITE_WS_URL: ${{ secrets.VITE_WS_URL }}
         run: pnpm run build:github
 
       - name: Upload Pages artifact

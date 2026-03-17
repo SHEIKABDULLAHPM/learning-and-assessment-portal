@@ -57,6 +57,41 @@ No local Node, Java, Python, pnpm, or mkcert installation is required for the st
 
 ## 🚀 Running the Application
 
+## Hybrid Deployment (Recommended for Your Setup)
+
+Use this model when you want the frontend on GitHub Pages and the backend stack on Docker:
+
+- Frontend: GitHub Pages (workflow `.github/workflows/frontend-deploy-github-pages.yml`)
+- Backend services: Docker (`mysql`, `backend`, `ai-proctoring-engine`, optional proxies)
+
+### 1. Configure frontend build secrets in GitHub
+
+In repository settings, add these Actions secrets:
+
+- `VITE_API_BASE_URL` = your public backend API base URL (example: `https://api.yourdomain.com/api`)
+- `VITE_WS_URL` = your public backend WebSocket endpoint (example: `https://api.yourdomain.com/ws`)
+
+The GitHub Pages workflow injects these values at build time.
+
+### 2. Deploy backend + AI with Docker
+
+From repository root:
+
+```bash
+docker compose up -d --build mysql backend ai-proctoring-engine
+```
+
+Optional HTTPS reverse proxy profile:
+
+```bash
+docker compose --profile https up -d nginx-proxy
+```
+
+### 3. Deploy frontend via GitHub Pages
+
+Push frontend changes to `main` and ensure Pages source is set to GitHub Actions.
+The workflow only runs for frontend and frontend-pages workflow changes.
+
 ### Docker-Only (Recommended)
 
 ```bash

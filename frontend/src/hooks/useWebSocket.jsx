@@ -12,6 +12,7 @@ import SockJS from 'sockjs-client';
  * @returns {{ connected, publish }}
  */
 export default function useWebSocket({ enabled = true, url = '/ws', subscriptions = [] } = {}) {
+  const wsUrl = url || import.meta.env.VITE_WS_URL || '/ws';
   const clientRef = useRef(null);
   const [connected, setConnected] = useState(false);
   const subsRef = useRef(subscriptions);
@@ -30,7 +31,7 @@ export default function useWebSocket({ enabled = true, url = '/ws', subscription
     if (!enabled) return;
 
     const client = new Client({
-      webSocketFactory: () => new SockJS(url),
+      webSocketFactory: () => new SockJS(wsUrl),
       reconnectDelay: 5000,
       heartbeatIncoming: 10000,
       heartbeatOutgoing: 10000,
@@ -60,7 +61,7 @@ export default function useWebSocket({ enabled = true, url = '/ws', subscription
       client.deactivate();
       setConnected(false);
     };
-  }, [enabled, url]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [enabled, wsUrl]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return { connected, publish };
 }
