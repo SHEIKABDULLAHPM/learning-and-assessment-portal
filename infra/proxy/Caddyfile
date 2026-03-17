@@ -1,0 +1,21 @@
+{
+  email {$ACME_EMAIL}
+}
+
+{$APP_DOMAIN} {
+  encode gzip
+  reverse_proxy frontend:80
+}
+
+{$API_DOMAIN} {
+  encode gzip
+  reverse_proxy backend:8081
+}
+
+{$SFU_DOMAIN} {
+  reverse_proxy livekit:7880
+}
+
+{$MINIO_DOMAIN} {
+  reverse_proxy minio:9001
+}

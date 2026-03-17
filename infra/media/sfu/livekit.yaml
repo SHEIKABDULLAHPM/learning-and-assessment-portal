@@ -1,0 +1,28 @@
+port: 7880
+bind_addresses:
+  - 0.0.0.0
+rtc:
+  use_external_ip: true
+  tcp_port: 7881
+  port_range_start: 50000
+  port_range_end: 60000
+  stun_servers:
+    - stun:turn.yourdomain.com:3478
+  turn_servers:
+    - host: turn.yourdomain.com
+      port: 3478
+      protocol: udp
+      username: REPLACE_TURN_STATIC_USERNAME
+      credential: REPLACE_TURN_STATIC_PASSWORD
+    - host: turn.yourdomain.com
+      port: 5349
+      protocol: tls
+      username: REPLACE_TURN_STATIC_USERNAME
+      credential: REPLACE_TURN_STATIC_PASSWORD
+redis:
+  address: redis:6379
+  password: REPLACE_REDIS_PASSWORD
+keys:
+  REPLACE_LIVEKIT_API_KEY: REPLACE_LIVEKIT_API_SECRET
+logging:
+  level: info

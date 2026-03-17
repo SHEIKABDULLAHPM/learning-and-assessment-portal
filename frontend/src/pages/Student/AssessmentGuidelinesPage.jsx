@@ -24,7 +24,7 @@ export default function AssessmentGuidelinesPage() {
 
   const handleStart = () => {
     if (!accepted) return;
-    navigate(`/student/assessment/${assessmentId}/exam`);
+    navigate(`/student/assessment/${assessmentId}/proctoring`);
   };
 
   return (

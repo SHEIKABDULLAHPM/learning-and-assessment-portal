@@ -12,6 +12,7 @@ public class AuthResponse {
     private String role;
     private String token;
     private Integer userId;
+    private String authId;
 
     public AuthResponse(String message, String role, String token) {
         this.message = message;

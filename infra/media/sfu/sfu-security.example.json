@@ -1,0 +1,56 @@
+{
+  "deployment": {
+    "publicDomain": "proctoring.example.com",
+    "signalingWss": "wss://proctoring.example.com/sfu-signal",
+    "region": "ap-south-1"
+  },
+  "iceServers": [
+    {
+      "urls": [
+        "stun:proctoring.example.com:3478"
+      ]
+    },
+    {
+      "urls": [
+        "turn:proctoring.example.com:3478?transport=udp",
+        "turn:proctoring.example.com:3478?transport=tcp",
+        "turns:proctoring.example.com:5349?transport=tcp"
+      ],
+      "credentialType": "ephemeral"
+    }
+  ],
+  "tokenValidation": {
+    "issuer": "learn-assess-backend",
+    "audience": "sfu-media",
+    "requiredClaims": [
+      "sub",
+      "role",
+      "examId",
+      "sessionId",
+      "scope",
+      "jti",
+      "exp"
+    ],
+    "allowedScopes": [
+      "publish:webcam",
+      "publish:mic",
+      "publish:screen",
+      "subscribe:faculty",
+      "subscribe:ai"
+    ]
+  },
+  "policy": {
+    "studentPublishOnlyOwnSession": true,
+    "facultySubscribeAssignedOnly": true,
+    "maxBitrateKbps": 1500,
+    "maxTracksPerStudent": 3,
+    "dropOnInvalidToken": true
+  },
+  "metrics": {
+    "enablePrometheus": true,
+    "labels": {
+      "service": "sfu",
+      "environment": "production"
+    }
+  }
+}

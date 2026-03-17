@@ -1,0 +1,40 @@
+package com.miniprojects.learnandassessportal.model;
+
+import jakarta.persistence.*;
+import lombok.*;
+
+import java.time.LocalDateTime;
+
+@Entity
+@Table(name = "proctoring_violations")
+@Data
+@Builder
+@NoArgsConstructor
+@AllArgsConstructor
+public class ProctoringViolation {
+
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
+
+    @ManyToOne
+    @JoinColumn(name = "session_id", nullable = false)
+    private ProctoringSession session;
+
+    @Column(nullable = false)
+    private String violationType;
+
+    @Builder.Default
+    private String severity = "MEDIUM";
+
+    private Double confidence;
+
+    @Column(columnDefinition = "TEXT")
+    private String details;
+
+    private String frameId;
+
+    @Builder.Default
+    @Column(nullable = false)
+    private LocalDateTime detectedAt = LocalDateTime.now();
+}

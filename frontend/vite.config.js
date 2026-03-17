@@ -1,14 +1,42 @@
+/* eslint-env node */
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
+import fs from 'fs'
+import path from 'path'
+import { fileURLToPath } from 'url'
+
+const __filename = fileURLToPath(import.meta.url)
+const __dirname = path.dirname(__filename)
+
+const certDir = path.join(__dirname, '.certs')
+const env = globalThis.process?.env || {}
+const keyPath = env.VITE_HTTPS_KEY || path.join(certDir, 'localhost-key.pem')
+const certPath = env.VITE_HTTPS_CERT || path.join(certDir, 'localhost.pem')
+const httpsConfig = fs.existsSync(keyPath) && fs.existsSync(certPath)
+  ? { key: fs.readFileSync(keyPath), cert: fs.readFileSync(certPath) }
+  : undefined
 
 // https://vite.dev/config/
 export default defineConfig({
+  base: env.VITE_BASE_PATH || '/',
   plugins: [react()],
   server: {
+    https: httpsConfig,
+    host: true,
+    strictPort: true,
+    hmr: {
+      // Allow HMR when accessing via LAN IP
+      host: env.VITE_HMR_HOST || 'localhost',
+    },
     proxy: {
       '/api': {
         target: 'http://localhost:8081',
         changeOrigin: true,
+      },
+      '/ws': {
+        target: 'http://localhost:8081',
+        changeOrigin: true,
+        ws: true,
       },
     },
   },

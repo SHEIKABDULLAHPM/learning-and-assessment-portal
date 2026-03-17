@@ -23,6 +23,9 @@ public class User {
     @Column(nullable = false, unique = true)
     private String email;
 
+    @Column(unique = true)
+    private String authId;
+
     @Column(nullable = false)
     private String passwordHash;
 
@@ -35,12 +38,12 @@ public class User {
     @Builder.Default
     private AccountStatus accountStatus = AccountStatus.ACTIVE;
 
-    @Column(nullable = false)
+    @Column
     @Builder.Default
     private LocalDateTime createdAt = LocalDateTime.now();
 
     public enum Role {
-        ADMIN, INSTRUCTOR, FACULTY, STUDENT
+        INSTRUCTOR, FACULTY, STUDENT
     }
 
     public enum AccountStatus {

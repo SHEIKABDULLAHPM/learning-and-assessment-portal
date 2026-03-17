@@ -8,10 +8,12 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.jdbc.core.ConnectionCallback;
 import org.springframework.jdbc.core.JdbcTemplate;
 
+import java.sql.Connection;
 import java.sql.DatabaseMetaData;
 import java.sql.ResultSet;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 @Configuration
 public class SchemaMigrationConfig {
@@ -22,6 +24,8 @@ public class SchemaMigrationConfig {
     CommandLineRunner ensureSlotSchedulingSchema(JdbcTemplate jdbcTemplate) {
         return args -> {
             try {
+                // Proctoring tables are now managed by JPA entities – do NOT drop them.
+
                 ensureColumn(jdbcTemplate, "assessments", "slot_start_date", "DATE NULL");
                 ensureColumn(jdbcTemplate, "assessments", "slot_end_date", "DATE NULL");
                 ensureColumn(jdbcTemplate, "assessments", "slot_start_hour", "INT NULL");
@@ -32,6 +36,13 @@ public class SchemaMigrationConfig {
                 ensureColumn(jdbcTemplate, "assessment_results", "attempt_number", "INT NULL");
 
                 dropLegacyUniqueIndexOnAssessmentSlots(jdbcTemplate);
+
+                ensureColumn(jdbcTemplate, "refresh_tokens", "issued_at", "DATETIME NULL");
+                ensureColumn(jdbcTemplate, "refresh_tokens", "created_at", "DATETIME NULL");
+                ensureColumn(jdbcTemplate, "refresh_tokens", "revoked", "TINYINT(1) NOT NULL DEFAULT 0");
+
+                // ADMIN role has been removed; normalize legacy records.
+                jdbcTemplate.execute("UPDATE users SET role = 'FACULTY' WHERE role = 'ADMIN'");
 
                 // Backfill defaults for existing data when possible
                 jdbcTemplate.execute("UPDATE assessments SET slot_start_date = DATE(scheduled_at) WHERE slot_start_date IS NULL");
@@ -52,10 +63,79 @@ public class SchemaMigrationConfig {
                         "ON r.result_id = tmp.result_id " +
                         "SET r.attempt_number = tmp.rn");
                 jdbcTemplate.execute("UPDATE assessment_results SET attempt_number = 1 WHERE attempt_number IS NULL");
+                jdbcTemplate.execute("UPDATE refresh_tokens SET issued_at = NOW() WHERE issued_at IS NULL");
+                jdbcTemplate.execute("UPDATE refresh_tokens SET created_at = issued_at WHERE created_at IS NULL");
+                jdbcTemplate.execute("UPDATE refresh_tokens SET revoked = 0 WHERE revoked IS NULL");
             } catch (Exception ex) {
                 log.warn("Schema migration guard skipped or partially applied: {}", ex.getMessage());
             }
         };
+    }
+
+    private void dropLegacyProctoringTables(JdbcTemplate jdbcTemplate) {
+        List<String> proctoringTables = jdbcTemplate.execute((ConnectionCallback<List<String>>) conn -> {
+            List<String> matches = new ArrayList<>();
+            DatabaseMetaData meta = conn.getMetaData();
+            String catalog = conn.getCatalog();
+            String schema = conn.getSchema();
+
+            try (ResultSet rs = meta.getTables(catalog, schema, "%", new String[]{"TABLE"})) {
+                while (rs.next()) {
+                    String table = rs.getString("TABLE_NAME");
+                    if (table == null) {
+                        continue;
+                    }
+                    String lower = table.toLowerCase(Locale.ROOT);
+                    if (lower.contains("proctor")) {
+                        matches.add(table);
+                    }
+                }
+            }
+            return matches;
+        });
+
+        if (proctoringTables == null || proctoringTables.isEmpty()) {
+            return;
+        }
+
+        jdbcTemplate.execute((ConnectionCallback<Void>) conn -> {
+            boolean supportsFkToggle = isMySqlLike(conn);
+            if (supportsFkToggle) {
+                jdbcTemplate.execute("SET FOREIGN_KEY_CHECKS=0");
+            }
+            try {
+                for (String table : proctoringTables) {
+                    jdbcTemplate.execute("DROP TABLE IF EXISTS " + quoteIdentifier(conn, table));
+                    log.info("Dropped legacy proctoring table {}", table);
+                }
+            } finally {
+                if (supportsFkToggle) {
+                    jdbcTemplate.execute("SET FOREIGN_KEY_CHECKS=1");
+                }
+            }
+            return null;
+        });
+    }
+
+    private boolean isMySqlLike(Connection conn) {
+        try {
+            String product = conn.getMetaData().getDatabaseProductName();
+            return product != null && product.toLowerCase(Locale.ROOT).contains("mysql");
+        } catch (Exception ex) {
+            return false;
+        }
+    }
+
+    private String quoteIdentifier(Connection conn, String identifier) {
+        try {
+            String quote = conn.getMetaData().getIdentifierQuoteString();
+            if (quote == null || quote.isBlank()) {
+                return identifier;
+            }
+            return quote + identifier + quote;
+        } catch (Exception ex) {
+            return identifier;
+        }
     }
 
     private void dropLegacyUniqueIndexOnAssessmentSlots(JdbcTemplate jdbcTemplate) {

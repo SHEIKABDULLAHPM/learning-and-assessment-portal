@@ -2,6 +2,7 @@ package com.miniprojects.learnandassessportal.service;
 
 import com.miniprojects.learnandassessportal.dto.AuthResponse;
 import com.miniprojects.learnandassessportal.dto.LoginRequest;
+import com.miniprojects.learnandassessportal.dto.RoleLoginRequest;
 import com.miniprojects.learnandassessportal.dto.RegisterRequest;
 import com.miniprojects.learnandassessportal.dto.GoogleLoginRequest;
 import com.miniprojects.learnandassessportal.model.User;
@@ -54,9 +55,7 @@ public class AuthService {
         User user = userRepository.findByEmail(request.getEmail())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "User not found"));
 
-        if (!passwordEncoder.matches(request.getPassword(), user.getPasswordHash())) {
-            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid credentials");
-        }
+        validatePassword(request.getPassword(), user.getPasswordHash());
 
         User.Role expectedRole = determineRole(user.getEmail());
         if (user.getRole() != expectedRole) {
@@ -67,8 +66,26 @@ public class AuthService {
         return user;
     }
 
-    public String generateTokenForUser(User user) {
-        return jwtUtils.generateToken(user);
+    public User loginByAuthId(RoleLoginRequest request, User.Role requiredRole) {
+        User user = userRepository.findByAuthId(request.getAuthId())
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "User not found"));
+
+        validatePassword(request.getPassword(), user.getPasswordHash());
+
+        if (requiredRole != null && user.getRole() != requiredRole) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Access denied for this role");
+        }
+
+        return user;
+    }
+
+    public String generateAccessTokenForUser(User user) {
+        return jwtUtils.generateAccessToken(user);
+    }
+
+    public User loadUserByEmail(String email) {
+        return userRepository.findByEmail(email)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "User not found"));
     }
 
     public AuthResponse googleLogin(GoogleLoginRequest request) {
@@ -103,7 +120,7 @@ public class AuthService {
                     userRepository.save(user);
                 }
 
-                String token = jwtUtils.generateToken(user);
+                String token = jwtUtils.generateAccessToken(user);
                 AuthResponse response = new AuthResponse("Login Successful", user.getRole().name(), token);
                 response.setUserId(user.getUserId());
                 return response;
@@ -130,6 +147,7 @@ public class AuthService {
 
         if ("faculty@example.com".equals(normalized)
                 || normalized.startsWith("faculty.")
+                || normalized.startsWith("proctor.")
                 || normalized.contains("@faculty.")) {
             return User.Role.FACULTY;
         }
@@ -139,5 +157,11 @@ public class AuthService {
         }
 
         return User.Role.STUDENT;
+    }
+
+    private void validatePassword(String rawPassword, String encodedPassword) {
+        if (!passwordEncoder.matches(rawPassword, encodedPassword)) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid credentials");
+        }
     }
 }

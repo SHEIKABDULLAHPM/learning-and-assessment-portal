@@ -1,0 +1,30 @@
+"""
+AI Proctoring Engine - Configuration
+"""
+import os
+from dotenv import load_dotenv
+
+load_dotenv()
+
+# Flask
+SECRET_KEY = os.getenv("SECRET_KEY", "proctoring-secret-key-change-in-production")
+DEBUG = os.getenv("DEBUG", "false").lower() == "true"
+
+# Backend communication
+BACKEND_URL = os.getenv("BACKEND_URL", "http://backend:8081")
+BACKEND_VIOLATION_ENDPOINT = f"{BACKEND_URL}/api/proctoring/violations/report"
+
+# Detection thresholds
+YOLO_CONFIDENCE = float(os.getenv("YOLO_CONFIDENCE", "0.5"))
+FACE_MATCH_THRESHOLD = float(os.getenv("FACE_MATCH_THRESHOLD", "0.6"))
+HEAD_POSE_THRESHOLD = float(os.getenv("HEAD_POSE_THRESHOLD", "25.0"))
+EYE_CLOSED_THRESHOLD = float(os.getenv("EYE_CLOSED_THRESHOLD", "0.22"))
+EYE_CLOSED_CONSECUTIVE_FRAMES = int(os.getenv("EYE_CLOSED_CONSECUTIVE_FRAMES", "10"))
+NOISE_THRESHOLD = float(os.getenv("NOISE_THRESHOLD", "0.7"))
+
+# Frame processing
+FRAME_SKIP = int(os.getenv("FRAME_SKIP", "3"))  # Process every Nth frame
+MAX_SESSIONS = int(os.getenv("MAX_SESSIONS", "50"))
+
+# Face embeddings storage
+FACE_EMBEDDINGS_DIR = os.getenv("FACE_EMBEDDINGS_DIR", "/app/face_embeddings")

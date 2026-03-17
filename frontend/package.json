@@ -6,6 +6,8 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
+    "build:github": "vite build && node scripts/copy-404.mjs",
+    "deploy:github": "pnpm run build:github",
     "lint": "eslint .",
     "preview": "vite preview"
   },

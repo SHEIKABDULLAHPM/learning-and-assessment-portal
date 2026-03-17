@@ -1,16 +1,51 @@
-# React + Vite
+# Frontend (Vite + React)
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+## Local development
 
-Currently, two official plugins are available:
+1. Install dependencies:
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Babel](https://babeljs.io/) (or [oxc](https://oxc.rs) when used in [rolldown-vite](https://vite.dev/guide/rolldown)) for Fast Refresh
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/) for Fast Refresh
+```bash
+pnpm install
+```
 
-## React Compiler
+2. Start dev server:
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+```bash
+pnpm run dev
+```
 
-## Expanding the ESLint configuration
+## GitHub Pages deployment
 
-If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and [`typescript-eslint`](https://typescript-eslint.io) in your project.
+This repository includes an automated GitHub Pages deployment workflow:
+
+- Workflow file: `.github/workflows/frontend-deploy-github-pages.yml`
+- Frontend build location: `frontend/`
+- Output directory: `frontend/dist`
+
+### One-time GitHub setup
+
+1. Push your changes to the `main` branch.
+2. In GitHub, open repository settings.
+3. Go to **Pages**.
+4. Under **Build and deployment**, set **Source** to **GitHub Actions**.
+
+### How the deployment works
+
+- The workflow installs dependencies with `pnpm`.
+- It builds with `VITE_BASE_PATH=/<repo-name>/` so assets resolve correctly on Pages.
+- It creates `dist/404.html` from `dist/index.html` for SPA route refresh handling.
+- It uploads the artifact and deploys via GitHub Pages actions.
+
+### Manual local test for Pages build
+
+Use your real repository name in place of `my-repo`:
+
+```bash
+VITE_BASE_PATH=/my-repo/ pnpm run build:github
+pnpm run preview
+```
+
+## Notes
+
+- Router basename is automatically taken from Vite base URL.
+- If API URLs are environment-specific, configure them through Vite environment variables during build.

@@ -1,11 +1,14 @@
 import { Routes, Route, Navigate } from 'react-router-dom';
 import LoginPage from '../pages/Auth/LoginPage';
+import InstructorLoginPage from '../pages/Auth/InstructorLoginPage';
+import FacultyLoginPage from '../pages/Auth/FacultyLoginPage';
 import RegisterPage from '../pages/Auth/RegisterPage';
 import StudentLayout from '../features/student/StudentLayout';
 import StudentDashboard from '../pages/Student/StudentDashboard';
 import CourseListPage from '../pages/Student/CourseListPage';
 import CoursePlayerPage from '../pages/Student/CoursePlayerPage';
 import InstructorLayout from '../features/instructor/InstructorLayout';
+import FacultyLayout from '../features/faculty/FacultyLayout';
 import InstructorDashboard from '../pages/Instructor/InstructorDashboard';
 import MyCoursesPage from '../pages/Instructor/MyCoursesPage';
 import CreateCourseForm from '../pages/Instructor/CreateCourseForm';
@@ -31,11 +34,17 @@ import StudentAllocationsPage from '../pages/Instructor/StudentAllocationsPage';
 import AssessmentResultsPage from '../pages/Instructor/AssessmentResultsPage';
 import ReviewSubmissionsPage from '../pages/Instructor/ReviewSubmissionsPage';
 
+// Proctoring pages
+import ProctoringSetupPage from '../pages/Student/ProctoringSetupPage';
+import FacultyMonitorDashboard from '../pages/Instructor/FacultyMonitorDashboard';
+
 export default function AppRoutes() {
   return (
     <Routes>
       <Route path="/" element={<Navigate to="/login" replace />} />
       <Route path="/login" element={<LoginPage />} />
+      <Route path="/instructor/login" element={<InstructorLoginPage />} />
+      <Route path="/faculty/login" element={<FacultyLoginPage />} />
       <Route path="/register" element={<RegisterPage />} />
 
       {/* Student routes – only STUDENT role */}
@@ -57,10 +66,12 @@ export default function AppRoutes() {
         <Route path="/student/assessment/:assessmentId/guidelines" element={<AssessmentGuidelinesPage />} />
         {/* Assessment – secure exam (full-screen) */}
         <Route path="/student/assessment/:assessmentId/exam" element={<SecureAssessmentPage />} />
+        {/* Proctoring – setup page before exam */}
+        <Route path="/student/assessment/:assessmentId/proctoring" element={<ProctoringSetupPage />} />
       </Route>
 
-      {/* Instructor routes – INSTRUCTOR and FACULTY roles */}
-      <Route element={<ProtectedRoute allowedRoles={['INSTRUCTOR', 'FACULTY']} />}>
+      {/* Instructor routes – INSTRUCTOR role only */}
+      <Route element={<ProtectedRoute allowedRoles="INSTRUCTOR" />}>
         <Route path="/instructor" element={<InstructorLayout />}>
           <Route index element={<Navigate to="dashboard" replace />} />
           <Route path="dashboard" element={<InstructorDashboard />} />
@@ -76,6 +87,15 @@ export default function AppRoutes() {
           <Route path="assessments/:assessmentId/students" element={<StudentAllocationsPage />} />
           <Route path="assessments/:assessmentId/results" element={<AssessmentResultsPage />} />
           <Route path="assessments/reviews" element={<ReviewSubmissionsPage />} />
+        </Route>
+      </Route>
+
+      {/* Faculty routes – FACULTY role only */}
+      <Route element={<ProtectedRoute allowedRoles="FACULTY" />}>
+        <Route path="/faculty" element={<FacultyLayout />}>
+          <Route index element={<Navigate to="dashboard" replace />} />
+          <Route path="dashboard" element={<FacultyMonitorDashboard />} />
+          <Route path="proctoring" element={<FacultyMonitorDashboard />} />
         </Route>
       </Route>
 

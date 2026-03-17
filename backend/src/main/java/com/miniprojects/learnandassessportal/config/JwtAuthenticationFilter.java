@@ -70,6 +70,10 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
     private String extractTokenFromCookies(HttpServletRequest request) {
         if (request.getCookies() == null) return null;
         for (Cookie c : request.getCookies()) {
+            if ("access_token".equals(c.getName())) return c.getValue();
+        }
+        // Backward-compatible fallback
+        for (Cookie c : request.getCookies()) {
             if ("jwt".equals(c.getName())) return c.getValue();
         }
         return null;
