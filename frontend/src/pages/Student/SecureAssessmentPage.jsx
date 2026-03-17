@@ -1,5 +1,5 @@
-import { useState, useCallback, useEffect } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import { useState, useCallback, useEffect, useRef } from 'react';
+import { useParams, useNavigate, useLocation } from 'react-router-dom';
 import { useQuery, useMutation } from '@tanstack/react-query';
 import {
   Play, Send, LogOut, ChevronLeft, ChevronRight, Shield, Code2, AlertTriangle
@@ -7,6 +7,7 @@ import {
 import Editor from '@monaco-editor/react';
 import { useAuth } from '../../hooks/useAuth';
 import useSecureExam from '../../hooks/useSecureExam';
+import useProctoring from '../../hooks/useProctoring';
 import {
   getAssessment,
   getMyAssessmentQuestions,
@@ -25,7 +26,11 @@ import toast from 'react-hot-toast';
 export default function SecureAssessmentPage() {
   const { assessmentId } = useParams();
   const navigate = useNavigate();
+  const location = useLocation();
   const { user } = useAuth();
+
+  // Get sessionId passed from ProctoringSetupPage
+  const sessionId = location.state?.sessionId;
 
   // Security state
   const [currentViolation, setCurrentViolation] = useState(null);
@@ -36,7 +41,41 @@ export default function SecureAssessmentPage() {
     setViolationCount((c) => c + 1);
   }, []);
 
-  useSecureExam({ enabled: true, onViolation: handleViolation });
+  useSecureExam({ enabled: true, onViolation: handleViolation, sessionId });
+
+  // Resume proctoring session — continues webcam/screen capture and AI analysis
+  const {
+    status: proctoringStatus,
+    streamHealth,
+    webcamReady,
+    monitoringReady,
+    secureContext,
+    mediaSupport = { webcam: false },
+    mediaErrors = {},
+    videoRef: proctoringVideoRef,
+    canvasRef: proctoringCanvasRef,
+    startExamSession,
+    endSession: endProctoringSession,
+  } = useProctoring({
+    assessmentId,
+    enabled: !!sessionId,
+    existingSessionId: sessionId,
+    onViolation: handleViolation,
+  });
+  const examActivationRequestedRef = useRef(false);
+
+  useEffect(() => {
+    if (!sessionId || !monitoringReady || examActivationRequestedRef.current) {
+      return;
+    }
+
+    examActivationRequestedRef.current = true;
+    startExamSession().then((started) => {
+      if (!started) {
+        examActivationRequestedRef.current = false;
+      }
+    });
+  }, [monitoringReady, sessionId, startExamSession]);
 
   // Question state
   const [activeQuestionIdx, setActiveQuestionIdx] = useState(0);
@@ -112,6 +151,7 @@ export default function SecureAssessmentPage() {
   const finishMutation = useMutation({
     mutationFn: () => finishAssessment(assessmentId, user.userId),
     onSuccess: () => {
+      endProctoringSession();
       toast.success('Assessment completed!');
       navigate(`/student/assessment/${assessmentId}/result`);
     },
@@ -195,9 +235,71 @@ export default function SecureAssessmentPage() {
   const isRunning = runMutation.isPending || submitMutation.isPending;
   const visibleResultRows = currentResult?.testResults?.filter((tr) => !tr.isHidden) || [];
   const hiddenResultCount = currentResult?.testResults?.filter((tr) => tr.isHidden).length || 0;
+  const requiresMonitoringPrompt = !monitoringReady || ['MEDIA_SETUP_REQUIRED', 'RESUMING'].includes(proctoringStatus);
 
   return (
     <div className="h-screen flex flex-col bg-[#1e1e1e] overflow-hidden select-none">
+      {/* Hidden proctoring video/canvas elements for AI frame capture */}
+      <video ref={proctoringVideoRef} autoPlay playsInline muted className="hidden" />
+      <canvas ref={proctoringCanvasRef} className="hidden" />
+
+      {requiresMonitoringPrompt && (
+        <div className="absolute inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-6">
+          <div className="w-full max-w-lg rounded-2xl border border-gray-700 bg-[#1f1f1f] p-6 text-white shadow-2xl">
+            <div className="flex items-center gap-3 mb-4">
+              <Shield className="h-6 w-6 text-amber-400" />
+              <div>
+                <h2 className="text-lg font-semibold">Monitoring Access Required</h2>
+                <p className="text-sm text-gray-400">Camera access must remain active before the exam can continue.</p>
+              </div>
+            </div>
+
+            {!secureContext && (
+              <p className="rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-sm text-red-300 mb-3">
+                Secure media capture requires HTTPS or localhost.
+              </p>
+            )}
+
+            {!mediaSupport.webcam && (
+              <p className="rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-sm text-red-300 mb-3">
+                Your browser does not support the required camera capture APIs.
+              </p>
+            )}
+
+            {mediaErrors.webcam && (
+              <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm text-amber-200 space-y-1 mb-4">
+                {mediaErrors.webcam && <p>{mediaErrors.webcam.message}</p>}
+              </div>
+            )}
+
+            <div className="grid gap-2 text-sm text-gray-300 mb-5">
+              <div className="flex items-center justify-between rounded-lg bg-white/5 px-3 py-2">
+                <span>Camera</span>
+                <span className={webcamReady ? 'text-green-400' : 'text-red-300'}>{webcamReady ? 'Ready' : 'Not connected'}</span>
+              </div>
+              <div className="flex items-center justify-between rounded-lg bg-white/5 px-3 py-2">
+                <span>Monitoring session</span>
+                <span className="text-amber-300">{proctoringStatus}</span>
+              </div>
+            </div>
+
+            <button
+              onClick={() => {
+                examActivationRequestedRef.current = true;
+                startExamSession().then((started) => {
+                  if (!started) {
+                    examActivationRequestedRef.current = false;
+                  }
+                });
+              }}
+              className="w-full rounded-xl bg-amber-500 px-4 py-3 text-sm font-semibold text-black hover:bg-amber-400 transition"
+            >
+              Enable Monitoring And Continue
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Violation alert */}
       <ViolationAlert
         violation={currentViolation}
@@ -236,6 +338,13 @@ export default function SecureAssessmentPage() {
         </div>
 
         <div className="flex items-center gap-4">
+          {streamHealth !== 'HEALTHY' && (
+            <span className="text-xs text-amber-300 flex items-center gap-1">
+              <AlertTriangle className="h-3.5 w-3.5" />
+              {streamHealth === 'OFFLINE' ? 'Connection lost' : 'Monitoring recovering'}
+            </span>
+          )}
+
           {violationCount > 0 && (
             <span className="text-xs text-red-400 flex items-center gap-1">
               <AlertTriangle className="h-3.5 w-3.5" />

@@ -37,8 +37,15 @@ services:
       JDOODLE_CLIENT_ID: ${JDOODLE_CLIENT_ID}
       JDOODLE_CLIENT_SECRET: ${JDOODLE_CLIENT_SECRET}
       CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-*}
+      AI_SERVICE_URL: ${AI_SERVICE_URL:-http://ai-proctoring-engine:5000}
     volumes:
       - uploads_data:/app/uploads
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z localhost ${SERVER_PORT:-8081} || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 40s
     depends_on:
       mysql:
         condition: service_healthy
@@ -55,15 +62,220 @@ services:
     restart: unless-stopped
     ports:
       - "0.0.0.0:${FRONTEND_PORT:-3000}:80"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1/ || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
     depends_on:
-      - backend
+      backend:
+        condition: service_healthy
     networks:
       - lap-network
+
+  ai-proctoring-engine:
+    build:
+      context: ./ai-proctoring-engine
+      dockerfile: Dockerfile
+    container_name: lap-ai-proctoring
+    restart: unless-stopped
+    ports:
+      - "0.0.0.0:${AI_SERVICE_PORT:-5000}:5000"
+    environment:
+      BACKEND_URL: http://backend:${SERVER_PORT:-8081}
+      YOLO_CONFIDENCE: ${YOLO_CONFIDENCE:-0.5}
+      FACE_MATCH_THRESHOLD: ${FACE_MATCH_THRESHOLD:-0.6}
+      MAX_SESSIONS: ${MAX_SESSIONS:-50}
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request,sys; urllib.request.urlopen('http://localhost:5000/health', timeout=3); sys.exit(0)",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 20
+      start_period: 90s
+    depends_on:
+      backend:
+        condition: service_healthy
+    networks:
+      - lap-network
+
+  caddy:
+    profiles: ["prod"]
+    image: caddy:2.8
+    container_name: lap-caddy
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      APP_DOMAIN: ${APP_DOMAIN:-app.yourdomain.com}
+      API_DOMAIN: ${API_DOMAIN:-api.yourdomain.com}
+      SFU_DOMAIN: ${SFU_DOMAIN:-sfu.yourdomain.com}
+      MINIO_DOMAIN: ${MINIO_DOMAIN:-storage.yourdomain.com}
+      ACME_EMAIL: ${ACME_EMAIL:-ops@yourdomain.com}
+    volumes:
+      - ./infra/proxy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - frontend
+      - backend
+      - livekit
+      - minio
+    networks:
+      - lap-network
+
+  nginx-proxy:
+    profiles: ["https"]
+    image: nginx:1.27-alpine
+    container_name: lap-nginx-proxy
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      NGINX_DOMAIN: ${NGINX_DOMAIN:-skillstreak.com}
+    command: >
+      /bin/sh -c "
+      CERT_DIR=/etc/letsencrypt/live/$${NGINX_DOMAIN};
+      if [ -f $${CERT_DIR}/fullchain.pem ] && [ -f $${CERT_DIR}/privkey.pem ]; then
+        envsubst '$${NGINX_DOMAIN}' < /etc/nginx/templates/https.conf.template > /etc/nginx/conf.d/default.conf;
+      else
+        envsubst '$${NGINX_DOMAIN}' < /etc/nginx/templates/http.conf.template > /etc/nginx/conf.d/default.conf;
+      fi;
+      nginx -g 'daemon off;'
+      "
+    volumes:
+      - ./infra/proxy/nginx/http.conf.template:/etc/nginx/templates/http.conf.template:ro
+      - ./infra/proxy/nginx/https.conf.template:/etc/nginx/templates/https.conf.template:ro
+      - ./infra/proxy/letsencrypt/www:/var/www/certbot
+      - ./infra/proxy/letsencrypt/conf:/etc/letsencrypt
+    depends_on:
+      - frontend
+      - backend
+      - ai-proctoring-engine
+    networks:
+      - lap-network
+
+  certbot:
+    profiles: ["https"]
+    image: certbot/certbot:latest
+    container_name: lap-certbot
+    volumes:
+      - ./infra/proxy/letsencrypt/www:/var/www/certbot
+      - ./infra/proxy/letsencrypt/conf:/etc/letsencrypt
+
+  postgres:
+    profiles: ["prod"]
+    image: postgres:16
+    container_name: lap-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-learning_portal}
+      POSTGRES_USER: ${POSTGRES_USER:-lap_app}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-replace-with-strong-password}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-lap_app} -d ${POSTGRES_DB:-learning_portal}"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+    networks:
+      - lap-network
+
+  redis:
+    profiles: ["prod"]
+    image: redis:7-alpine
+    container_name: lap-redis
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD:-replace-with-strong-password}"]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD:-replace-with-strong-password}", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+    networks:
+      - lap-network
+
+  minio:
+    profiles: ["prod"]
+    image: minio/minio:latest
+    container_name: lap-minio
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-lapminio}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-replace-with-strong-password}
+    volumes:
+      - minio_data:/data
+    networks:
+      - lap-network
+
+  minio-init:
+    profiles: ["prod"]
+    image: minio/mc:latest
+    container_name: lap-minio-init
+    depends_on:
+      - minio
+    entrypoint: >
+      /bin/sh -c "
+      until /usr/bin/mc alias set local http://minio:9000 ${MINIO_ROOT_USER:-lapminio} ${MINIO_ROOT_PASSWORD:-replace-with-strong-password}; do
+        echo 'waiting for minio...'; sleep 2;
+      done;
+      /usr/bin/mc mb -p local/${MINIO_BUCKET:-proctoring-evidence} || true;
+      /usr/bin/mc anonymous set none local/${MINIO_BUCKET:-proctoring-evidence};
+      exit 0;
+      "
+    networks:
+      - lap-network
+
+  livekit:
+    profiles: ["prod"]
+    image: livekit/livekit-server:v1.7
+    container_name: lap-livekit
+    restart: unless-stopped
+    command: ["--config", "/etc/livekit/livekit.yaml"]
+    volumes:
+      - ./infra/media/sfu/livekit.yaml:/etc/livekit/livekit.yaml:ro
+    depends_on:
+      redis:
+        condition: service_healthy
+    networks:
+      - lap-network
+
+  coturn:
+    profiles: ["prod"]
+    image: coturn/coturn:4.6
+    container_name: lap-coturn
+    restart: unless-stopped
+    network_mode: host
+    volumes:
+      - ./infra/media/coturn/turnserver.conf:/etc/coturn/turnserver.conf:ro
+      - ${TURN_CERTS_PATH:-/opt/lap/certs}:/etc/turn/certs:ro
 
 volumes:
   mysql_data:
     driver: local
   uploads_data:
+    driver: local
+  caddy_data:
+    driver: local
+  caddy_config:
+    driver: local
+  postgres_data:
+    driver: local
+  redis_data:
+    driver: local
+  minio_data:
     driver: local
 
 networks:

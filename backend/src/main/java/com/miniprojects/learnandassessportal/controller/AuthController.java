@@ -3,11 +3,13 @@ package com.miniprojects.learnandassessportal.controller;
 import com.miniprojects.learnandassessportal.dto.*;
 import com.miniprojects.learnandassessportal.model.User;
 import com.miniprojects.learnandassessportal.service.AuthService;
+import com.miniprojects.learnandassessportal.service.RefreshTokenService;
 import com.miniprojects.learnandassessportal.utils.JwtUtils;
 import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
@@ -18,56 +20,117 @@ import java.util.Map;
 public class AuthController {
 
     @Autowired private AuthService authService;
+    @Autowired private RefreshTokenService refreshTokenService;
     @Autowired private JwtUtils jwtUtils;
 
-    /** Utility: create an HttpOnly, SameSite=Lax cookie holding the JWT */
-    private Cookie buildJwtCookie(String token) {
-        Cookie cookie = new Cookie("jwt", token);
+    @Value("${jwt.access-minutes:15}")
+    private long accessMinutes;
+
+    @Value("${jwt.refresh-days:14}")
+    private long refreshDays;
+
+    @Value("${security.cookie.secure:false}")
+    private boolean cookieSecure;
+
+    @Value("${security.cookie.same-site:Lax}")
+    private String sameSite;
+
+    private Cookie buildAccessCookie(String token) {
+        Cookie cookie = new Cookie("access_token", token);
         cookie.setHttpOnly(true);
-        cookie.setSecure(false);          // set true in production (HTTPS)
+        cookie.setSecure(cookieSecure);
         cookie.setPath("/");
-        cookie.setMaxAge(24 * 60 * 60);   // 24 h – matches token expiry
-        cookie.setAttribute("SameSite", "Lax");
+        cookie.setMaxAge((int) (accessMinutes * 60));
+        cookie.setAttribute("SameSite", sameSite);
+        return cookie;
+    }
+
+    private Cookie buildRefreshCookie(String token) {
+        Cookie cookie = new Cookie("refresh_token", token);
+        cookie.setHttpOnly(true);
+        cookie.setSecure(cookieSecure);
+        cookie.setPath("/api/auth");
+        cookie.setMaxAge((int) (refreshDays * 24 * 60 * 60));
+        cookie.setAttribute("SameSite", sameSite);
         return cookie;
     }
 
     @PostMapping("/register")
     public ResponseEntity<AuthResponse> register(@RequestBody RegisterRequest request,
-                                                  HttpServletResponse httpResponse) {
+                                                 HttpServletRequest httpRequest,
+                                                 HttpServletResponse httpResponse) {
         User user = authService.register(request);
-        String token = authService.generateTokenForUser(user);
-        httpResponse.addCookie(buildJwtCookie(token));
+        String accessToken = authService.generateAccessTokenForUser(user);
+        String refreshToken = refreshTokenService.issueRefreshToken(
+                user,
+                httpRequest.getRemoteAddr(),
+                httpRequest.getHeader("User-Agent")
+        );
+        httpResponse.addCookie(buildAccessCookie(accessToken));
+        httpResponse.addCookie(buildRefreshCookie(refreshToken));
 
         AuthResponse response = new AuthResponse("User registered successfully", user.getRole().name(), null);
         response.setUserId(user.getUserId());
+        response.setAuthId(user.getAuthId());
         return ResponseEntity.ok(response);
     }
 
     @PostMapping("/login")
     public ResponseEntity<AuthResponse> login(@RequestBody LoginRequest request,
-                                               HttpServletResponse httpResponse) {
+                                              HttpServletRequest httpRequest,
+                                              HttpServletResponse httpResponse) {
         User user = authService.login(request);
-        String token = authService.generateTokenForUser(user);
-        httpResponse.addCookie(buildJwtCookie(token));
+        String accessToken = authService.generateAccessTokenForUser(user);
+        String refreshToken = refreshTokenService.issueRefreshToken(
+                user,
+                httpRequest.getRemoteAddr(),
+                httpRequest.getHeader("User-Agent")
+        );
+        httpResponse.addCookie(buildAccessCookie(accessToken));
+        httpResponse.addCookie(buildRefreshCookie(refreshToken));
 
         AuthResponse response = new AuthResponse("Login Successful", user.getRole().name(), null);
         response.setUserId(user.getUserId());
+        response.setAuthId(user.getAuthId());
         return ResponseEntity.ok(response);
+    }
+
+    @PostMapping("/login/faculty")
+    public ResponseEntity<AuthResponse> facultyLogin(@RequestBody RoleLoginRequest request,
+                                                     HttpServletRequest httpRequest,
+                                                     HttpServletResponse httpResponse) {
+        return roleLogin(request, User.Role.FACULTY, httpRequest, httpResponse);
+    }
+
+    @PostMapping("/login/instructor")
+    public ResponseEntity<AuthResponse> instructorLogin(@RequestBody RoleLoginRequest request,
+                                                        HttpServletRequest httpRequest,
+                                                        HttpServletResponse httpResponse) {
+        return roleLogin(request, User.Role.INSTRUCTOR, httpRequest, httpResponse);
     }
 
     @PostMapping("/google")
     public ResponseEntity<AuthResponse> googleLogin(@RequestBody GoogleLoginRequest request,
-                                                     HttpServletResponse httpResponse) {
+                                                    HttpServletRequest httpRequest,
+                                                    HttpServletResponse httpResponse) {
         AuthResponse authResponse = authService.googleLogin(request);
-        // The token was set inside authResponse; move it to a cookie instead
         if (authResponse.getToken() != null) {
-            httpResponse.addCookie(buildJwtCookie(authResponse.getToken()));
-            authResponse.setToken(null);   // don't leak the token in the body
+            httpResponse.addCookie(buildAccessCookie(authResponse.getToken()));
+            String email = jwtUtils.getEmailFromToken(authResponse.getToken());
+            User user = authService.loadUserByEmail(email);
+            String refreshToken = refreshTokenService.issueRefreshToken(
+                    user,
+                    httpRequest.getRemoteAddr(),
+                    httpRequest.getHeader("User-Agent")
+            );
+            httpResponse.addCookie(buildRefreshCookie(refreshToken));
+            authResponse.setAuthId(user.getAuthId());
+            authResponse.setToken(null);
         }
         return ResponseEntity.ok(authResponse);
     }
 
-    /** Returns the current authenticated user's info based on the JWT cookie */
+    /** Returns the current authenticated user's info based on the access token cookie */
     @GetMapping("/me")
     public ResponseEntity<?> me(HttpServletRequest request) {
         String token = extractTokenFromCookies(request);
@@ -76,28 +139,87 @@ public class AuthController {
         }
         String email  = jwtUtils.getEmailFromToken(token);
         String role   = jwtUtils.getRoleFromToken(token);
-        Integer userId = jwtUtils.  getUserIdFromToken(token);
+        Integer userId = jwtUtils.getUserIdFromToken(token);
         return ResponseEntity.ok(Map.of("email", email, "role", role, "userId", userId));
     }
 
-    /** Clears the JWT cookie */
+    @PostMapping("/refresh")
+    public ResponseEntity<AuthResponse> refresh(HttpServletRequest request, HttpServletResponse response) {
+        String refreshToken = extractRefreshTokenFromCookies(request);
+        if (refreshToken == null) {
+            return ResponseEntity.status(401).body(new AuthResponse("Refresh token missing", null, null));
+        }
+        AuthTokens tokens = refreshTokenService.rotateAndIssue(
+                refreshToken,
+                request.getRemoteAddr(),
+                request.getHeader("User-Agent")
+        );
+        response.addCookie(buildAccessCookie(tokens.getAccessToken()));
+        response.addCookie(buildRefreshCookie(tokens.getRefreshToken()));
+
+        AuthResponse result = new AuthResponse("Refreshed", tokens.getRole(), null);
+        result.setUserId(tokens.getUserId());
+        return ResponseEntity.ok(result);
+    }
+
+    /** Clears auth cookies and revokes refresh token */
     @PostMapping("/logout")
-    public ResponseEntity<?> logout(HttpServletResponse httpResponse) {
-        Cookie cookie = new Cookie("jwt", "");
-        cookie.setHttpOnly(true);
-        cookie.setSecure(false);
-        cookie.setPath("/");
-        cookie.setMaxAge(0);
-        cookie.setAttribute("SameSite", "Lax");
-        httpResponse.addCookie(cookie);
+    public ResponseEntity<?> logout(HttpServletRequest request, HttpServletResponse httpResponse) {
+        String refreshToken = extractRefreshTokenFromCookies(request);
+        refreshTokenService.revoke(refreshToken);
+        clearCookie(httpResponse, "access_token", "/");
+        clearCookie(httpResponse, "refresh_token", "/api/auth");
+        clearCookie(httpResponse, "jwt", "/");
         return ResponseEntity.ok(Map.of("message", "Logged out"));
     }
 
     private String extractTokenFromCookies(HttpServletRequest request) {
         if (request.getCookies() == null) return null;
         for (Cookie c : request.getCookies()) {
+            if ("access_token".equals(c.getName())) return c.getValue();
+        }
+        for (Cookie c : request.getCookies()) {
             if ("jwt".equals(c.getName())) return c.getValue();
         }
         return null;
+    }
+
+    private String extractRefreshTokenFromCookies(HttpServletRequest request) {
+        if (request.getCookies() == null) return null;
+        for (Cookie c : request.getCookies()) {
+            if ("refresh_token".equals(c.getName())) return c.getValue();
+        }
+        return null;
+    }
+
+    private void clearCookie(HttpServletResponse response, String name, String path) {
+        Cookie cookie = new Cookie(name, "");
+        cookie.setHttpOnly(true);
+        cookie.setSecure(cookieSecure);
+        cookie.setPath(path);
+        cookie.setMaxAge(0);
+        cookie.setAttribute("SameSite", sameSite);
+        response.addCookie(cookie);
+    }
+
+    private ResponseEntity<AuthResponse> roleLogin(RoleLoginRequest request,
+                                                   User.Role role,
+                                                   HttpServletRequest httpRequest,
+                                                   HttpServletResponse httpResponse) {
+        User user = authService.loginByAuthId(request, role);
+        String accessToken = authService.generateAccessTokenForUser(user);
+        String refreshToken = refreshTokenService.issueRefreshToken(
+                user,
+                httpRequest.getRemoteAddr(),
+                httpRequest.getHeader("User-Agent")
+        );
+
+        httpResponse.addCookie(buildAccessCookie(accessToken));
+        httpResponse.addCookie(buildRefreshCookie(refreshToken));
+
+        AuthResponse response = new AuthResponse("Login Successful", user.getRole().name(), null);
+        response.setUserId(user.getUserId());
+        response.setAuthId(user.getAuthId());
+        return ResponseEntity.ok(response);
     }
 }

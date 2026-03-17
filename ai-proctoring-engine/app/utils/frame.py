@@ -1,0 +1,34 @@
+"""
+Frame utility helpers shared by REST routes and WebSocket handlers.
+"""
+import base64
+
+import cv2
+import numpy as np
+
+
+def decode_frame(data_url: str) -> np.ndarray:
+    """Decode a base64 data-URL or plain base64 string to an OpenCV BGR frame.
+
+    Parameters
+    ----------
+    data_url:
+        Either a full ``data:image/...;base64,<data>`` URL or a raw
+        base64-encoded JPEG/PNG string.
+
+    Raises
+    ------
+    ValueError
+        When the bytes cannot be decoded as an image.
+    """
+    if "," in data_url:
+        data_url = data_url.split(",", 1)[1]
+
+    img_bytes = base64.b64decode(data_url)
+    nparr = np.frombuffer(img_bytes, np.uint8)
+    frame = cv2.imdecode(nparr, cv2.IMREAD_COLOR)
+
+    if frame is None:
+        raise ValueError("Could not decode image from provided data")
+
+    return frame

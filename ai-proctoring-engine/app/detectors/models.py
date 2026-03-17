@@ -1,0 +1,28 @@
+"""
+Shared data models for the proctoring detection pipeline.
+"""
+from dataclasses import dataclass, field
+from typing import Optional
+
+import numpy as np
+
+
+@dataclass
+class DetectionResult:
+    """Represents the outcome of a single detection check."""
+
+    violation_type: Optional[str] = None
+    confidence: float = 0.0
+    details: str = ""
+    detected: bool = False
+
+
+@dataclass
+class SessionState:
+    """Tracks per-student state that must persist across consecutive frames."""
+
+    eye_closed_frames: int = 0
+    look_away_frames: int = 0
+    frame_count: int = 0
+    last_face_location: Optional[tuple] = None
+    reference_embedding: Optional[np.ndarray] = None

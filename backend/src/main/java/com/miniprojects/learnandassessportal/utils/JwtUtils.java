@@ -1,68 +1,59 @@
 package com.miniprojects.learnandassessportal.utils;
 
+import com.miniprojects.learnandassessportal.model.User;
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.security.Keys;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
-import java.util.Date;
+
 import javax.crypto.SecretKey;
-import com.miniprojects.learnandassessportal.model.User;
+import java.nio.charset.StandardCharsets;
+import java.util.Date;
+import java.util.UUID;
 
 @Component
 public class JwtUtils {
-    // Generate a secure key for HS512 (automatically 512+ bits)
-    private final SecretKey jwtSecretKey = Keys.hmacShaKeyFor(
-            "MySuperSecretKeyForJWTTokenGenerationThatIsAtLeast64BytesLongForHS512Algorithm!!".getBytes()
-    );
-    private int jwtExpirationMs = 86400000; // 24 hours
 
-    public String generateToken(User user) {
+    private final SecretKey jwtSecretKey;
+    private final long accessTokenExpiryMs;
+    private final String issuer;
+
+    public JwtUtils(
+            @Value("${jwt.secret}") String jwtSecret,
+            @Value("${jwt.access-minutes:15}") long accessMinutes,
+            @Value("${jwt.issuer:lap-auth}") String issuer
+    ) {
+        this.jwtSecretKey = Keys.hmacShaKeyFor(jwtSecret.getBytes(StandardCharsets.UTF_8));
+        this.accessTokenExpiryMs = accessMinutes * 60_000L;
+        this.issuer = issuer;
+    }
+
+    public String generateAccessToken(User user) {
         return Jwts.builder()
+                .id(UUID.randomUUID().toString())
+                .issuer(issuer)
                 .subject(user.getEmail())
                 .claim("role", user.getRole().toString())
                 .claim("userId", user.getUserId())
                 .issuedAt(new Date())
-                .expiration(new Date((new Date()).getTime() + jwtExpirationMs))
+                .expiration(new Date(System.currentTimeMillis() + accessTokenExpiryMs))
                 .signWith(jwtSecretKey)
                 .compact();
     }
 
     public String getEmailFromToken(String token) {
-        Claims claims = Jwts.parser()
-                .verifyWith(jwtSecretKey)
-                .build()
-                .parseSignedClaims(token)
-                .getPayload();
+        Claims claims = parseClaims(token);
         return claims.getSubject();
     }
 
     public String getRoleFromToken(String token) {
-        Claims claims = Jwts.parser()
-                .verifyWith(jwtSecretKey)
-                .build()
-                .parseSignedClaims(token)
-                .getPayload();
+        Claims claims = parseClaims(token);
         return (String) claims.get("role");
     }
 
-    public boolean validateToken(String token) {
-        try {
-            Jwts.parser()
-                    .verifyWith(jwtSecretKey)
-                    .build()
-                    .parseSignedClaims(token);
-            return true;
-        } catch (Exception e) {
-            return false;
-        }
-    }
-
     public Integer getUserIdFromToken(String token) {
-        Claims claims = Jwts.parser()
-                .verifyWith(jwtSecretKey)
-                .build()
-                .parseSignedClaims(token)
-                .getPayload();
+        Claims claims = parseClaims(token);
         Object userIdClaim = claims.get("userId");
         if (userIdClaim instanceof Integer) {
             return (Integer) userIdClaim;
@@ -71,5 +62,22 @@ public class JwtUtils {
             return ((Number) userIdClaim).intValue();
         }
         return null;
+    }
+
+    public boolean validateToken(String token) {
+        try {
+            parseClaims(token);
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private Claims parseClaims(String token) {
+        return Jwts.parser()
+                .verifyWith(jwtSecretKey)
+                .build()
+                .parseSignedClaims(token)
+                .getPayload();
     }
 }

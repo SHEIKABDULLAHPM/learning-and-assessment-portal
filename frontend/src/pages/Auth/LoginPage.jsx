@@ -22,8 +22,10 @@ export default function LoginPage() {
   });
 
   const redirectByRole = (role) => {
-    if (role === 'INSTRUCTOR' || role === 'FACULTY') {
+    if (role === 'INSTRUCTOR') {
       navigate('/instructor/dashboard');
+    } else if (role === 'FACULTY') {
+      navigate('/faculty/dashboard');
     } else {
       navigate('/student/dashboard');
     }
@@ -36,8 +38,8 @@ export default function LoginPage() {
         password: data.password
       });
 
-      const { role, message, userId } = response.data || {};
-      login({ role, userId, email: data.email });
+      const { role, message, userId, authId } = response.data || {};
+      login({ role, userId, email: data.email, authId });
 
       if (role) {
         toast.success(message || 'Welcome back!');
@@ -58,8 +60,8 @@ export default function LoginPage() {
         token: credentialResponse.credential
       });
 
-      const { role, userId } = res.data || {};
-      login({ role, userId });
+      const { role, userId, authId } = res.data || {};
+      login({ role, userId, authId });
 
       if (role) {
         redirectByRole(role);
@@ -83,6 +85,14 @@ export default function LoginPage() {
       }
     >
       <form className="space-y-6" onSubmit={handleSubmit(onSubmit)}>
+        <div className="rounded-md border border-blue-100 bg-blue-50 px-3 py-2 text-xs text-blue-800">
+          Faculty and instructor use separate portals:
+          <div className="mt-1 flex gap-3">
+            <Link to="/faculty/login" className="font-semibold underline">Faculty Login</Link>
+            <Link to="/instructor/login" className="font-semibold underline">Instructor Login</Link>
+          </div>
+        </div>
+
         <Input
           label="Email address"
           type="email"

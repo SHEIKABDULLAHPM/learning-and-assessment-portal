@@ -41,6 +41,24 @@ public class SecurityConfig {
                 )
                 .authorizeHttpRequests(auth -> auth
                     .requestMatchers("/api/auth/**", "/error").permitAll()
+                    .requestMatchers("/ws/**").permitAll()
+                    .requestMatchers("/api/proctoring/violations/report").permitAll()
+                    .requestMatchers(
+                            "/api/proctoring/sessions/start",
+                            "/api/proctoring/sessions/*/start-exam",
+                            "/api/proctoring/sessions/*/heartbeat",
+                            "/api/proctoring/sessions/*/analyze-frame"
+                    ).hasRole("STUDENT")
+                    .requestMatchers("/api/proctoring/sessions/pending",
+                                     "/api/proctoring/sessions/monitor",
+                                     "/api/proctoring/sessions/*/approve",
+                                     "/api/proctoring/sessions/*/reject",
+                                     "/api/proctoring/sessions/*/warn",
+                                     "/api/proctoring/sessions/*/terminate",
+                                     "/api/proctoring/sessions/*/flag",
+                                     "/api/proctoring/sessions/*/mark-invalid",
+                                     "/api/proctoring/assessments/*/logs")
+                        .hasAnyRole("FACULTY", "INSTRUCTOR")
                     .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/courses/**", "/api/modules/**").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/code/languages").permitAll()

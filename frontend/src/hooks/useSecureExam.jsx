@@ -1,4 +1,5 @@
 import { useEffect, useRef, useCallback } from 'react';
+import { reportViolation } from '../features/proctoring/proctoringService';
 
 /**
  * useSecureExam – enforces anti-cheating measures during a secure assessment.
@@ -10,20 +11,37 @@ import { useEffect, useRef, useCallback } from 'react';
  *  - Tab-switching / visibility-change detection
  *  - Keyboard-shortcut restriction (Ctrl+C/V/P/S/U, F12, etc.)
  *  - Fullscreen-exit detection
+ *  - Reports violations to backend when sessionId is provided
  *
  * @param {Object}   options
  * @param {boolean}  options.enabled   – whether security is active
  * @param {function} options.onViolation – callback with { type, message } on breach
+ * @param {string}   options.sessionId  – proctoring session ID for backend reporting
  * @returns {{ requestFullscreen, exitFullscreen, violations }}
  */
-export default function useSecureExam({ enabled = true, onViolation } = {}) {
+export default function useSecureExam({ enabled = true, onViolation, sessionId } = {}) {
   const violationsRef = useRef([]);
+
+  const sessionIdRef = useRef(sessionId);
+  sessionIdRef.current = sessionId;
 
   const addViolation = useCallback(
     (type, message) => {
       const v = { type, message, timestamp: new Date().toISOString() };
       violationsRef.current.push(v);
       onViolation?.(v);
+
+      // Report to backend if session is active
+      if (sessionIdRef.current) {
+        reportViolation({
+          sessionId: sessionIdRef.current,
+          violationType: type,
+          severity: 'MEDIUM',
+          confidence: 1,
+          details: message,
+          detectedAt: v.timestamp,
+        }).catch(() => {}); // fire-and-forget
+      }
     },
     [onViolation]
   );

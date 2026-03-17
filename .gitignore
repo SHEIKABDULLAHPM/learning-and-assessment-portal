@@ -5,3 +5,19 @@
 # OS files
 .DS_Store
 Thumbs.db
+
+# Build and dependency folders
+**/node_modules/
+**/dist/
+**/target/
+
+# Local editor and runtime files
+.vscode/
+*.log
+
+# Local frontend HTTPS certificates
+frontend/.certs/
+
+# Python caches
+**/__pycache__/
+*.pyc

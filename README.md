@@ -23,7 +23,9 @@ A full-stack web application for online learning and assessments, featuring inte
 - **Lucide React** - Beautiful icon library
 
 ### Backend
-- Node.js backend (details in `/backend` directory)
+- Spring Boot (Java 21) REST API with WebSocket support
+- MySQL 8 database
+- Python AI proctoring engine (Flask + Gunicorn)
 
 ### Key Libraries
 - `@react-oauth/google` - Google authentication
@@ -35,8 +37,9 @@ A full-stack web application for online learning and assessments, featuring inte
 ## 📦 Installation
 
 ### Prerequisites
-- Node.js (v16 or higher)
-- npm or yarn
+- Docker Desktop
+
+No local Node, Java, Python, pnpm, or mkcert installation is required for the standard workflow.
 
 ### Setup
 
@@ -46,70 +49,55 @@ A full-stack web application for online learning and assessments, featuring inte
    cd learning-and-assessment-portal
    ```
 
-2. **Install Frontend Dependencies**
+2. **Create environment file**
    ```bash
-   cd frontend
-   npm install
+   cp .env.example .env
    ```
-
-3. **Install Backend Dependencies**
-   ```bash
-   cd ../backend
-   npm install
-   ```
-
-4. **Environment Variables**
-   
-   Create `.env` files in both frontend and backend directories:
-   
-   **Frontend `.env`:**
-   ```env
-   VITE_API_URL=http://localhost:5000
-   VITE_GOOGLE_CLIENT_ID=your_google_client_id
-   ```
-   
-   **Backend `.env`:**
-   ```env
-   PORT=5000
-   DATABASE_URL=your_database_url
-   JWT_SECRET=your_jwt_secret
-   GOOGLE_CLIENT_ID=your_google_client_id
-   ```
+   Then update secrets in `.env` (MySQL password, Google client id, JDoodle credentials).
 
 ## 🚀 Running the Application
 
-### Development Mode
+### Docker-Only (Recommended)
 
-**Frontend:**
 ```bash
-cd frontend
-npm run dev
+docker compose up -d --build
 ```
-The frontend will run on `http://localhost:5173`
 
-**Backend:**
+This starts all services in containers:
+- `mysql`
+- `backend`
+- `frontend`
+- `ai-proctoring-engine`
+
+Check status:
+
 ```bash
-cd backend
-npm run dev
+docker compose ps
+docker compose logs -f backend
+docker compose logs -f frontend
+docker compose logs -f ai-proctoring-engine
 ```
-The backend will run on `http://localhost:5000`
 
-### Production Build
+Stop everything:
 
-**Frontend:**
 ```bash
-cd frontend
-npm run build
-npm run preview
+docker compose down
+```
+
+Stop and remove volumes (fresh DB):
+
+```bash
+docker compose down -v
 ```
 
 ### Docker Services
 
 `docker-compose.yml` includes:
 
-- `frontend`
-- `backend`
+- `frontend` (Nginx serving built React app)
+- `backend` (Spring Boot API)
 - `mysql`
+- `ai-proctoring-engine`
 
 ### Start With Docker
 
@@ -117,7 +105,7 @@ npm run preview
 docker compose up -d --build
 ```
 
-## Run Complete Project (Frontend + Backend + MySQL)
+## Run Complete Project (Frontend + Backend + MySQL + AI)
 
 1. Ensure Docker Desktop is running.
 2. From repository root, create `.env` from `.env.example` and update values.
@@ -139,6 +127,80 @@ docker compose logs -f frontend
 5. Access apps:
 - Frontend: `http://localhost:3000`
 - Backend API: `http://localhost:8081`
+- AI Service: `http://localhost:5000/health`
+
+## HTTPS In Docker (Nginx + Let's Encrypt)
+
+Use this flow to run the portal securely on `https://skillstreakcourse.com` so browser APIs (camera/microphone/screen capture) run in a secure context.
+
+### 1. Prerequisites
+
+1. Point DNS records to your server public IP:
+   - `skillstreakcourse.com` (A)
+   - `www.skillstreakcourse.com` (A)
+2. Open inbound ports `80` and `443` on your VM/firewall.
+3. In `.env`, set:
+
+```bash
+NGINX_DOMAIN=skillstreakcourse.com
+LETSENCRYPT_EMAIL=admin@skillstreakcourse.com
+```
+
+### 2. Start app + HTTP reverse proxy profile
+
+```bash
+docker compose up -d --build mysql backend frontend ai-proctoring-engine
+docker compose --profile https up -d nginx-proxy
+```
+
+At first boot, `nginx-proxy` serves HTTP config automatically (for ACME validation).
+
+### 3. Request initial certificate (Let's Encrypt)
+
+```bash
+docker compose --profile https run --rm certbot certonly \
+   --webroot -w /var/www/certbot \
+   -d skillstreakcourse.com -d www.skillstreakcourse.com \
+   --email "$LETSENCRYPT_EMAIL" --agree-tos --no-eff-email
+```
+
+### 4. Reload Nginx in HTTPS mode
+
+Restart proxy so it detects the new certificate and switches to TLS config:
+
+```bash
+docker compose --profile https restart nginx-proxy
+```
+
+### 5. Verify HTTPS
+
+```bash
+curl -I https://skillstreakcourse.com
+curl -I https://skillstreakcourse.com/api/health || true
+```
+
+Then open `https://skillstreakcourse.com` in browser and allow camera permissions.
+
+### 6. Certificate renewal
+
+Run periodically (for example every 12 hours via cron):
+
+```bash
+docker compose --profile https run --rm certbot renew --webroot -w /var/www/certbot
+docker compose --profile https exec nginx-proxy nginx -s reload
+```
+
+Linux cron example:
+
+```cron
+0 */12 * * * cd /path/to/learning-and-assessment-portal && docker compose --profile https run --rm certbot renew --webroot -w /var/www/certbot && docker compose --profile https exec nginx-proxy nginx -s reload
+```
+
+### Notes
+
+- Existing Caddy-based production profile remains available (`--profile prod`).
+- Nginx + Certbot profile in this repo is `--profile https`.
+- Do not run Caddy and `nginx-proxy` together on the same host ports `80/443`.
 
 ## 📁 Project Structure
 
@@ -153,21 +215,16 @@ learning-and-assessment-portal/
 │   │   └── App.jsx       # Main app component
 │   ├── public/           # Static assets
 │   └── package.json
-├── backend/              # Node.js backend
+├── backend/              # Spring Boot backend
+│   └── ...
+├── ai-proctoring-engine/ # Python AI proctoring service
 │   └── ...
 └── README.md
 ```
 
 ## 🧪 Development
 
-### Code Linting
-```bash
-cd frontend
-npm run lint
-```
-
-### Code Formatting
-Follow ESLint rules configured in the project for consistent code style.
+If you want local non-Docker development, each service can still be run independently. For dependency-free setup, prefer the Docker workflow above.
 
 ## 🤝 Contributing
 
