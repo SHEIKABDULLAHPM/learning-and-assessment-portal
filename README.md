@@ -64,6 +64,10 @@ Use this model when you want the frontend on GitHub Pages and the backend stack 
 - Frontend: GitHub Pages (workflow `.github/workflows/frontend-deploy-github-pages.yml`)
 - Backend services: Docker (`mysql`, `backend`, `ai-proctoring-engine`, optional proxies)
 
+Production frontend URL:
+
+- `https://sheikabdullahpm.github.io/learning-and-assessment-portal/`
+
 ### 1. Configure frontend build secrets in GitHub
 
 In repository settings, add these Actions secrets:
@@ -79,6 +83,12 @@ From repository root:
 
 ```bash
 docker compose up -d --build mysql backend ai-proctoring-engine
+```
+
+Backend API health check:
+
+```bash
+curl -I http://localhost:8081/api/health || true
 ```
 
 Optional HTTPS reverse proxy profile:

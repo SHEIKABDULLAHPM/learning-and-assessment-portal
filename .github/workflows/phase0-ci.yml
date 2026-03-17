@@ -51,7 +51,5 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build backend image
         run: docker build -t lap-backend-ci ./backend
-      - name: Build frontend image
-        run: docker build -t lap-frontend-ci ./frontend
       - name: Build ai engine image
         run: docker build -t lap-ai-ci ./ai-proctoring-engine
