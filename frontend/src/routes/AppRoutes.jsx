@@ -2,6 +2,7 @@ import { Routes, Route, Navigate } from 'react-router-dom';
 import LoginPage from '../pages/Auth/LoginPage';
 import InstructorLoginPage from '../pages/Auth/InstructorLoginPage';
 import FacultyLoginPage from '../pages/Auth/FacultyLoginPage';
+import AdminLoginPage from '../pages/Auth/AdminLoginPage';
 import RegisterPage from '../pages/Auth/RegisterPage';
 import StudentLayout from '../features/student/StudentLayout';
 import StudentDashboard from '../pages/Student/StudentDashboard';
@@ -37,6 +38,7 @@ import ReviewSubmissionsPage from '../pages/Instructor/ReviewSubmissionsPage';
 // Proctoring pages
 import ProctoringSetupPage from '../pages/Student/ProctoringSetupPage';
 import FacultyMonitorDashboard from '../pages/Instructor/FacultyMonitorDashboard';
+import AdminDashboardPage from '../pages/Admin/AdminDashboardPage';
 
 export default function AppRoutes() {
   return (
@@ -45,7 +47,13 @@ export default function AppRoutes() {
       <Route path="/login" element={<LoginPage />} />
       <Route path="/instructor/login" element={<InstructorLoginPage />} />
       <Route path="/faculty/login" element={<FacultyLoginPage />} />
+      <Route path="/admin/login" element={<AdminLoginPage />} />
       <Route path="/register" element={<RegisterPage />} />
+
+      {/* Admin routes – ADMIN role only */}
+      <Route element={<ProtectedRoute allowedRoles="ADMIN" />}>
+        <Route path="/admin/dashboard" element={<AdminDashboardPage />} />
+      </Route>
 
       {/* Student routes – only STUDENT role */}
       <Route element={<ProtectedRoute allowedRoles="STUDENT" />}>

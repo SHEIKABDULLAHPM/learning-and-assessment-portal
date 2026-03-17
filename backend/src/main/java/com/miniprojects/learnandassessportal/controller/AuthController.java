@@ -35,12 +35,18 @@ public class AuthController {
     @Value("${security.cookie.same-site:Lax}")
     private String sameSite;
 
+    @Value("${security.cookie.domain:}")
+    private String cookieDomain;
+
     private Cookie buildAccessCookie(String token) {
         Cookie cookie = new Cookie("access_token", token);
         cookie.setHttpOnly(true);
         cookie.setSecure(cookieSecure);
         cookie.setPath("/");
         cookie.setMaxAge((int) (accessMinutes * 60));
+        if (cookieDomain != null && !cookieDomain.isBlank()) {
+            cookie.setDomain(cookieDomain);
+        }
         cookie.setAttribute("SameSite", sameSite);
         return cookie;
     }
@@ -51,6 +57,9 @@ public class AuthController {
         cookie.setSecure(cookieSecure);
         cookie.setPath("/api/auth");
         cookie.setMaxAge((int) (refreshDays * 24 * 60 * 60));
+        if (cookieDomain != null && !cookieDomain.isBlank()) {
+            cookie.setDomain(cookieDomain);
+        }
         cookie.setAttribute("SameSite", sameSite);
         return cookie;
     }
@@ -107,6 +116,13 @@ public class AuthController {
                                                         HttpServletRequest httpRequest,
                                                         HttpServletResponse httpResponse) {
         return roleLogin(request, User.Role.INSTRUCTOR, httpRequest, httpResponse);
+    }
+
+    @PostMapping("/login/admin")
+    public ResponseEntity<AuthResponse> adminLogin(@RequestBody RoleLoginRequest request,
+                                                   HttpServletRequest httpRequest,
+                                                   HttpServletResponse httpResponse) {
+        return roleLogin(request, User.Role.ADMIN, httpRequest, httpResponse);
     }
 
     @PostMapping("/google")
@@ -198,6 +214,9 @@ public class AuthController {
         cookie.setSecure(cookieSecure);
         cookie.setPath(path);
         cookie.setMaxAge(0);
+        if (cookieDomain != null && !cookieDomain.isBlank()) {
+            cookie.setDomain(cookieDomain);
+        }
         cookie.setAttribute("SameSite", sameSite);
         response.addCookie(cookie);
     }

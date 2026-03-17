@@ -85,6 +85,12 @@ From repository root:
 docker compose up -d --build mysql backend ai-proctoring-engine
 ```
 
+To run the full connected stack in Docker (frontend + backend + mysql + ai-proctoring):
+
+```bash
+docker compose up -d --build
+```
+
 Backend API health check:
 
 ```bash
@@ -101,6 +107,30 @@ docker compose --profile https up -d nginx-proxy
 
 Push frontend changes to `main` and ensure Pages source is set to GitHub Actions.
 The workflow only runs for frontend and frontend-pages workflow changes.
+
+For GitHub Pages frontend to authenticate correctly with Docker backend, backend must be HTTPS and cookies must be cross-site compatible:
+
+```env
+SECURITY_COOKIE_SECURE=true
+SECURITY_COOKIE_SAMESITE=None
+SECURITY_COOKIE_DOMAIN=api.yourdomain.com
+```
+
+And ensure `CORS_ALLOWED_ORIGINS` includes:
+
+```env
+https://sheikabdullahpm.github.io
+```
+
+For Admin login support, configure at least one admin identifier in backend env:
+
+```env
+AUTH_ADMIN_EMAILS=admin@yourdomain.com
+# or
+AUTH_ADMIN_DOMAINS=admins.yourdomain.com
+```
+
+Admin portal endpoint in frontend: `/admin/login`
 
 ### Docker-Only (Recommended)
 
