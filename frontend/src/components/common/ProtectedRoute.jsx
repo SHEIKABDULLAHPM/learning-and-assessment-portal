@@ -27,7 +27,7 @@ export default function ProtectedRoute({ allowedRoles, children }) {
     const home = user.role === 'INSTRUCTOR'
       ? '/instructor/dashboard'
       : user.role === 'ADMIN'
-        ? '/admin/dashboard'
+        ? '/instructor/dashboard'
       : user.role === 'FACULTY'
         ? '/faculty/dashboard'
         : '/student/dashboard';

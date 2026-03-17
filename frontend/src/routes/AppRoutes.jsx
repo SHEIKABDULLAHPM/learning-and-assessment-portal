@@ -2,7 +2,6 @@ import { Routes, Route, Navigate } from 'react-router-dom';
 import LoginPage from '../pages/Auth/LoginPage';
 import InstructorLoginPage from '../pages/Auth/InstructorLoginPage';
 import FacultyLoginPage from '../pages/Auth/FacultyLoginPage';
-import AdminLoginPage from '../pages/Auth/AdminLoginPage';
 import RegisterPage from '../pages/Auth/RegisterPage';
 import StudentLayout from '../features/student/StudentLayout';
 import StudentDashboard from '../pages/Student/StudentDashboard';
@@ -38,7 +37,6 @@ import ReviewSubmissionsPage from '../pages/Instructor/ReviewSubmissionsPage';
 // Proctoring pages
 import ProctoringSetupPage from '../pages/Student/ProctoringSetupPage';
 import FacultyMonitorDashboard from '../pages/Instructor/FacultyMonitorDashboard';
-import AdminDashboardPage from '../pages/Admin/AdminDashboardPage';
 
 export default function AppRoutes() {
   return (
@@ -47,12 +45,11 @@ export default function AppRoutes() {
       <Route path="/login" element={<LoginPage />} />
       <Route path="/instructor/login" element={<InstructorLoginPage />} />
       <Route path="/faculty/login" element={<FacultyLoginPage />} />
-      <Route path="/admin/login" element={<AdminLoginPage />} />
       <Route path="/register" element={<RegisterPage />} />
 
-      {/* Admin routes – ADMIN role only */}
+      {/* Admin users use instructor dashboard */}
       <Route element={<ProtectedRoute allowedRoles="ADMIN" />}>
-        <Route path="/admin/dashboard" element={<AdminDashboardPage />} />
+        <Route path="/admin/dashboard" element={<Navigate to="/instructor/dashboard" replace />} />
       </Route>
 
       {/* Student routes – only STUDENT role */}
@@ -78,8 +75,8 @@ export default function AppRoutes() {
         <Route path="/student/assessment/:assessmentId/proctoring" element={<ProctoringSetupPage />} />
       </Route>
 
-      {/* Instructor routes – INSTRUCTOR role only */}
-      <Route element={<ProtectedRoute allowedRoles="INSTRUCTOR" />}>
+      {/* Instructor routes – INSTRUCTOR and ADMIN role */}
+      <Route element={<ProtectedRoute allowedRoles={["INSTRUCTOR", "ADMIN"]} />}>
         <Route path="/instructor" element={<InstructorLayout />}>
           <Route index element={<Navigate to="dashboard" replace />} />
           <Route path="dashboard" element={<InstructorDashboard />} />
