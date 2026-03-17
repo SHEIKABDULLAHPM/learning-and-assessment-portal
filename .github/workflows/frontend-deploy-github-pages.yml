@@ -3,9 +3,6 @@ name: frontend-deploy-github-pages
 on:
   push:
     branches: ["main"]
-    paths:
-      - "frontend/**"
-      - ".github/workflows/frontend-deploy-github-pages.yml"
   workflow_dispatch:
 
 permissions:
@@ -60,6 +57,9 @@ jobs:
   deploy:
     runs-on: ubuntu-latest
     needs: build
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - name: Deploy to GitHub Pages
         id: deployment
