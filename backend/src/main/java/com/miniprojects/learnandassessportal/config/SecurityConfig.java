@@ -17,6 +17,7 @@ import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 
 import java.util.Arrays;
 import java.util.List;
+import java.util.stream.Collectors;
 
 @Configuration
 @EnableWebSecurity
@@ -43,6 +44,30 @@ public class SecurityConfig {
                     .requestMatchers("/api/auth/**", "/error").permitAll()
                     .requestMatchers("/ws/**").permitAll()
                     .requestMatchers("/api/proctoring/violations/report").permitAll()
+                    .requestMatchers(HttpMethod.POST, "/api/courses/**").hasAnyRole("INSTRUCTOR", "ADMIN")
+                    .requestMatchers(HttpMethod.PUT, "/api/courses/**").hasAnyRole("INSTRUCTOR", "ADMIN")
+                    .requestMatchers(HttpMethod.DELETE, "/api/courses/**").hasAnyRole("INSTRUCTOR", "ADMIN")
+                    .requestMatchers(HttpMethod.POST, "/api/courses/*/modules").hasAnyRole("INSTRUCTOR", "ADMIN")
+                    .requestMatchers(HttpMethod.PUT, "/api/modules/**").hasAnyRole("INSTRUCTOR", "ADMIN")
+                    .requestMatchers(HttpMethod.DELETE, "/api/modules/**").hasAnyRole("INSTRUCTOR", "ADMIN")
+                    .requestMatchers(HttpMethod.POST, "/api/modules/**/lessons/**").hasAnyRole("INSTRUCTOR", "ADMIN")
+                    .requestMatchers(HttpMethod.PUT, "/api/modules/**/lessons/**").hasAnyRole("INSTRUCTOR", "ADMIN")
+                    .requestMatchers(HttpMethod.DELETE, "/api/modules/**/lessons/**").hasAnyRole("INSTRUCTOR", "ADMIN")
+                    .requestMatchers(HttpMethod.POST, "/api/modules/**/quizzes/upload/**").hasAnyRole("INSTRUCTOR", "ADMIN")
+                    .requestMatchers(HttpMethod.POST, "/api/modules/**/quizzes").hasAnyRole("INSTRUCTOR", "ADMIN")
+                    .requestMatchers(HttpMethod.DELETE, "/api/modules/**/quizzes/**").hasAnyRole("INSTRUCTOR", "ADMIN")
+                    .requestMatchers(HttpMethod.POST, "/api/practice-problems/**").hasAnyRole("INSTRUCTOR", "ADMIN")
+                    .requestMatchers(HttpMethod.PUT, "/api/practice-problems/**").hasAnyRole("INSTRUCTOR", "ADMIN")
+                    .requestMatchers(HttpMethod.DELETE, "/api/practice-problems/**").hasAnyRole("INSTRUCTOR", "ADMIN")
+                    .requestMatchers(HttpMethod.POST, "/api/assessments", "/api/assessments/ensure-for-course/**").hasAnyRole("INSTRUCTOR", "ADMIN")
+                    .requestMatchers(HttpMethod.PUT, "/api/assessments/*/settings", "/api/assessments/questions/**", "/api/assessments/slots/**").hasAnyRole("INSTRUCTOR", "ADMIN")
+                    .requestMatchers(HttpMethod.DELETE, "/api/assessments/**").hasAnyRole("INSTRUCTOR", "ADMIN")
+                    .requestMatchers(HttpMethod.POST, "/api/assessments/*/questions/**", "/api/assessments/review/feedback").hasAnyRole("INSTRUCTOR", "ADMIN")
+                    .requestMatchers(HttpMethod.POST, "/api/assessments/*/book", "/api/assessments/run", "/api/assessments/submit", "/api/assessments/*/finish", "/api/assessments/review/request").hasRole("STUDENT")
+                    .requestMatchers(HttpMethod.GET, "/api/assessments/*/my-questions", "/api/assessments/my-slots", "/api/assessments/my-results").hasRole("STUDENT")
+                        .requestMatchers(HttpMethod.GET, "/api/courses/mine", "/api/assessments/mine", "/api/assessments/review/submissions", "/api/assessments/*/results").hasAnyRole("INSTRUCTOR", "ADMIN")
+                        .requestMatchers(HttpMethod.GET, "/api/assessments/*/slots").hasAnyRole("INSTRUCTOR", "ADMIN")
+                        .requestMatchers(HttpMethod.GET, "/api/modules/*/quizzes/*/attempts").hasAnyRole("INSTRUCTOR", "ADMIN")
                     .requestMatchers(
                             "/api/proctoring/sessions/start",
                             "/api/proctoring/sessions/*/start-exam",
@@ -58,7 +83,7 @@ public class SecurityConfig {
                                      "/api/proctoring/sessions/*/flag",
                                      "/api/proctoring/sessions/*/mark-invalid",
                                      "/api/proctoring/assessments/*/logs")
-                        .hasAnyRole("FACULTY", "INSTRUCTOR")
+                        .hasAnyRole("FACULTY", "INSTRUCTOR", "ADMIN")
                     .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/courses/**", "/api/modules/**").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/code/languages").permitAll()
@@ -73,7 +98,10 @@ public class SecurityConfig {
     @Bean
     public CorsConfigurationSource corsConfigurationSource() {
         CorsConfiguration configuration = new CorsConfiguration();
-        List<String> origins = Arrays.asList(corsAllowedOrigins.split(","));
+        List<String> origins = Arrays.stream(corsAllowedOrigins.split(","))
+            .map(String::trim)
+            .filter(origin -> !origin.isBlank())
+            .collect(Collectors.toList());
         configuration.setAllowedOriginPatterns(origins);
         configuration.setAllowedMethods(List.of("GET", "POST", "PUT", "DELETE", "OPTIONS"));
         configuration.setAllowedHeaders(List.of("*"));

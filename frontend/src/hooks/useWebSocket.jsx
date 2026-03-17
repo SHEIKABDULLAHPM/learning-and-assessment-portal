@@ -7,12 +7,12 @@ import SockJS from 'sockjs-client';
  *
  * @param {Object}  options
  * @param {boolean} options.enabled          – whether to connect
- * @param {string}  options.url              – WebSocket endpoint (default: '/ws')
+ * @param {string}  options.url              – WebSocket endpoint override
  * @param {Array}   options.subscriptions    – [{ destination, callback }]
  * @returns {{ connected, publish }}
  */
-export default function useWebSocket({ enabled = true, url = '/ws', subscriptions = [] } = {}) {
-  const wsUrl = url || import.meta.env.VITE_WS_URL || '/ws';
+export default function useWebSocket({ enabled = true, url, subscriptions = [] } = {}) {
+  const wsUrl = url ?? import.meta.env.VITE_WS_URL ?? '/ws';
   const clientRef = useRef(null);
   const [connected, setConnected] = useState(false);
   const subsRef = useRef(subscriptions);
