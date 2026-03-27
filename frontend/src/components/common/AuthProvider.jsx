@@ -15,7 +15,18 @@ export default function AuthProvider({ children }) {
     try {
       const res = await api.get('/auth/me');
       setUser(res.data);
-    } catch {
+    } catch (err) {
+      // On expired access token, try one refresh cycle before clearing session.
+      if (err?.response?.status === 401) {
+        try {
+          await api.post('/auth/refresh');
+          const retried = await api.get('/auth/me');
+          setUser(retried.data);
+          return;
+        } catch {
+          // no-op; user will be cleared below
+        }
+      }
       setUser(null);
     } finally {
       setLoading(false);

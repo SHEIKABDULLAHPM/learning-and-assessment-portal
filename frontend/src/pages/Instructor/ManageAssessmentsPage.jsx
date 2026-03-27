@@ -134,7 +134,7 @@ export default function ManageAssessmentsPage() {
                   <div className="flex items-start justify-between">
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center gap-3">
-                        <BookOpen className="h-5 w-5 text-blue-500 flex-shrink-0" />
+                        <BookOpen className="h-5 w-5 text-blue-500 shrink-0" />
                         <h3 className="font-semibold text-gray-900 truncate">{course.title}</h3>
                         {assessment ? (
                           <span className={`px-2 py-0.5 text-xs font-semibold rounded-full ${statusColors[assessment.status] || 'bg-gray-100 text-gray-600'}`}>

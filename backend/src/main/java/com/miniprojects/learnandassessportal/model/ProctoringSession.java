@@ -34,6 +34,9 @@ public class ProctoringSession {
     @Builder.Default
     private Boolean webcamReady = false;
 
+    @Builder.Default
+    private Boolean screenReady = false;
+
     @Enumerated(EnumType.STRING)
     @Column(nullable = false)
     @Builder.Default
@@ -60,6 +63,9 @@ public class ProctoringSession {
 
     @Builder.Default
     private Integer totalViolations = 0;
+
+    @Builder.Default
+    private Integer totalWarnings = 0;
 
     @Builder.Default
     private Double riskScore = 0.0;

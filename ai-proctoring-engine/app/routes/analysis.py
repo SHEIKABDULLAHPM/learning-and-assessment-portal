@@ -21,6 +21,7 @@ from app.utils.frame import decode_frame
 logger = logging.getLogger(__name__)
 
 analysis_bp = Blueprint("analysis", __name__, url_prefix="/api/ai")
+FACE_REGISTRATION_CONFIDENCE_THRESHOLD = 0.75
 
 
 @analysis_bp.post("/register_face")
@@ -35,7 +36,7 @@ def register_face():
 
     try:
         frame = decode_frame(image_data)
-        embedding = current_app.analyzer.face_verifier.get_embedding(frame)
+        embedding, face_confidence = current_app.analyzer.face_verifier.get_embedding_with_confidence(frame)
 
         if embedding is None:
             return jsonify({"error": "No face detected in the provided image"}), 400
@@ -43,10 +44,19 @@ def register_face():
         current_app.analyzer.set_reference_embedding(session_id, embedding)
         logger.info("Face registered – session=%s", session_id)
 
+        normalized_confidence = 0.0
+        if isinstance(face_confidence, (int, float)):
+            normalized_confidence = max(0.0, min(1.0, float(face_confidence)))
+
+        identity_verified = normalized_confidence >= FACE_REGISTRATION_CONFIDENCE_THRESHOLD
+
         return jsonify({
             "status": "registered",
             "sessionId": session_id,
             "message": "Face embedding registered successfully",
+            "faceConfidence": round(normalized_confidence, 3),
+            "confidenceThreshold": FACE_REGISTRATION_CONFIDENCE_THRESHOLD,
+            "identityVerified": identity_verified,
         })
 
     except Exception as exc:

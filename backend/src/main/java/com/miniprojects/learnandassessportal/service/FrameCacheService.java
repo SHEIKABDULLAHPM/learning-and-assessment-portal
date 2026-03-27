@@ -12,6 +12,7 @@ import java.util.concurrent.ConcurrentHashMap;
 public class FrameCacheService {
 
     private final ConcurrentHashMap<String, String> webcamFrames = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, String> screenFrames = new ConcurrentHashMap<>();
 
     public void cacheWebcamFrame(String sessionId, String base64Frame) {
         if (sessionId != null && base64Frame != null) {
@@ -23,7 +24,18 @@ public class FrameCacheService {
         return webcamFrames.get(sessionId);
     }
 
+    public void cacheScreenFrame(String sessionId, String base64Frame) {
+        if (sessionId != null && base64Frame != null) {
+            screenFrames.put(sessionId, base64Frame);
+        }
+    }
+
+    public String getScreenFrame(String sessionId) {
+        return screenFrames.get(sessionId);
+    }
+
     public void removeSession(String sessionId) {
         webcamFrames.remove(sessionId);
+        screenFrames.remove(sessionId);
     }
 }

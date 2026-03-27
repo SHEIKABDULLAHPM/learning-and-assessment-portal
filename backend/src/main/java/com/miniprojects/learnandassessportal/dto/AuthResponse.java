@@ -13,6 +13,8 @@ public class AuthResponse {
     private String token;
     private Integer userId;
     private String authId;
+    private Boolean concurrentLoginDetected;
+    private Integer revokedSessions;
 
     public AuthResponse(String message, String role, String token) {
         this.message = message;

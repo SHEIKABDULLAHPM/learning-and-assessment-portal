@@ -1,0 +1,11 @@
+{
+  "typeCheckingMode": "off",
+  "executionEnvironments": [
+    {
+      "root": "ai-proctoring-engine",
+      "typeCheckingMode": "off",
+      "reportMissingImports": "none",
+      "reportMissingModuleSource": "none"
+    }
+  ]
+}

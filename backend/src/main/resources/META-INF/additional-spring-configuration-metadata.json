@@ -1,0 +1,94 @@
+{
+  "properties": [
+    {
+      "name": "app.file.storage-dir",
+      "type": "java.lang.String",
+      "description": "Directory path for uploaded files."
+    },
+    {
+      "name": "quiz.upload.max-size-mb",
+      "type": "java.lang.Integer",
+      "description": "Maximum quiz upload size in MB."
+    },
+    {
+      "name": "jdoodle.client-id",
+      "type": "java.lang.String",
+      "description": "JDoodle client identifier."
+    },
+    {
+      "name": "jdoodle.client-secret",
+      "type": "java.lang.String",
+      "description": "JDoodle client secret."
+    },
+    {
+      "name": "jdoodle.api-url",
+      "type": "java.lang.String",
+      "description": "JDoodle execute API URL."
+    },
+    {
+      "name": "jdoodle.credit-url",
+      "type": "java.lang.String",
+      "description": "JDoodle credit API URL."
+    },
+    {
+      "name": "cors.allowed-origins",
+      "type": "java.lang.String",
+      "description": "Comma-separated allowed origin patterns for CORS."
+    },
+    {
+      "name": "jwt.secret",
+      "type": "java.lang.String",
+      "description": "JWT signing secret."
+    },
+    {
+      "name": "jwt.access-minutes",
+      "type": "java.lang.Integer",
+      "description": "JWT access token lifetime in minutes."
+    },
+    {
+      "name": "jwt.refresh-days",
+      "type": "java.lang.Integer",
+      "description": "JWT refresh token lifetime in days."
+    },
+    {
+      "name": "jwt.issuer",
+      "type": "java.lang.String",
+      "description": "JWT issuer claim value."
+    },
+    {
+      "name": "security.cookie.secure",
+      "type": "java.lang.Boolean",
+      "description": "Whether auth cookies require HTTPS."
+    },
+    {
+      "name": "security.cookie.same-site",
+      "type": "java.lang.String",
+      "description": "SameSite policy for auth cookies."
+    },
+    {
+      "name": "security.cookie.domain",
+      "type": "java.lang.String",
+      "description": "Cookie domain override."
+    },
+    {
+      "name": "auth.admin-emails",
+      "type": "java.lang.String",
+      "description": "Comma-separated admin email allowlist."
+    },
+    {
+      "name": "auth.admin-domains",
+      "type": "java.lang.String",
+      "description": "Comma-separated admin email domains allowlist."
+    },
+    {
+      "name": "proctoring.heartbeat-timeout-seconds",
+      "type": "java.lang.Long",
+      "description": "Session timeout window without heartbeat in seconds."
+    },
+    {
+      "name": "proctoring.identity-confidence-threshold",
+      "type": "java.lang.Double",
+      "description": "Minimum identity confidence required for face registration."
+    }
+  ]
+}

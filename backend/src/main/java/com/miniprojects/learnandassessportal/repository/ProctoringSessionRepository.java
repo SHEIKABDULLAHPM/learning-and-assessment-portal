@@ -28,4 +28,9 @@ public interface ProctoringSessionRepository extends JpaRepository<ProctoringSes
 
     Optional<ProctoringSession> findByAssessment_AssessmentIdAndStudent_UserIdAndStatusIn(
             Long assessmentId, Integer studentId, List<ProctoringSession.SessionStatus> statuses);
+
+    List<ProctoringSession> findByStudent_UserIdAndStatusInOrderByStartedAtDesc(
+            Integer studentId, List<ProctoringSession.SessionStatus> statuses);
+
+        void deleteByAssessment_Course_CourseId(Integer courseId);
 }

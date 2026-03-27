@@ -2,7 +2,7 @@ flask==3.1.0
 flask-cors==5.0.1
 flask-socketio==5.5.1
 opencv-python-headless==4.10.0.84
-ultralytics==8.3.50
+ultralytics==8.4.30
 mediapipe==0.10.21
 deepface==0.0.93
 numpy==1.26.4
@@ -12,6 +12,5 @@ gevent==24.2.1
 requests==2.32.3
 python-dotenv==1.1.0
 tf-keras==2.19.0
---extra-index-url https://download.pytorch.org/whl/cpu
-torch==2.6.0+cpu
-torchvision==0.21.0+cpu
+torch==2.6.0
+torchvision==0.21.0

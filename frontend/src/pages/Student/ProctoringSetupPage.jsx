@@ -1,14 +1,16 @@
-import { useState, useCallback } from 'react';
+import { createElement, useState, useCallback } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { Camera, Monitor, Shield, Loader2, CheckCircle, XCircle, AlertTriangle } from 'lucide-react';
 import { getAssessment } from '../../features/assessment/assessmentService';
 import useProctoring from '../../hooks/useProctoring';
+import { useAuth } from '../../hooks/useAuth';
 import toast from 'react-hot-toast';
 
 export default function ProctoringSetupPage() {
   const { assessmentId } = useParams();
   const navigate = useNavigate();
+  const { user } = useAuth();
   const [warningMessage, setWarningMessage] = useState(null);
 
   const { data: assessment, isLoading: loadingAssessment } = useQuery({
@@ -31,7 +33,7 @@ export default function ProctoringSetupPage() {
         toast.success('Session approved! Starting exam...');
         setTimeout(() => {
           navigate(`/student/assessment/${assessmentId}/exam`, {
-            state: { sessionId: session?.sessionId },
+            state: { sessionId: data.sessionId },
           });
         }, 1500);
       } else if (data.status === 'REJECTED') {
@@ -48,11 +50,14 @@ export default function ProctoringSetupPage() {
     session,
     status,
     webcamReady,
+    screenReady,
+    mediaErrors,
     startSession,
     videoRef,
     canvasRef,
   } = useProctoring({
     assessmentId,
+    studentId: user?.userId,
     enabled: true,
     onViolation: handleViolation,
     onWarning: handleWarning,
@@ -63,17 +68,21 @@ export default function ProctoringSetupPage() {
     IDLE: 'Click "Begin Setup" to start the proctoring process.',
     STARTING: 'Initializing webcam and session...',
     WEBCAM_DENIED: 'Webcam access was denied. Please allow camera permissions and try again.',
+    MEDIA_SETUP_REQUIRED: 'Screen sharing is required for proctored exams. Please allow permissions and retry.',
+    IDENTITY_CHECK_FAILED: 'Identity verification failed. Capture a clearer face image and retry setup.',
     PENDING_APPROVAL: 'Your session is pending faculty approval. Please wait...',
     APPROVED: 'Session approved! Redirecting to exam...',
     REJECTED: 'Your session was rejected by faculty.',
     TERMINATED: 'Your session was terminated.',
-    ERROR: 'An error occurred. Please try again.',
+    ERROR: 'Setup failed. Check the details below and retry.',
   };
 
   const statusColor = {
     IDLE: 'text-gray-600',
     STARTING: 'text-blue-600',
     WEBCAM_DENIED: 'text-red-600',
+    MEDIA_SETUP_REQUIRED: 'text-red-600',
+    IDENTITY_CHECK_FAILED: 'text-red-600',
     PENDING_APPROVAL: 'text-yellow-600',
     APPROVED: 'text-green-600',
     REJECTED: 'text-red-600',
@@ -90,7 +99,7 @@ export default function ProctoringSetupPage() {
   }
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-slate-50 to-indigo-50 flex items-center justify-center p-4">
+    <div className="min-h-screen bg-linear-to-br from-slate-50 to-indigo-50 flex items-center justify-center p-4">
       {/* Hidden canvas for frame capture */}
       <canvas ref={canvasRef} className="hidden" />
 
@@ -147,8 +156,8 @@ export default function ProctoringSetupPage() {
             <div className="space-y-3">
               <h3 className="text-sm font-semibold text-gray-700">Pre-exam Checklist</h3>
               <CheckItem label="Camera access" checked={webcamReady} icon={Camera} />
+              <CheckItem label="Screen sharing access" checked={screenReady} icon={Monitor} />
               <CheckItem label="Proctoring session created" checked={!!session} icon={Shield} />
-              <CheckItem label="Face registered" checked={status !== 'IDLE' && status !== 'STARTING' && status !== 'WEBCAM_DENIED'} icon={Monitor} />
             </div>
 
             {/* Status */}
@@ -160,6 +169,11 @@ export default function ProctoringSetupPage() {
                 </div>
               ) : (
                 <span className="text-sm font-medium">{statusMessage[status] || status}</span>
+              )}
+              {(mediaErrors?.webcam?.message || mediaErrors?.screen?.message) && (
+                <p className="mt-2 text-xs text-red-500">
+                  {mediaErrors?.screen?.message || mediaErrors?.webcam?.message}
+                </p>
               )}
             </div>
 
@@ -179,6 +193,24 @@ export default function ProctoringSetupPage() {
                 className="w-full rounded-xl bg-indigo-600 px-6 py-3 text-sm font-semibold text-white shadow-sm hover:bg-indigo-700 transition"
               >
                 Retry Setup
+              </button>
+            )}
+
+            {status === 'MEDIA_SETUP_REQUIRED' && (
+              <button
+                onClick={startSession}
+                className="w-full rounded-xl bg-indigo-600 px-6 py-3 text-sm font-semibold text-white shadow-sm hover:bg-indigo-700 transition"
+              >
+                Retry Setup
+              </button>
+            )}
+
+            {status === 'IDENTITY_CHECK_FAILED' && (
+              <button
+                onClick={startSession}
+                className="w-full rounded-xl bg-indigo-600 px-6 py-3 text-sm font-semibold text-white shadow-sm hover:bg-indigo-700 transition"
+              >
+                Retry Identity Verification
               </button>
             )}
 
@@ -218,16 +250,21 @@ export default function ProctoringSetupPage() {
   );
 }
 
-function CheckItem({ label, checked, icon: Icon }) {
+function CheckItem({ label, checked, icon: Icon, detail }) {
   return (
-    <div className="flex items-center gap-3">
+    <div className="flex items-start gap-3">
       {checked ? (
         <CheckCircle className="h-5 w-5 text-green-500" />
       ) : (
         <div className="h-5 w-5 rounded-full border-2 border-gray-300" />
       )}
-      <Icon className="h-4 w-4 text-gray-400" />
-      <span className={`text-sm ${checked ? 'text-gray-900' : 'text-gray-400'}`}>{label}</span>
+      {createElement(Icon, { className: 'h-4 w-4 text-gray-400' })}
+      <div>
+        <span className={`text-sm ${checked ? 'text-gray-900' : 'text-gray-400'}`}>{label}</span>
+        {detail && (
+          <p className="text-xs text-gray-500 mt-0.5">{detail}</p>
+        )}
+      </div>
     </div>
   );
 }

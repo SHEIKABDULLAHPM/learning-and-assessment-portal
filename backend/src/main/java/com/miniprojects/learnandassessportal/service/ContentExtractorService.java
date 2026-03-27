@@ -16,7 +16,7 @@ import org.springframework.web.multipart.MultipartFile;
 
 import java.io.*;
 import java.net.HttpURLConnection;
-import java.net.URL;
+import java.net.URI;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -357,7 +357,7 @@ public class ContentExtractorService {
      * Fetches content from a URL as a String.
      */
     private String fetchUrlContent(String urlString) throws Exception {
-        URL url = new URL(urlString);
+        var url = URI.create(urlString).toURL();
         HttpURLConnection conn = (HttpURLConnection) url.openConnection();
         conn.setRequestMethod("GET");
         conn.setInstanceFollowRedirects(true);

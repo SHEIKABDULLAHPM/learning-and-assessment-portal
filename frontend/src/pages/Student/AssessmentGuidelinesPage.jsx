@@ -28,7 +28,7 @@ export default function AssessmentGuidelinesPage() {
   };
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-gray-900 via-gray-800 to-gray-900 flex items-center justify-center p-4">
+    <div className="min-h-screen bg-linear-to-br from-gray-900 via-gray-800 to-gray-900 flex items-center justify-center p-4">
       <div className="w-full max-w-2xl">
         {/* Header */}
         <div className="text-center mb-8">
@@ -56,7 +56,7 @@ export default function AssessmentGuidelinesPage() {
           <div className="p-6 space-y-4">
             {EXAM_GUIDELINES.map((guideline, index) => (
               <div key={index} className="flex items-start gap-3">
-                <span className="text-xl flex-shrink-0 mt-0.5">{guideline.icon}</span>
+                <span className="text-xl shrink-0 mt-0.5">{guideline.icon}</span>
                 <p className="text-gray-300 text-sm leading-relaxed">{guideline.text}</p>
               </div>
             ))}

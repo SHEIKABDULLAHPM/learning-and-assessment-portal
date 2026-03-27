@@ -125,6 +125,7 @@ class HeadPoseTracker:
                 results.append(DetectionResult(
                     violation_type="LOOKING_AWAY",
                     confidence=round(min(abs(yaw), abs(pitch)) / 45.0, 3),
+                    severity="MEDIUM",
                     details=f"Student looking {direction} (yaw: {yaw:.1f}°, pitch: {pitch:.1f}°)",
                     detected=True,
                 ))
@@ -143,6 +144,7 @@ class HeadPoseTracker:
                 results.append(DetectionResult(
                     violation_type="EYES_CLOSED",
                     confidence=0.85,
+                    severity="MEDIUM",
                     details=f"Eyes closed for extended period (EAR: {avg_ear:.3f})",
                     detected=True,
                 ))

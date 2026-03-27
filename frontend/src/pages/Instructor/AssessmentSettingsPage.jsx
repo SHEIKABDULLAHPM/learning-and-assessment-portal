@@ -33,18 +33,21 @@ export default function AssessmentSettingsPage() {
 
   useEffect(() => {
     if (assessment) {
-      setForm({
-        title: assessment.title || '',
-        description: assessment.description || '',
-        scheduledAt: assessment.scheduledAt
-          ? new Date(assessment.scheduledAt).toISOString().slice(0, 16)
-          : '',
-        durationMinutes: assessment.durationMinutes || 60,
-        totalSlots: assessment.totalSlots || 30,
-        slotStartDate: assessment.slotStartDate || '',
-        slotEndDate: assessment.slotEndDate || '',
-        slotStartHour: assessment.slotStartHour ?? 9,
-      });
+      const timer = window.setTimeout(() => {
+        setForm({
+          title: assessment.title || '',
+          description: assessment.description || '',
+          scheduledAt: assessment.scheduledAt
+            ? new Date(assessment.scheduledAt).toISOString().slice(0, 16)
+            : '',
+          durationMinutes: assessment.durationMinutes || 60,
+          totalSlots: assessment.totalSlots || 30,
+          slotStartDate: assessment.slotStartDate || '',
+          slotEndDate: assessment.slotEndDate || '',
+          slotStartHour: assessment.slotStartHour ?? 9,
+        });
+      }, 0);
+      return () => window.clearTimeout(timer);
     }
   }, [assessment]);
 

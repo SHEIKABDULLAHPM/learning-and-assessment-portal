@@ -55,6 +55,13 @@ No local Node, Java, Python, pnpm, or mkcert installation is required for the st
    ```
    Then update secrets in `.env` (MySQL password, Google client id, JDoodle credentials).
 
+   For Google authentication, set both frontend and backend values:
+   ```env
+   VITE_GOOGLE_CLIENT_ID=your_google_oauth_client_id
+   GOOGLE_CLIENT_ID=your_google_oauth_client_id
+   VITE_ENABLE_GOOGLE_LOGIN=true
+   ```
+
 ## 🚀 Running the Application
 
 ## Hybrid Deployment (Recommended for Your Setup)
@@ -204,21 +211,59 @@ docker compose logs -f frontend
 - Backend API: `http://localhost:8081`
 - AI Service: `http://localhost:5000/health`
 
+### Access From Other Devices On Same Wi-Fi (LAN)
+
+When opening the app from another phone/laptop on your network, use your host machine IP (not `localhost`).
+
+1. Find your host IPv4 address on Windows:
+
+```powershell
+ipconfig
+```
+
+Use the IPv4 from your active Wi-Fi adapter, for example `192.168.1.25`.
+
+2. Open the app from other devices using:
+
+- Frontend: `http://<HOST_IP>:3000`
+- Backend API: `http://<HOST_IP>:8081`
+
+3. Ensure Docker publishes on all interfaces (already configured in `docker-compose.yml`):
+
+- `0.0.0.0:3000:80` for frontend
+- `0.0.0.0:8081:8081` for backend
+
+4. Allow inbound firewall traffic on Windows (run PowerShell as Administrator):
+
+```powershell
+netsh advfirewall firewall add rule name="LAP Frontend 3000" dir=in action=allow protocol=TCP localport=3000
+netsh advfirewall firewall add rule name="LAP Backend 8081" dir=in action=allow protocol=TCP localport=8081
+netsh advfirewall firewall add rule name="LAP AI 5000" dir=in action=allow protocol=TCP localport=5000
+```
+
+5. If your router has AP/client isolation enabled, disable it. Devices must be on the same subnet.
+
+6. If you use custom CORS origins in `.env`, include LAN origins explicitly, for example:
+
+```env
+CORS_ALLOWED_ORIGINS=http://localhost:3000,http://127.0.0.1:3000,http://192.168.1.25:3000
+```
+
 ## HTTPS In Docker (Nginx + Let's Encrypt)
 
-Use this flow to run the portal securely on `https://skillstreakcourse.com` so browser APIs (camera/microphone/screen capture) run in a secure context.
+Use this flow to run the portal securely on your HTTPS domain so browser APIs (camera/microphone/screen capture) run in a secure context.
 
 ### 1. Prerequisites
 
 1. Point DNS records to your server public IP:
-   - `skillstreakcourse.com` (A)
-   - `www.skillstreakcourse.com` (A)
+   - `yourdomain.com` (A)
+   - `www.yourdomain.com` (A)
 2. Open inbound ports `80` and `443` on your VM/firewall.
 3. In `.env`, set:
 
 ```bash
-NGINX_DOMAIN=skillstreakcourse.com
-LETSENCRYPT_EMAIL=admin@skillstreakcourse.com
+NGINX_DOMAIN=yourdomain.com
+LETSENCRYPT_EMAIL=admin@yourdomain.com
 ```
 
 ### 2. Start app + HTTP reverse proxy profile
@@ -235,7 +280,7 @@ At first boot, `nginx-proxy` serves HTTP config automatically (for ACME validati
 ```bash
 docker compose --profile https run --rm certbot certonly \
    --webroot -w /var/www/certbot \
-   -d skillstreakcourse.com -d www.skillstreakcourse.com \
+   -d yourdomain.com -d www.yourdomain.com \
    --email "$LETSENCRYPT_EMAIL" --agree-tos --no-eff-email
 ```
 
@@ -250,11 +295,10 @@ docker compose --profile https restart nginx-proxy
 ### 5. Verify HTTPS
 
 ```bash
-curl -I https://skillstreakcourse.com
-curl -I https://skillstreakcourse.com/api/health || true
+curl -I https://yourdomain.com
 ```
 
-Then open `https://skillstreakcourse.com` in browser and allow camera permissions.
+Then open `https://yourdomain.com` in browser and allow camera permissions.
 
 ### 6. Certificate renewal
 

@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import Editor from '@monaco-editor/react';
 import { Play, RotateCcw, Settings, ChevronDown } from 'lucide-react';
 import { POPULAR_LANGUAGES } from '../../features/coding/codeService';
@@ -34,19 +34,20 @@ export default function PracticeEditor({
       starterCode = DEFAULT_STARTER_CODE[langKey] || '';
     }
 
-    setCode(starterCode);
-  }, [problem?.problemId, selectedLanguage]);
+    const timer = window.setTimeout(() => setCode(starterCode), 0);
+    return () => window.clearTimeout(timer);
+  }, [problem, selectedLanguage.monacoId]);
 
   const handleEditorMount = (editor) => {
     editorRef.current = editor;
     editor.focus();
   };
 
-  const handleRun = () => {
+  const handleRun = useCallback(() => {
     if (onRun && code.trim()) {
       onRun(code, selectedLanguage.id);
     }
-  };
+  }, [onRun, code, selectedLanguage.id]);
 
   const handleReset = () => {
     if (!problem) return;
@@ -74,7 +75,7 @@ export default function PracticeEditor({
     };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
-  }, [code, selectedLanguage, onRun]);
+  }, [handleRun]);
 
   return (
     <div className="flex flex-col h-full bg-[#1e1e1e]">
@@ -108,7 +109,7 @@ export default function PracticeEditor({
               <Settings className="h-3.5 w-3.5" />
             </button>
             {showSettings && (
-              <div className="absolute top-full left-0 mt-1 bg-[#2d2d2d] border border-[#444] rounded-lg shadow-xl p-3 z-10 min-w-[160px]">
+              <div className="absolute top-full left-0 mt-1 bg-[#2d2d2d] border border-[#444] rounded-lg shadow-xl p-3 z-10 min-w-40">
                 <label className="text-[11px] text-gray-400 block mb-1">Font Size</label>
                 <div className="flex items-center gap-2">
                   <input

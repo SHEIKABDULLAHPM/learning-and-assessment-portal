@@ -44,7 +44,8 @@ public class AuthService {
     @Value("${auth.admin-domains:}")
     private String adminDomains;
 
-    private static final String GOOGLE_CLIENT_ID = "179579451755-pi8s5oc9057drsoophil46p5vdpp22cc.apps.googleusercontent.com";
+    @Value("${google.client-id:}")
+    private String googleClientId;
 
     public User register(RegisterRequest request) {
         if (userRepository.existsByEmail(request.getEmail())) {
@@ -99,9 +100,17 @@ public class AuthService {
 
     public AuthResponse googleLogin(GoogleLoginRequest request) {
         try {
+            if (request == null || request.getToken() == null || request.getToken().isBlank()) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Google token is required");
+            }
+
+            if (googleClientId == null || googleClientId.isBlank()) {
+                throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Google login is not configured");
+            }
+
             GoogleIdTokenVerifier verifier =
                     new GoogleIdTokenVerifier.Builder(new NetHttpTransport(), new GsonFactory())
-                            .setAudience(Collections.singletonList(GOOGLE_CLIENT_ID))
+                        .setAudience(Collections.singletonList(googleClientId))
                             .build();
 
             GoogleIdToken idToken = verifier.verify(request.getToken());
@@ -110,6 +119,10 @@ public class AuthService {
                 GoogleIdToken.Payload payload = idToken.getPayload();
                 String email = payload.getEmail();
                 String name = (String) payload.get("name");
+
+                if (email == null || email.isBlank() || !Boolean.TRUE.equals(payload.getEmailVerified())) {
+                    throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Google account email is not verified");
+                }
 
                 User user = userRepository.findByEmail(email).orElse(null);
 
@@ -133,11 +146,13 @@ public class AuthService {
                 return response;
 
             } else {
-                throw new RuntimeException("Invalid Google Token");
+                throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid Google token");
             }
 
+        } catch (ResponseStatusException e) {
+            throw e;
         } catch (Exception e) {
-            throw new RuntimeException("Google Login Failed: " + e.getMessage());
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Google login failed", e);
         }
     }
 

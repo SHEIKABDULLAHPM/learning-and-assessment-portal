@@ -50,19 +50,24 @@ public class SecurityConfig {
                     .requestMatchers(HttpMethod.POST, "/api/courses/*/modules").hasAnyRole("INSTRUCTOR", "ADMIN")
                     .requestMatchers(HttpMethod.PUT, "/api/modules/**").hasAnyRole("INSTRUCTOR", "ADMIN")
                     .requestMatchers(HttpMethod.DELETE, "/api/modules/**").hasAnyRole("INSTRUCTOR", "ADMIN")
-                    .requestMatchers(HttpMethod.POST, "/api/modules/**/lessons/**").hasAnyRole("INSTRUCTOR", "ADMIN")
-                    .requestMatchers(HttpMethod.PUT, "/api/modules/**/lessons/**").hasAnyRole("INSTRUCTOR", "ADMIN")
-                    .requestMatchers(HttpMethod.DELETE, "/api/modules/**/lessons/**").hasAnyRole("INSTRUCTOR", "ADMIN")
-                    .requestMatchers(HttpMethod.POST, "/api/modules/**/quizzes/upload/**").hasAnyRole("INSTRUCTOR", "ADMIN")
-                    .requestMatchers(HttpMethod.POST, "/api/modules/**/quizzes").hasAnyRole("INSTRUCTOR", "ADMIN")
-                    .requestMatchers(HttpMethod.DELETE, "/api/modules/**/quizzes/**").hasAnyRole("INSTRUCTOR", "ADMIN")
+                    .requestMatchers(HttpMethod.POST, "/api/modules/*/lessons/**").hasAnyRole("INSTRUCTOR", "ADMIN")
+                    .requestMatchers(HttpMethod.PUT, "/api/modules/*/lessons/**").hasAnyRole("INSTRUCTOR", "ADMIN")
+                    .requestMatchers(HttpMethod.DELETE, "/api/modules/*/lessons/**").hasAnyRole("INSTRUCTOR", "ADMIN")
+                    .requestMatchers(HttpMethod.POST, "/api/modules/*/quizzes/upload/**").hasAnyRole("INSTRUCTOR", "ADMIN")
+                    .requestMatchers(HttpMethod.POST, "/api/modules/*/quizzes").hasAnyRole("INSTRUCTOR", "ADMIN")
+                    .requestMatchers(HttpMethod.DELETE, "/api/modules/*/quizzes/**").hasAnyRole("INSTRUCTOR", "ADMIN")
                     .requestMatchers(HttpMethod.POST, "/api/practice-problems/**").hasAnyRole("INSTRUCTOR", "ADMIN")
                     .requestMatchers(HttpMethod.PUT, "/api/practice-problems/**").hasAnyRole("INSTRUCTOR", "ADMIN")
                     .requestMatchers(HttpMethod.DELETE, "/api/practice-problems/**").hasAnyRole("INSTRUCTOR", "ADMIN")
                     .requestMatchers(HttpMethod.POST, "/api/assessments", "/api/assessments/ensure-for-course/**").hasAnyRole("INSTRUCTOR", "ADMIN")
                     .requestMatchers(HttpMethod.PUT, "/api/assessments/*/settings", "/api/assessments/questions/**", "/api/assessments/slots/**").hasAnyRole("INSTRUCTOR", "ADMIN")
                     .requestMatchers(HttpMethod.DELETE, "/api/assessments/**").hasAnyRole("INSTRUCTOR", "ADMIN")
-                    .requestMatchers(HttpMethod.POST, "/api/assessments/*/questions/**", "/api/assessments/review/feedback").hasAnyRole("INSTRUCTOR", "ADMIN")
+                        .requestMatchers(
+                            HttpMethod.POST,
+                            "/api/assessments/*/questions",
+                            "/api/assessments/*/questions/upload-csv",
+                            "/api/assessments/review/feedback"
+                        ).hasAnyRole("INSTRUCTOR", "ADMIN")
                     .requestMatchers(HttpMethod.POST, "/api/assessments/*/book", "/api/assessments/run", "/api/assessments/submit", "/api/assessments/*/finish", "/api/assessments/review/request").hasRole("STUDENT")
                     .requestMatchers(HttpMethod.GET, "/api/assessments/*/my-questions", "/api/assessments/my-slots", "/api/assessments/my-results").hasRole("STUDENT")
                         .requestMatchers(HttpMethod.GET, "/api/courses/mine", "/api/assessments/mine", "/api/assessments/review/submissions", "/api/assessments/*/results").hasAnyRole("INSTRUCTOR", "ADMIN")
@@ -70,9 +75,15 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.GET, "/api/modules/*/quizzes/*/attempts").hasAnyRole("INSTRUCTOR", "ADMIN")
                     .requestMatchers(
                             "/api/proctoring/sessions/start",
+                            "/api/proctoring/sessions/my-active",
+                            "/api/proctoring/sessions/*/status",
                             "/api/proctoring/sessions/*/start-exam",
+                            "/api/proctoring/sessions/*/register-face",
+                            "/api/proctoring/sessions/*/media-status",
+                            "/api/proctoring/sessions/*/end",
                             "/api/proctoring/sessions/*/heartbeat",
-                            "/api/proctoring/sessions/*/analyze-frame"
+                                "/api/proctoring/sessions/*/analyze-frame",
+                                "/api/proctoring/sessions/*/analyze-audio"
                     ).hasRole("STUDENT")
                     .requestMatchers("/api/proctoring/sessions/pending",
                                      "/api/proctoring/sessions/monitor",
@@ -82,7 +93,8 @@ public class SecurityConfig {
                                      "/api/proctoring/sessions/*/terminate",
                                      "/api/proctoring/sessions/*/flag",
                                      "/api/proctoring/sessions/*/mark-invalid",
-                                     "/api/proctoring/assessments/*/logs")
+                                     "/api/proctoring/assessments/*/logs",
+                                     "/api/proctoring/assessments/*/summary")
                         .hasAnyRole("FACULTY", "INSTRUCTOR", "ADMIN")
                     .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/courses/**", "/api/modules/**").permitAll()
@@ -103,7 +115,7 @@ public class SecurityConfig {
             .filter(origin -> !origin.isBlank())
             .collect(Collectors.toList());
         configuration.setAllowedOriginPatterns(origins);
-        configuration.setAllowedMethods(List.of("GET", "POST", "PUT", "DELETE", "OPTIONS"));
+        configuration.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
         configuration.setAllowedHeaders(List.of("*"));
         configuration.setAllowCredentials(true);
 

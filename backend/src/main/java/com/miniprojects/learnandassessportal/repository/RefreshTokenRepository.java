@@ -9,4 +9,5 @@ import java.util.Optional;
 public interface RefreshTokenRepository extends JpaRepository<RefreshToken, Long> {
     Optional<RefreshToken> findByTokenHash(String tokenHash);
     int deleteByExpiresAtBefore(LocalDateTime time);
+    java.util.List<RefreshToken> findByUser_UserIdAndRevokedAtIsNullAndExpiresAtAfter(Integer userId, LocalDateTime now);
 }

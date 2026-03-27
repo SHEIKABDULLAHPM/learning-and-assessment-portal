@@ -1,3 +1,4 @@
+import { createElement } from 'react';
 import { Loader2 } from 'lucide-react';
 import { cn } from '../../lib/utils';
 
@@ -22,7 +23,7 @@ export default function LoadingSpinner({
 
   return (
     <div className={cn('flex flex-col items-center justify-center', className)}>
-      <Icon className={cn(sizes[size], 'text-blue-600 animate-pulse mb-3')} />
+      {createElement(Icon, { className: cn(sizes[size], 'text-blue-600 animate-pulse mb-3') })}
       {message && <p className="text-gray-500 text-sm">{message}</p>}
     </div>
   );

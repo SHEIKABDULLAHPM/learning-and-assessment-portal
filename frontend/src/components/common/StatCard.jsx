@@ -1,3 +1,5 @@
+import { createElement } from 'react';
+
 /**
  * Reusable stat card for dashboards.
  * @param {string} label
@@ -10,7 +12,7 @@ export default function StatCard({ label, value, icon: Icon, color = 'bg-blue-50
     <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-6">
       <div className="flex items-center">
         <div className={`${color} p-3 rounded-lg`}>
-          <Icon className="h-6 w-6 text-white" />
+          {createElement(Icon, { className: 'h-6 w-6 text-white' })}
         </div>
         <div className="ml-4">
           <p className="text-sm font-medium text-gray-500">{label}</p>
