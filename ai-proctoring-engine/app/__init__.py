@@ -1,3 +1,4 @@
+<<<<<<< Updated upstream
 """
 AI Proctoring Engine – application factory.
 
@@ -33,6 +34,82 @@ def create_app() -> Flask:
 
     # ── Shared analyzer singleton (accessible via current_app.analyzer) ──
     from app.detectors.analyzer import ProctoringAnalyzer
+=======
+"""
+AI Proctoring Engine – application factory.
+
+Usage
+-----
+    from app import create_app
+    from app.extensions import socketio
+
+    flask_app = create_app()          # returns a configured Flask instance
+    socketio.run(flask_app, ...)      # starts the eventlet server
+"""
+import logging
+import os
+
+from flask import Flask
+from flask_cors import CORS
+
+import config
+from app.extensions import socketio
+
+logger = logging.getLogger(__name__)
+
+
+def _configure_runtime_env() -> None:
+    os.environ.setdefault("DEEPFACE_HOME", config.DEEPFACE_HOME)
+    os.environ.setdefault("OMP_NUM_THREADS", "1")
+    os.environ.setdefault("MKL_NUM_THREADS", "1")
+    os.environ.setdefault("TF_NUM_INTRAOP_THREADS", "1")
+    os.environ.setdefault("TF_NUM_INTEROP_THREADS", "1")
+    os.environ.setdefault("TF_FORCE_GPU_ALLOW_GROWTH", "true")
+    os.environ.setdefault("CUDA_MODULE_LOADING", "LAZY")
+    os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "max_split_size_mb:128")
+
+
+def _log_gpu_diagnostics() -> None:
+    if os.getenv("GPU_DIAGNOSTICS", "false").lower() != "true":
+        return
+    try:
+        import torch
+        if torch.cuda.is_available():
+            logger.info("Torch CUDA available: %s", torch.version.cuda)
+            logger.info("Torch device count: %s", torch.cuda.device_count())
+            if torch.cuda.device_count() > 0:
+                logger.info("Torch device 0: %s", torch.cuda.get_device_name(0))
+        else:
+            logger.warning("Torch CUDA not available.")
+    except Exception as exc:
+        logger.warning("Torch diagnostics failed: %s", exc)
+
+    try:
+        import tensorflow as tf
+        gpus = tf.config.list_physical_devices("GPU")
+        if gpus:
+            logger.info("TensorFlow GPUs detected: %s", len(gpus))
+        else:
+            logger.warning("TensorFlow did not detect GPUs.")
+    except Exception as exc:
+        logger.warning("TensorFlow diagnostics failed: %s", exc)
+
+
+def create_app() -> Flask:
+    """Create, configure, and return the Flask application."""
+    _configure_runtime_env()
+    app = Flask(__name__)
+    app.config["SECRET_KEY"] = config.SECRET_KEY
+
+    # ── CORS ─────────────────────────────────────────────────────
+    CORS(app, resources={r"/*": {"origins": "*"}})
+
+    # ── SocketIO ──────────────────────────────────────────────────
+    socketio.init_app(app, cors_allowed_origins="*", async_mode="gevent")
+
+    # ── Shared analyzer singleton (accessible via current_app.analyzer) ──
+    from app.detectors.analyzer import ProctoringAnalyzer
+>>>>>>> Stashed changes
     app.analyzer = ProctoringAnalyzer({
         "yolo_confidence": config.YOLO_CONFIDENCE,
         "yolo_model": config.YOLO_MODEL,
@@ -56,6 +133,13 @@ def create_app() -> Flask:
     # ── Register WebSocket handlers (side-effect import) ─────────
     # Avoid shadowing the local ``app`` variable with the package name.
     from app.websocket import handlers as _handlers  # noqa: F401
+<<<<<<< Updated upstream
 
     logger.info("Application factory complete – blueprints and WebSocket handlers registered.")
     return app
+=======
+
+    logger.info("Application factory complete – blueprints and WebSocket handlers registered.")
+    _log_gpu_diagnostics()
+    return app
+>>>>>>> Stashed changes
