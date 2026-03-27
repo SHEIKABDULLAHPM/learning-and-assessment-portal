@@ -22,17 +22,6 @@ YOLO_IMGSZ = int(os.getenv("YOLO_IMGSZ", "640"))
 FACE_MATCH_THRESHOLD = float(os.getenv("FACE_MATCH_THRESHOLD", "0.6"))
 HEAD_POSE_THRESHOLD = float(os.getenv("HEAD_POSE_THRESHOLD", "25.0"))
 EYE_CLOSED_THRESHOLD = float(os.getenv("EYE_CLOSED_THRESHOLD", "0.22"))
-<<<<<<< Updated upstream
-EYE_CLOSED_CONSECUTIVE_FRAMES = int(os.getenv("EYE_CLOSED_CONSECUTIVE_FRAMES", "10"))
-NOISE_THRESHOLD = float(os.getenv("NOISE_THRESHOLD", "0.7"))
-
-# Frame processing
-FRAME_SKIP = int(os.getenv("FRAME_SKIP", "3"))  # Process every Nth frame
-MAX_SESSIONS = int(os.getenv("MAX_SESSIONS", "50"))
-
-# Face embeddings storage
-FACE_EMBEDDINGS_DIR = os.getenv("FACE_EMBEDDINGS_DIR", "/app/face_embeddings")
-=======
 EYE_CLOSED_CONSECUTIVE_FRAMES = int(os.getenv("EYE_CLOSED_CONSECUTIVE_FRAMES", "10"))
 NOISE_THRESHOLD = float(os.getenv("NOISE_THRESHOLD", "0.7"))
 
@@ -52,4 +41,3 @@ DEEPFACE_FACENET_WEIGHTS_URL = os.getenv(
 )
 # facenet_weights.h5 is expected to be tens of MB; tiny files indicate a bad download.
 DEEPFACE_MIN_WEIGHT_BYTES = int(os.getenv("DEEPFACE_MIN_WEIGHT_BYTES", "10485760"))
->>>>>>> Stashed changes

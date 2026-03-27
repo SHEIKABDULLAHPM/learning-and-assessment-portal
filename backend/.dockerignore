@@ -1,13 +1,5 @@
-<<<<<<< Updated upstream
 target/
 .git/
 *.md
 .gitignore
 .gitattributes
-=======
-target/
-.git/
-*.md
-.gitignore
-.gitattributes
->>>>>>> Stashed changes
