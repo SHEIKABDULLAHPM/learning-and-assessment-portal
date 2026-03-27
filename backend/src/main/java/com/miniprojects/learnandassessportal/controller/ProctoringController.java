@@ -41,6 +41,16 @@ public class ProctoringController {
         return ResponseEntity.ok(proctoringService.getSessionStatus(sessionId));
     }
 
+    @GetMapping("/sessions/my-active")
+    public ResponseEntity<Map<String, Object>> getMyActiveSession(
+            @RequestParam(required = false) Long assessmentId,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        if (userDetails == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        }
+        return ResponseEntity.ok(proctoringService.getMyActiveSession(assessmentId, userDetails.getUsername()));
+    }
+
     @PostMapping("/sessions/{sessionId}/start-exam")
     public ResponseEntity<StartApprovedSessionResponse> startApprovedSession(
             @PathVariable String sessionId,
@@ -122,6 +132,36 @@ public class ProctoringController {
         return ResponseEntity.ok(proctoringService.analyzeFrame(sessionId, sessionToken, request));
     }
 
+    @PostMapping("/sessions/{sessionId}/analyze-audio")
+    public ResponseEntity<AnalyzeFrameResponse> analyzeAudio(
+            @PathVariable String sessionId,
+            @RequestBody AnalyzeAudioRequest request,
+            @RequestHeader("X-Session-Token") String sessionToken) {
+        return ResponseEntity.ok(proctoringService.analyzeAudio(sessionId, sessionToken, request));
+    }
+
+    @PostMapping("/sessions/{sessionId}/register-face")
+    public ResponseEntity<Map<String, Object>> registerFace(
+            @PathVariable String sessionId,
+            @RequestBody RegisterFaceRequest request,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        if (userDetails == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        }
+        return ResponseEntity.ok(proctoringService.registerFace(sessionId, request, userDetails.getUsername()));
+    }
+
+    @PatchMapping("/sessions/{sessionId}/media-status")
+    public ResponseEntity<Map<String, Object>> updateMediaStatus(
+            @PathVariable String sessionId,
+            @RequestBody UpdateMediaStatusRequest request,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        if (userDetails == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        }
+        return ResponseEntity.ok(proctoringService.updateMediaStatus(sessionId, request, userDetails.getUsername()));
+    }
+
     // ─── Violations ───────────────────────────────────────────────
 
     @PostMapping("/violations/report")
@@ -140,6 +180,12 @@ public class ProctoringController {
     public ResponseEntity<List<ProctoringViolationDto>> getAssessmentLogs(
             @PathVariable Long assessmentId) {
         return ResponseEntity.ok(proctoringService.getAssessmentLogs(assessmentId));
+    }
+
+    @GetMapping("/assessments/{assessmentId}/summary")
+    public ResponseEntity<Map<String, Object>> getAssessmentSummary(
+            @PathVariable Long assessmentId) {
+        return ResponseEntity.ok(proctoringService.getAssessmentSummary(assessmentId));
     }
 
     // ─── Faculty Actions ──────────────────────────────────────────
@@ -162,7 +208,7 @@ public class ProctoringController {
         if (userDetails == null) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
         }
-        return ResponseEntity.ok(proctoringService.endSession(sessionId, userDetails.getUsername()));
+        return ResponseEntity.ok(proctoringService.terminateSessionByFaculty(sessionId, userDetails.getUsername()));
     }
 
     @PostMapping("/sessions/{sessionId}/flag")

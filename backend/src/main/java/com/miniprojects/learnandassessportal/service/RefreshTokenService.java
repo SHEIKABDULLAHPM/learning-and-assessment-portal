@@ -30,21 +30,44 @@ public class RefreshTokenService {
 
     private static final SecureRandom SECURE_RANDOM = new SecureRandom();
 
+    @lombok.Value
+    public static class IssueRefreshTokenResult {
+        String refreshToken;
+        boolean concurrentLoginDetected;
+        int revokedSessions;
+    }
+
     public String issueRefreshToken(User user, String ip, String userAgent) {
+        return issueRefreshTokenWithSessionGuard(user, ip, userAgent).getRefreshToken();
+    }
+
+    @Transactional
+    public IssueRefreshTokenResult issueRefreshTokenWithSessionGuard(User user, String ip, String userAgent) {
+        LocalDateTime now = LocalDateTime.now();
+        var activeTokens = refreshTokenRepository
+                .findByUser_UserIdAndRevokedAtIsNullAndExpiresAtAfter(user.getUserId(), now);
+
+        int revoked = 0;
+        for (RefreshToken existing : activeTokens) {
+            existing.setRevokedAt(now);
+            refreshTokenRepository.save(existing);
+            revoked += 1;
+        }
+
         String rawToken = generateRawToken();
         String hash = hashToken(rawToken);
 
         RefreshToken entity = RefreshToken.builder()
                 .user(user)
                 .tokenHash(hash)
-                .issuedAt(LocalDateTime.now())
-                .expiresAt(LocalDateTime.now().plusDays(refreshDays))
+                .issuedAt(now)
+                .expiresAt(now.plusDays(refreshDays))
                 .ipAddress(ip)
                 .userAgent(userAgent)
                 .build();
 
         refreshTokenRepository.save(entity);
-        return rawToken;
+        return new IssueRefreshTokenResult(rawToken, revoked > 0, revoked);
     }
 
     @Transactional
@@ -58,7 +81,7 @@ public class RefreshTokenService {
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid refresh token"));
 
         if (existing.getRevokedAt() != null) {
-            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Refresh token revoked");
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Refresh token revoked (concurrent login detected)");
         }
 
         if (existing.getExpiresAt().isBefore(LocalDateTime.now())) {

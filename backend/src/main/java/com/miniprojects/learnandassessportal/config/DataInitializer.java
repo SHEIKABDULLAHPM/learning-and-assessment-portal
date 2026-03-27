@@ -21,10 +21,10 @@ public class DataInitializer {
                     "faculty@example.com", "Faculty User", "faculty123", "FACULTY001", User.Role.FACULTY);
             seedIfAbsent(userRepository, passwordEncoder,
                     "instructor@example.com", "Instructor User", "instructor123", "INSTRUCTOR001", User.Role.INSTRUCTOR);
-            ensureDefaultAccount(userRepository, passwordEncoder,
-                "faculty@example.com", "Faculty User", "faculty123", "FACULTY001", User.Role.FACULTY);
-            ensureDefaultAccount(userRepository, passwordEncoder,
-                "instructor@example.com", "Instructor User", "instructor123", "INSTRUCTOR001", User.Role.INSTRUCTOR);
+            // ensureDefaultAccount(userRepository, passwordEncoder,
+            //     "faculty@example.com", "Faculty User", "faculty123", "FACULTY001", User.Role.FACULTY);
+            // ensureDefaultAccount(userRepository, passwordEncoder,
+            //     "instructor@example.com", "Instructor User", "instructor123", "INSTRUCTOR001", User.Role.INSTRUCTOR);
         };
     }
 

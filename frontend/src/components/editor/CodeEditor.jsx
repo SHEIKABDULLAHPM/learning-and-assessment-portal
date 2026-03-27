@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import { useCodeExecution } from '../../hooks/useCodeExecution';
 import { POPULAR_LANGUAGES } from '../../features/coding/codeService';
 
@@ -15,11 +15,6 @@ export default function CodeEditor() {
   const [code, setCode] = useState(DEFAULT_CODE.java);
   const [stdin, setStdin] = useState('');
   const { runCode, isRunning, result, error } = useCodeExecution();
-
-  useEffect(() => {
-    const langKey = selectedLanguage.monacoId;
-    setCode(DEFAULT_CODE[langKey] || '');
-  }, [selectedLanguage]);
 
   const handleRun = () => {
     runCode(code, selectedLanguage.id, stdin);
@@ -43,8 +38,10 @@ export default function CodeEditor() {
             <select
               value={selectedLanguage.id}
               onChange={(e) => {
-                const lang = POPULAR_LANGUAGES.find(l => l.id === e.target.value);
-                if (lang) setSelectedLanguage(lang);
+                const lang = POPULAR_LANGUAGES.find((l) => l.id === e.target.value);
+                if (!lang) return;
+                setSelectedLanguage(lang);
+                setCode(DEFAULT_CODE[lang.monacoId] || '');
               }}
               className="bg-gray-800 border border-gray-600 rounded-lg px-3 py-2 text-sm"
             >

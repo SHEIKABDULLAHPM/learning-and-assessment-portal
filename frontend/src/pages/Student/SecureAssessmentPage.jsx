@@ -19,9 +19,71 @@ import { POPULAR_LANGUAGES } from '../../features/coding/codeService';
 import { DEFAULT_STARTER_CODE } from '../../features/coding/practiceService';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
 import ExamTimer from '../../components/assessment/ExamTimer';
-import ViolationAlert from '../../components/assessment/ViolationAlert';
-import AssessmentQuestionPanel from '../../components/assessment/AssessmentQuestionPanel';
+    import AssessmentQuestionPanel from '../../components/assessment/AssessmentQuestionPanel';
 import toast from 'react-hot-toast';
+
+const RISK_TERMINATION_THRESHOLD = 100;
+
+const TRACKED_WARNING_TYPES = new Set([
+  'tab-switch',
+  'no-face-detected',
+  'multiple-faces-detected',
+  'phone-detected',
+]);
+
+const VIOLATION_TYPE_MAP = {
+  'tab-switch': { key: 'tab-switch', label: 'Tab switch' },
+  'window-blur': { key: 'tab-switch', label: 'Tab switch' },
+  TAB_SWITCH: { key: 'tab-switch', label: 'Tab switch' },
+  TAB_SWITCH_DETECTED: { key: 'tab-switch', label: 'Tab switch' },
+
+  NO_FACE_DETECTED: { key: 'no-face-detected', label: 'No face detected' },
+  NO_PERSON_DETECTED: { key: 'no-face-detected', label: 'No face detected' },
+  FACE_NOT_VISIBLE: { key: 'no-face-detected', label: 'No face detected' },
+
+  MULTIPLE_PERSON_DETECTED: { key: 'multiple-faces-detected', label: 'Multiple faces detected' },
+  MULTIPLE_FACE_DETECTED: { key: 'multiple-faces-detected', label: 'Multiple faces detected' },
+  MULTIPLE_FACES_DETECTED: { key: 'multiple-faces-detected', label: 'Multiple faces detected' },
+
+  MOBILE_PHONE_DETECTED: { key: 'phone-detected', label: 'Phone detected' },
+  PHONE_DETECTED: { key: 'phone-detected', label: 'Phone detected' },
+  BOOK_DETECTED: { key: 'book-detected', label: 'Book or notes detected' },
+  SECOND_DEVICE_DETECTED: { key: 'second-device-detected', label: 'Second device detected' },
+  SUSPICIOUS_OBJECT_DETECTED: { key: 'suspicious-object-detected', label: 'Suspicious object detected' },
+  LOOKING_AWAY: { key: 'looking-away', label: 'Looking away detected' },
+  EYES_CLOSED: { key: 'eyes-closed', label: 'Eyes closed for too long' },
+  SUSPICIOUS_BEHAVIOR_PATTERN: { key: 'suspicious-pattern', label: 'Suspicious behavior pattern' },
+  NOISE_DETECTED: { key: 'noise-detected', label: 'Suspicious noise detected' },
+  VOICE_ACTIVITY_DETECTED: { key: 'voice-activity-detected', label: 'Background voice detected' },
+  MULTIPLE_SPEAKERS_DETECTED: { key: 'multiple-speakers-detected', label: 'Multiple speakers detected' },
+};
+
+const normalizeViolation = (violation = {}) => {
+  const rawType = (violation.violationType || violation.type || '').toString().trim();
+  const mapped = VIOLATION_TYPE_MAP[rawType] || VIOLATION_TYPE_MAP[rawType.toUpperCase()];
+
+  if (mapped) {
+    return {
+      key: mapped.key,
+      label: mapped.label,
+      message: violation.message || violation.details || mapped.label,
+      rawType: rawType || mapped.key,
+      timestamp: violation.timestamp || violation.detectedAt || new Date().toISOString(),
+    };
+  }
+
+  const fallbackLabel = rawType
+    ? rawType.replace(/[_-]+/g, ' ').toLowerCase().replace(/^\w/, (c) => c.toUpperCase())
+    : 'Violation detected';
+
+  return {
+    key: rawType || 'unknown-violation',
+    label: fallbackLabel,
+    message: violation.message || violation.details || fallbackLabel,
+    rawType: rawType || 'UNKNOWN',
+    timestamp: violation.timestamp || violation.detectedAt || new Date().toISOString(),
+  };
+};
 
 export default function SecureAssessmentPage() {
   const { assessmentId } = useParams();
@@ -33,24 +95,88 @@ export default function SecureAssessmentPage() {
   const sessionId = location.state?.sessionId;
 
   // Security state
-  const [currentViolation, setCurrentViolation] = useState(null);
-  const [violationCount, setViolationCount] = useState(0);
+  const [securityRiskScore, setSecurityRiskScore] = useState(0);
+  const [securityWarningCount, setSecurityWarningCount] = useState(0);
+  const [securityViolationCount, setSecurityViolationCount] = useState(0);
+  const [securityGuidance, setSecurityGuidance] = useState('');
+  const violationToastAtRef = useRef({});
+  const forcedExitHandledRef = useRef(false);
 
-  const handleViolation = useCallback((v) => {
-    setCurrentViolation(v);
-    setViolationCount((c) => c + 1);
+  const showRealtimeToast = useCallback((toastKey, message, level = 'warning') => {
+    const key = String(toastKey || 'generic');
+    const now = Date.now();
+    const lastAt = violationToastAtRef.current[key] || 0;
+    if (now - lastAt < 1500) {
+      return;
+    }
+    violationToastAtRef.current[key] = now;
+
+    if (level === 'error') {
+      toast.error(message);
+      return;
+    }
+    toast(message);
   }, []);
 
-  useSecureExam({ enabled: true, onViolation: handleViolation, sessionId });
+  const handleViolation = useCallback((v) => {
+    const normalized = normalizeViolation(v);
+    const violationTypeUpper = String(normalized.rawType || normalized.key || '').toUpperCase();
+
+    if (violationTypeUpper === 'AI_SERVICE_UNAVAILABLE') {
+      // Keep exam resilient if AI service is restarting; do not surface this to students.
+      return;
+    }
+
+    setSecurityViolationCount((c) => c + 1);
+    setSecurityGuidance(normalized.message || normalized.label);
+    showRealtimeToast(`violation-${normalized.key}`, `${normalized.label}: ${normalized.message}`, 'error');
+
+    if (TRACKED_WARNING_TYPES.has(normalized.key)) {
+      setSecurityWarningCount((count) => count + 1);
+    }
+  }, [showRealtimeToast]);
+
+  const handleSecurityWarning = useCallback((payload) => {
+    if (payload?.message) {
+      setSecurityGuidance(payload.message);
+      showRealtimeToast(
+        `warning-${payload?.warningType || payload?.type || payload?.message}`,
+        payload.message,
+        'warning'
+      );
+    }
+    if (typeof payload?.riskScore === 'number') {
+      setSecurityRiskScore(payload.riskScore);
+    }
+    if (typeof payload?.warningCount === 'number') {
+      setSecurityWarningCount(payload.warningCount);
+    }
+    if (typeof payload?.violationCount === 'number') {
+      setSecurityViolationCount(payload.violationCount);
+    }
+  }, [showRealtimeToast]);
+
+  const handleSecurityRiskUpdate = useCallback((payload) => {
+    if (typeof payload?.riskScore === 'number') {
+      setSecurityRiskScore(payload.riskScore);
+    }
+    if (typeof payload?.warningCount === 'number') {
+      setSecurityWarningCount(payload.warningCount);
+    }
+    if (typeof payload?.violationCount === 'number') {
+      setSecurityViolationCount(payload.violationCount);
+    }
+  }, []);
 
   // Resume proctoring session — continues webcam/screen capture and AI analysis
   const {
     status: proctoringStatus,
     streamHealth,
     webcamReady,
+    screenReady,
     monitoringReady,
     secureContext,
-    mediaSupport = { webcam: false },
+    mediaSupport = { webcam: false, screen: false },
     mediaErrors = {},
     videoRef: proctoringVideoRef,
     canvasRef: proctoringCanvasRef,
@@ -61,7 +187,54 @@ export default function SecureAssessmentPage() {
     enabled: !!sessionId,
     existingSessionId: sessionId,
     onViolation: handleViolation,
+    onWarning: handleSecurityWarning,
+    onStatusChange: (payload) => {
+      const status = String(payload?.status || '').toUpperCase();
+      if (forcedExitHandledRef.current) {
+        return;
+      }
+
+      if (status === 'TERMINATED' || status === 'INVALIDATED' || status === 'REJECTED') {
+        forcedExitHandledRef.current = true;
+        toast.error(payload?.rejectionReason || payload?.reason || 'Session ended by faculty review.');
+        endProctoringSession();
+        navigate('/student/assessments', { replace: true });
+      }
+    },
   });
+
+  const handleSecurityTermination = useCallback((summary = {}) => {
+    if (forcedExitHandledRef.current) {
+      return;
+    }
+    forcedExitHandledRef.current = true;
+
+    const reason = String(summary?.reason || '').toLowerCase();
+    if (reason === 'repeated-tab-switch') {
+      toast.error('Assessment terminated due to repeated tab switching.');
+    } else {
+      toast.error(
+        `Assessment auto-terminated at risk ${Math.round(summary?.riskScore ?? RISK_TERMINATION_THRESHOLD)}%.`
+      );
+    }
+    endProctoringSession();
+    navigate('/student/assessments', { replace: true });
+  }, [endProctoringSession, navigate]);
+
+  const secureExam = useSecureExam({
+    enabled: !!sessionId && monitoringReady,
+    onViolation: handleViolation,
+    onWarning: handleSecurityWarning,
+    onRiskUpdate: handleSecurityRiskUpdate,
+    onTerminate: handleSecurityTermination,
+    sessionId,
+    assessmentId,
+  });
+  const {
+    riskScore: hookRiskScore = 0,
+    warningCount: hookWarningCount = 0,
+    violationCount: hookViolationCount = 0,
+  } = secureExam;
   const examActivationRequestedRef = useRef(false);
 
   useEffect(() => {
@@ -86,7 +259,7 @@ export default function SecureAssessmentPage() {
 
   // Resizable split
   const [leftWidth, setLeftWidth] = useState(40);
-  const [outputHeight, setOutputHeight] = useState(30); // percentage of right panel
+  const [outputHeight] = useState(30); // percentage of right panel
 
   // Fetch assessment
   const { data: assessment, isLoading: loadingAssessment } = useQuery({
@@ -98,30 +271,42 @@ export default function SecureAssessmentPage() {
   // Fetch student-specific questions (1 Easy + 1 Medium)
   const { data: questions = [], isLoading: loadingQuestions } = useQuery({
     queryKey: ['my-assessment-questions', assessmentId, user?.userId],
-    queryFn: () => getMyAssessmentQuestions(assessmentId, user?.userId),
+    queryFn: async () => {
+      const fetchedQuestions = await getMyAssessmentQuestions(assessmentId, user?.userId);
+
+      if (Array.isArray(fetchedQuestions) && fetchedQuestions.length > 0) {
+        setCodeMap((prev) => {
+          const next = { ...prev };
+          let changed = false;
+          fetchedQuestions.forEach((q) => {
+            if (!next[q.questionId]) {
+              next[q.questionId] = q.starterCode || DEFAULT_STARTER_CODE.java || '';
+              changed = true;
+            }
+          });
+          return changed ? next : prev;
+        });
+
+        setLangMap((prev) => {
+          const next = { ...prev };
+          let changed = false;
+          fetchedQuestions.forEach((q) => {
+            if (!next[q.questionId]) {
+              next[q.questionId] = POPULAR_LANGUAGES[0];
+              changed = true;
+            }
+          });
+          return changed ? next : prev;
+        });
+      }
+
+      return fetchedQuestions;
+    },
     enabled: !!assessmentId && !!user?.userId,
   });
 
   const currentQuestion = questions[activeQuestionIdx];
   const currentQuestionId = currentQuestion?.questionId;
-
-  // Initialize code when questions load
-  useEffect(() => {
-    if (questions.length > 0) {
-      const newCodeMap = {};
-      const newLangMap = {};
-      questions.forEach((q) => {
-        if (!codeMap[q.questionId]) {
-          newCodeMap[q.questionId] = q.starterCode || DEFAULT_STARTER_CODE.java || '';
-        }
-        if (!langMap[q.questionId]) {
-          newLangMap[q.questionId] = POPULAR_LANGUAGES[0];
-        }
-      });
-      if (Object.keys(newCodeMap).length) setCodeMap((prev) => ({ ...prev, ...newCodeMap }));
-      if (Object.keys(newLangMap).length) setLangMap((prev) => ({ ...prev, ...newLangMap }));
-    }
-  }, [questions]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Run code mutation (visible test cases only)
   const runMutation = useMutation({
@@ -250,7 +435,7 @@ export default function SecureAssessmentPage() {
               <Shield className="h-6 w-6 text-amber-400" />
               <div>
                 <h2 className="text-lg font-semibold">Monitoring Access Required</h2>
-                <p className="text-sm text-gray-400">Camera access must remain active before the exam can continue.</p>
+                <p className="text-sm text-gray-400">Camera and screen sharing must remain active before the exam can continue.</p>
               </div>
             </div>
 
@@ -266,9 +451,21 @@ export default function SecureAssessmentPage() {
               </p>
             )}
 
+            {!mediaSupport.screen && (
+              <p className="rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-sm text-red-300 mb-3">
+                Your browser does not support the required screen sharing APIs.
+              </p>
+            )}
+
             {mediaErrors.webcam && (
               <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm text-amber-200 space-y-1 mb-4">
                 {mediaErrors.webcam && <p>{mediaErrors.webcam.message}</p>}
+              </div>
+            )}
+
+            {mediaErrors.screen && (
+              <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm text-amber-200 space-y-1 mb-4">
+                {mediaErrors.screen && <p>{mediaErrors.screen.message}</p>}
               </div>
             )}
 
@@ -276,6 +473,10 @@ export default function SecureAssessmentPage() {
               <div className="flex items-center justify-between rounded-lg bg-white/5 px-3 py-2">
                 <span>Camera</span>
                 <span className={webcamReady ? 'text-green-400' : 'text-red-300'}>{webcamReady ? 'Ready' : 'Not connected'}</span>
+              </div>
+              <div className="flex items-center justify-between rounded-lg bg-white/5 px-3 py-2">
+                <span>Screen sharing</span>
+                <span className={screenReady ? 'text-green-400' : 'text-red-300'}>{screenReady ? 'Ready' : 'Not connected'}</span>
               </div>
               <div className="flex items-center justify-between rounded-lg bg-white/5 px-3 py-2">
                 <span>Monitoring session</span>
@@ -299,12 +500,6 @@ export default function SecureAssessmentPage() {
           </div>
         </div>
       )}
-
-      {/* Violation alert */}
-      <ViolationAlert
-        violation={currentViolation}
-        onDismiss={() => setCurrentViolation(null)}
-      />
 
       {/* Top bar */}
       <header className="flex items-center justify-between px-4 py-2 bg-[#252526] border-b border-gray-700 shrink-0">
@@ -338,6 +533,12 @@ export default function SecureAssessmentPage() {
         </div>
 
         <div className="flex items-center gap-4">
+          <span className="text-xs text-amber-300 border border-amber-500/40 bg-amber-500/10 rounded px-2 py-1">
+            Risk {Math.round(Math.max(securityRiskScore, hookRiskScore))}%
+          </span>
+          <span className="text-xs text-gray-300">Warnings: {Math.max(securityWarningCount, hookWarningCount)}</span>
+          <span className="text-xs text-gray-300">Violations: {Math.max(securityViolationCount, hookViolationCount)}</span>
+
           {streamHealth !== 'HEALTHY' && (
             <span className="text-xs text-amber-300 flex items-center gap-1">
               <AlertTriangle className="h-3.5 w-3.5" />
@@ -345,10 +546,9 @@ export default function SecureAssessmentPage() {
             </span>
           )}
 
-          {violationCount > 0 && (
-            <span className="text-xs text-red-400 flex items-center gap-1">
-              <AlertTriangle className="h-3.5 w-3.5" />
-              {violationCount} violation{violationCount > 1 ? 's' : ''}
+          {securityGuidance && (
+            <span className="text-xs text-gray-300 max-w-64 truncate" title={securityGuidance}>
+              Guidance: {securityGuidance}
             </span>
           )}
 
@@ -538,6 +738,7 @@ export default function SecureAssessmentPage() {
           </div>
         </div>
       </div>
+
     </div>
   );
 }

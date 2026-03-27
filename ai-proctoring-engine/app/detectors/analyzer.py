@@ -5,7 +5,7 @@ Composite analyser that orchestrates all detection modules.
 requests via the Flask application context.
 """
 import logging
-from typing import Dict, List
+from typing import Dict, List, Optional
 
 import numpy as np
 
@@ -31,7 +31,10 @@ class ProctoringAnalyzer:
 
     def __init__(self, cfg: dict) -> None:
         self.yolo = YOLODetector(
-            confidence=cfg.get("yolo_confidence", config.YOLO_CONFIDENCE)
+            confidence=cfg.get("yolo_confidence", config.YOLO_CONFIDENCE),
+            model_name=cfg.get("yolo_model", config.YOLO_MODEL),
+            device=cfg.get("yolo_device", config.YOLO_DEVICE),
+            imgsz=cfg.get("yolo_imgsz", config.YOLO_IMGSZ),
         )
         self.face_verifier = FaceVerifier(
             threshold=cfg.get("face_match_threshold", config.FACE_MATCH_THRESHOLD)
@@ -86,12 +89,62 @@ class ProctoringAnalyzer:
             if result.detected:
                 violations.append(self._to_dict(result))
 
+        behavior_violation = self._analyze_behavior_pattern(state, violations)
+        if behavior_violation is not None:
+            violations.append(self._to_dict(behavior_violation))
+
         return violations
 
     def analyze_audio(self, session_id: str, audio_data: bytes) -> List[dict]:
         """Run the noise detector against raw PCM *audio_data*."""
-        result = self.noise_detector.analyze(audio_data)
-        return [self._to_dict(result)] if result.detected else []
+        results = self.noise_detector.analyze(audio_data)
+        return [self._to_dict(result) for result in results if result.detected]
+
+    def _analyze_behavior_pattern(self, state: SessionState, violations: List[dict]) -> Optional[DetectionResult]:
+        violation_types = {str(v.get("violationType", "")).upper() for v in violations}
+
+        if "NO_PERSON_DETECTED" in violation_types or "NO_FACE_DETECTED" in violation_types:
+            state.no_person_streak += 1
+        else:
+            state.no_person_streak = 0
+
+        if "LOOKING_AWAY" in violation_types:
+            state.looking_away_events += 1
+        else:
+            state.looking_away_events = max(0, state.looking_away_events - 1)
+
+        suspicious_hits = {
+            "MOBILE_PHONE_DETECTED",
+            "BOOK_DETECTED",
+            "SECOND_DEVICE_DETECTED",
+            "MULTIPLE_PERSON_DETECTED",
+        }
+        if violation_types.intersection(suspicious_hits):
+            state.recent_violation_frames += 1
+        else:
+            state.recent_violation_frames = max(0, state.recent_violation_frames - 1)
+
+        if state.behavior_cooldown_frames > 0:
+            state.behavior_cooldown_frames -= 1
+            return None
+
+        if state.no_person_streak >= 4 or state.looking_away_events >= 3 or state.recent_violation_frames >= 3:
+            state.behavior_cooldown_frames = 40
+            state.looking_away_events = 0
+            state.recent_violation_frames = 0
+            return DetectionResult(
+                violation_type="SUSPICIOUS_BEHAVIOR_PATTERN",
+                confidence=0.86,
+                severity="HIGH",
+                details=(
+                    "Repeated suspicious behavior pattern detected "
+                    f"(off-frame streak: {state.no_person_streak}, "
+                    f"look-away events: {state.looking_away_events})"
+                ),
+                detected=True,
+            )
+
+        return None
 
     # ── Helpers ───────────────────────────────────────────────────
 
@@ -100,5 +153,6 @@ class ProctoringAnalyzer:
         return {
             "violationType": result.violation_type,
             "confidence": round(result.confidence, 3),
+            "severity": result.severity,
             "details": result.details,
         }

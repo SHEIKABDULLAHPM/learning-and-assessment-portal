@@ -192,19 +192,19 @@ export default function AssessmentCSVUpload({ assessmentId, onUploadSuccess }) {
             {/* Status indicator */}
             {report.errorCount === 0 ? (
               <div className="flex items-center gap-2 text-green-700 bg-green-50 rounded-lg p-3">
-                <CheckCircle2 className="h-5 w-5 flex-shrink-0" />
+                <CheckCircle2 className="h-5 w-5 shrink-0" />
                 <p className="text-sm font-medium">All questions imported successfully!</p>
               </div>
             ) : report.successCount > 0 ? (
               <div className="flex items-center gap-2 text-amber-700 bg-amber-50 rounded-lg p-3">
-                <AlertTriangle className="h-5 w-5 flex-shrink-0" />
+                <AlertTriangle className="h-5 w-5 shrink-0" />
                 <p className="text-sm font-medium">
                   Partially imported. {report.errorCount} row(s) had errors.
                 </p>
               </div>
             ) : (
               <div className="flex items-center gap-2 text-red-700 bg-red-50 rounded-lg p-3">
-                <XCircle className="h-5 w-5 flex-shrink-0" />
+                <XCircle className="h-5 w-5 shrink-0" />
                 <p className="text-sm font-medium">Upload failed. All rows had errors.</p>
               </div>
             )}

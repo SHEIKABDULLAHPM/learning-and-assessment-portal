@@ -10,6 +10,11 @@ import api from '../../lib/axios';
 import { GoogleLogin } from '@react-oauth/google';
 import { useAuth } from '../../hooks/useAuth';
 
+const GOOGLE_CLIENT_ID = import.meta.env.VITE_GOOGLE_CLIENT_ID;
+const GOOGLE_LOGIN_FLAG = String(import.meta.env.VITE_ENABLE_GOOGLE_LOGIN ?? '').trim().toLowerCase();
+const GOOGLE_LOGIN_ENABLED = Boolean(GOOGLE_CLIENT_ID) && GOOGLE_LOGIN_FLAG !== 'false';
+const GOOGLE_ONE_TAP_ENABLED = String(import.meta.env.VITE_GOOGLE_ONE_TAP || '').toLowerCase() === 'true';
+
 export default function LoginPage() {
   const navigate = useNavigate();
   const { login } = useAuth();
@@ -62,7 +67,7 @@ export default function LoginPage() {
         token: credentialResponse.credential
       });
 
-      const { role, userId, authId } = res.data || {};
+      const { role, userId, authId, message } = res.data || {};
       login({ role, userId, authId });
 
       if (role) {
@@ -70,7 +75,7 @@ export default function LoginPage() {
       } else {
         navigate('/student/dashboard');
       }
-      toast.success('Google Login Successful!');
+      toast.success(message || 'Google Login Successful!');
       
     } catch (error) {
       toast.error('Google authentication failed' + (error.response?.data?.message ? `: ${error.response.data.message}` : ''));
@@ -158,16 +163,18 @@ export default function LoginPage() {
           </div>
         </div>
 
-        <div className="mt-6 flex justify-center">
-          <GoogleLogin
-            onSuccess={handleGoogleSuccess}
-            onError={() => {
-              toast.error('Login Failed');
-            }}
-            useOneTap
-            width="300"
-          />
-        </div>
+        {GOOGLE_LOGIN_ENABLED && GOOGLE_CLIENT_ID && (
+          <div className="mt-6 flex justify-center">
+            <GoogleLogin
+              onSuccess={handleGoogleSuccess}
+              onError={() => {
+                toast.error('Google login failed');
+              }}
+              useOneTap={GOOGLE_ONE_TAP_ENABLED}
+              width="300"
+            />
+          </div>
+        )}
       </form>
     </AuthLayout>
   );

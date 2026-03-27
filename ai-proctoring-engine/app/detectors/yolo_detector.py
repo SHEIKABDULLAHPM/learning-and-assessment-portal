@@ -1,5 +1,5 @@
 """
-YOLOv8-based detector for person count and mobile-phone violations.
+YOLO-based detector for person count and suspicious-object violations.
 """
 import logging
 from typing import List
@@ -12,15 +12,30 @@ logger = logging.getLogger(__name__)
 
 
 class YOLODetector:
-    """Detects persons and mobile phones using YOLOv8.
+    """Detects persons and suspicious objects using a configurable YOLO model.
 
     The YOLO model is loaded lazily on the first inference call so that
     the application starts quickly even when GPU/CPU resources are busy.
     """
 
-    def __init__(self, confidence: float = 0.5) -> None:
+    def __init__(
+        self,
+        confidence: float = 0.5,
+        model_name: str = "yolov8n.pt",
+        device: str = "cpu",
+        imgsz: int = 640,
+    ) -> None:
         self.confidence = confidence
+        self.model_name = model_name
+        self.device = device
+        self.imgsz = imgsz
         self._model = None
+        self._suspicious_objects = {
+            "book": ("BOOK_DETECTED", "MEDIUM", "Book or notes-like object detected"),
+            "laptop": ("SECOND_DEVICE_DETECTED", "HIGH", "Additional electronic device detected"),
+            "tablet": ("SECOND_DEVICE_DETECTED", "HIGH", "Tablet device detected"),
+            "tv": ("SUSPICIOUS_OBJECT_DETECTED", "LOW", "Large display object detected in environment"),
+        }
 
     # ── Private ──────────────────────────────────────────────────
 
@@ -29,10 +44,15 @@ class YOLODetector:
             return
         try:
             from ultralytics import YOLO
-            self._model = YOLO("yolov8n.pt")
-            logger.info("YOLOv8 model loaded successfully.")
+            self._model = YOLO(self.model_name)
+            logger.info(
+                "YOLO model loaded successfully: model=%s device=%s imgsz=%s",
+                self.model_name,
+                self.device,
+                self.imgsz,
+            )
         except Exception as exc:
-            logger.error("Failed to load YOLOv8 model: %s", exc)
+            logger.error("Failed to load YOLO model '%s': %s", self.model_name, exc)
             raise
 
     # ── Public ───────────────────────────────────────────────────
@@ -43,7 +63,13 @@ class YOLODetector:
         results: List[DetectionResult] = []
 
         try:
-            detections = self._model(frame, conf=self.confidence, verbose=False)
+            detections = self._model(
+                frame,
+                conf=self.confidence,
+                imgsz=self.imgsz,
+                device=self.device,
+                verbose=False,
+            )
 
             person_count = 0
             phone_detected = False
@@ -61,7 +87,17 @@ class YOLODetector:
                         results.append(DetectionResult(
                             violation_type="MOBILE_PHONE_DETECTED",
                             confidence=conf,
+                            severity="HIGH",
                             details=f"Mobile phone detected with {conf:.1%} confidence",
+                            detected=True,
+                        ))
+                    elif class_name in self._suspicious_objects:
+                        violation_type, severity, message = self._suspicious_objects[class_name]
+                        results.append(DetectionResult(
+                            violation_type=violation_type,
+                            confidence=conf,
+                            severity=severity,
+                            details=f"{message} ({class_name}, confidence {conf:.1%})",
                             detected=True,
                         ))
 
@@ -69,6 +105,7 @@ class YOLODetector:
                 results.append(DetectionResult(
                     violation_type="MULTIPLE_PERSON_DETECTED",
                     confidence=0.9,
+                    severity="CRITICAL",
                     details=f"{person_count} persons detected in frame",
                     detected=True,
                 ))
@@ -77,6 +114,7 @@ class YOLODetector:
                 results.append(DetectionResult(
                     violation_type="NO_PERSON_DETECTED",
                     confidence=0.8,
+                    severity="HIGH",
                     details="No person detected in webcam frame",
                     detected=True,
                 ))

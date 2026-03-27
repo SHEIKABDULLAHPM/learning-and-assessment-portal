@@ -3,6 +3,7 @@ package com.miniprojects.learnandassessportal.controller;
 import com.miniprojects.learnandassessportal.dto.*;
 import com.miniprojects.learnandassessportal.model.User;
 import com.miniprojects.learnandassessportal.service.AuthService;
+import com.miniprojects.learnandassessportal.service.ProctoringService;
 import com.miniprojects.learnandassessportal.service.RefreshTokenService;
 import com.miniprojects.learnandassessportal.utils.JwtUtils;
 import jakarta.servlet.http.Cookie;
@@ -21,6 +22,7 @@ public class AuthController {
 
     @Autowired private AuthService authService;
     @Autowired private RefreshTokenService refreshTokenService;
+    @Autowired private ProctoringService proctoringService;
     @Autowired private JwtUtils jwtUtils;
 
     @Value("${jwt.access-minutes:15}")
@@ -70,17 +72,18 @@ public class AuthController {
                                                  HttpServletResponse httpResponse) {
         User user = authService.register(request);
         String accessToken = authService.generateAccessTokenForUser(user);
-        String refreshToken = refreshTokenService.issueRefreshToken(
+        RefreshTokenService.IssueRefreshTokenResult refreshIssue = refreshTokenService.issueRefreshTokenWithSessionGuard(
                 user,
                 httpRequest.getRemoteAddr(),
                 httpRequest.getHeader("User-Agent")
         );
         httpResponse.addCookie(buildAccessCookie(accessToken));
-        httpResponse.addCookie(buildRefreshCookie(refreshToken));
+        httpResponse.addCookie(buildRefreshCookie(refreshIssue.getRefreshToken()));
 
         AuthResponse response = new AuthResponse("User registered successfully", user.getRole().name(), null);
         response.setUserId(user.getUserId());
         response.setAuthId(user.getAuthId());
+        applyConcurrentLoginMetadata(response, refreshIssue, user, httpRequest);
         return ResponseEntity.ok(response);
     }
 
@@ -90,17 +93,22 @@ public class AuthController {
                                               HttpServletResponse httpResponse) {
         User user = authService.login(request);
         String accessToken = authService.generateAccessTokenForUser(user);
-        String refreshToken = refreshTokenService.issueRefreshToken(
+        RefreshTokenService.IssueRefreshTokenResult refreshIssue = refreshTokenService.issueRefreshTokenWithSessionGuard(
                 user,
                 httpRequest.getRemoteAddr(),
                 httpRequest.getHeader("User-Agent")
         );
         httpResponse.addCookie(buildAccessCookie(accessToken));
-        httpResponse.addCookie(buildRefreshCookie(refreshToken));
+        httpResponse.addCookie(buildRefreshCookie(refreshIssue.getRefreshToken()));
 
-        AuthResponse response = new AuthResponse("Login Successful", user.getRole().name(), null);
+        String message = refreshIssue.isConcurrentLoginDetected()
+            ? "Login successful. Previous active session was invalidated for security."
+            : "Login Successful";
+
+        AuthResponse response = new AuthResponse(message, user.getRole().name(), null);
         response.setUserId(user.getUserId());
         response.setAuthId(user.getAuthId());
+        applyConcurrentLoginMetadata(response, refreshIssue, user, httpRequest);
         return ResponseEntity.ok(response);
     }
 
@@ -134,14 +142,18 @@ public class AuthController {
             httpResponse.addCookie(buildAccessCookie(authResponse.getToken()));
             String email = jwtUtils.getEmailFromToken(authResponse.getToken());
             User user = authService.loadUserByEmail(email);
-            String refreshToken = refreshTokenService.issueRefreshToken(
+                RefreshTokenService.IssueRefreshTokenResult refreshIssue = refreshTokenService.issueRefreshTokenWithSessionGuard(
                     user,
                     httpRequest.getRemoteAddr(),
                     httpRequest.getHeader("User-Agent")
             );
-            httpResponse.addCookie(buildRefreshCookie(refreshToken));
+                httpResponse.addCookie(buildRefreshCookie(refreshIssue.getRefreshToken()));
             authResponse.setAuthId(user.getAuthId());
             authResponse.setToken(null);
+                authResponse.setMessage(refreshIssue.isConcurrentLoginDetected()
+                    ? "Login successful. Previous active session was invalidated for security."
+                    : authResponse.getMessage());
+                applyConcurrentLoginMetadata(authResponse, refreshIssue, user, httpRequest);
         }
         return ResponseEntity.ok(authResponse);
     }
@@ -227,18 +239,38 @@ public class AuthController {
                                                    HttpServletResponse httpResponse) {
         User user = authService.loginByAuthId(request, role);
         String accessToken = authService.generateAccessTokenForUser(user);
-        String refreshToken = refreshTokenService.issueRefreshToken(
+        RefreshTokenService.IssueRefreshTokenResult refreshIssue = refreshTokenService.issueRefreshTokenWithSessionGuard(
                 user,
                 httpRequest.getRemoteAddr(),
                 httpRequest.getHeader("User-Agent")
         );
 
         httpResponse.addCookie(buildAccessCookie(accessToken));
-        httpResponse.addCookie(buildRefreshCookie(refreshToken));
+        httpResponse.addCookie(buildRefreshCookie(refreshIssue.getRefreshToken()));
 
-        AuthResponse response = new AuthResponse("Login Successful", user.getRole().name(), null);
+        String message = refreshIssue.isConcurrentLoginDetected()
+                ? "Login successful. Previous active session was invalidated for security."
+                : "Login Successful";
+        AuthResponse response = new AuthResponse(message, user.getRole().name(), null);
         response.setUserId(user.getUserId());
         response.setAuthId(user.getAuthId());
+        applyConcurrentLoginMetadata(response, refreshIssue, user, httpRequest);
         return ResponseEntity.ok(response);
+    }
+
+    private void applyConcurrentLoginMetadata(AuthResponse response,
+                                              RefreshTokenService.IssueRefreshTokenResult refreshIssue,
+                                              User user,
+                                              HttpServletRequest request) {
+        response.setConcurrentLoginDetected(refreshIssue.isConcurrentLoginDetected());
+        response.setRevokedSessions(refreshIssue.getRevokedSessions());
+
+        if (refreshIssue.isConcurrentLoginDetected()) {
+            proctoringService.reportConcurrentLoginAttempt(
+                    user.getUserId(),
+                    request.getRemoteAddr(),
+                    request.getHeader("User-Agent")
+            );
+        }
     }
 }

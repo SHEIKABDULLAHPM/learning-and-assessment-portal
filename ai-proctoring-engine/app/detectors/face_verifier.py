@@ -5,7 +5,7 @@ Compares a live webcam frame against a pre-registered reference
 embedding using cosine similarity.
 """
 import logging
-from typing import Optional
+from typing import Optional, Tuple
 
 import numpy as np
 
@@ -41,6 +41,11 @@ class FaceVerifier:
 
     def get_embedding(self, face_image: np.ndarray) -> Optional[np.ndarray]:
         """Return a Facenet embedding vector for the largest face in *face_image*."""
+        embedding, _ = self.get_embedding_with_confidence(face_image)
+        return embedding
+
+    def get_embedding_with_confidence(self, face_image: np.ndarray) -> Tuple[Optional[np.ndarray], Optional[float]]:
+        """Return a Facenet embedding and model confidence for *face_image*."""
         self._ensure_init()
         try:
             embeddings = self._deepface.represent(
@@ -49,10 +54,14 @@ class FaceVerifier:
                 enforce_detection=False,
             )
             if embeddings:
-                return np.array(embeddings[0]["embedding"])
+                first = embeddings[0]
+                confidence = first.get("face_confidence")
+                if isinstance(confidence, (int, float)) and confidence > 1:
+                    confidence = confidence / 100.0
+                return np.array(first["embedding"]), confidence
         except Exception as exc:
             logger.error("Embedding extraction error: %s", exc)
-        return None
+        return None, None
 
     def verify(
         self,
@@ -71,6 +80,7 @@ class FaceVerifier:
                 return DetectionResult(
                     violation_type="NO_FACE_DETECTED",
                     confidence=0.8,
+                    severity="HIGH",
                     details="Could not detect a face for identity verification",
                     detected=True,
                 )
@@ -85,6 +95,7 @@ class FaceVerifier:
                 return DetectionResult(
                     violation_type="FACE_NOT_MATCHED",
                     confidence=round(1.0 - similarity, 3),
+                    severity="HIGH",
                     details=f"Face mismatch detected (similarity: {similarity:.2f})",
                     detected=True,
                 )

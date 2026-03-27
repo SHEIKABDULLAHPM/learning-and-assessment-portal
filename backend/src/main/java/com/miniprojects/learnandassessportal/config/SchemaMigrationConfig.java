@@ -8,12 +8,10 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.jdbc.core.ConnectionCallback;
 import org.springframework.jdbc.core.JdbcTemplate;
 
-import java.sql.Connection;
 import java.sql.DatabaseMetaData;
 import java.sql.ResultSet;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
 
 @Configuration
 public class SchemaMigrationConfig {
@@ -70,72 +68,6 @@ public class SchemaMigrationConfig {
                 log.warn("Schema migration guard skipped or partially applied: {}", ex.getMessage());
             }
         };
-    }
-
-    private void dropLegacyProctoringTables(JdbcTemplate jdbcTemplate) {
-        List<String> proctoringTables = jdbcTemplate.execute((ConnectionCallback<List<String>>) conn -> {
-            List<String> matches = new ArrayList<>();
-            DatabaseMetaData meta = conn.getMetaData();
-            String catalog = conn.getCatalog();
-            String schema = conn.getSchema();
-
-            try (ResultSet rs = meta.getTables(catalog, schema, "%", new String[]{"TABLE"})) {
-                while (rs.next()) {
-                    String table = rs.getString("TABLE_NAME");
-                    if (table == null) {
-                        continue;
-                    }
-                    String lower = table.toLowerCase(Locale.ROOT);
-                    if (lower.contains("proctor")) {
-                        matches.add(table);
-                    }
-                }
-            }
-            return matches;
-        });
-
-        if (proctoringTables == null || proctoringTables.isEmpty()) {
-            return;
-        }
-
-        jdbcTemplate.execute((ConnectionCallback<Void>) conn -> {
-            boolean supportsFkToggle = isMySqlLike(conn);
-            if (supportsFkToggle) {
-                jdbcTemplate.execute("SET FOREIGN_KEY_CHECKS=0");
-            }
-            try {
-                for (String table : proctoringTables) {
-                    jdbcTemplate.execute("DROP TABLE IF EXISTS " + quoteIdentifier(conn, table));
-                    log.info("Dropped legacy proctoring table {}", table);
-                }
-            } finally {
-                if (supportsFkToggle) {
-                    jdbcTemplate.execute("SET FOREIGN_KEY_CHECKS=1");
-                }
-            }
-            return null;
-        });
-    }
-
-    private boolean isMySqlLike(Connection conn) {
-        try {
-            String product = conn.getMetaData().getDatabaseProductName();
-            return product != null && product.toLowerCase(Locale.ROOT).contains("mysql");
-        } catch (Exception ex) {
-            return false;
-        }
-    }
-
-    private String quoteIdentifier(Connection conn, String identifier) {
-        try {
-            String quote = conn.getMetaData().getIdentifierQuoteString();
-            if (quote == null || quote.isBlank()) {
-                return identifier;
-            }
-            return quote + identifier + quote;
-        } catch (Exception ex) {
-            return identifier;
-        }
     }
 
     private void dropLegacyUniqueIndexOnAssessmentSlots(JdbcTemplate jdbcTemplate) {

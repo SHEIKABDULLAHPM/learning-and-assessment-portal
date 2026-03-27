@@ -16,6 +16,9 @@ BACKEND_VIOLATION_ENDPOINT = f"{BACKEND_URL}/api/proctoring/violations/report"
 
 # Detection thresholds
 YOLO_CONFIDENCE = float(os.getenv("YOLO_CONFIDENCE", "0.5"))
+YOLO_MODEL = os.getenv("YOLO_MODEL", "yolov8n.pt")
+YOLO_DEVICE = os.getenv("YOLO_DEVICE", "cpu")
+YOLO_IMGSZ = int(os.getenv("YOLO_IMGSZ", "640"))
 FACE_MATCH_THRESHOLD = float(os.getenv("FACE_MATCH_THRESHOLD", "0.6"))
 HEAD_POSE_THRESHOLD = float(os.getenv("HEAD_POSE_THRESHOLD", "25.0"))
 EYE_CLOSED_THRESHOLD = float(os.getenv("EYE_CLOSED_THRESHOLD", "0.22"))

@@ -11,4 +11,5 @@ public class StartProctoringSessionRequest {
     private Integer studentId;
     private String referenceEmbedding;
     private Boolean webcamReady;
+    private Boolean screenReady;
 }

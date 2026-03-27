@@ -19,4 +19,5 @@ public interface QuizAttemptRepository extends JpaRepository<QuizAttempt, Long> 
 
     void deleteByQuiz_Module_ModuleId(Integer moduleId);
     void deleteByQuiz_QuizId(Long quizId);
+    void deleteByQuiz_Module_Course_CourseId(Integer courseId);
 }

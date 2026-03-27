@@ -1,7 +1,7 @@
 import { PlayCircle, File, FileText, Eye, Edit2, Trash2, GripVertical } from 'lucide-react';
 import { cn } from '../../lib/utils';
 import Badge from '../ui/Badge';
-import { getYouTubeThumbnail } from '../ui/YouTubeEmbed';
+import { getYouTubeThumbnail } from '../ui/youtubeUtils';
 
 const typeConfig = {
   VIDEO: { icon: PlayCircle, bg: 'bg-blue-50', text: 'text-blue-600', label: 'Video' },

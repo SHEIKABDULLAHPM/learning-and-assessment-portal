@@ -15,6 +15,7 @@ public class ProctoringSessionLogsResponse {
     private Integer studentId;
     private String status;
     private Integer totalViolations;
+    private Integer totalWarnings;
     private LocalDateTime startedAt;
     private LocalDateTime endedAt;
     private List<ProctoringViolationDto> logs;

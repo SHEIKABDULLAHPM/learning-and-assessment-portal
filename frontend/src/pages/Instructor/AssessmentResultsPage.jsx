@@ -120,7 +120,7 @@ export default function AssessmentResultsPage() {
                     </td>
                     <td className="px-5 py-3">
                       <div className="flex items-center gap-2">
-                        <div className="flex-1 h-2 bg-gray-200 rounded-full max-w-[100px]">
+                        <div className="flex-1 h-2 bg-gray-200 rounded-full max-w-25">
                           <div
                             className={`h-2 rounded-full ${
                               r.percentage >= 90 ? 'bg-green-500' :

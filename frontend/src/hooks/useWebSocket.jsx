@@ -3,20 +3,46 @@ import { Client } from '@stomp/stompjs';
 import SockJS from 'sockjs-client';
 
 /**
- * useWebSocket – manages a STOMP-over-SockJS connection.
+ * useWebSocket - manages a STOMP-over-SockJS connection.
  *
  * @param {Object}  options
- * @param {boolean} options.enabled          – whether to connect
- * @param {string}  options.url              – WebSocket endpoint override
- * @param {Array}   options.subscriptions    – [{ destination, callback }]
+ * @param {boolean} options.enabled          - whether to connect
+ * @param {string}  options.url              - WebSocket endpoint override
+ * @param {Array}   options.subscriptions    - [{ destination, callback }]
  * @returns {{ connected, publish }}
  */
 export default function useWebSocket({ enabled = true, url, subscriptions = [] } = {}) {
-  const wsUrl = url ?? import.meta.env.VITE_WS_URL ?? '/ws';
+  const envWsUrl = import.meta.env.VITE_WS_URL;
+  const envApiBaseUrl = import.meta.env.VITE_API_BASE_URL;
+
+  const deriveSockJsUrl = (apiBaseUrl) => {
+    if (!apiBaseUrl) return null;
+    if (apiBaseUrl.startsWith('/')) {
+      return '/ws';
+    }
+
+    try {
+      const parsed = new URL(apiBaseUrl);
+      const origin = `${parsed.protocol}//${parsed.host}`;
+      let path = parsed.pathname || '';
+      path = path.replace(/\/+$/, '');
+      if (path.endsWith('/api')) {
+        path = path.slice(0, -4);
+      }
+      return `${origin}${path}/ws`;
+    } catch {
+      return null;
+    }
+  };
+
+  const wsUrl = url ?? envWsUrl ?? deriveSockJsUrl(envApiBaseUrl) ?? '/ws';
   const clientRef = useRef(null);
   const [connected, setConnected] = useState(false);
   const subsRef = useRef(subscriptions);
-  subsRef.current = subscriptions;
+
+  useEffect(() => {
+    subsRef.current = subscriptions;
+  }, [subscriptions]);
 
   const publish = useCallback((destination, body) => {
     if (clientRef.current?.connected) {
@@ -61,7 +87,7 @@ export default function useWebSocket({ enabled = true, url, subscriptions = [] }
       client.deactivate();
       setConnected(false);
     };
-  }, [enabled, wsUrl]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [enabled, wsUrl]);
 
   return { connected, publish };
 }

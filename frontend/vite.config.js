@@ -12,6 +12,7 @@ const certDir = path.join(__dirname, '.certs')
 const env = globalThis.process?.env || {}
 const keyPath = env.VITE_HTTPS_KEY || path.join(certDir, 'localhost-key.pem')
 const certPath = env.VITE_HTTPS_CERT || path.join(certDir, 'localhost.pem')
+const hmrHost = env.VITE_HMR_HOST
 const httpsConfig = fs.existsSync(keyPath) && fs.existsSync(certPath)
   ? { key: fs.readFileSync(keyPath), cert: fs.readFileSync(certPath) }
   : undefined
@@ -24,10 +25,13 @@ export default defineConfig({
     https: httpsConfig,
     host: true,
     strictPort: true,
-    hmr: {
-      // Allow HMR when accessing via LAN IP
-      host: env.VITE_HMR_HOST || 'localhost',
-    },
+    ...(hmrHost
+      ? {
+          hmr: {
+            host: hmrHost,
+          },
+        }
+      : {}),
     proxy: {
       '/api': {
         target: 'http://localhost:8081',

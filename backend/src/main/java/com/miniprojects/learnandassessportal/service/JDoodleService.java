@@ -7,6 +7,7 @@ import com.miniprojects.learnandassessportal.repository.CodeExecutionRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.http.*;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestTemplate;
@@ -95,7 +96,13 @@ public class JDoodleService {
 
         try {
             log.info("Calling JDoodle API for language: {} ({})", langKey, jdoodleLang);
-            ResponseEntity<Map> apiResponse = restTemplate.exchange(apiUrl, HttpMethod.POST, entity, Map.class);
+                ResponseEntity<Map<String, Object>> apiResponse = restTemplate.exchange(
+                    apiUrl,
+                    HttpMethod.POST,
+                    entity,
+                    new ParameterizedTypeReference<>() {
+                    }
+                );
             Map<String, Object> responseBody = apiResponse.getBody();
 
             if (responseBody == null) {
@@ -182,7 +189,13 @@ public class JDoodleService {
         headers.setContentType(MediaType.APPLICATION_JSON);
         HttpEntity<Map<String, String>> entity = new HttpEntity<>(body, headers);
 
-        ResponseEntity<Map> response = restTemplate.exchange(creditUrl, HttpMethod.POST, entity, Map.class);
+        ResponseEntity<Map<String, Object>> response = restTemplate.exchange(
+            creditUrl,
+            HttpMethod.POST,
+            entity,
+            new ParameterizedTypeReference<>() {
+            }
+        );
         return response.getBody();
     }
 

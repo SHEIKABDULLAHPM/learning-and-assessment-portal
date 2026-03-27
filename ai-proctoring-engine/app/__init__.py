@@ -35,6 +35,9 @@ def create_app() -> Flask:
     from app.detectors.analyzer import ProctoringAnalyzer
     app.analyzer = ProctoringAnalyzer({
         "yolo_confidence": config.YOLO_CONFIDENCE,
+        "yolo_model": config.YOLO_MODEL,
+        "yolo_device": config.YOLO_DEVICE,
+        "yolo_imgsz": config.YOLO_IMGSZ,
         "face_match_threshold": config.FACE_MATCH_THRESHOLD,
         "head_pose_threshold": config.HEAD_POSE_THRESHOLD,
         "eye_closed_threshold": config.EYE_CLOSED_THRESHOLD,

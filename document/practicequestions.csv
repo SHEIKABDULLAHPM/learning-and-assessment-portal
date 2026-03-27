@@ -1,0 +1,375 @@
+Title,Difficulty,Platform,Problem URL,Description,Tags,Constraints,Sample Input,Expected Output,Examples,Example 1 Input,Example 1 Output,Example 1 Explanation,Starter Code Java,Starter Code Python,Starter Code Cpp,Starter Code C,Starter Code JavaScript
+"Best Time to Buy and Sell Stock","EASY","LEETCODE","https://leetcode.com/problems/best-time-to-buy-and-sell-stock/","You are given an array prices where prices[i] is the price of a given stock on the ith day. Maximize your profit by choosing a single day to buy one stock and choosing a different day in the future to sell that stock.","Array, Dynamic Programming","1 <= prices.length <= 10^5
+0 <= prices[i] <= 10^4","[7,1,5,3,6,4]","5","Classic Array problem","prices = [7,1,5,3,6,4]","5","Buy on day 2 (price = 1) and sell on day 5 (price = 6), profit = 6-1 = 5.","import java.util.*;
+
+public class Main {
+  public static void main(String[] args) {
+  }
+}","def solve():
+    pass","#include <bits/stdc++.h>
+using namespace std;
+
+int main() {
+  return 0;
+}","#include <stdio.h>
+
+int main() {
+  return 0;
+}","function solve(input) {
+  // TODO
+}"
+"Valid Parentheses","EASY","LEETCODE","https://leetcode.com/problems/valid-parentheses/","Given a string s containing just the characters '(', ')', '{', '}', '[' and ']', determine if the input string is valid.","String, Stack","1 <= s.length <= 10^4
+s consists of parentheses only '()[]{}'","""()[]{}""","true","Classic Stack problem","s = ""()""","true","The brackets close in the correct order.","import java.util.*;
+
+public class Main {
+  public static void main(String[] args) {
+  }
+}","def solve():
+    pass","#include <bits/stdc++.h>
+using namespace std;
+
+int main() {
+  return 0;
+}","#include <stdio.h>
+
+int main() {
+  return 0;
+}","function solve(input) {
+  // TODO
+}"
+"Maximum Subarray","MEDIUM","LEETCODE","https://leetcode.com/problems/maximum-subarray/","Given an integer array nums, find the subarray with the largest sum, and return its sum.","Array, Divide and Conquer, DP","1 <= nums.length <= 10^5
+-10^4 <= nums[i] <= 10^4","[-2,1,-3,4,-1,2,1,-5,4]","6","Kadane's Algorithm","nums = [-2,1,-3,4,-1,2,1,-5,4]","6","The subarray [4,-1,2,1] has the largest sum 6.","import java.util.*;
+
+public class Main {
+  public static void main(String[] args) {
+  }
+}","def solve():
+    pass","#include <bits/stdc++.h>
+using namespace std;
+
+int main() {
+  return 0;
+}","#include <stdio.h>
+
+int main() {
+  return 0;
+}","function solve(input) {
+  // TODO
+}"
+"Merge Intervals","MEDIUM","LEETCODE","https://leetcode.com/problems/merge-intervals/","Given an array of intervals where intervals[i] = [starti, endi], merge all overlapping intervals.","Array, Sorting","1 <= intervals.length <= 10^4
+intervals[i].length == 2","[[1,3],[2,6],[8,10],[15,18]]","[[1,6],[8,10],[15,18]]","Sorting and merging","intervals = [[1,3],[2,6],[8,10],[15,18]]","[[1,6],[8,10],[15,18]]","Intervals [1,3] and [2,6] overlap, merge them into [1,6].","import java.util.*;
+
+public class Main {
+  public static void main(String[] args) {
+  }
+}","def solve():
+    pass","#include <bits/stdc++.h>
+using namespace std;
+
+int main() {
+  return 0;
+}","#include <stdio.h>
+
+int main() {
+  return 0;
+}","function solve(input) {
+  // TODO
+}"
+"3Sum","MEDIUM","LEETCODE","https://leetcode.com/problems/3sum/","Given an integer array nums, return all the triplets [nums[i], nums[j], nums[k]] such that i != j, i != k, and j != k, and nums[i] + nums[j] + nums[k] == 0.","Array, Two Pointers, Sorting","3 <= nums.length <= 3000
+-10^5 <= nums[i] <= 10^5","[-1,0,1,2,-1,-4]","[[-1,-1,2],[-1,0,1]]","Two pointers application","nums = [-1,0,1,2,-1,-4]","[[-1,-1,2],[-1,0,1]]","Distinct triplets that sum to zero.","import java.util.*;
+
+public class Main {
+  public static void main(String[] args) {
+  }
+}","def solve():
+    pass","#include <bits/stdc++.h>
+using namespace std;
+
+int main() {
+  return 0;
+}","#include <stdio.h>
+
+int main() {
+  return 0;
+}","function solve(input) {
+  // TODO
+}"
+"Number of Islands","MEDIUM","LEETCODE","https://leetcode.com/problems/number-of-islands/","Given an m x n 2D binary grid grid which represents a map of '1's (land) and '0's (water), return the number of islands.","Array, DFS, BFS, Union Find, Matrix","m == grid.length
+n == grid[i].length
+1 <= m, n <= 300","[[""1"",""1""],[""0"",""0""]]","1","Graph traversal","grid = [[""1"",""1""],[""0"",""0""]]","1","Only one connected component of 1s.","import java.util.*;
+
+public class Main {
+  public static void main(String[] args) {
+  }
+}","def solve():
+    pass","#include <bits/stdc++.h>
+using namespace std;
+
+int main() {
+  return 0;
+}","#include <stdio.h>
+
+int main() {
+  return 0;
+}","function solve(input) {
+  // TODO
+}"
+"Trapping Rain Water","HARD","LEETCODE","https://leetcode.com/problems/trapping-rain-water/","Given n non-negative integers representing an elevation map where the width of each bar is 1, compute how much water it can trap after raining.","Array, Two Pointers, DP, Stack","n == height.length
+1 <= n <= 2 * 10^4
+0 <= height[i] <= 10^5","[0,1,0,2,1,0,1,3,2,1,2,1]","6","Classic hard two pointer","height = [0,1,0,2,1,0,1,3,2,1,2,1]","6","Water trapped is represented by the gaps between bars.","import java.util.*;
+
+public class Main {
+  public static void main(String[] args) {
+  }
+}","def solve():
+    pass","#include <bits/stdc++.h>
+using namespace std;
+
+int main() {
+  return 0;
+}","#include <stdio.h>
+
+int main() {
+  return 0;
+}","function solve(input) {
+  // TODO
+}"
+"Reverse Linked List","EASY","LEETCODE","https://leetcode.com/problems/reverse-linked-list/","Given the head of a singly linked list, reverse the list, and return the reversed list.","Linked List, Recursion","0 <= nodes <= 5000
+-5000 <= Node.val <= 5000","[1,2,3,4,5]","[5,4,3,2,1]","Linked list manipulation","head = [1,2,3,4,5]","[5,4,3,2,1]","Pointers are reversed iteratively or recursively.","import java.util.*;
+
+public class Main {
+  public static void main(String[] args) {
+  }
+}","def solve():
+    pass","#include <bits/stdc++.h>
+using namespace std;
+
+int main() {
+  return 0;
+}","#include <stdio.h>
+
+int main() {
+  return 0;
+}","function solve(input) {
+  // TODO
+}"
+"Longest Substring Without Repeating Characters","MEDIUM","LEETCODE","https://leetcode.com/problems/longest-substring-without-repeating-characters/","Given a string s, find the length of the longest substring without repeating characters.","Hash Table, String, Sliding Window","0 <= s.length <= 5 * 10^4","""abcabcbb""","3","Sliding window technique","s = ""abcabcbb""","3","The answer is ""abc"", with the length of 3.","import java.util.*;
+
+public class Main {
+  public static void main(String[] args) {
+  }
+}","def solve():
+    pass","#include <bits/stdc++.h>
+using namespace std;
+
+int main() {
+  return 0;
+}","#include <stdio.h>
+
+int main() {
+  return 0;
+}","function solve(input) {
+  // TODO
+}"
+"Merge k Sorted Lists","HARD","LEETCODE","https://leetcode.com/problems/merge-k-sorted-lists/","You are given an array of k linked-lists lists, each linked-list is sorted in ascending order. Merge all the linked-lists into one sorted linked-list and return it.","Linked List, Divide and Conquer, Heap","k == lists.length
+0 <= k <= 10^4","[[1,4,5],[1,3,4],[2,6]]","[1,1,2,3,4,4,5,6]","Priority queue / Merge sort","lists = [[1,4,5],[1,3,4],[2,6]]","[1,1,2,3,4,4,5,6]","Merge the given 3 sorted lists into one.","import java.util.*;
+
+public class Main {
+  public static void main(String[] args) {
+  }
+}","def solve():
+    pass","#include <bits/stdc++.h>
+using namespace std;
+
+int main() {
+  return 0;
+}","#include <stdio.h>
+
+int main() {
+  return 0;
+}","function solve(input) {
+  // TODO
+}"
+"Coin Change","MEDIUM","LEETCODE","https://leetcode.com/problems/coin-change/","You are given an integer array coins representing coins of different denominations and an integer amount representing a total amount of money. Return the fewest number of coins that you need to make up that amount.","Array, Dynamic Programming","1 <= coins.length <= 12
+0 <= amount <= 10^4","coins = [1,2,5], amount = 11","3","Classic DP knapsack variation","coins = [1,2,5], amount = 11","3","11 = 5 + 5 + 1","import java.util.*;
+
+public class Main {
+  public static void main(String[] args) {
+  }
+}","def solve():
+    pass","#include <bits/stdc++.h>
+using namespace std;
+
+int main() {
+  return 0;
+}","#include <stdio.h>
+
+int main() {
+  return 0;
+}","function solve(input) {
+  // TODO
+}"
+"Lowest Common Ancestor of a Binary Tree","MEDIUM","LEETCODE","https://leetcode.com/problems/lowest-common-ancestor-of-a-binary-tree/","Given a binary tree, find the lowest common ancestor (LCA) of two given nodes in the tree.","Tree, DFS, Binary Tree","2 <= nodes <= 10^5","root = [3,5,1,6,2,0,8,null,null,7,4], p = 5, q = 1","3","Tree traversal","root = [3,5,1], p = 5, q = 1","3","The LCA of nodes 5 and 1 is 3.","import java.util.*;
+
+public class Main {
+  public static void main(String[] args) {
+  }
+}","def solve():
+    pass","#include <bits/stdc++.h>
+using namespace std;
+
+int main() {
+  return 0;
+}","#include <stdio.h>
+
+int main() {
+  return 0;
+}","function solve(input) {
+  // TODO
+}"
+"Climbing Stairs","EASY","LEETCODE","https://leetcode.com/problems/climbing-stairs/","You are climbing a staircase. It takes n steps to reach the top. Each time you can either climb 1 or 2 steps. In how many distinct ways can you climb to the top?","Math, Dynamic Programming, Memoization","1 <= n <= 45","2","2","Fibonacci sequence DP","n = 2","2","1 step + 1 step, or 2 steps.","import java.util.*;
+
+public class Main {
+  public static void main(String[] args) {
+  }
+}","def solve():
+    pass","#include <bits/stdc++.h>
+using namespace std;
+
+int main() {
+  return 0;
+}","#include <stdio.h>
+
+int main() {
+  return 0;
+}","function solve(input) {
+  // TODO
+}"
+"Minimum Window Substring","HARD","LEETCODE","https://leetcode.com/problems/minimum-window-substring/","Given two strings s and t of lengths m and n respectively, return the minimum window substring of s such that every character in t (including duplicates) is included in the window.","Hash Table, String, Sliding Window","m == s.length
+n == t.length
+1 <= m, n <= 10^5","s = ""ADOBECODEBANC"", t = ""ABC""","""BANC""","Advanced Sliding Window","s = ""ADOBECODEBANC"", t = ""ABC""","""BANC""","The minimum window substring ""BANC"" includes 'A', 'B', and 'C'.","import java.util.*;
+
+public class Main {
+  public static void main(String[] args) {
+  }
+}","def solve():
+    pass","#include <bits/stdc++.h>
+using namespace std;
+
+int main() {
+  return 0;
+}","#include <stdio.h>
+
+int main() {
+  return 0;
+}","function solve(input) {
+  // TODO
+}"
+"Find the Duplicate Number","MEDIUM","LEETCODE","https://leetcode.com/problems/find-the-duplicate-number/","Given an array of integers nums containing n + 1 integers where each integer is in the range [1, n] inclusive. There is only one repeated number in nums, return this repeated number.","Array, Two Pointers, Binary Search","1 <= n <= 10^5
+nums.length == n + 1","[1,3,4,2,2]","2","Floyd's Tortoise and Hare","nums = [1,3,4,2,2]","2","2 is the repeating number.","import java.util.*;
+
+public class Main {
+  public static void main(String[] args) {
+  }
+}","def solve():
+    pass","#include <bits/stdc++.h>
+using namespace std;
+
+int main() {
+  return 0;
+}","#include <stdio.h>
+
+int main() {
+  return 0;
+}","function solve(input) {
+  // TODO
+}"
+"Top K Frequent Elements","MEDIUM","LEETCODE","https://leetcode.com/problems/top-k-frequent-elements/","Given an integer array nums and an integer k, return the k most frequent elements. You may return the answer in any order.","Array, Hash Table, Sorting, Heap, Bucket Sort","1 <= nums.length <= 10^5","nums = [1,1,1,2,2,3], k = 2","[1,2]","Heap or Bucket Sort","nums = [1,1,1,2,2,3], k = 2","[1,2]","1 and 2 are the most frequent.","import java.util.*;
+
+public class Main {
+  public static void main(String[] args) {
+  }
+}","def solve():
+    pass","#include <bits/stdc++.h>
+using namespace std;
+
+int main() {
+  return 0;
+}","#include <stdio.h>
+
+int main() {
+  return 0;
+}","function solve(input) {
+  // TODO
+}"
+"Array Manipulation","HARD","HACKERRANK","https://www.hackerrank.com/challenges/crush/problem","Starting with a 1-indexed array of zeros and a list of operations, for each operation add a value to each of the array element between two given indices, inclusive. Once all operations have been performed, return the maximum value in the array.","Array, Prefix Sum","3 <= n <= 10^7
+1 <= m <= 2 * 10^5","5 3
+1 2 100
+2 5 100
+3 4 100","200","Difference Array Technique","5 3
+1 2 100
+2 5 100
+3 4 100","200","After all queries, the max value is 200.","import java.util.*;
+
+public class Main {
+  public static void main(String[] args) {
+  }
+}","def solve():
+    pass","#include <bits/stdc++.h>
+using namespace std;
+
+int main() {
+  return 0;
+}","#include <stdio.h>
+
+int main() {
+  return 0;
+}","function solve(input) {
+  // TODO
+}"
+"New Year Chaos","MEDIUM","HACKERRANK","https://www.hackerrank.com/challenges/new-year-chaos/problem","It is New Year's Day and people are in line for the Wonderland rollercoaster ride. Any person can bribe the person directly in front of them to swap positions. One person can bribe at most two others. Determine the minimum number of bribes that took place.","Array, Sorting, Inversions","1 <= t <= 10
+1 <= n <= 10^5","2
+5
+2 1 5 3 4
+5
+2 5 1 3 4","3
+Too chaotic","Counting Inversions","q = [2, 1, 5, 3, 4]","3","3 swaps are needed. No one bribed more than twice.","import java.util.*;
+
+public class Main {
+  public static void main(String[] args) {
+  }
+}","def solve():
+    pass","#include <bits/stdc++.h>
+using namespace std;
+
+int main() {
+  return 0;
+}","#include <stdio.h>
+
+int main() {
+  return 0;
+}","function solve(input) {
+  // TODO
+}"
+"Chef and Division 3","EASY","CODECHEF","https://www.codechef.com/problems/DIV03","Chef wants to host a Division 3 contest. He has N setters. Setter i has drafted A_i problems. A Div 3 contest must have exactly K problems. What is the maximum number of Div 3 contests Chef can host in D days?","Math, Array","1 <= T <= 10^3
+1 <= N <= 10^2
+1 <= K, D <= 10^9","1
+3 5 10
+1 2 3","1","Basic Math/Greedy","3 setters, K=5, D=10, A=[1,2,3]","1","Total problems = 6. Can host 6/5 = 1 contest. Since 1 <= D(10), max is 1.","import java.util.*;
+
+public class Main {
+  public static void main(String[] args) {
+  }
+}","def solve():
+    pass","#include <bits/stdc++.h>
+using namespace std;
+
+int main() {
+  return 0;
+}","#include <stdio.h>
+
+int main() {
+  return 0;
+}","function solve(input) {
+  // TODO
+}"

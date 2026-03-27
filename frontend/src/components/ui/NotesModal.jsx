@@ -18,7 +18,7 @@ export default function NotesModal({ isOpen, onClose, lesson }) {
               PDF document attached to this lesson.
             </p>
             <a
-              href={`http://localhost:8081/api/modules/${lesson.module?.moduleId || '_'}/lessons/${lesson.lessonId}/content`}
+              href={`/api/modules/${lesson.module?.moduleId || '_'}/lessons/${lesson.lessonId}/content`}
               target="_blank"
               rel="noopener noreferrer"
               className="inline-flex items-center px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 text-sm font-medium no-underline"

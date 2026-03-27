@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useParams, useNavigate, Link } from 'react-router-dom';
+import { useParams, Link } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   Trophy, CheckCircle2, XCircle, Code2, MessageSquare,
@@ -14,7 +14,6 @@ import toast from 'react-hot-toast';
 
 export default function AssessmentResultPage() {
   const { assessmentId } = useParams();
-  const navigate = useNavigate();
   const { user } = useAuth();
   const queryClient = useQueryClient();
   const [comment, setComment] = useState('');
@@ -91,7 +90,7 @@ export default function AssessmentResultPage() {
         <div className="bg-white rounded-2xl shadow-sm border border-gray-200 overflow-hidden">
           <div className="p-8 flex flex-col md:flex-row items-center gap-8">
             {/* Score Circle */}
-            <div className="flex-shrink-0">
+            <div className="shrink-0">
               <div className={`w-36 h-36 rounded-full border-8 ${scoreRingColor} flex items-center justify-center`}>
                 <div className="text-center">
                   <p className={`text-3xl font-bold ${scoreColor}`}>
@@ -126,7 +125,7 @@ export default function AssessmentResultPage() {
 
             {/* Trophy */}
             {result.percentage >= 90 && (
-              <div className="flex-shrink-0 text-center">
+              <div className="shrink-0 text-center">
                 <Trophy className="h-16 w-16 text-yellow-400 mx-auto" />
                 <p className="text-xs text-yellow-600 font-semibold mt-1">Excellent!</p>
               </div>
@@ -227,7 +226,7 @@ export default function AssessmentResultPage() {
 
               {result.reviewStatus === 'REVIEW_REQUESTED' && (
                 <div className="flex items-center gap-3 text-amber-700 bg-amber-50 rounded-lg p-4">
-                  <MessageSquare className="h-5 w-5 flex-shrink-0" />
+                  <MessageSquare className="h-5 w-5 shrink-0" />
                   <div>
                     <p className="font-medium">Review Requested</p>
                     <p className="text-sm text-amber-600 mt-0.5">

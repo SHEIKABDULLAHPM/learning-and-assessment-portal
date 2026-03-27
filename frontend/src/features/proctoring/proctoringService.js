@@ -3,9 +3,22 @@ import api from '../../lib/axios';
 // ─── Session Lifecycle ────────────────────────────────────────
 
 export const startProctoringSession = async (assessmentId, media = {}) => {
+  const parsedAssessmentId = Number(assessmentId);
+  const parsedStudentId = media.studentId != null ? Number(media.studentId) : null;
+
+  if (!Number.isFinite(parsedAssessmentId) || parsedAssessmentId <= 0) {
+    throw new Error('Invalid assessmentId. Please reopen the assessment and retry setup.');
+  }
+
+  if (parsedStudentId != null && (!Number.isFinite(parsedStudentId) || parsedStudentId <= 0)) {
+    throw new Error('Invalid studentId in session context. Please re-login and retry.');
+  }
+
   const response = await api.post('/proctoring/sessions/start', {
-    assessmentId,
+    assessmentId: parsedAssessmentId,
+    studentId: parsedStudentId,
     webcamReady: media.webcamReady,
+    screenReady: media.screenReady,
   });
   return response.data;
 };
@@ -49,6 +62,21 @@ export const analyzeFrame = async (sessionId, sessionToken, frameBase64, frameId
     {
       frameBase64,
       frameId,
+      clientTimestamp: String(clientTimestamp),
+    },
+    {
+      headers: { 'X-Session-Token': sessionToken },
+    }
+  );
+  return response.data;
+};
+
+export const analyzeAudio = async (sessionId, sessionToken, audioBase64, chunkId, clientTimestamp) => {
+  const response = await api.post(
+    `/proctoring/sessions/${sessionId}/analyze-audio`,
+    {
+      audioBase64,
+      chunkId,
       clientTimestamp: String(clientTimestamp),
     },
     {
@@ -125,6 +153,11 @@ export const getSessionLogs = async (sessionId) => {
 
 export const getAssessmentLogs = async (assessmentId) => {
   const response = await api.get(`/proctoring/assessments/${assessmentId}/logs`);
+  return response.data;
+};
+
+export const getAssessmentSummary = async (assessmentId) => {
+  const response = await api.get(`/proctoring/assessments/${assessmentId}/summary`);
   return response.data;
 };
 

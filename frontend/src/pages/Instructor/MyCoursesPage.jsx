@@ -31,7 +31,7 @@ export default function MyCoursesPage() {
       setDeletingCourse(null);
     },
     onError: (error) => {
-      toast.error(error.response?.data || 'Failed to delete course');
+      toast.error(error.response?.data?.message || 'Failed to delete course');
     },
   });
 

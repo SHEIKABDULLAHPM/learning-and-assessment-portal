@@ -11,5 +11,7 @@ import lombok.NoArgsConstructor;
 @AllArgsConstructor
 public class UpdateMediaStatusRequest {
     private Boolean webcamReady;
+    private Boolean screenReady;
+    private String screenFrameBase64;
     private String reason;
 }
