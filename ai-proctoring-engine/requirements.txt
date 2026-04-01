@@ -8,11 +8,5 @@ deepface==0.0.93
 numpy==1.26.4
 Pillow==11.1.0
 gunicorn==23.0.0
-gevent==24.2.1
 requests==2.32.3
 python-dotenv==1.1.0
-tf-keras==2.19.0
-tensorflow==2.19.0
---extra-index-url https://download.pytorch.org/whl/cu121
-torch==2.6.0
-torchvision==0.21.0

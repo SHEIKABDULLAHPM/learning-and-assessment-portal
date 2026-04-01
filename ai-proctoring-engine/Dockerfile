@@ -1,65 +1,45 @@
-# Stage 1: Build (GPU base with CUDA + cuDNN)
-FROM nvidia/cuda:12.1.1-cudnn8-runtime-ubuntu22.04 AS builder
-
-ENV DEBIAN_FRONTEND=noninteractive \
-    PIP_DISABLE_PIP_VERSION_CHECK=1 \
-    PYTHONUNBUFFERED=1
-
-WORKDIR /app
-
-# Install Python 3.11 and build deps
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    software-properties-common \
-    curl \
-    ca-certificates \
-    build-essential \
-    cmake \
-    libgl1 \
-    libglib2.0-0 \
-    libsm6 \
-    libxext6 \
-    libxrender-dev \
-    libffi-dev \
-    && add-apt-repository ppa:deadsnakes/ppa \
-    && apt-get update && apt-get install -y --no-install-recommends \
-    python3.11 \
-    python3.11-venv \
-    python3.11-distutils \
-    && curl -sS https://bootstrap.pypa.io/get-pip.py | python3.11 \
-    && rm -rf /var/lib/apt/lists/*
-
-COPY requirements.txt .
-RUN python3.11 -m pip install --no-cache-dir --prefix=/install -r requirements.txt
-
-# Stage 2: Runtime
+# Start with a stable CUDA + cuDNN runtime
 FROM nvidia/cuda:12.1.1-cudnn8-runtime-ubuntu22.04
 
 ENV DEBIAN_FRONTEND=noninteractive \
-    PIP_DISABLE_PIP_VERSION_CHECK=1 \
     PYTHONUNBUFFERED=1 \
-    DEEPFACE_HOME=/app/models \
-    TF_FORCE_GPU_ALLOW_GROWTH=true \
-    CUDA_MODULE_LOADING=LAZY
+    PYTHONDONTWRITEBYTECODE=1 \
+    DEEPFACE_HOME=/app/models
 
 WORKDIR /app
 
+# 1. Install System Dependencies & Python 3.11 in ONE layer
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    curl \
-    ca-certificates \
-    libgl1 \
-    libglib2.0-0 \
-    libsm6 \
-    libxext6 \
-    libxrender-dev \
+    software-properties-common curl libgl1 libglib2.0-0 \
+    && add-apt-repository ppa:deadsnakes/ppa -y \
+    && apt-get update && apt-get install -y --no-install-recommends \
+    python3.11 python3.11-distutils \
+    && curl -sS https://bootstrap.pypa.io/get-pip.py | python3.11 \
+    && apt-get purge -y software-properties-common curl \
+    && apt-get autoremove -y \
     && rm -rf /var/lib/apt/lists/*
 
-COPY --from=builder /install /usr/local
+# 2. CACHE LAYER: Install the massive ML frameworks FIRST
+# If the build fails later, these 2GB+ downloads are SAVED.
+RUN python3.11 -m pip install --no-cache-dir tensorflow==2.15.0 tf-keras==2.15.0
 
-# Create directories for face embeddings and models
+# Use 2.5.1 which is confirmed to exist for cu121
+RUN python3.11 -m pip install --no-cache-dir \
+    torch==2.5.1+cu121 torchvision==0.20.1+cu121 \
+    --extra-index-url https://download.pytorch.org/whl/cu121
+
+# 3. CACHE LAYER: Vision & AI Libraries
+RUN python3.11 -m pip install --no-cache-dir \
+    ultralytics==8.4.30 mediapipe==0.10.21 deepface==0.0.93
+
+# 4. FINAL INSTALL: The rest of the requirements
+COPY requirements.txt .
+RUN python3.11 -m pip install --no-cache-dir -r requirements.txt
+
+# 5. Application Setup
 RUN mkdir -p /app/face_embeddings /app/models
-
 COPY . .
 
 EXPOSE 5000
-
-CMD ["gunicorn", "-k", "gevent", "-w", "1", "--bind", "0.0.0.0:5000", "--timeout", "120", "main:flask_app"]
+# Note: Changed from gevent to gthread for better GPU stability
+CMD ["gunicorn", "-k", "gthread", "-w", "1", "--threads", "4", "--bind", "0.0.0.0:5000", "--timeout", "120", "main:flask_app"]
