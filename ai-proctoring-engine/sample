@@ -1,0 +1,19 @@
+-- 1. Find the User ID and save it as a temporary variable
+SET @uid = (SELECT user_id FROM users WHERE email = 'in7512@bitsathy.ac.in');
+
+-- 2. Delete their login tokens
+DELETE FROM refresh_tokens WHERE user_id = @uid;
+
+-- 3. Delete any proctoring violations linked to their sessions
+DELETE pv FROM proctoring_violations pv 
+JOIN proctoring_sessions ps ON pv.session_id = ps.id 
+WHERE ps.student_id = @uid;
+
+-- 4. Delete their proctoring sessions
+DELETE FROM proctoring_sessions WHERE student_id = @uid;
+
+-- 5. Delete their booked exam slots
+DELETE FROM assessment_slots WHERE student_id = @uid;
+
+-- 6. Finally, delete the user account
+DELETE FROM users WHERE user_id = @uid;
