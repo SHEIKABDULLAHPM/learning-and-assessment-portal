@@ -68,7 +68,7 @@ def create_app() -> Flask:
     CORS(app, resources={r"/*": {"origins": "*"}})
 
     # ── SocketIO ──────────────────────────────────────────────────
-    socketio.init_app(app, cors_allowed_origins="*", async_mode="gevent")
+    socketio.init_app(app, cors_allowed_origins="*", async_mode="threading")
 
     # ── Shared analyzer singleton (accessible via current_app.analyzer) ──
     from app.detectors.analyzer import ProctoringAnalyzer
