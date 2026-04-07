@@ -43,6 +43,13 @@ class ProctoringAnalyzer:
                 self._sessions[session_id] = SessionState()
             return self._sessions[session_id]
 
+    def set_reference_embedding(self, session_id: str, embedding: np.ndarray) -> None:
+        """Set the reference embedding for a session."""
+        with self._session_lock:
+            session = self.get_or_create_session(session_id)
+            session.reference_embedding = embedding
+            logger.info(f"Reference embedding set for session {session_id}")
+
     def analyze_frame(self, session_id: str, frame: np.ndarray) -> List[dict]:
         state = self.get_or_create_session(session_id)
         state.frame_count += 1
