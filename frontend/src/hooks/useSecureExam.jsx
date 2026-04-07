@@ -424,7 +424,7 @@ export default function useSecureExam({
     document.addEventListener('contextmenu', blockContextMenu, true);
     document.addEventListener('visibilitychange', handleVisibilityChange);
     document.addEventListener('fullscreenchange', handleFullscreenChange);
-    window.addEventListener('blur', handleBlur);
+    // window.addEventListener('blur', handleBlur);
     document.addEventListener('keydown', restrictedKeys, true);
     window.addEventListener('storage', handleStorage);
     window.addEventListener('beforeunload', onBeforeUnload);

@@ -1,5 +1,5 @@
 -- 1. Find the User ID and save it as a temporary variable
-SET @uid = (SELECT user_id FROM users WHERE email = 'in7512@bitsathy.ac.in');
+SET @uid = (SELECT user_id FROM users WHERE email = 'harrish1709@gmail.com');
 
 -- 2. Delete their login tokens
 DELETE FROM refresh_tokens WHERE user_id = @uid;
