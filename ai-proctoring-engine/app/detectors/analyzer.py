@@ -67,6 +67,13 @@ class ProctoringAnalyzer:
         target_h = max(1, int(h * (self.max_processing_width / w)))
         return cv2.resize(frame, (self.max_processing_width, target_h), interpolation=cv2.INTER_AREA)
 
+    def set_reference_embedding(self, session_id: str, embedding: np.ndarray) -> None:
+        """Set the reference embedding for a session."""
+        with self._session_lock:
+            session = self.get_or_create_session(session_id)
+            session.reference_embedding = embedding
+            logger.info(f"Reference embedding set for session {session_id}")
+
     def analyze_frame(self, session_id: str, frame: np.ndarray) -> List[dict]:
         if frame is None or frame.size == 0:
             return []
