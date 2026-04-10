@@ -11,9 +11,11 @@ Usage
 """
 import logging
 import os
+import threading
 
 from flask import Flask
 from flask_cors import CORS
+import numpy as np
 
 import config
 from app.extensions import socketio
@@ -23,10 +25,10 @@ logger = logging.getLogger(__name__)
 
 def _configure_runtime_env() -> None:
     os.environ.setdefault("DEEPFACE_HOME", config.DEEPFACE_HOME)
-    os.environ.setdefault("OMP_NUM_THREADS", "1")
-    os.environ.setdefault("MKL_NUM_THREADS", "1")
-    os.environ.setdefault("TF_NUM_INTRAOP_THREADS", "1")
-    os.environ.setdefault("TF_NUM_INTEROP_THREADS", "1")
+    os.environ.setdefault("OMP_NUM_THREADS", config.OMP_NUM_THREADS)
+    os.environ.setdefault("MKL_NUM_THREADS", config.MKL_NUM_THREADS)
+    os.environ.setdefault("TF_NUM_INTRAOP_THREADS", config.TF_NUM_INTRAOP_THREADS)
+    os.environ.setdefault("TF_NUM_INTEROP_THREADS", config.TF_NUM_INTEROP_THREADS)
     os.environ.setdefault("TF_FORCE_GPU_ALLOW_GROWTH", "true")
     os.environ.setdefault("CUDA_MODULE_LOADING", "LAZY")
     os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "max_split_size_mb:128")
@@ -58,6 +60,23 @@ def _log_gpu_diagnostics() -> None:
         logger.warning("TensorFlow diagnostics failed: %s", exc)
 
 
+def _warmup_models(app: Flask) -> None:
+    if not config.WARMUP_MODELS:
+        return
+
+    def _run() -> None:
+        try:
+            with app.app_context():
+                warmup = np.zeros((480, 640, 3), dtype=np.uint8)
+                app.analyzer.analyze_frame("__warmup__", warmup)
+                app.analyzer.remove_session("__warmup__")
+                logger.info("Model warm-up complete.")
+        except Exception as exc:
+            logger.warning("Model warm-up failed: %s", exc)
+
+    threading.Thread(target=_run, daemon=True).start()
+
+
 def create_app() -> Flask:
     """Create, configure, and return the Flask application."""
     _configure_runtime_env()
@@ -77,6 +96,9 @@ def create_app() -> Flask:
         "yolo_model": config.YOLO_MODEL,
         "yolo_device": config.YOLO_DEVICE,
         "yolo_imgsz": config.YOLO_IMGSZ,
+        "max_processing_width": config.MAX_PROCESSING_WIDTH,
+        "face_verify_interval": config.FACE_VERIFY_INTERVAL,
+        "head_pose_interval": config.HEAD_POSE_INTERVAL,
         "face_match_threshold": config.FACE_MATCH_THRESHOLD,
         "head_pose_threshold": config.HEAD_POSE_THRESHOLD,
         "eye_closed_threshold": config.EYE_CLOSED_THRESHOLD,
@@ -98,4 +120,5 @@ def create_app() -> Flask:
 
     logger.info("Application factory complete – blueprints and WebSocket handlers registered.")
     _log_gpu_diagnostics()
+    _warmup_models(app)
     return app

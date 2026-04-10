@@ -77,13 +77,17 @@ def on_video_frame(data: dict):
     if not session_id or not session_store.exists(session_id):
         return
 
-    frame_count = session_store.increment_frame(session_id)
+    try:
+        frame_count = session_store.increment_frame(session_id)
+    except KeyError:
+        return
 
     # Throttle processing – only analyse every Nth frame
     if frame_count % config.FRAME_SKIP != 0:
         return
 
     try:
+        session_store.update_latest_frame(session_id, image_data)
         frame = decode_frame(image_data)
         violations = current_app.analyzer.analyze_frame(session_id, frame)
 

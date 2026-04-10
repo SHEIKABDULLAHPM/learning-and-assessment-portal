@@ -2,6 +2,7 @@
 Frame utility helpers shared by REST routes and WebSocket handlers.
 """
 import base64
+import binascii
 
 import cv2
 import numpy as np
@@ -24,7 +25,10 @@ def decode_frame(data_url: str) -> np.ndarray:
     if "," in data_url:
         data_url = data_url.split(",", 1)[1]
 
-    img_bytes = base64.b64decode(data_url)
+    try:
+        img_bytes = base64.b64decode(data_url, validate=False)
+    except (ValueError, binascii.Error) as exc:
+        raise ValueError("Invalid base64 image payload") from exc
     nparr = np.frombuffer(img_bytes, np.uint8)
     frame = cv2.imdecode(nparr, cv2.IMREAD_COLOR)
 
