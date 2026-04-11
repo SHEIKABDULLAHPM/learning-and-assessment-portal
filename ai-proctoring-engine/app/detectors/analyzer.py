@@ -34,6 +34,8 @@ class ProctoringAnalyzer:
         self.head_tracker = HeadPoseTracker(
             pose_threshold=cfg.get("head_pose_threshold", config.HEAD_POSE_THRESHOLD),
             eye_threshold=cfg.get("eye_closed_threshold", config.EYE_CLOSED_THRESHOLD),
+            look_away_limit=35, # Could also be moved to config.py
+            eye_closed_limit=cfg.get("eye_closed_consecutive_frames", config.EYE_CLOSED_CONSECUTIVE_FRAMES)
         )
         self.noise_detector = NoiseDetector(
             threshold=cfg.get("noise_threshold", config.NOISE_THRESHOLD)

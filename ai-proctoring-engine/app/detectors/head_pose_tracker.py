@@ -12,8 +12,9 @@ logger = logging.getLogger(__name__)
 
 
 class HeadPoseTracker:
-    _LOOK_AWAY_FRAMES = 35  # Increased to ~1.2s to allow for brief glances/keyboard checks
-    _EYE_CLOSED_FRAMES = 25 # Increased to ~0.8s to avoid triggering on natural blinks
+    # Default fallbacks if not provided in __init__
+    _DEFAULT_LOOK_AWAY_LIMIT = 35
+    _DEFAULT_EYE_CLOSED_LIMIT = 25
 
     _LEFT_EYE = [362, 385, 387, 263, 373, 380]
     _RIGHT_EYE = [33, 160, 158, 133, 153, 144]
@@ -29,9 +30,17 @@ class HeadPoseTracker:
         ]
     )
 
-    def __init__(self, pose_threshold: float = 25.0, eye_threshold: float = 0.20) -> None:
+    def __init__(
+        self, 
+        pose_threshold: float = 25.0, 
+        eye_threshold: float = 0.20,
+        look_away_limit: int = 35,
+        eye_closed_limit: int = 25
+    ) -> None:
         self.pose_threshold = pose_threshold
         self.eye_threshold = eye_threshold
+        self.look_away_limit = look_away_limit
+        self.eye_closed_limit = eye_closed_limit
         self._face_mesh = mp.solutions.face_mesh.FaceMesh(
             static_image_mode=False,
             max_num_faces=1,
@@ -110,7 +119,7 @@ class HeadPoseTracker:
             yaw, pitch = pose
             if abs(yaw) > self.pose_threshold or abs(pitch) > self.pose_threshold:
                 state.look_away_frames += 1
-                if state.look_away_frames >= self._LOOK_AWAY_FRAMES:
+                if state.look_away_frames >= self.look_away_limit:
                     results.append(
                         DetectionResult(
                             violation_type="LOOKING_AWAY",
@@ -129,7 +138,7 @@ class HeadPoseTracker:
 
         if avg_ear < self.eye_threshold:
             state.eye_closed_frames += 1
-            if state.eye_closed_frames >= self._EYE_CLOSED_FRAMES:
+            if state.eye_closed_frames >= self.eye_closed_limit:
                 results.append(
                     DetectionResult(
                         violation_type="EYES_CLOSED",
