@@ -29,7 +29,10 @@ class NoiseDetector:
     def _spectral_entropy(magnitudes: np.ndarray) -> float:
         """Computes spectral entropy as a proxy for 'speech vs noise'."""
         psd = magnitudes**2
-        psd_norm = psd / np.sum(psd)
+        total = np.sum(psd)
+        if total <= 0:
+            return 0.0
+        psd_norm = psd / total
         # Avoid log(0)
         psd_norm = psd_norm[psd_norm > 0]
         return -np.sum(psd_norm * np.log2(psd_norm))
@@ -72,8 +75,8 @@ class NoiseDetector:
             # SPEECH LOGIC: Speech usually has lower entropy than white noise 
             # and higher energy in the voice band.
             # We compare the current RMS against the background floor.
-            if rms > (self.background_rms * 1.5) and rms > 0.02:
-                if voice_ratio > 0.45 and entropy < 12.0:
+            if rms > (self.background_rms * 2.0) and rms > 0.04:
+                if voice_ratio > 0.45 and entropy < 12.5:
                     detections.append(DetectionResult(
                         violation_type="VOICE_ACTIVITY_DETECTED",
                         confidence=round(min(1.0, voice_ratio), 3),

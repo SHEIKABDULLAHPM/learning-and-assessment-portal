@@ -1,7 +1,7 @@
 """
 Shared data models for the proctoring detection pipeline.
 """
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Optional
 
 import numpy as np
@@ -31,3 +31,4 @@ class SessionState:
     behavior_cooldown_frames: int = 0
     last_face_location: Optional[tuple] = None
     reference_embedding: Optional[np.ndarray] = None
+    yolo_person_miss_streak: int = 0

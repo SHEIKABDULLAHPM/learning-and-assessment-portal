@@ -22,6 +22,12 @@ import org.springframework.web.client.HttpStatusCodeException;
 import org.springframework.web.client.RestTemplate;
 import org.springframework.web.server.ResponseStatusException;
 
+import org.springframework.retry.annotation.Backoff;
+import org.springframework.retry.annotation.Retryable;
+import org.springframework.dao.DeadlockLoserDataAccessException;
+import org.springframework.dao.CannotAcquireLockException;
+import java.sql.SQLException;
+
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
@@ -239,6 +245,16 @@ public class ProctoringService {
         }
         return payload;
     }
+
+    @Retryable(
+        value = { 
+            SQLException.class, 
+            CannotAcquireLockException.class, 
+            DeadlockLoserDataAccessException.class 
+        }, 
+        maxAttempts = 3, 
+        backoff = @Backoff(delay = 500)
+    )
 
     @Transactional
     public Map<String, Object> updateMediaStatus(String sessionId, UpdateMediaStatusRequest request, String studentEmail) {
@@ -761,6 +777,16 @@ public class ProctoringService {
         payload.put("candidates", candidates);
         return payload;
     }
+
+   @Retryable(
+        value = { 
+            SQLException.class, 
+            CannotAcquireLockException.class, 
+            DeadlockLoserDataAccessException.class 
+        }, 
+        maxAttempts = 3, 
+        backoff = @Backoff(delay = 500, multiplier = 2) // Wait 500ms, then 1000ms
+    )
 
     @Transactional
     public ProctoringViolationDto reportViolation(ReportViolationRequest request) {

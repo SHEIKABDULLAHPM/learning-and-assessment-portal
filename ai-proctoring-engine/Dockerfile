@@ -42,4 +42,4 @@ COPY . .
 
 EXPOSE 5000
 # Note: Changed from gevent to gthread for better GPU stability
-CMD ["gunicorn", "-k", "gthread", "-w", "1", "--threads", "4", "--bind", "0.0.0.0:5000", "--timeout", "120", "main:flask_app"]
+CMD ["bash", "-lc", "gunicorn -k gthread -w ${GUNICORN_WORKERS:-1} --threads ${GUNICORN_THREADS:-6} --bind 0.0.0.0:5000 --timeout ${GUNICORN_TIMEOUT:-120} main:flask_app"]

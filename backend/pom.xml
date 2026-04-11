@@ -30,6 +30,15 @@
 			<version>2.0.30</version>
 		</dependency>
 
+		<dependency>
+            <groupId>org.springframework.retry</groupId>
+            <artifactId>spring-retry</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-aop</artifactId>
+        </dependency>
+
 		<!-- Apache POI for DOCX and PPTX text extraction -->
 		<dependency>
 			<groupId>org.apache.poi</groupId>

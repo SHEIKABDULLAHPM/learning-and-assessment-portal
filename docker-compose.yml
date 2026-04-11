@@ -107,22 +107,41 @@ services:
     environment:
       BACKEND_URL: http://backend:${SERVER_PORT:-8081}
       # BACKEND_URL: http://10.173.112.15:8081
-      YOLO_CONFIDENCE: ${YOLO_CONFIDENCE:-0.5}
-      YOLO_MODEL: ${YOLO_MODEL:-yolov8n.pt}  # Note: yolov8n is faster for proctoring
-      YOLO_DEVICE: "0" # "0" tells PyTorch/YOLO to use the first GPU; change "cpu" to "0"
+      YOLO_CONFIDENCE: ${YOLO_CONFIDENCE:-0.45}
+      YOLO_MODEL: yolov8n.pt
+      YOLO_DEVICE: cuda:0
+      YOLO_USE_FP16: ${YOLO_USE_FP16:-true}
       YOLO_IMGSZ: ${YOLO_IMGSZ:-640}
+      FRAME_SKIP: ${FRAME_SKIP:-2}
+      HEAD_POSE_INTERVAL: ${HEAD_POSE_INTERVAL:-2}
+      FACE_VERIFY_INTERVAL: ${FACE_VERIFY_INTERVAL:-20}
+      MAX_PROCESSING_WIDTH: ${MAX_PROCESSING_WIDTH:-640}
+      REST_ANALYSIS_WORKERS: ${REST_ANALYSIS_WORKERS:-4}
       FACE_MATCH_THRESHOLD: ${FACE_MATCH_THRESHOLD:-0.6}
       MAX_SESSIONS: ${MAX_SESSIONS:-50}
       DEEPFACE_HOME: /app/models
       GPU_DIAGNOSTICS: "true"
       TF_FORCE_GPU_ALLOW_GROWTH: "true"
       CUDA_MODULE_LOADING: "LAZY"
+      OMP_NUM_THREADS: ${OMP_NUM_THREADS:-2}
+      MKL_NUM_THREADS: ${MKL_NUM_THREADS:-2}
+      TF_NUM_INTRAOP_THREADS: ${TF_NUM_INTRAOP_THREADS:-2}
+      TF_NUM_INTEROP_THREADS: ${TF_NUM_INTEROP_THREADS:-2}
+      GUNICORN_WORKERS: ${GUNICORN_WORKERS:-1}
+      GUNICORN_THREADS: ${GUNICORN_THREADS:-6}
+      GUNICORN_TIMEOUT: ${GUNICORN_TIMEOUT:-120}
+      NVIDIA_VISIBLE_DEVICES: ${NVIDIA_VISIBLE_DEVICES:-all}
+      NVIDIA_DRIVER_CAPABILITIES: ${NVIDIA_DRIVER_CAPABILITIES:-compute,utility}
       # Helps prevent fragmentation on your 12GB VRAM
       PYTORCH_CUDA_ALLOC_CONF: "max_split_size_mb:128" 
 
-      # ADD THESE TWO LINES:
       TF_XLA_FLAGS: "--tf_xla_auto_jit=0"
       TF_ENABLE_ONEDNN_OPTS: "0"
+
+    volumes:
+      - ./ai-proctoring-engine:/app
+      - ultralytics_config:/tmp/Ultralytics
+
     healthcheck:
       test: ["CMD", "python3.11", "-c", "import urllib.request,sys; urllib.request.urlopen('http://localhost:5000/health', timeout=3); sys.exit(0)"]
       interval: 15s
@@ -306,6 +325,8 @@ volumes:
   redis_data:
     driver: local
   minio_data:
+    driver: local
+  ultralytics_config:
     driver: local
 
 networks:

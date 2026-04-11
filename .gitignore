@@ -21,3 +21,4 @@ frontend/.certs/
 # Python caches
 **/__pycache__/
 *.pyc
+ai-proctoring-engine/yolo26x.pt

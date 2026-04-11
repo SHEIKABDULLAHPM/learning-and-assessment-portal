@@ -7,6 +7,7 @@ const apiBaseUrl = configuredApiBaseUrl || '/api';
 const api = axios.create({
   baseURL: apiBaseUrl,
   withCredentials: true,           // send cookies with every request
+  timeout: 40000
 });
 
 let refreshInFlight = null;

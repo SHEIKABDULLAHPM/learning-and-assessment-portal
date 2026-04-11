@@ -1,117 +1,114 @@
 import logging
-import torch
-from typing import List
+from typing import List, Tuple
+
 import numpy as np
+import torch
 from ultralytics import YOLO
+
+import config
 from app.detectors.models import DetectionResult
 
 logger = logging.getLogger(__name__)
 
+
 class YOLODetector:
     def __init__(
         self,
-        confidence: float = 0.4,       # Lowered to catch small phones/books
-        model_name: str = "yolo26x.pt", 
+        confidence: float = 0.4,
+        model_name: str = "yolov8n.pt",
         imgsz: int = 640,
+        device: str = "auto",
     ) -> None:
         self.confidence = confidence
         self.model_name = model_name
         self.imgsz = imgsz
-        
-        # Hardware Setup
-        self.device = "cuda:0" if torch.cuda.is_available() else "cpu"
-        if self.device == "cuda:0":
-            torch.backends.cudnn.benchmark = True # Optimized for fixed input sizes like imgsz=640
-            
-        self._model = None
-        
-        # Buffers for temporal smoothing (prevents false positives on single-frame glitches)
-        self.person_miss_buffer = 0
-        self.MISS_THRESHOLD = 5 # Number of frames to wait before flagging "No Person"
+        self.device = self._resolve_device(device)
+        self._use_fp16 = bool(config.YOLO_USE_FP16 and self.device != "cpu")
 
-        # Refined object list: Focus on mobile phones and suspicious handheld items
+        if self.device != "cpu":
+            torch.backends.cudnn.benchmark = True
+
+        self._model = None
+
         self._suspicious_objects = {
             "cell phone": ("MOBILE_PHONE_DETECTED", "CRITICAL", "Mobile device identified"),
             "book": ("UNAUTHORIZED_MATERIAL_DETECTED", "LOW", "Reference material in view"),
             "remote": ("UNAUTHORIZED_DEVICE_DETECTED", "MEDIUM", "Remote control detected"),
         }
 
+    @staticmethod
+    def _resolve_device(device: str) -> str:
+        if device and device not in {"auto", ""}:
+            return device
+        if torch.cuda.is_available():
+            return "cuda:0"
+        return "cpu"
+
     def _load_model(self) -> None:
         if self._model is not None:
             return
         try:
-            # YOLO26x is large; we load it once and move to GPU
             self._model = YOLO(self.model_name)
-            logger.info(f"YOLO26x loaded on {self.device}")
+            try:
+                # Fusing helps reduce latency on repeated inference.
+                self._model.fuse()
+            except Exception:
+                logger.debug("YOLO fuse not applied; continuing with unfused model")
+            logger.info("YOLO loaded on %s using model %s", self.device, self.model_name)
         except Exception as exc:
-            logger.error(f"Failed to load YOLO model: {exc}")
+            logger.error("Failed to load YOLO model: %s", exc)
             raise
 
-    def detect(self, frame: np.ndarray) -> List[DetectionResult]:
+    def detect(self, frame: np.ndarray) -> Tuple[List[DetectionResult], int]:
         self._load_model()
         results: List[DetectionResult] = []
+        person_count = 0
 
         try:
-            # Native YOLO26 inference (NMS is handled internally)
-            detections = self._model.predict(
-                frame,
-                conf=self.confidence,
-                verbose=False,
-                device=self.device,
-                imgsz=self.imgsz,
-                half=True if self.device == "cuda:0" else False # Use FP16 for speed on RTX 3060
-            )
+            with torch.inference_mode():
+                detections = self._model.predict(
+                    frame,
+                    conf=self.confidence,
+                    verbose=False,
+                    device=self.device,
+                    imgsz=self.imgsz,
+                    half=self._use_fp16,
+                )
 
-            person_count = 0
-            
             for det in detections:
                 for box in det.boxes:
                     cls_id = int(box.cls[0])
                     conf = float(box.conf[0])
                     class_name = self._model.names[cls_id]
 
-                    # 1. Person Logic
                     if class_name == "person":
                         person_count += 1
-                    
-                    # 2. Suspicious Object Logic
-                    elif class_name in self._suspicious_objects:
+                        continue
+
+                    if class_name in self._suspicious_objects:
                         v_type, sev, msg = self._suspicious_objects[class_name]
-                        results.append(DetectionResult(
-                            violation_type=v_type,
-                            confidence=conf,
-                            severity=sev,
-                            details=f"{msg} (conf: {conf:.1%})",
-                            detected=True,
-                        ))
+                        results.append(
+                            DetectionResult(
+                                violation_type=v_type,
+                                confidence=conf,
+                                severity=sev,
+                                details=f"{msg} (conf: {conf:.1%})",
+                                detected=True,
+                            )
+                        )
 
-            # --- Post-Processing Rules ---
-
-            # RULE: Multiple Persons (Immediate Critical)
             if person_count > 1:
-                results.append(DetectionResult(
-                    violation_type="MULTIPLE_PERSON_DETECTED",
-                    confidence=0.95,
-                    severity="CRITICAL",
-                    details=f"Security alert: {person_count} people detected in room",
-                    detected=True,
-                ))
-
-            # RULE: No Person (Temporal Smoothing)
-            if person_count == 0:
-                self.person_miss_buffer += 1
-                if self.person_miss_buffer >= self.MISS_THRESHOLD:
-                    results.append(DetectionResult(
-                        violation_type="NO_PERSON_DETECTED",
-                        confidence=1.0,
-                        severity="HIGH",
-                        details="Candidate has left the camera field of view",
+                results.append(
+                    DetectionResult(
+                        violation_type="MULTIPLE_PERSON_DETECTED",
+                        confidence=0.95,
+                        severity="CRITICAL",
+                        details=f"Security alert: {person_count} people detected in room",
                         detected=True,
-                    ))
-            else:
-                self.person_miss_buffer = 0 # Reset if they appear again
+                    )
+                )
 
         except Exception as exc:
-            logger.error(f"YOLO Inference Error: {exc}")
+            logger.error("YOLO inference error: %s", exc)
 
-        return results
+        return results, person_count
