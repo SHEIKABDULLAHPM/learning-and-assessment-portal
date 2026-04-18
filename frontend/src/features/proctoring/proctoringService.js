@@ -1,20 +1,28 @@
-import api from '../../lib/axios';
+import api from "../../lib/axios";
 
 // ─── Session Lifecycle ────────────────────────────────────────
 
 export const startProctoringSession = async (assessmentId, media = {}) => {
   const parsedAssessmentId = Number(assessmentId);
-  const parsedStudentId = media.studentId != null ? Number(media.studentId) : null;
+  const parsedStudentId =
+    media.studentId != null ? Number(media.studentId) : null;
 
   if (!Number.isFinite(parsedAssessmentId) || parsedAssessmentId <= 0) {
-    throw new Error('Invalid assessmentId. Please reopen the assessment and retry setup.');
+    throw new Error(
+      "Invalid assessmentId. Please reopen the assessment and retry setup.",
+    );
   }
 
-  if (parsedStudentId != null && (!Number.isFinite(parsedStudentId) || parsedStudentId <= 0)) {
-    throw new Error('Invalid studentId in session context. Please re-login and retry.');
+  if (
+    parsedStudentId != null &&
+    (!Number.isFinite(parsedStudentId) || parsedStudentId <= 0)
+  ) {
+    throw new Error(
+      "Invalid studentId in session context. Please re-login and retry.",
+    );
   }
 
-  const response = await api.post('/proctoring/sessions/start', {
+  const response = await api.post("/proctoring/sessions/start", {
     assessmentId: parsedAssessmentId,
     studentId: parsedStudentId,
     webcamReady: media.webcamReady,
@@ -24,7 +32,9 @@ export const startProctoringSession = async (assessmentId, media = {}) => {
 };
 
 export const startApprovedSession = async (sessionId) => {
-  const response = await api.post(`/proctoring/sessions/${sessionId}/start-exam`);
+  const response = await api.post(
+    `/proctoring/sessions/${sessionId}/start-exam`,
+  );
   return response.data;
 };
 
@@ -50,13 +60,22 @@ export const getMyActiveSession = async (assessmentId) => {
 // ─── Frame / Face Analysis ────────────────────────────────────
 
 export const registerFace = async (sessionId, frameBase64) => {
-  const response = await api.post(`/proctoring/sessions/${sessionId}/register-face`, {
-    frameBase64,
-  });
+  const response = await api.post(
+    `/proctoring/sessions/${sessionId}/register-face`,
+    {
+      frameBase64,
+    },
+  );
   return response.data;
 };
 
-export const analyzeFrame = async (sessionId, sessionToken, frameBase64, frameId, clientTimestamp) => {
+export const analyzeFrame = async (
+  sessionId,
+  sessionToken,
+  frameBase64,
+  frameId,
+  clientTimestamp,
+) => {
   const response = await api.post(
     `/proctoring/sessions/${sessionId}/analyze-frame`,
     {
@@ -65,13 +84,19 @@ export const analyzeFrame = async (sessionId, sessionToken, frameBase64, frameId
       clientTimestamp: String(clientTimestamp),
     },
     {
-      headers: { 'X-Session-Token': sessionToken },
-    }
+      headers: { "X-Session-Token": sessionToken },
+    },
   );
   return response.data;
 };
 
-export const analyzeAudio = async (sessionId, sessionToken, audioBase64, chunkId, clientTimestamp) => {
+export const analyzeAudio = async (
+  sessionId,
+  sessionToken,
+  audioBase64,
+  chunkId,
+  clientTimestamp,
+) => {
   const response = await api.post(
     `/proctoring/sessions/${sessionId}/analyze-audio`,
     {
@@ -80,21 +105,24 @@ export const analyzeAudio = async (sessionId, sessionToken, audioBase64, chunkId
       clientTimestamp: String(clientTimestamp),
     },
     {
-      headers: { 'X-Session-Token': sessionToken },
-    }
+      headers: { "X-Session-Token": sessionToken },
+    },
   );
   return response.data;
 };
 
 export const updateMediaStatus = async (sessionId, payload) => {
-  const response = await api.patch(`/proctoring/sessions/${sessionId}/media-status`, payload);
+  const response = await api.patch(
+    `/proctoring/sessions/${sessionId}/media-status`,
+    payload,
+  );
   return response.data;
 };
 
 // ─── Faculty / Instructor ─────────────────────────────────────
 
 export const getPendingSessions = async (assessmentId) => {
-  const response = await api.get('/proctoring/sessions/pending', {
+  const response = await api.get("/proctoring/sessions/pending", {
     params: { assessmentId },
   });
   return response.data;
@@ -106,43 +134,62 @@ export const approveSession = async (sessionId) => {
 };
 
 export const rejectSession = async (sessionId, reason) => {
-  const response = await api.post(`/proctoring/sessions/${sessionId}/reject`, { reason });
+  const response = await api.post(`/proctoring/sessions/${sessionId}/reject`, {
+    reason,
+  });
   return response.data;
 };
 
 export const getMonitorSessions = async (assessmentId) => {
-  const response = await api.get('/proctoring/sessions/monitor', {
+  const response = await api.get("/proctoring/sessions/monitor", {
     params: { assessmentId },
   });
   return response.data;
 };
 
 export const warnStudent = async (sessionId, message) => {
-  const response = await api.post(`/proctoring/sessions/${sessionId}/warn`, null, {
-    params: { message },
-  });
+  const response = await api.post(
+    `/proctoring/sessions/${sessionId}/warn`,
+    null,
+    {
+      params: { message },
+    },
+  );
   return response.data;
 };
 
 export const terminateSession = async (sessionId) => {
-  const response = await api.post(`/proctoring/sessions/${sessionId}/terminate`);
+  const response = await api.post(
+    `/proctoring/sessions/${sessionId}/terminate`,
+  );
   return response.data;
 };
 
 export const flagSession = async (sessionId, reason) => {
-  const response = await api.post(`/proctoring/sessions/${sessionId}/flag`, { reason });
+  const response = await api.post(`/proctoring/sessions/${sessionId}/flag`, {
+    reason,
+  });
   return response.data;
 };
 
 export const markSessionInvalid = async (sessionId) => {
-  const response = await api.post(`/proctoring/sessions/${sessionId}/mark-invalid`);
+  const response = await api.post(
+    `/proctoring/sessions/${sessionId}/mark-invalid`,
+  );
+  return response.data;
+};
+
+export const allowSessionRejoin = async (sessionId) => {
+  const response = await api.post(
+    `/proctoring/sessions/${sessionId}/allow-rejoin`,
+  );
   return response.data;
 };
 
 // ─── Logs / Violations ────────────────────────────────────────
 
 export const reportViolation = async (data) => {
-  const response = await api.post('/proctoring/violations/report', data);
+  const response = await api.post("/proctoring/violations/report", data);
   return response.data;
 };
 
@@ -152,19 +199,25 @@ export const getSessionLogs = async (sessionId) => {
 };
 
 export const getAssessmentLogs = async (assessmentId) => {
-  const response = await api.get(`/proctoring/assessments/${assessmentId}/logs`);
+  const response = await api.get(
+    `/proctoring/assessments/${assessmentId}/logs`,
+  );
   return response.data;
 };
 
 export const getAssessmentSummary = async (assessmentId) => {
-  const response = await api.get(`/proctoring/assessments/${assessmentId}/summary`);
+  const response = await api.get(
+    `/proctoring/assessments/${assessmentId}/summary`,
+  );
   return response.data;
 };
 
 // ─── Live Frame Feeds (Faculty Dashboard) ─────────────────────
 
 export const getLatestFrame = async (sessionId) => {
-  const response = await api.get(`/proctoring/sessions/${sessionId}/latest-frame`);
+  const response = await api.get(
+    `/proctoring/sessions/${sessionId}/latest-frame`,
+  );
   return response.data;
 };
 
@@ -172,7 +225,7 @@ export const heartbeat = async (sessionId, sessionToken, payload = {}) => {
   const response = await api.post(
     `/proctoring/sessions/${sessionId}/heartbeat`,
     payload,
-    { headers: { 'X-Session-Token': sessionToken } }
+    { headers: { "X-Session-Token": sessionToken } },
   );
   return response.data;
 };

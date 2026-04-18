@@ -1,11 +1,35 @@
-import { createElement, useState, useCallback, useMemo, useEffect } from 'react';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
-  Shield, Users, AlertTriangle, CheckCircle, XCircle,
-  Eye, Send, MonitorOff, RefreshCw, Clock, Camera, Monitor,
-  Wifi, WifiOff, Activity, Flag, Ban, Play, BarChart3, FileText
-} from 'lucide-react';
-import toast from 'react-hot-toast';
+  createElement,
+  useState,
+  useCallback,
+  useMemo,
+  useEffect,
+} from "react";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import {
+  Shield,
+  Users,
+  AlertTriangle,
+  CheckCircle,
+  XCircle,
+  Eye,
+  Send,
+  MonitorOff,
+  RefreshCw,
+  Clock,
+  Camera,
+  Monitor,
+  RotateCcw,
+  Wifi,
+  WifiOff,
+  Activity,
+  Flag,
+  Ban,
+  Play,
+  BarChart3,
+  FileText,
+} from "lucide-react";
+import toast from "react-hot-toast";
 import {
   getPendingSessions,
   getMonitorSessions,
@@ -15,17 +39,38 @@ import {
   terminateSession,
   flagSession,
   markSessionInvalid,
+  allowSessionRejoin,
   getAssessmentLogs,
   getAssessmentSummary,
   getLatestFrame,
-} from '../../features/proctoring/proctoringService';
-import { getAllAssessments } from '../../features/assessment/assessmentService';
-import useWebSocket from '../../hooks/useWebSocket';
-import PageHeader from '../../components/common/PageHeader';
-import LoadingSpinner from '../../components/common/LoadingSpinner';
+} from "../../features/proctoring/proctoringService";
+import { getAllAssessments } from "../../features/assessment/assessmentService";
+import useWebSocket from "../../hooks/useWebSocket";
+import PageHeader from "../../components/common/PageHeader";
+import LoadingSpinner from "../../components/common/LoadingSpinner";
 
 const FRAME_POLL_INTERVAL = 1800; // poll frames every 1.8 seconds
-const ACTIVE_MONITOR_STATUSES = new Set(['APPROVED', 'IN_PROGRESS', 'RECONNECTED']);
+const ACTIVE_MONITOR_STATUSES = new Set([
+  "APPROVED",
+  "IN_PROGRESS",
+  "RECONNECTED",
+]);
+const REJOIN_BLOCK_REASONS = new Set([
+  "TAB_SWITCH_DETECTED",
+  "WINDOW_BLUR_DETECTED",
+  "FULLSCREEN_EXIT_DETECTED",
+  "MULTI_TAB_DETECTED",
+  "UNLOAD_ATTEMPT_DETECTED",
+  "BROWSER_CLOSED",
+  "MANUAL_EXIT",
+  "INACTIVITY_TIMEOUT",
+  "SESSION_LEFT",
+  "SCREEN_SHARE_ENDED",
+  "SCREEN_TRACK_ENDED",
+  "AI_VIOLATION_DETECTED",
+  "AUDIO_VIOLATION_DETECTED",
+  "CLIENT_VIOLATION_REPORTED",
+]);
 
 function normalizeRiskValue(value, fallback = 0) {
   const parsed = Number(value);
@@ -44,55 +89,67 @@ function normalizeSessionPatch(patch = {}, previous = {}) {
     ...previous,
     ...patch,
     sessionId: patch.sessionId || previous.sessionId,
-    riskScore: normalizeRiskValue(patch.riskScore, normalizeRiskValue(previous.riskScore, 0)),
-    totalViolations: normalizeCountValue(patch.totalViolations, normalizeCountValue(previous.totalViolations, 0)),
-    totalWarnings: normalizeCountValue(patch.totalWarnings, normalizeCountValue(previous.totalWarnings, 0)),
+    riskScore: normalizeRiskValue(
+      patch.riskScore,
+      normalizeRiskValue(previous.riskScore, 0),
+    ),
+    totalViolations: normalizeCountValue(
+      patch.totalViolations,
+      normalizeCountValue(previous.totalViolations, 0),
+    ),
+    totalWarnings: normalizeCountValue(
+      patch.totalWarnings,
+      normalizeCountValue(previous.totalWarnings, 0),
+    ),
     timestamp: patch.timestamp || patch.at || previous.timestamp || previous.at,
   };
 }
 
 const ALERT_VIOLATION_LABELS = {
-  MULTIPLE_PERSON_DETECTED: 'Multiple faces',
-  MULTIPLE_FACES_DETECTED: 'Multiple faces',
-  MULTIPLE_FACE_DETECTED: 'Multiple faces',
-  MOBILE_PHONE_DETECTED: 'Phone detected',
-  PHONE_DETECTED: 'Phone detected',
-  BOOK_DETECTED: 'Book or notes detected',
-  SECOND_DEVICE_DETECTED: 'Second device detected',
-  SUSPICIOUS_OBJECT_DETECTED: 'Suspicious object detected',
-  LOOKING_AWAY: 'Looking away',
-  EYES_CLOSED: 'Eyes closed',
-  SUSPICIOUS_BEHAVIOR_PATTERN: 'Suspicious behavior pattern',
-  NOISE_DETECTED: 'Suspicious noise',
-  VOICE_ACTIVITY_DETECTED: 'Background voice activity',
-  MULTIPLE_SPEAKERS_DETECTED: 'Multiple speakers',
-  TAB_SWITCH: 'Tab switch',
-  TAB_SWITCH_DETECTED: 'Tab switch',
-  'tab-switch': 'Tab switch',
+  MULTIPLE_PERSON_DETECTED: "Multiple faces",
+  MULTIPLE_FACES_DETECTED: "Multiple faces",
+  MULTIPLE_FACE_DETECTED: "Multiple faces",
+  MOBILE_PHONE_DETECTED: "Phone detected",
+  PHONE_DETECTED: "Phone detected",
+  BOOK_DETECTED: "Book or notes detected",
+  SECOND_DEVICE_DETECTED: "Second device detected",
+  SUSPICIOUS_OBJECT_DETECTED: "Suspicious object detected",
+  LOOKING_AWAY: "Looking away",
+  EYES_CLOSED: "Eyes closed",
+  SUSPICIOUS_BEHAVIOR_PATTERN: "Suspicious behavior pattern",
+  NOISE_DETECTED: "Suspicious noise",
+  VOICE_ACTIVITY_DETECTED: "Background voice activity",
+  MULTIPLE_SPEAKERS_DETECTED: "Multiple speakers",
+  TAB_SWITCH: "Tab switch",
+  TAB_SWITCH_DETECTED: "Tab switch",
+  "tab-switch": "Tab switch",
 };
 
 function normalizeSeverityLevel(severity) {
-  const raw = String(severity || '').toUpperCase();
-  if (raw === 'CRITICAL' || raw === 'HIGH') return 'HIGH';
-  if (raw === 'MEDIUM') return 'MEDIUM';
-  return 'LOW';
+  const raw = String(severity || "").toUpperCase();
+  if (raw === "CRITICAL" || raw === "HIGH") return "HIGH";
+  if (raw === "MEDIUM") return "MEDIUM";
+  return "LOW";
 }
 
 function prettifyViolationType(type) {
-  if (!type) return 'Unknown';
+  if (!type) return "Unknown";
   if (ALERT_VIOLATION_LABELS[type]) return ALERT_VIOLATION_LABELS[type];
-  return String(type).replace(/[_-]+/g, ' ').toLowerCase().replace(/^\w/, (c) => c.toUpperCase());
+  return String(type)
+    .replace(/[_-]+/g, " ")
+    .toLowerCase()
+    .replace(/^\w/, (c) => c.toUpperCase());
 }
 
 function isWarningEvent(eventType, severity) {
-  const type = String(eventType || '').toUpperCase();
-  const level = String(severity || '').toUpperCase();
-  return type.startsWith('WARNING_') || level === 'LOW';
+  const type = String(eventType || "").toUpperCase();
+  const level = String(severity || "").toUpperCase();
+  return type.startsWith("WARNING_") || level === "LOW";
 }
 
 function extractPattern(details, fallbackType) {
   try {
-    const parsed = JSON.parse(details || '{}');
+    const parsed = JSON.parse(details || "{}");
     if (parsed?.pattern) return String(parsed.pattern);
   } catch {
     // details may be plain text
@@ -101,7 +158,7 @@ function extractPattern(details, fallbackType) {
 }
 
 function formatEventDetails(details) {
-  if (!details) return '—';
+  if (!details) return "—";
   try {
     const parsed = JSON.parse(details);
     if (parsed?.message) {
@@ -115,47 +172,70 @@ function formatEventDetails(details) {
 
 function getCandidateStatus(session) {
   const risk = Number(session?.riskScore || 0);
-  if (session?.flagged || risk > 70 || session?.latestViolationType) return 'SUSPICIOUS';
-  if (session?.status === 'IN_PROGRESS' || session?.status === 'APPROVED' || session?.status === 'RECONNECTED') return 'ACTIVE';
-  return session?.status || 'UNKNOWN';
+  if (session?.flagged || risk > 70 || session?.latestViolationType)
+    return "SUSPICIOUS";
+  if (
+    session?.status === "IN_PROGRESS" ||
+    session?.status === "APPROVED" ||
+    session?.status === "RECONNECTED"
+  )
+    return "ACTIVE";
+  return session?.status || "UNKNOWN";
 }
 
 function getRiskBorderColor(score) {
-  if (score > 70) return 'border-red-400 ring-2 ring-red-100';
-  if (score > 40) return 'border-yellow-400 ring-1 ring-yellow-100';
-  return 'border-gray-200';
+  if (score > 70) return "border-red-400 ring-2 ring-red-100";
+  if (score > 40) return "border-yellow-400 ring-1 ring-yellow-100";
+  return "border-gray-200";
 }
 
 function getRiskTextColor(score) {
-  if (score > 70) return 'text-red-600';
-  if (score > 40) return 'text-yellow-600';
-  return 'text-green-600';
+  if (score > 70) return "text-red-600";
+  if (score > 40) return "text-yellow-600";
+  return "text-green-600";
+}
+
+function normalizeReason(reason) {
+  if (!reason) return "";
+  return String(reason)
+    .trim()
+    .toUpperCase()
+    .replace(/[-\s]+/g, "_");
+}
+
+function isBlockedRejoinSession(session) {
+  if (String(session?.status || "").toUpperCase() !== "TERMINATED")
+    return false;
+  const reason = normalizeReason(
+    session?.terminationReason || session?.rejectionReason || session?.reason,
+  );
+  return REJOIN_BLOCK_REASONS.has(reason);
 }
 
 export default function FacultyMonitorDashboard() {
   const queryClient = useQueryClient();
-  const [selectedAssessmentId, setSelectedAssessmentId] = useState('');
-  const [tab, setTab] = useState('live'); // 'pending' | 'live' | 'logs' | 'analytics'
+  const [selectedAssessmentId, setSelectedAssessmentId] = useState("");
+  const [tab, setTab] = useState("live"); // 'pending' | 'live' | 'logs' | 'analytics'
   const [warnModalSession, setWarnModalSession] = useState(null);
-  const [warnMessage, setWarnMessage] = useState('');
+  const [warnMessage, setWarnMessage] = useState("");
   const [flagModalSession, setFlagModalSession] = useState(null);
-  const [flagReason, setFlagReason] = useState('');
+  const [flagReason, setFlagReason] = useState("");
   const [realtimeAlerts, setRealtimeAlerts] = useState([]);
-  const [riskFilter, setRiskFilter] = useState('all');
-  const [statusFilter, setStatusFilter] = useState('all');
+  const [riskFilter, setRiskFilter] = useState("all");
+  const [statusFilter, setStatusFilter] = useState("all");
   const [suspiciousOnly, setSuspiciousOnly] = useState(false);
-  const [candidateSearch, setCandidateSearch] = useState('');
+  const [candidateSearch, setCandidateSearch] = useState("");
   const [liveSessionPatches, setLiveSessionPatches] = useState({});
 
   // ── Fetch assessments for dropdown ──────────────────────────
   const { data: assessments = [] } = useQuery({
-    queryKey: ['all-assessments'],
+    queryKey: ["all-assessments"],
     queryFn: getAllAssessments,
   });
 
   // ── Pending sessions ────────────────────────────────────────
   const { data: pendingSessions = [], isLoading: loadingPending } = useQuery({
-    queryKey: ['pending-sessions', selectedAssessmentId],
+    queryKey: ["pending-sessions", selectedAssessmentId],
     queryFn: () => getPendingSessions(selectedAssessmentId),
     enabled: !!selectedAssessmentId,
     refetchInterval: 6000,
@@ -163,7 +243,7 @@ export default function FacultyMonitorDashboard() {
 
   // ── Live monitored sessions ─────────────────────────────────
   const { data: liveSessions = [], isLoading: loadingLive } = useQuery({
-    queryKey: ['monitor-sessions', selectedAssessmentId],
+    queryKey: ["monitor-sessions", selectedAssessmentId],
     queryFn: () => getMonitorSessions(selectedAssessmentId),
     enabled: !!selectedAssessmentId,
     refetchInterval: 2500,
@@ -171,13 +251,13 @@ export default function FacultyMonitorDashboard() {
 
   // ── Assessment logs ─────────────────────────────────────────
   const { data: assessmentLogs, isLoading: loadingLogs } = useQuery({
-    queryKey: ['assessment-logs', selectedAssessmentId],
+    queryKey: ["assessment-logs", selectedAssessmentId],
     queryFn: () => getAssessmentLogs(selectedAssessmentId),
-    enabled: !!selectedAssessmentId && (tab === 'logs' || tab === 'analytics'),
+    enabled: !!selectedAssessmentId && (tab === "logs" || tab === "analytics"),
   });
 
   const { data: assessmentSummary } = useQuery({
-    queryKey: ['assessment-summary', selectedAssessmentId],
+    queryKey: ["assessment-summary", selectedAssessmentId],
     queryFn: () => getAssessmentSummary(selectedAssessmentId),
     enabled: !!selectedAssessmentId,
     refetchInterval: 5000,
@@ -210,60 +290,75 @@ export default function FacultyMonitorDashboard() {
     });
 
     return Object.values(mergedMap).filter((s) => {
-      const status = String(s?.status || '').toUpperCase();
-      return !status || ACTIVE_MONITOR_STATUSES.has(status);
+      const status = String(s?.status || "").toUpperCase();
+      return (
+        !status ||
+        ACTIVE_MONITOR_STATUSES.has(status) ||
+        isBlockedRejoinSession(s)
+      );
     });
   }, [liveSessions, liveSessionPatches]);
 
   // ── WebSocket real-time updates + alerts ────────────────────
-  const handleAlert = useCallback((data) => {
-    if (data.event === 'ALERT' && data.violations?.length > 0) {
-      mergeLiveSessionPatch({
-        sessionId: data.sessionId,
-        studentId: data.studentId,
-        studentName: data.studentName,
-        riskScore: data.riskScore,
-        totalViolations: data.totalViolations,
-        totalWarnings: data.totalWarnings,
-        timestamp: data.timestamp || data.at,
-      });
-
-      const latest = data.violations[0];
-      if (latest) {
+  const handleAlert = useCallback(
+    (data) => {
+      if (data.event === "ALERT" && data.violations?.length > 0) {
         mergeLiveSessionPatch({
           sessionId: data.sessionId,
-          latestViolationType: latest.violationType,
-          latestViolationSeverity: latest.severity,
-          latestViolationDetails: latest.details,
-          latestViolationAt: latest.timestamp || data.timestamp || data.at,
+          studentId: data.studentId,
+          studentName: data.studentName,
+          riskScore: data.riskScore,
+          totalViolations: data.totalViolations,
+          totalWarnings: data.totalWarnings,
+          timestamp: data.timestamp || data.at,
         });
+
+        const latest = data.violations[0];
+        if (latest) {
+          mergeLiveSessionPatch({
+            sessionId: data.sessionId,
+            latestViolationType: latest.violationType,
+            latestViolationSeverity: latest.severity,
+            latestViolationDetails: latest.details,
+            latestViolationAt: latest.timestamp || data.timestamp || data.at,
+          });
+        }
+
+        const newAlerts = data.violations.map((v) => ({
+          id: `${data.sessionId}-${Date.now()}-${Math.random()}`,
+          sessionId: data.sessionId,
+          studentName: data.studentName,
+          studentId: data.studentId,
+          severity: normalizeSeverityLevel(v.severity),
+          violationLabel: prettifyViolationType(v.violationType),
+          ...v,
+          timestamp: new Date(
+            v.timestamp || data.timestamp || data.at || Date.now(),
+          ),
+        }));
+        setRealtimeAlerts((prev) => [...newAlerts, ...prev].slice(0, 50));
       }
+    },
+    [mergeLiveSessionPatch],
+  );
 
-      const newAlerts = data.violations.map((v) => ({
-        id: `${data.sessionId}-${Date.now()}-${Math.random()}`,
-        sessionId: data.sessionId,
-        studentName: data.studentName,
-        studentId: data.studentId,
-        severity: normalizeSeverityLevel(v.severity),
-        violationLabel: prettifyViolationType(v.violationType),
-        ...v,
-        timestamp: new Date(v.timestamp || data.timestamp || data.at || Date.now()),
-      }));
-      setRealtimeAlerts((prev) => [...newAlerts, ...prev].slice(0, 50));
-    }
-  }, [mergeLiveSessionPatch]);
-
-  const handleLiveStreamEvent = useCallback((payload) => {
-    if (!payload?.sessionId) return;
-    mergeLiveSessionPatch(payload);
-  }, [mergeLiveSessionPatch]);
+  const handleLiveStreamEvent = useCallback(
+    (payload) => {
+      if (!payload?.sessionId) return;
+      mergeLiveSessionPatch(payload);
+    },
+    [mergeLiveSessionPatch],
+  );
 
   const wsSubscriptions = useMemo(() => {
     if (!selectedAssessmentId) return [];
     return [
       {
         destination: `/topic/proctoring/assessment/${selectedAssessmentId}/pending`,
-        callback: () => queryClient.invalidateQueries({ queryKey: ['pending-sessions', selectedAssessmentId] }),
+        callback: () =>
+          queryClient.invalidateQueries({
+            queryKey: ["pending-sessions", selectedAssessmentId],
+          }),
       },
       {
         destination: `/topic/proctoring/assessment/${selectedAssessmentId}/live`,
@@ -276,32 +371,47 @@ export default function FacultyMonitorDashboard() {
     ];
   }, [selectedAssessmentId, queryClient, handleAlert, handleLiveStreamEvent]);
 
-  useWebSocket({ enabled: !!selectedAssessmentId, subscriptions: wsSubscriptions });
+  useWebSocket({
+    enabled: !!selectedAssessmentId,
+    subscriptions: wsSubscriptions,
+  });
 
   // ── Mutations ───────────────────────────────────────────────
   const invalidateAll = () => {
-    queryClient.invalidateQueries({ queryKey: ['pending-sessions'] });
-    queryClient.invalidateQueries({ queryKey: ['monitor-sessions'] });
-    queryClient.invalidateQueries({ queryKey: ['assessment-summary'] });
-    queryClient.invalidateQueries({ queryKey: ['assessment-logs'] });
+    queryClient.invalidateQueries({ queryKey: ["pending-sessions"] });
+    queryClient.invalidateQueries({ queryKey: ["monitor-sessions"] });
+    queryClient.invalidateQueries({ queryKey: ["assessment-summary"] });
+    queryClient.invalidateQueries({ queryKey: ["assessment-logs"] });
   };
 
   const approveMut = useMutation({
     mutationFn: approveSession,
-    onSuccess: () => { toast.success('Session approved'); invalidateAll(); },
-    onError: (e) => toast.error(e.response?.data?.message || 'Approval failed'),
+    onSuccess: () => {
+      toast.success("Session approved");
+      invalidateAll();
+    },
+    onError: (e) => toast.error(e.response?.data?.message || "Approval failed"),
   });
 
   const rejectMut = useMutation({
     mutationFn: ({ sessionId, reason }) => rejectSession(sessionId, reason),
-    onSuccess: () => { toast.success('Session rejected'); invalidateAll(); },
-    onError: (e) => toast.error(e.response?.data?.message || 'Rejection failed'),
+    onSuccess: () => {
+      toast.success("Session rejected");
+      invalidateAll();
+    },
+    onError: (e) =>
+      toast.error(e.response?.data?.message || "Rejection failed"),
   });
 
   const warnMut = useMutation({
     mutationFn: ({ sessionId, message }) => warnStudent(sessionId, message),
-    onSuccess: () => { toast.success('Warning sent'); setWarnModalSession(null); setWarnMessage(''); },
-    onError: (e) => toast.error(e.response?.data?.message || 'Failed to send warning'),
+    onSuccess: () => {
+      toast.success("Warning sent");
+      setWarnModalSession(null);
+      setWarnMessage("");
+    },
+    onError: (e) =>
+      toast.error(e.response?.data?.message || "Failed to send warning"),
   });
 
   const terminateMut = useMutation({
@@ -311,20 +421,26 @@ export default function FacultyMonitorDashboard() {
       if (sid) {
         mergeLiveSessionPatch({
           sessionId: sid,
-          status: 'TERMINATED',
+          status: "TERMINATED",
           timestamp: new Date().toISOString(),
         });
       }
-      toast.success('Session terminated');
+      toast.success("Session terminated");
       invalidateAll();
     },
-    onError: (e) => toast.error(e.response?.data?.message || 'Termination failed'),
+    onError: (e) =>
+      toast.error(e.response?.data?.message || "Termination failed"),
   });
 
   const flagMut = useMutation({
     mutationFn: ({ sessionId, reason }) => flagSession(sessionId, reason),
-    onSuccess: () => { toast.success('Session flagged'); setFlagModalSession(null); setFlagReason(''); invalidateAll(); },
-    onError: (e) => toast.error(e.response?.data?.message || 'Flagging failed'),
+    onSuccess: () => {
+      toast.success("Session flagged");
+      setFlagModalSession(null);
+      setFlagReason("");
+      invalidateAll();
+    },
+    onError: (e) => toast.error(e.response?.data?.message || "Flagging failed"),
   });
 
   const markInvalidMut = useMutation({
@@ -334,19 +450,33 @@ export default function FacultyMonitorDashboard() {
       if (sid) {
         mergeLiveSessionPatch({
           sessionId: sid,
-          status: 'INVALIDATED',
+          status: "INVALIDATED",
           timestamp: new Date().toISOString(),
         });
       }
-      toast.success('Session marked as invalid');
+      toast.success("Session marked as invalid");
       invalidateAll();
     },
-    onError: (e) => toast.error(e.response?.data?.message || 'Failed to mark invalid'),
+    onError: (e) =>
+      toast.error(e.response?.data?.message || "Failed to mark invalid"),
+  });
+
+  const allowRejoinMut = useMutation({
+    mutationFn: allowSessionRejoin,
+    onSuccess: (result) => {
+      toast.success(result?.message || "Student rejoin allowed");
+      invalidateAll();
+    },
+    onError: (e) =>
+      toast.error(e.response?.data?.message || "Failed to allow rejoin"),
   });
 
   const handleSendWarn = useCallback(() => {
     if (!warnModalSession || !warnMessage.trim()) return;
-    warnMut.mutate({ sessionId: warnModalSession, message: warnMessage.trim() });
+    warnMut.mutate({
+      sessionId: warnModalSession,
+      message: warnMessage.trim(),
+    });
   }, [warnModalSession, warnMessage, warnMut]);
 
   const handleSendFlag = useCallback(() => {
@@ -356,30 +486,40 @@ export default function FacultyMonitorDashboard() {
 
   // ── Stats ───────────────────────────────────────────────────
   const totalActive = mergedLiveSessions.length;
-  const inProgress = mergedLiveSessions.filter((s) => s.status === 'IN_PROGRESS').length;
-  const highRisk = mergedLiveSessions.filter((s) => normalizeRiskValue(s.riskScore, 0) > 70).length;
-  const totalViolations = mergedLiveSessions.reduce((sum, s) => sum + normalizeCountValue(s.totalViolations, 0), 0);
-  const totalWarnings = mergedLiveSessions.reduce((sum, s) => sum + normalizeCountValue(s.totalWarnings, 0), 0);
+  const inProgress = mergedLiveSessions.filter(
+    (s) => s.status === "IN_PROGRESS",
+  ).length;
+  const highRisk = mergedLiveSessions.filter(
+    (s) => normalizeRiskValue(s.riskScore, 0) > 70,
+  ).length;
+  const totalViolations = mergedLiveSessions.reduce(
+    (sum, s) => sum + normalizeCountValue(s.totalViolations, 0),
+    0,
+  );
+  const totalWarnings = mergedLiveSessions.reduce(
+    (sum, s) => sum + normalizeCountValue(s.totalWarnings, 0),
+    0,
+  );
 
   const filteredLiveSessions = useMemo(() => {
     return mergedLiveSessions.filter((s) => {
       const risk = normalizeRiskValue(s.riskScore, 0);
-      const statusOk = statusFilter === 'all' || s.status === statusFilter;
+      const statusOk = statusFilter === "all" || s.status === statusFilter;
 
       const riskOk =
-        riskFilter === 'all'
+        riskFilter === "all"
           ? true
-          : riskFilter === 'high'
-          ? risk > 70
-          : riskFilter === 'medium'
-          ? risk > 40 && risk <= 70
-          : risk <= 40;
+          : riskFilter === "high"
+            ? risk > 70
+            : riskFilter === "medium"
+              ? risk > 40 && risk <= 70
+              : risk <= 40;
 
       const suspicious = Boolean(
         s.flagged ||
         risk > 70 ||
         (s.totalViolations || 0) > 0 ||
-        s.latestViolationType
+        s.latestViolationType,
       );
 
       const suspiciousOk = suspiciousOnly ? suspicious : true;
@@ -387,14 +527,28 @@ export default function FacultyMonitorDashboard() {
       const query = candidateSearch.trim().toLowerCase();
       const searchOk =
         !query ||
-        String(s.studentName || '').toLowerCase().includes(query) ||
-        String(s.studentEmail || '').toLowerCase().includes(query) ||
-        String(s.studentId || '').toLowerCase().includes(query) ||
-        String(s.sessionId || '').toLowerCase().includes(query);
+        String(s.studentName || "")
+          .toLowerCase()
+          .includes(query) ||
+        String(s.studentEmail || "")
+          .toLowerCase()
+          .includes(query) ||
+        String(s.studentId || "")
+          .toLowerCase()
+          .includes(query) ||
+        String(s.sessionId || "")
+          .toLowerCase()
+          .includes(query);
 
       return statusOk && riskOk && suspiciousOk && searchOk;
     });
-  }, [mergedLiveSessions, riskFilter, statusFilter, suspiciousOnly, candidateSearch]);
+  }, [
+    mergedLiveSessions,
+    riskFilter,
+    statusFilter,
+    suspiciousOnly,
+    candidateSearch,
+  ]);
 
   const analytics = useMemo(() => {
     const logs = assessmentLogs || [];
@@ -419,12 +573,12 @@ export default function FacultyMonitorDashboard() {
 
       const t = v.timestamp ? new Date(v.timestamp) : null;
       if (t && !Number.isNaN(t.getTime())) {
-        const minuteKey = `${t.getHours().toString().padStart(2, '0')}:${t.getMinutes().toString().padStart(2, '0')}`;
+        const minuteKey = `${t.getHours().toString().padStart(2, "0")}:${t.getMinutes().toString().padStart(2, "0")}`;
         byMinute[minuteKey] = (byMinute[minuteKey] || 0) + 1;
       }
 
-      const studentKey = String(v.studentId || 'unknown');
-      const studentName = v.studentName || 'Unknown';
+      const studentKey = String(v.studentId || "unknown");
+      const studentName = v.studentName || "Unknown";
       if (!byStudent[studentKey]) {
         byStudent[studentKey] = {
           studentId: v.studentId,
@@ -441,51 +595,70 @@ export default function FacultyMonitorDashboard() {
       } else {
         byStudent[studentKey].violations += 1;
       }
-      if (severity === 'HIGH') byStudent[studentKey].highSeverity += 1;
-      if (v.timestamp && (!byStudent[studentKey].lastViolationAt || v.timestamp > byStudent[studentKey].lastViolationAt)) {
+      if (severity === "HIGH") byStudent[studentKey].highSeverity += 1;
+      if (
+        v.timestamp &&
+        (!byStudent[studentKey].lastViolationAt ||
+          v.timestamp > byStudent[studentKey].lastViolationAt)
+      ) {
         byStudent[studentKey].lastViolationAt = v.timestamp;
       }
     });
 
     mergedLiveSessions.forEach((s) => {
-      const key = String(s.studentId || 'unknown');
+      const key = String(s.studentId || "unknown");
       if (!byStudent[key]) {
         byStudent[key] = {
           studentId: s.studentId,
-          studentName: s.studentName || 'Unknown',
+          studentName: s.studentName || "Unknown",
           violations: 0,
           warnings: Number(s.totalWarnings || 0),
           highSeverity: 0,
           lastViolationAt: s.latestViolationAt || null,
           riskScore: Number(s.riskScore || 0),
-          status: s.status || 'UNKNOWN',
+          status: s.status || "UNKNOWN",
         };
       } else {
         byStudent[key].riskScore = Number(s.riskScore || 0);
-        byStudent[key].warnings = Math.max(byStudent[key].warnings || 0, Number(s.totalWarnings || 0));
-        byStudent[key].status = s.status || byStudent[key].status || 'UNKNOWN';
+        byStudent[key].warnings = Math.max(
+          byStudent[key].warnings || 0,
+          Number(s.totalWarnings || 0),
+        );
+        byStudent[key].status = s.status || byStudent[key].status || "UNKNOWN";
       }
     });
 
-    const summaryCandidates = Array.isArray(assessmentSummary?.candidates) ? assessmentSummary.candidates : [];
+    const summaryCandidates = Array.isArray(assessmentSummary?.candidates)
+      ? assessmentSummary.candidates
+      : [];
     summaryCandidates.forEach((s) => {
-      const key = String(s.studentId || `session-${s.sessionId}` || 'unknown');
+      const key = String(s.studentId || `session-${s.sessionId}` || "unknown");
       if (!byStudent[key]) {
         byStudent[key] = {
           studentId: s.studentId,
-          studentName: s.studentName || 'Unknown',
+          studentName: s.studentName || "Unknown",
           violations: Number(s.totalViolations || 0),
           warnings: Number(s.totalWarnings || 0),
           highSeverity: 0,
-          lastViolationAt: s.endedAt || s.lastFrameAt || s.lastHeartbeatAt || null,
+          lastViolationAt:
+            s.endedAt || s.lastFrameAt || s.lastHeartbeatAt || null,
           riskScore: Number(s.riskScore || 0),
-          status: s.status || 'UNKNOWN',
+          status: s.status || "UNKNOWN",
         };
       } else {
-        byStudent[key].violations = Math.max(byStudent[key].violations || 0, Number(s.totalViolations || 0));
-        byStudent[key].warnings = Math.max(byStudent[key].warnings || 0, Number(s.totalWarnings || 0));
-        byStudent[key].riskScore = Math.max(byStudent[key].riskScore || 0, Number(s.riskScore || 0));
-        byStudent[key].status = s.status || byStudent[key].status || 'UNKNOWN';
+        byStudent[key].violations = Math.max(
+          byStudent[key].violations || 0,
+          Number(s.totalViolations || 0),
+        );
+        byStudent[key].warnings = Math.max(
+          byStudent[key].warnings || 0,
+          Number(s.totalWarnings || 0),
+        );
+        byStudent[key].riskScore = Math.max(
+          byStudent[key].riskScore || 0,
+          Number(s.riskScore || 0),
+        );
+        byStudent[key].status = s.status || byStudent[key].status || "UNKNOWN";
       }
     });
 
@@ -493,8 +666,11 @@ export default function FacultyMonitorDashboard() {
       .map(([minute, count]) => ({ minute, count }))
       .sort((a, b) => a.minute.localeCompare(b.minute));
 
-    const studentRows = Object.values(byStudent)
-      .sort((a, b) => (b.riskScore || 0) - (a.riskScore || 0) || (b.violations || 0) - (a.violations || 0));
+    const studentRows = Object.values(byStudent).sort(
+      (a, b) =>
+        (b.riskScore || 0) - (a.riskScore || 0) ||
+        (b.violations || 0) - (a.violations || 0),
+    );
 
     const topTypes = Object.entries(byType)
       .map(([type, count]) => ({ type, count }))
@@ -508,7 +684,9 @@ export default function FacultyMonitorDashboard() {
 
     return {
       totalEvents: Number(assessmentSummary?.totalEvents ?? logs.length),
-      totalViolations: Number(assessmentSummary?.totalViolations ?? violationEvents),
+      totalViolations: Number(
+        assessmentSummary?.totalViolations ?? violationEvents,
+      ),
       totalWarnings: Number(assessmentSummary?.totalWarnings ?? warningEvents),
       bySeverity,
       timeline,
@@ -569,37 +747,75 @@ export default function FacultyMonitorDashboard() {
         <>
           {/* Summary Stats */}
           <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-            <StatCard icon={Users} label="Active Sessions" value={totalActive} color="indigo" />
-            <StatCard icon={Activity} label="In Progress" value={inProgress} color="blue" />
-            <StatCard icon={AlertTriangle} label="High Risk" value={highRisk} color="red" />
-            <StatCard icon={Eye} label="Total Violations" value={totalViolations} color="yellow" />
-            <StatCard icon={AlertTriangle} label="Total Warnings" value={totalWarnings} color="green" />
+            <StatCard
+              icon={Users}
+              label="Active Sessions"
+              value={totalActive}
+              color="indigo"
+            />
+            <StatCard
+              icon={Activity}
+              label="In Progress"
+              value={inProgress}
+              color="blue"
+            />
+            <StatCard
+              icon={AlertTriangle}
+              label="High Risk"
+              value={highRisk}
+              color="red"
+            />
+            <StatCard
+              icon={Eye}
+              label="Total Violations"
+              value={totalViolations}
+              color="yellow"
+            />
+            <StatCard
+              icon={AlertTriangle}
+              label="Total Warnings"
+              value={totalWarnings}
+              color="green"
+            />
           </div>
 
           {/* Real-time Alert Banner */}
           {realtimeAlerts.length > 0 && (
-            <AlertBanner alerts={realtimeAlerts} onClear={() => setRealtimeAlerts([])} />
+            <AlertBanner
+              alerts={realtimeAlerts}
+              onClear={() => setRealtimeAlerts([])}
+            />
           )}
 
           {/* Tabs */}
           <div className="border-b border-gray-200">
             <nav className="flex -mb-px space-x-8">
               {[
-                { key: 'live', label: 'Live Monitor', icon: Eye, count: mergedLiveSessions.length },
-                { key: 'pending', label: 'Pending Approval', icon: Clock, count: pendingSessions.length },
-                { key: 'logs', label: 'Violation Logs', icon: AlertTriangle },
-                { key: 'analytics', label: 'Analytics', icon: BarChart3 },
+                {
+                  key: "live",
+                  label: "Live Monitor",
+                  icon: Eye,
+                  count: mergedLiveSessions.length,
+                },
+                {
+                  key: "pending",
+                  label: "Pending Approval",
+                  icon: Clock,
+                  count: pendingSessions.length,
+                },
+                { key: "logs", label: "Violation Logs", icon: AlertTriangle },
+                { key: "analytics", label: "Analytics", icon: BarChart3 },
               ].map(({ key, label, icon, count }) => (
                 <button
                   key={key}
                   onClick={() => setTab(key)}
                   className={`inline-flex items-center gap-2 py-3 px-1 border-b-2 text-sm font-medium ${
                     tab === key
-                      ? 'border-indigo-500 text-indigo-600'
-                      : 'border-transparent text-gray-500 hover:border-gray-300 hover:text-gray-700'
+                      ? "border-indigo-500 text-indigo-600"
+                      : "border-transparent text-gray-500 hover:border-gray-300 hover:text-gray-700"
                   }`}
                 >
-                  {createElement(icon, { className: 'h-4 w-4' })}
+                  {createElement(icon, { className: "h-4 w-4" })}
                   {label}
                   {count !== undefined && (
                     <span className="ml-1 rounded-full bg-gray-100 px-2 py-0.5 text-xs font-medium text-gray-600">
@@ -612,7 +828,7 @@ export default function FacultyMonitorDashboard() {
           </div>
 
           {/* Tab Content */}
-          {tab === 'live' && (
+          {tab === "live" && (
             <>
               <div className="rounded-xl border border-gray-200 bg-white p-3 shadow-sm">
                 <div className="flex flex-wrap items-center gap-2">
@@ -633,6 +849,7 @@ export default function FacultyMonitorDashboard() {
                     <option value="IN_PROGRESS">In progress</option>
                     <option value="APPROVED">Approved</option>
                     <option value="RECONNECTED">Reconnected</option>
+                    <option value="TERMINATED">Terminated</option>
                   </select>
 
                   <select
@@ -656,7 +873,8 @@ export default function FacultyMonitorDashboard() {
                   </label>
                 </div>
                 <p className="mt-2 text-xs text-gray-500">
-                  Showing {filteredLiveSessions.length} of {mergedLiveSessions.length} candidates.
+                  Showing {filteredLiveSessions.length} of{" "}
+                  {mergedLiveSessions.length} candidates.
                 </p>
               </div>
 
@@ -665,43 +883,78 @@ export default function FacultyMonitorDashboard() {
                 loading={loadingLive}
                 onWarn={(id) => setWarnModalSession(id)}
                 onReject={(id) => {
-                  if (globalThis.confirm('Reject this candidate attempt immediately?')) {
-                    rejectMut.mutate({ sessionId: id, reason: 'Rejected during live monitoring due to suspicious behaviour.' });
+                  if (
+                    globalThis.confirm(
+                      "Reject this candidate attempt immediately?",
+                    )
+                  ) {
+                    rejectMut.mutate({
+                      sessionId: id,
+                      reason:
+                        "Rejected during live monitoring due to suspicious behaviour.",
+                    });
                   }
                 }}
                 onTerminate={(id) => {
-                  if (globalThis.confirm('Are you sure you want to terminate this session?')) {
+                  if (
+                    globalThis.confirm(
+                      "Are you sure you want to terminate this session?",
+                    )
+                  ) {
                     terminateMut.mutate(id);
                   }
                 }}
                 onFlag={(id) => setFlagModalSession(id)}
                 onMarkInvalid={(id) => {
-                  if (globalThis.confirm('Are you sure you want to mark this attempt as INVALID? This cannot be undone.')) {
+                  if (
+                    globalThis.confirm(
+                      "Are you sure you want to mark this attempt as INVALID? This cannot be undone.",
+                    )
+                  ) {
                     markInvalidMut.mutate(id);
                   }
                 }}
+                onAllowRejoin={(id) => {
+                  if (
+                    globalThis.confirm(
+                      "Allow this student to rejoin this assessment?",
+                    )
+                  ) {
+                    allowRejoinMut.mutate(id);
+                  }
+                }}
                 terminating={terminateMut.isPending}
+                rejoining={allowRejoinMut.isPending}
               />
             </>
           )}
 
-          {tab === 'pending' && (
+          {tab === "pending" && (
             <PendingTab
               sessions={pendingSessions}
               loading={loadingPending}
               onApprove={(id) => approveMut.mutate(id)}
-              onReject={(id) => rejectMut.mutate({ sessionId: id, reason: 'Not approved by faculty' })}
+              onReject={(id) =>
+                rejectMut.mutate({
+                  sessionId: id,
+                  reason: "Not approved by faculty",
+                })
+              }
               approving={approveMut.isPending}
               rejecting={rejectMut.isPending}
             />
           )}
 
-          {tab === 'logs' && (
+          {tab === "logs" && (
             <LogsTab logs={assessmentLogs} loading={loadingLogs} />
           )}
 
-          {tab === 'analytics' && (
-            <AnalyticsTab analytics={analytics} loading={loadingLogs} selectedAssessmentId={selectedAssessmentId} />
+          {tab === "analytics" && (
+            <AnalyticsTab
+              analytics={analytics}
+              loading={loadingLogs}
+              selectedAssessmentId={selectedAssessmentId}
+            />
           )}
         </>
       )}
@@ -710,7 +963,9 @@ export default function FacultyMonitorDashboard() {
       {warnModalSession && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
           <div className="w-full max-w-md rounded-xl bg-white p-6 shadow-xl">
-            <h3 className="text-lg font-semibold mb-3">Send Warning to Student</h3>
+            <h3 className="text-lg font-semibold mb-3">
+              Send Warning to Student
+            </h3>
             <textarea
               rows={3}
               className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"
@@ -720,7 +975,10 @@ export default function FacultyMonitorDashboard() {
             />
             <div className="flex justify-end gap-3 mt-4">
               <button
-                onClick={() => { setWarnModalSession(null); setWarnMessage(''); }}
+                onClick={() => {
+                  setWarnModalSession(null);
+                  setWarnMessage("");
+                }}
                 className="rounded-lg px-4 py-2 text-sm text-gray-600 hover:bg-gray-100"
               >
                 Cancel
@@ -741,7 +999,9 @@ export default function FacultyMonitorDashboard() {
       {flagModalSession && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
           <div className="w-full max-w-md rounded-xl bg-white p-6 shadow-xl">
-            <h3 className="text-lg font-semibold mb-3">Flag Suspicious Behavior</h3>
+            <h3 className="text-lg font-semibold mb-3">
+              Flag Suspicious Behavior
+            </h3>
             <textarea
               rows={3}
               className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"
@@ -751,7 +1011,10 @@ export default function FacultyMonitorDashboard() {
             />
             <div className="flex justify-end gap-3 mt-4">
               <button
-                onClick={() => { setFlagModalSession(null); setFlagReason(''); }}
+                onClick={() => {
+                  setFlagModalSession(null);
+                  setFlagReason("");
+                }}
                 className="rounded-lg px-4 py-2 text-sm text-gray-600 hover:bg-gray-100"
               >
                 Cancel
@@ -773,9 +1036,21 @@ export default function FacultyMonitorDashboard() {
 
 // ─── Live Monitor Tab ────────────────────────────────────────
 
-function LiveMonitorTab({ sessions, loading, onWarn, onReject, onTerminate, onFlag, onMarkInvalid, terminating }) {
+function LiveMonitorTab({
+  sessions,
+  loading,
+  onWarn,
+  onReject,
+  onTerminate,
+  onFlag,
+  onMarkInvalid,
+  onAllowRejoin,
+  terminating,
+  rejoining,
+}) {
   if (loading) return <LoadingSpinner />;
-  if (!sessions.length) return <EmptyState message="No active proctored sessions." />;
+  if (!sessions.length)
+    return <EmptyState message="No active proctored sessions." />;
 
   return (
     <div className="grid gap-5 sm:grid-cols-1 lg:grid-cols-2 xl:grid-cols-2">
@@ -788,7 +1063,9 @@ function LiveMonitorTab({ sessions, loading, onWarn, onReject, onTerminate, onFl
           onTerminate={onTerminate}
           onFlag={onFlag}
           onMarkInvalid={onMarkInvalid}
+          onAllowRejoin={onAllowRejoin}
           terminating={terminating}
+          rejoining={rejoining}
         />
       ))}
     </div>
@@ -797,9 +1074,20 @@ function LiveMonitorTab({ sessions, loading, onWarn, onReject, onTerminate, onFl
 
 // ─── Student Monitor Panel (Core Component) ──────────────────
 
-function StudentMonitorPanel({ session, onWarn, onReject, onTerminate, onFlag, onMarkInvalid, terminating }) {
+function StudentMonitorPanel({
+  session,
+  onWarn,
+  onReject,
+  onTerminate,
+  onFlag,
+  onMarkInvalid,
+  onAllowRejoin,
+  terminating,
+  rejoining,
+}) {
   const s = session;
-  const isActive = s.status === 'IN_PROGRESS';
+  const isActive = s.status === "IN_PROGRESS";
+  const canAllowRejoin = isBlockedRejoinSession(s);
   const candidateStatus = getCandidateStatus(s);
   const [showPlayback, setShowPlayback] = useState(false);
   const [playbackIndex, setPlaybackIndex] = useState(0);
@@ -808,7 +1096,7 @@ function StudentMonitorPanel({ session, onWarn, onReject, onTerminate, onFlag, o
 
   // Poll webcam frame
   const { data: webcamData } = useQuery({
-    queryKey: ['webcam-frame', s.sessionId],
+    queryKey: ["webcam-frame", s.sessionId],
     queryFn: async () => {
       try {
         const data = await getLatestFrame(s.sessionId);
@@ -860,15 +1148,19 @@ function StudentMonitorPanel({ session, onWarn, onReject, onTerminate, onFlag, o
   const hasPlayback = frameHistory.length > 1;
 
   return (
-    <div className={`rounded-xl border bg-white shadow-sm overflow-hidden ${riskColor}`}>
+    <div
+      className={`rounded-xl border bg-white shadow-sm overflow-hidden ${riskColor}`}
+    >
       {/* Header: Student Info */}
       <div className="flex items-center justify-between px-4 py-3 bg-gray-50 border-b border-gray-100">
         <div className="flex items-center gap-3">
           <div className="flex h-10 w-10 items-center justify-center rounded-full bg-indigo-100 text-indigo-600 font-bold text-sm">
-            {s.studentName?.[0] || '?'}
+            {s.studentName?.[0] || "?"}
           </div>
           <div>
-            <p className="font-semibold text-gray-900 text-sm">{s.studentName || 'Student'}</p>
+            <p className="font-semibold text-gray-900 text-sm">
+              {s.studentName || "Student"}
+            </p>
             <p className="text-xs text-gray-500">
               ID: {s.studentId} &middot; {s.studentEmail}
             </p>
@@ -921,7 +1213,10 @@ function StudentMonitorPanel({ session, onWarn, onReject, onTerminate, onFlag, o
                 className="w-full h-full object-cover"
               />
             ) : (
-              <FeedPlaceholder label="Waiting for screen share..." icon={Monitor} />
+              <FeedPlaceholder
+                label="Waiting for screen share..."
+                icon={Monitor}
+              />
             )}
           </div>
         </div>
@@ -932,22 +1227,43 @@ function StudentMonitorPanel({ session, onWarn, onReject, onTerminate, onFlag, o
         <div className="flex items-center justify-between text-xs mb-1">
           <div className="flex items-center gap-4">
             <span className="text-gray-500">
-              Violations: <strong className="text-gray-800">{s.totalViolations || 0}</strong>
+              Violations:{" "}
+              <strong className="text-gray-800">
+                {s.totalViolations || 0}
+              </strong>
             </span>
             <span className="text-gray-500">
-              Warnings: <strong className="text-gray-800">{s.totalWarnings || 0}</strong>
+              Warnings:{" "}
+              <strong className="text-gray-800">{s.totalWarnings || 0}</strong>
             </span>
             <span className="text-gray-500">
-              Risk: <strong className={getRiskTextColor(s.riskScore)}>
+              Risk:{" "}
+              <strong className={getRiskTextColor(s.riskScore)}>
                 {Math.round(s.riskScore || 0)}%
               </strong>
             </span>
           </div>
           <div className="flex items-center gap-2">
-            {s.webcamReady && <span className="text-green-600 flex items-center gap-0.5"><Wifi className="h-3 w-3" /> Cam</span>}
-            {!s.webcamReady && <span className="text-red-400 flex items-center gap-0.5"><WifiOff className="h-3 w-3" /> Cam</span>}
-            {s.screenReady && <span className="text-green-600 flex items-center gap-0.5"><Wifi className="h-3 w-3" /> Screen</span>}
-            {!s.screenReady && <span className="text-red-400 flex items-center gap-0.5"><WifiOff className="h-3 w-3" /> Screen</span>}
+            {s.webcamReady && (
+              <span className="text-green-600 flex items-center gap-0.5">
+                <Wifi className="h-3 w-3" /> Cam
+              </span>
+            )}
+            {!s.webcamReady && (
+              <span className="text-red-400 flex items-center gap-0.5">
+                <WifiOff className="h-3 w-3" /> Cam
+              </span>
+            )}
+            {s.screenReady && (
+              <span className="text-green-600 flex items-center gap-0.5">
+                <Wifi className="h-3 w-3" /> Screen
+              </span>
+            )}
+            {!s.screenReady && (
+              <span className="text-red-400 flex items-center gap-0.5">
+                <WifiOff className="h-3 w-3" /> Screen
+              </span>
+            )}
           </div>
         </div>
 
@@ -955,8 +1271,12 @@ function StudentMonitorPanel({ session, onWarn, onReject, onTerminate, onFlag, o
         {s.latestViolationType && (
           <div className="mt-1 rounded-md bg-red-50 border border-red-200 px-3 py-1.5 flex items-center gap-2 text-xs">
             <SeverityDot severity={s.latestViolationSeverity} />
-            <span className="font-mono font-medium text-red-700">{s.latestViolationType}</span>
-            <span className="text-red-500 truncate flex-1">{s.latestViolationDetails}</span>
+            <span className="font-mono font-medium text-red-700">
+              {s.latestViolationType}
+            </span>
+            <span className="text-red-500 truncate flex-1">
+              {s.latestViolationDetails}
+            </span>
             {s.latestViolationAt && (
               <span className="text-red-400 whitespace-nowrap">
                 {new Date(s.latestViolationAt).toLocaleTimeString()}
@@ -985,7 +1305,7 @@ function StudentMonitorPanel({ session, onWarn, onReject, onTerminate, onFlag, o
           disabled={s.flagged}
           className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg bg-orange-500 px-3 py-2 text-xs font-medium text-white hover:bg-orange-600 disabled:opacity-50 transition-colors"
         >
-          <Flag className="h-3.5 w-3.5" /> {s.flagged ? 'Flagged' : 'Flag'}
+          <Flag className="h-3.5 w-3.5" /> {s.flagged ? "Flagged" : "Flag"}
         </button>
         <button
           onClick={() => onTerminate(s.sessionId)}
@@ -996,10 +1316,23 @@ function StudentMonitorPanel({ session, onWarn, onReject, onTerminate, onFlag, o
         </button>
         <button
           onClick={() => onMarkInvalid(s.sessionId)}
-          disabled={s.status === 'INVALIDATED'}
+          disabled={s.status === "INVALIDATED"}
           className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg bg-gray-700 px-3 py-2 text-xs font-medium text-white hover:bg-gray-800 disabled:opacity-50 transition-colors"
         >
-          <Ban className="h-3.5 w-3.5" /> {s.status === 'INVALIDATED' ? 'Invalid' : 'Mark Invalid'}
+          <Ban className="h-3.5 w-3.5" />{" "}
+          {s.status === "INVALIDATED" ? "Invalid" : "Mark Invalid"}
+        </button>
+        <button
+          onClick={() => onAllowRejoin(s.sessionId)}
+          disabled={!canAllowRejoin || rejoining}
+          className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-2 text-xs font-medium text-white hover:bg-emerald-700 disabled:opacity-50 transition-colors"
+          title={
+            canAllowRejoin
+              ? "Allow this student to rejoin the assessment"
+              : "Available only for blocked terminated sessions"
+          }
+        >
+          <RotateCcw className="h-3.5 w-3.5" /> Allow Rejoin
         </button>
         <button
           onClick={() => {
@@ -1008,7 +1341,11 @@ function StudentMonitorPanel({ session, onWarn, onReject, onTerminate, onFlag, o
           }}
           disabled={!hasPlayback}
           className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-2 text-xs font-medium text-white hover:bg-indigo-700 disabled:opacity-50 transition-colors"
-          title={hasPlayback ? 'Open session playback' : 'Playback will be available after more live frames are captured'}
+          title={
+            hasPlayback
+              ? "Open session playback"
+              : "Playback will be available after more live frames are captured"
+          }
         >
           <Play className="h-3.5 w-3.5" /> Playback
         </button>
@@ -1051,10 +1388,19 @@ function PlaybackModal({
       <div className="w-full max-w-3xl rounded-xl bg-white shadow-xl overflow-hidden">
         <div className="flex items-center justify-between border-b border-gray-200 px-4 py-3">
           <div>
-            <h3 className="text-sm font-semibold text-gray-900">Session Playback</h3>
-            <p className="text-xs text-gray-500">{studentName || 'Student'} - {sessionId}</p>
+            <h3 className="text-sm font-semibold text-gray-900">
+              Session Playback
+            </h3>
+            <p className="text-xs text-gray-500">
+              {studentName || "Student"} - {sessionId}
+            </p>
           </div>
-          <button onClick={onClose} className="rounded-lg px-3 py-1.5 text-xs text-gray-600 hover:bg-gray-100">Close</button>
+          <button
+            onClick={onClose}
+            className="rounded-lg px-3 py-1.5 text-xs text-gray-600 hover:bg-gray-100"
+          >
+            Close
+          </button>
         </div>
 
         <div className="p-4">
@@ -1066,7 +1412,10 @@ function PlaybackModal({
                 className="h-full w-full object-cover"
               />
             ) : (
-              <FeedPlaceholder label="No recorded frames available" icon={Camera} />
+              <FeedPlaceholder
+                label="No recorded frames available"
+                icon={Camera}
+              />
             )}
           </div>
 
@@ -1076,7 +1425,7 @@ function PlaybackModal({
               disabled={total <= 1}
               className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
             >
-              {isPlaying ? 'Pause' : 'Play'}
+              {isPlaying ? "Pause" : "Play"}
             </button>
             <button
               onClick={() => {
@@ -1116,7 +1465,10 @@ function PlaybackModal({
           />
 
           <p className="mt-1 text-xs text-gray-500">
-            Captured at: {playbackFrame?.timestamp ? new Date(playbackFrame.timestamp).toLocaleTimeString() : 'N/A'}
+            Captured at:{" "}
+            {playbackFrame?.timestamp
+              ? new Date(playbackFrame.timestamp).toLocaleTimeString()
+              : "N/A"}
           </p>
         </div>
       </div>
@@ -1126,27 +1478,42 @@ function PlaybackModal({
 
 // ─── Pending Approval Tab ────────────────────────────────────
 
-function PendingTab({ sessions, loading, onApprove, onReject, approving, rejecting }) {
+function PendingTab({
+  sessions,
+  loading,
+  onApprove,
+  onReject,
+  approving,
+  rejecting,
+}) {
   if (loading) return <LoadingSpinner />;
-  if (!sessions.length) return <EmptyState message="No sessions pending approval." />;
+  if (!sessions.length)
+    return <EmptyState message="No sessions pending approval." />;
 
   return (
     <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
       {sessions.map((s) => (
-        <div key={s.sessionId} className="rounded-xl border border-gray-200 bg-white p-5 shadow-sm">
+        <div
+          key={s.sessionId}
+          className="rounded-xl border border-gray-200 bg-white p-5 shadow-sm"
+        >
           <div className="flex items-center gap-3 mb-3">
             <div className="flex h-10 w-10 items-center justify-center rounded-full bg-indigo-100 text-indigo-600 font-bold text-sm">
-              {s.studentName?.[0] || '?'}
+              {s.studentName?.[0] || "?"}
             </div>
             <div>
-              <p className="font-medium text-gray-900 text-sm">{s.studentName || 'Student'}</p>
+              <p className="font-medium text-gray-900 text-sm">
+                {s.studentName || "Student"}
+              </p>
               <p className="text-xs text-gray-500">{s.studentEmail}</p>
               <p className="text-xs text-gray-400">ID: {s.studentId}</p>
             </div>
           </div>
           <div className="flex items-center gap-2 mb-3">
             <StatusBadge status={s.approvalStatus} />
-            {s.webcamReady && <span className="text-xs text-green-600">Webcam ✓</span>}
+            {s.webcamReady && (
+              <span className="text-xs text-green-600">Webcam ✓</span>
+            )}
           </div>
           <div className="flex gap-2">
             <button
@@ -1175,7 +1542,8 @@ function PendingTab({ sessions, loading, onApprove, onReject, approving, rejecti
 function LogsTab({ logs, loading }) {
   if (loading) return <LoadingSpinner />;
   const violations = logs || [];
-  if (!violations.length) return <EmptyState message="No violation logs for this assessment." />;
+  if (!violations.length)
+    return <EmptyState message="No violation logs for this assessment." />;
 
   return (
     <div className="rounded-xl border border-gray-200 bg-white overflow-hidden">
@@ -1183,21 +1551,40 @@ function LogsTab({ logs, loading }) {
         <table className="min-w-full divide-y divide-gray-100">
           <thead className="bg-gray-50 sticky top-0">
             <tr>
-              <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase">Student</th>
-              <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase">Severity</th>
-              <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase">Type</th>
-              <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase">Details</th>
-              <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase">Confidence</th>
-              <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase">Time</th>
+              <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase">
+                Student
+              </th>
+              <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase">
+                Severity
+              </th>
+              <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase">
+                Type
+              </th>
+              <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase">
+                Details
+              </th>
+              <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase">
+                Confidence
+              </th>
+              <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase">
+                Time
+              </th>
             </tr>
           </thead>
           <tbody className="divide-y divide-gray-50">
             {violations.map((v, i) => (
-              <tr key={`${v.violationType}-${v.timestamp || i}`} className="hover:bg-gray-50">
+              <tr
+                key={`${v.violationType}-${v.timestamp || i}`}
+                className="hover:bg-gray-50"
+              >
                 <td className="px-4 py-2 text-xs">
                   <div>
-                    <span className="font-medium text-gray-800">{v.studentName || '—'}</span>
-                    {v.studentId && <span className="ml-1 text-gray-400">#{v.studentId}</span>}
+                    <span className="font-medium text-gray-800">
+                      {v.studentName || "—"}
+                    </span>
+                    {v.studentId && (
+                      <span className="ml-1 text-gray-400">#{v.studentId}</span>
+                    )}
                   </div>
                 </td>
                 <td className="px-4 py-2 text-xs">
@@ -1206,13 +1593,21 @@ function LogsTab({ logs, loading }) {
                     <span className="font-medium">{v.severity}</span>
                   </div>
                 </td>
-                <td className="px-4 py-2 text-xs font-mono text-gray-700">{v.violationType}</td>
-                <td className="px-4 py-2 text-xs text-gray-600 max-w-xs truncate">{formatEventDetails(v.details)}</td>
+                <td className="px-4 py-2 text-xs font-mono text-gray-700">
+                  {v.violationType}
+                </td>
+                <td className="px-4 py-2 text-xs text-gray-600 max-w-xs truncate">
+                  {formatEventDetails(v.details)}
+                </td>
                 <td className="px-4 py-2 text-xs text-gray-600">
-                  {v.confidence == null ? '—' : `${(v.confidence * 100).toFixed(0)}%`}
+                  {v.confidence == null
+                    ? "—"
+                    : `${(v.confidence * 100).toFixed(0)}%`}
                 </td>
                 <td className="px-4 py-2 text-xs text-gray-400 whitespace-nowrap">
-                  {v.timestamp ? new Date(v.timestamp).toLocaleTimeString() : '—'}
+                  {v.timestamp
+                    ? new Date(v.timestamp).toLocaleTimeString()
+                    : "—"}
                 </td>
               </tr>
             ))}
@@ -1243,11 +1638,13 @@ function AnalyticsTab({ analytics, loading, selectedAssessmentId }) {
       timeline: analytics.timeline,
     };
 
-    const blob = new Blob([JSON.stringify(report, null, 2)], { type: 'application/json' });
+    const blob = new Blob([JSON.stringify(report, null, 2)], {
+      type: "application/json",
+    });
     const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
+    const a = document.createElement("a");
     a.href = url;
-    a.download = `exam-summary-${selectedAssessmentId}-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.json`;
+    a.download = `exam-summary-${selectedAssessmentId}-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-")}.json`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -1255,34 +1652,71 @@ function AnalyticsTab({ analytics, loading, selectedAssessmentId }) {
   return (
     <div className="space-y-4">
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-        <StatCard icon={FileText} label="Total Events" value={analytics.totalEvents} color="blue" />
-        <StatCard icon={AlertTriangle} label="Violations" value={analytics.totalViolations} color="yellow" />
-        <StatCard icon={AlertTriangle} label="Warnings" value={analytics.totalWarnings} color="green" />
-        <StatCard icon={AlertTriangle} label="High Severity" value={analytics.bySeverity.HIGH || 0} color="red" />
+        <StatCard
+          icon={FileText}
+          label="Total Events"
+          value={analytics.totalEvents}
+          color="blue"
+        />
+        <StatCard
+          icon={AlertTriangle}
+          label="Violations"
+          value={analytics.totalViolations}
+          color="yellow"
+        />
+        <StatCard
+          icon={AlertTriangle}
+          label="Warnings"
+          value={analytics.totalWarnings}
+          color="green"
+        />
+        <StatCard
+          icon={AlertTriangle}
+          label="High Severity"
+          value={analytics.bySeverity.HIGH || 0}
+          color="red"
+        />
       </div>
 
       <div className="rounded-xl border border-gray-200 bg-white p-4 shadow-sm">
-        <h3 className="mb-3 text-sm font-semibold text-gray-800">Final Status Distribution</h3>
+        <h3 className="mb-3 text-sm font-semibold text-gray-800">
+          Final Status Distribution
+        </h3>
         <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
-          {Object.entries(analytics.statusCounts || {}).map(([status, count]) => (
-            <div key={status} className="rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 text-xs">
-              <p className="font-semibold text-gray-700">{status}</p>
-              <p className="text-gray-500">{count}</p>
-            </div>
-          ))}
+          {Object.entries(analytics.statusCounts || {}).map(
+            ([status, count]) => (
+              <div
+                key={status}
+                className="rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 text-xs"
+              >
+                <p className="font-semibold text-gray-700">{status}</p>
+                <p className="text-gray-500">{count}</p>
+              </div>
+            ),
+          )}
           {Object.keys(analytics.statusCounts || {}).length === 0 && (
-            <p className="text-xs text-gray-500">No status data available yet.</p>
+            <p className="text-xs text-gray-500">
+              No status data available yet.
+            </p>
           )}
         </div>
         <div className="mt-3 text-xs text-gray-600">
-          <span className="mr-4">Average Risk: <strong>{Math.round(analytics.averageRiskScore || 0)}%</strong></span>
-          <span>Max Risk: <strong>{Math.round(analytics.maxRiskScore || 0)}%</strong></span>
+          <span className="mr-4">
+            Average Risk:{" "}
+            <strong>{Math.round(analytics.averageRiskScore || 0)}%</strong>
+          </span>
+          <span>
+            Max Risk:{" "}
+            <strong>{Math.round(analytics.maxRiskScore || 0)}%</strong>
+          </span>
         </div>
       </div>
 
       <div className="rounded-xl border border-gray-200 bg-white p-4 shadow-sm">
         <div className="flex items-center justify-between mb-3">
-          <h3 className="text-sm font-semibold text-gray-800">Exam Summary Report</h3>
+          <h3 className="text-sm font-semibold text-gray-800">
+            Exam Summary Report
+          </h3>
           <button
             onClick={exportSummary}
             className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-indigo-700"
@@ -1292,9 +1726,14 @@ function AnalyticsTab({ analytics, loading, selectedAssessmentId }) {
         </div>
         <div className="grid md:grid-cols-2 gap-3">
           <div className="rounded-lg bg-gray-50 p-3">
-            <p className="text-xs font-semibold text-gray-700 mb-2">Top Event Types</p>
+            <p className="text-xs font-semibold text-gray-700 mb-2">
+              Top Event Types
+            </p>
             <ul className="space-y-1 text-xs text-gray-600">
-              {(analytics.topTypes.length ? analytics.topTypes : [{ type: 'No violations', count: 0 }]).map((t) => (
+              {(analytics.topTypes.length
+                ? analytics.topTypes
+                : [{ type: "No violations", count: 0 }]
+              ).map((t) => (
                 <li key={t.type} className="flex justify-between">
                   <span>{t.type}</span>
                   <strong>{t.count}</strong>
@@ -1303,21 +1742,39 @@ function AnalyticsTab({ analytics, loading, selectedAssessmentId }) {
             </ul>
           </div>
           <div className="rounded-lg bg-gray-50 p-3">
-            <p className="text-xs font-semibold text-gray-700 mb-2">Behavior Patterns</p>
+            <p className="text-xs font-semibold text-gray-700 mb-2">
+              Behavior Patterns
+            </p>
             <ul className="space-y-1 text-xs text-gray-600 mb-3">
-              {(analytics.topPatterns.length ? analytics.topPatterns : [{ pattern: 'N/A', count: 0 }]).map((item) => (
+              {(analytics.topPatterns.length
+                ? analytics.topPatterns
+                : [{ pattern: "N/A", count: 0 }]
+              ).map((item) => (
                 <li key={item.pattern} className="flex justify-between">
                   <span>{item.pattern}</span>
                   <strong>{item.count}</strong>
                 </li>
               ))}
             </ul>
-            <p className="text-xs font-semibold text-gray-700 mb-2">Violation Timeline</p>
+            <p className="text-xs font-semibold text-gray-700 mb-2">
+              Violation Timeline
+            </p>
             <div className="space-y-1 max-h-44 overflow-auto">
-              {(analytics.timeline.length ? analytics.timeline : [{ minute: 'N/A', count: 0 }]).map((point) => (
-                <div key={point.minute} className="flex items-center gap-2 text-xs text-gray-600">
-                  <span className="w-12 shrink-0 font-mono text-gray-500">{point.minute}</span>
-                  <div className="h-2 rounded bg-indigo-200" style={{ width: `${Math.max(8, point.count * 12)}px` }} />
+              {(analytics.timeline.length
+                ? analytics.timeline
+                : [{ minute: "N/A", count: 0 }]
+              ).map((point) => (
+                <div
+                  key={point.minute}
+                  className="flex items-center gap-2 text-xs text-gray-600"
+                >
+                  <span className="w-12 shrink-0 font-mono text-gray-500">
+                    {point.minute}
+                  </span>
+                  <div
+                    className="h-2 rounded bg-indigo-200"
+                    style={{ width: `${Math.max(8, point.count * 12)}px` }}
+                  />
                   <span>{point.count}</span>
                 </div>
               ))}
@@ -1328,33 +1785,81 @@ function AnalyticsTab({ analytics, loading, selectedAssessmentId }) {
 
       <div className="rounded-xl border border-gray-200 bg-white overflow-hidden">
         <div className="px-4 py-3 border-b border-gray-100">
-          <h3 className="text-sm font-semibold text-gray-800">Risk Score Per Candidate</h3>
+          <h3 className="text-sm font-semibold text-gray-800">
+            Risk Score Per Candidate
+          </h3>
         </div>
         <div className="overflow-auto max-h-120">
           <table className="min-w-full divide-y divide-gray-100">
             <thead className="bg-gray-50 sticky top-0">
               <tr>
-                <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase">Candidate</th>
-                <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase">Risk</th>
-                <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase">Violations</th>
-                <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase">Warnings</th>
-                <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase">High Severity</th>
-                <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase">Final Status</th>
-                <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase">Latest</th>
+                <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase">
+                  Candidate
+                </th>
+                <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase">
+                  Risk
+                </th>
+                <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase">
+                  Violations
+                </th>
+                <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase">
+                  Warnings
+                </th>
+                <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase">
+                  High Severity
+                </th>
+                <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase">
+                  Final Status
+                </th>
+                <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase">
+                  Latest
+                </th>
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-50">
-              {(analytics.studentRows.length ? analytics.studentRows : [{ studentName: 'No candidates', riskScore: 0, violations: 0, warnings: 0, highSeverity: 0, lastViolationAt: null }]).map((row, idx) => (
-                <tr key={`${row.studentId || row.studentName}-${idx}`} className="hover:bg-gray-50">
-                  <td className="px-4 py-2 text-xs text-gray-800">{row.studentName}{row.studentId ? ` (#${row.studentId})` : ''}</td>
-                  <td className="px-4 py-2 text-xs">
-                    <span className={getRiskTextColor(row.riskScore)}>{Math.round(row.riskScore || 0)}%</span>
+              {(analytics.studentRows.length
+                ? analytics.studentRows
+                : [
+                    {
+                      studentName: "No candidates",
+                      riskScore: 0,
+                      violations: 0,
+                      warnings: 0,
+                      highSeverity: 0,
+                      lastViolationAt: null,
+                    },
+                  ]
+              ).map((row, idx) => (
+                <tr
+                  key={`${row.studentId || row.studentName}-${idx}`}
+                  className="hover:bg-gray-50"
+                >
+                  <td className="px-4 py-2 text-xs text-gray-800">
+                    {row.studentName}
+                    {row.studentId ? ` (#${row.studentId})` : ""}
                   </td>
-                  <td className="px-4 py-2 text-xs text-gray-700">{row.violations || 0}</td>
-                  <td className="px-4 py-2 text-xs text-gray-700">{row.warnings || 0}</td>
-                  <td className="px-4 py-2 text-xs text-gray-700">{row.highSeverity || 0}</td>
-                  <td className="px-4 py-2 text-xs text-gray-700">{row.status || 'UNKNOWN'}</td>
-                  <td className="px-4 py-2 text-xs text-gray-500">{row.lastViolationAt ? new Date(row.lastViolationAt).toLocaleTimeString() : '—'}</td>
+                  <td className="px-4 py-2 text-xs">
+                    <span className={getRiskTextColor(row.riskScore)}>
+                      {Math.round(row.riskScore || 0)}%
+                    </span>
+                  </td>
+                  <td className="px-4 py-2 text-xs text-gray-700">
+                    {row.violations || 0}
+                  </td>
+                  <td className="px-4 py-2 text-xs text-gray-700">
+                    {row.warnings || 0}
+                  </td>
+                  <td className="px-4 py-2 text-xs text-gray-700">
+                    {row.highSeverity || 0}
+                  </td>
+                  <td className="px-4 py-2 text-xs text-gray-700">
+                    {row.status || "UNKNOWN"}
+                  </td>
+                  <td className="px-4 py-2 text-xs text-gray-500">
+                    {row.lastViolationAt
+                      ? new Date(row.lastViolationAt).toLocaleTimeString()
+                      : "—"}
+                  </td>
                 </tr>
               ))}
             </tbody>
@@ -1377,17 +1882,30 @@ function AlertBanner({ alerts, onClear }) {
           <AlertTriangle className="h-4 w-4" />
           Real-time Alerts ({alerts.length})
         </div>
-        <button onClick={onClear} className="text-xs text-red-600 hover:text-red-800 underline">
+        <button
+          onClick={onClear}
+          className="text-xs text-red-600 hover:text-red-800 underline"
+        >
           Clear
         </button>
       </div>
       <div className="divide-y divide-red-100 max-h-40 overflow-auto">
         {latestAlerts.map((alert) => (
-          <div key={alert.id} className="flex items-center gap-3 px-4 py-2 text-xs">
+          <div
+            key={alert.id}
+            className="flex items-center gap-3 px-4 py-2 text-xs"
+          >
             <SeverityDot severity={alert.severity} />
-            <span className="font-medium text-red-800">{alert.studentName}</span>
-            <span className="font-mono text-red-700">{alert.violationLabel || prettifyViolationType(alert.violationType)}</span>
-            <span className="text-red-500 truncate flex-1">{alert.details}</span>
+            <span className="font-medium text-red-800">
+              {alert.studentName}
+            </span>
+            <span className="font-mono text-red-700">
+              {alert.violationLabel ||
+                prettifyViolationType(alert.violationType)}
+            </span>
+            <span className="text-red-500 truncate flex-1">
+              {alert.details}
+            </span>
             <span className="text-red-400 whitespace-nowrap">
               {alert.timestamp.toLocaleTimeString()}
             </span>
@@ -1402,18 +1920,18 @@ function AlertBanner({ alerts, onClear }) {
 
 function StatCard({ icon, label, value, color }) {
   const colors = {
-    indigo: 'bg-indigo-50 text-indigo-600',
-    blue: 'bg-blue-50 text-blue-600',
-    red: 'bg-red-50 text-red-600',
-    yellow: 'bg-yellow-50 text-yellow-600',
-    green: 'bg-green-50 text-green-600',
+    indigo: "bg-indigo-50 text-indigo-600",
+    blue: "bg-blue-50 text-blue-600",
+    red: "bg-red-50 text-red-600",
+    yellow: "bg-yellow-50 text-yellow-600",
+    green: "bg-green-50 text-green-600",
   };
 
   return (
     <div className="rounded-xl border border-gray-200 bg-white p-4 shadow-sm">
       <div className="flex items-center gap-3">
         <div className={`rounded-lg p-2 ${colors[color]}`}>
-          {createElement(icon, { className: 'h-5 w-5' })}
+          {createElement(icon, { className: "h-5 w-5" })}
         </div>
         <div>
           <p className="text-2xl font-bold text-gray-900">{value}</p>
@@ -1427,7 +1945,7 @@ function StatCard({ icon, label, value, color }) {
 function FeedPlaceholder({ label, icon }) {
   return (
     <div className="flex flex-col items-center justify-center h-full text-gray-500">
-      {createElement(icon, { className: 'h-8 w-8 mb-1 text-gray-600' })}
+      {createElement(icon, { className: "h-8 w-8 mb-1 text-gray-600" })}
       <span className="text-[10px] text-gray-400">{label}</span>
     </div>
   );
@@ -1453,47 +1971,60 @@ function EmptyState({ message }) {
 
 function StatusBadge({ status }) {
   const colors = {
-    PENDING: 'bg-yellow-100 text-yellow-700',
-    PENDING_APPROVAL: 'bg-yellow-100 text-yellow-700',
-    APPROVED: 'bg-green-100 text-green-700',
-    IN_PROGRESS: 'bg-blue-100 text-blue-700',
-    COMPLETED: 'bg-gray-100 text-gray-600',
-    ENDED: 'bg-gray-100 text-gray-600',
-    REJECTED: 'bg-red-100 text-red-700',
-    TERMINATED: 'bg-red-100 text-red-700',
-    INVALIDATED: 'bg-gray-800 text-white',
+    PENDING: "bg-yellow-100 text-yellow-700",
+    PENDING_APPROVAL: "bg-yellow-100 text-yellow-700",
+    APPROVED: "bg-green-100 text-green-700",
+    IN_PROGRESS: "bg-blue-100 text-blue-700",
+    COMPLETED: "bg-gray-100 text-gray-600",
+    ENDED: "bg-gray-100 text-gray-600",
+    REJECTED: "bg-red-100 text-red-700",
+    TERMINATED: "bg-red-100 text-red-700",
+    INVALIDATED: "bg-gray-800 text-white",
   };
   return (
-    <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-semibold ${
-      colors[status] || 'bg-gray-100 text-gray-600'
-    }`}>
+    <span
+      className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+        colors[status] || "bg-gray-100 text-gray-600"
+      }`}
+    >
       {status}
     </span>
   );
 }
 
 function CandidateStatusBadge({ status }) {
-  const color = status === 'SUSPICIOUS' ? 'bg-red-100 text-red-700' : 'bg-green-100 text-green-700';
+  const color =
+    status === "SUSPICIOUS"
+      ? "bg-red-100 text-red-700"
+      : "bg-green-100 text-green-700";
   return (
-    <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-semibold ${color}`}>
+    <span
+      className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-semibold ${color}`}
+    >
       {status}
     </span>
   );
 }
 
 function RiskBadge({ score }) {
-  let color = 'text-green-600 bg-green-50';
-  if (score > 70) color = 'text-red-600 bg-red-50';
-  else if (score > 40) color = 'text-yellow-600 bg-yellow-50';
+  let color = "text-green-600 bg-green-50";
+  if (score > 70) color = "text-red-600 bg-red-50";
+  else if (score > 40) color = "text-yellow-600 bg-yellow-50";
   return (
-    <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-bold ${color}`}>
+    <span
+      className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-bold ${color}`}
+    >
       Risk: {score ?? 0}%
     </span>
   );
 }
 
 function SeverityDot({ severity }) {
-  const colorMap = { CRITICAL: 'bg-red-500', HIGH: 'bg-orange-500', MEDIUM: 'bg-yellow-500' };
-  const color = colorMap[severity] || 'bg-blue-400';
+  const colorMap = {
+    CRITICAL: "bg-red-500",
+    HIGH: "bg-orange-500",
+    MEDIUM: "bg-yellow-500",
+  };
+  const color = colorMap[severity] || "bg-blue-400";
   return <span className={`inline-block h-2 w-2 rounded-full ${color}`} />;
 }
