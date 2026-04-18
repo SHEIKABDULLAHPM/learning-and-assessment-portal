@@ -93,6 +93,7 @@ public class SecurityConfig {
                                      "/api/proctoring/sessions/*/terminate",
                                      "/api/proctoring/sessions/*/flag",
                                      "/api/proctoring/sessions/*/mark-invalid",
+                                     "/api/proctoring/sessions/*/allow-rejoin",
                                      "/api/proctoring/assessments/*/logs",
                                      "/api/proctoring/assessments/*/summary")
                         .hasAnyRole("FACULTY", "INSTRUCTOR", "ADMIN")
