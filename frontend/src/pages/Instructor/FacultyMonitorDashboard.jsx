@@ -40,11 +40,16 @@ import {
   flagSession,
   markSessionInvalid,
   allowSessionRejoin,
+  overrideSession,
   getAssessmentLogs,
   getAssessmentSummary,
   getLatestFrame,
 } from "../../features/proctoring/proctoringService";
-import { getAllAssessments } from "../../features/assessment/assessmentService";
+import {
+  getAllAssessments,
+  getAssessmentProctoringPolicy,
+  updateAssessmentProctoringPolicy,
+} from "../../features/assessment/assessmentService";
 import useWebSocket from "../../hooks/useWebSocket";
 import PageHeader from "../../components/common/PageHeader";
 import LoadingSpinner from "../../components/common/LoadingSpinner";
@@ -226,6 +231,7 @@ export default function FacultyMonitorDashboard() {
   const [suspiciousOnly, setSuspiciousOnly] = useState(false);
   const [candidateSearch, setCandidateSearch] = useState("");
   const [liveSessionPatches, setLiveSessionPatches] = useState({});
+  const [timelineSession, setTimelineSession] = useState(null);
 
   // ── Fetch assessments for dropdown ──────────────────────────
   const { data: assessments = [] } = useQuery({
@@ -253,7 +259,16 @@ export default function FacultyMonitorDashboard() {
   const { data: assessmentLogs, isLoading: loadingLogs } = useQuery({
     queryKey: ["assessment-logs", selectedAssessmentId],
     queryFn: () => getAssessmentLogs(selectedAssessmentId),
-    enabled: !!selectedAssessmentId && (tab === "logs" || tab === "analytics"),
+    enabled:
+      !!selectedAssessmentId &&
+      (tab === "logs" || tab === "analytics" || tab === "blocked"),
+  });
+
+  const { data: proctoringPolicy } = useQuery({
+    queryKey: ["assessment-proctoring-policy", selectedAssessmentId],
+    queryFn: () => getAssessmentProctoringPolicy(selectedAssessmentId),
+    enabled: !!selectedAssessmentId,
+    refetchInterval: 4000,
   });
 
   const { data: assessmentSummary } = useQuery({
@@ -299,56 +314,116 @@ export default function FacultyMonitorDashboard() {
     });
   }, [liveSessions, liveSessionPatches]);
 
+  const blockedCandidates = useMemo(() => {
+    const candidates = Array.isArray(assessmentSummary?.candidates) ? assessmentSummary.candidates : [];
+    return candidates.filter((candidate) => {
+      const status = String(candidate?.status || '').toUpperCase();
+      const reason = String(candidate?.rejectionReason || '').toUpperCase();
+      const explicitBlocked = Boolean(candidate?.blocked);
+      const blockedByStatus = status === 'TERMINATED' && reason && reason !== 'REATTEMPT_ALLOWED';
+      return explicitBlocked || blockedByStatus;
+    });
+  }, [assessmentSummary]);
+
   // ── WebSocket real-time updates + alerts ────────────────────
-  const handleAlert = useCallback(
-    (data) => {
-      if (data.event === "ALERT" && data.violations?.length > 0) {
+  const handleAlert = useCallback((data) => {
+    const event = String(data?.event || data?.eventType || "").toUpperCase();
+
+    if ((event === "ALERT" || event === "VIOLATION_DETECTED") && data.violations?.length > 0) {
+      mergeLiveSessionPatch({
+        sessionId: data.sessionId,
+        studentId: data.studentId,
+        studentName: data.studentName,
+        riskScore: data.riskScore,
+        totalViolations: data.totalViolations,
+        totalWarnings: data.totalWarnings,
+        timestamp: data.timestamp || data.at,
+      });
+
+      const latest = data.violations[0];
+      if (latest) {
         mergeLiveSessionPatch({
           sessionId: data.sessionId,
-          studentId: data.studentId,
-          studentName: data.studentName,
-          riskScore: data.riskScore,
-          totalViolations: data.totalViolations,
-          totalWarnings: data.totalWarnings,
-          timestamp: data.timestamp || data.at,
+          latestViolationType: latest.violationType,
+          latestViolationSeverity: latest.severity,
+          latestViolationDetails: latest.details,
+          latestViolationAt: latest.timestamp || data.timestamp || data.at,
         });
-
-        const latest = data.violations[0];
-        if (latest) {
-          mergeLiveSessionPatch({
-            sessionId: data.sessionId,
-            latestViolationType: latest.violationType,
-            latestViolationSeverity: latest.severity,
-            latestViolationDetails: latest.details,
-            latestViolationAt: latest.timestamp || data.timestamp || data.at,
-          });
-        }
-
-        const newAlerts = data.violations.map((v) => ({
-          id: `${data.sessionId}-${Date.now()}-${Math.random()}`,
-          sessionId: data.sessionId,
-          studentName: data.studentName,
-          studentId: data.studentId,
-          severity: normalizeSeverityLevel(v.severity),
-          violationLabel: prettifyViolationType(v.violationType),
-          ...v,
-          timestamp: new Date(
-            v.timestamp || data.timestamp || data.at || Date.now(),
-          ),
-        }));
-        setRealtimeAlerts((prev) => [...newAlerts, ...prev].slice(0, 50));
       }
-    },
-    [mergeLiveSessionPatch],
-  );
 
-  const handleLiveStreamEvent = useCallback(
-    (payload) => {
-      if (!payload?.sessionId) return;
-      mergeLiveSessionPatch(payload);
-    },
-    [mergeLiveSessionPatch],
-  );
+      const newAlerts = data.violations.map((v) => ({
+        id: `${data.sessionId}-${Date.now()}-${Math.random()}`,
+        sessionId: data.sessionId,
+        studentName: data.studentName,
+        studentId: data.studentId,
+        severity: normalizeSeverityLevel(v.severity),
+        violationLabel: prettifyViolationType(v.violationType),
+        ...v,
+        timestamp: new Date(v.timestamp || data.timestamp || data.at || Date.now()),
+      }));
+      setRealtimeAlerts((prev) => [...newAlerts, ...prev].slice(0, 50));
+      return;
+    }
+
+    if (
+      event === "SESSION_TERMINATED" ||
+      event === "SESSION_BLOCKED" ||
+      event === "STUDENT_BLOCKED" ||
+      event === "INSTRUCTOR_OVERRIDE_REQUIRED" ||
+      event === "REATTEMPT_REQUESTED" ||
+      event === "OVERRIDE_UPDATED" ||
+      event === "OVERRIDE_DECISION_UPDATED" ||
+      event === "INSTRUCTOR_ACTION_REQUIRED" ||
+      event === "REATTEMPT_ALLOWED" ||
+      event === "AI_MONITORING_ENABLED" ||
+      event === "AI_MONITORING_DISABLED"
+    ) {
+      mergeLiveSessionPatch({
+        sessionId: data.sessionId,
+        studentId: data.studentId,
+        studentName: data.studentName,
+        status: data.status,
+        latestViolationType: data.reason || data.decision || event,
+        latestViolationSeverity:
+          event === "SESSION_TERMINATED" ||
+          event === "SESSION_BLOCKED" ||
+          event === "STUDENT_BLOCKED"
+            ? "HIGH"
+            : "MEDIUM",
+        latestViolationDetails: data.reason || data.message || data.decision || event,
+        latestViolationAt: data.timestamp || data.at,
+        timestamp: data.timestamp || data.at,
+        aiProctoring: data.aiProctoring,
+        audioMonitoring: data.audioMonitoring,
+      });
+
+      setRealtimeAlerts((prev) =>
+        [
+          {
+            id: `${data.sessionId || "assessment"}-${Date.now()}-${Math.random()}`,
+            sessionId: data.sessionId,
+            studentId: data.studentId,
+            studentName: data.studentName || "Candidate",
+            severity:
+              event === "SESSION_TERMINATED" ||
+              event === "SESSION_BLOCKED" ||
+              event === "STUDENT_BLOCKED"
+                ? "HIGH"
+                : "MEDIUM",
+            violationLabel: event,
+            details: data.reason || data.message || data.decision || event,
+            timestamp: new Date(data.timestamp || data.at || Date.now()),
+          },
+          ...prev,
+        ].slice(0, 50),
+      );
+    }
+  }, [mergeLiveSessionPatch]);
+
+  const handleLiveStreamEvent = useCallback((payload) => {
+    if (!payload?.sessionId) return;
+    mergeLiveSessionPatch(payload);
+  }, [mergeLiveSessionPatch]);
 
   const wsSubscriptions = useMemo(() => {
     if (!selectedAssessmentId) return [];
@@ -469,6 +544,25 @@ export default function FacultyMonitorDashboard() {
     },
     onError: (e) =>
       toast.error(e.response?.data?.message || "Failed to allow rejoin"),
+  });
+
+  const overrideMut = useMutation({
+    mutationFn: ({ sessionId, action, reason }) => overrideSession(sessionId, action, reason),
+    onSuccess: (_, vars) => {
+      toast.success(vars.action === 'ALLOW_REATTEMPT' ? 'Reattempt allowed' : 'Session remains blocked');
+      invalidateAll();
+    },
+    onError: (e) => toast.error(e.response?.data?.message || 'Override action failed'),
+  });
+
+  const aiToggleMut = useMutation({
+    mutationFn: ({ aiProctoring }) => updateAssessmentProctoringPolicy(selectedAssessmentId, { aiProctoring }),
+    onSuccess: (_, vars) => {
+      toast.success(vars.aiProctoring ? 'AI monitoring activated' : 'AI monitoring disabled');
+      queryClient.invalidateQueries({ queryKey: ['assessment-proctoring-policy', selectedAssessmentId] });
+      invalidateAll();
+    },
+    onError: (e) => toast.error(e.response?.data?.message || 'Failed to update AI monitoring setting'),
   });
 
   const handleSendWarn = useCallback(() => {
@@ -745,6 +839,34 @@ export default function FacultyMonitorDashboard() {
 
       {selectedAssessmentId && (
         <>
+          <div className="rounded-xl border border-gray-200 bg-white p-4 shadow-sm">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="text-sm font-semibold text-gray-900">AI Monitoring Controls</h3>
+                <p className="text-xs text-gray-500">Instructor changes are synced to active sessions in real time.</p>
+              </div>
+              <div className="flex items-center gap-2">
+                <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${proctoringPolicy?.aiProctoring ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'}`}>
+                  {proctoringPolicy?.aiProctoring ? 'ACTIVE' : 'DISABLED'}
+                </span>
+                <button
+                  onClick={() => aiToggleMut.mutate({ aiProctoring: true })}
+                  disabled={aiToggleMut.isPending || !!proctoringPolicy?.aiProctoring}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-2 text-xs font-medium text-white hover:bg-emerald-700 disabled:opacity-50"
+                >
+                  <Play className="h-3.5 w-3.5" /> Activate AI Monitoring
+                </button>
+                <button
+                  onClick={() => aiToggleMut.mutate({ aiProctoring: false })}
+                  disabled={aiToggleMut.isPending || !proctoringPolicy?.aiProctoring}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-gray-700 px-3 py-2 text-xs font-medium text-white hover:bg-gray-800 disabled:opacity-50"
+                >
+                  <MonitorOff className="h-3.5 w-3.5" /> Disable AI Monitoring
+                </button>
+              </div>
+            </div>
+          </div>
+
           {/* Summary Stats */}
           <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
             <StatCard
@@ -802,6 +924,12 @@ export default function FacultyMonitorDashboard() {
                   label: "Pending Approval",
                   icon: Clock,
                   count: pendingSessions.length,
+                },
+                {
+                  key: "blocked",
+                  label: "Reattempt & Override",
+                  icon: Shield,
+                  count: blockedCandidates.length,
                 },
                 { key: "logs", label: "Violation Logs", icon: AlertTriangle },
                 { key: "analytics", label: "Analytics", icon: BarChart3 },
@@ -945,6 +1073,37 @@ export default function FacultyMonitorDashboard() {
             />
           )}
 
+          {tab === "blocked" && (
+            <div className="space-y-4">
+              <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3">
+                <h3 className="text-sm font-semibold text-red-800">Reattempt & Override Management Panel</h3>
+                <p className="mt-1 text-xs text-red-700">Review blocked students, inspect violation timeline, and apply instructor override decisions.</p>
+              </div>
+              <BlockedTab
+                sessions={blockedCandidates}
+                logs={assessmentLogs || []}
+                actionPending={overrideMut.isPending}
+                onViewTimeline={(session) => setTimelineSession(session)}
+                onAllow={(sessionId) => {
+                  const note = globalThis.prompt('Optional instructor note for allowing reattempt:', 'Instructor override approved');
+                  overrideMut.mutate({
+                    sessionId,
+                    action: 'ALLOW_REATTEMPT',
+                    reason: note || 'Instructor override approved',
+                  });
+                }}
+                onDeny={(sessionId) => {
+                  const note = globalThis.prompt('Reason for keeping this student blocked:', 'Violation confirmed after review');
+                  overrideMut.mutate({
+                    sessionId,
+                    action: 'KEEP_BLOCKED',
+                    reason: note || 'Violation confirmed after review',
+                  });
+                }}
+              />
+            </div>
+          )}
+
           {tab === "logs" && (
             <LogsTab logs={assessmentLogs} loading={loadingLogs} />
           )}
@@ -1029,6 +1188,14 @@ export default function FacultyMonitorDashboard() {
             </div>
           </div>
         </div>
+      )}
+
+      {timelineSession && (
+        <ViolationTimelineModal
+          session={timelineSession}
+          logs={assessmentLogs || []}
+          onClose={() => setTimelineSession(null)}
+        />
       )}
     </div>
   );
@@ -1537,6 +1704,95 @@ function PendingTab({
   );
 }
 
+function BlockedTab({ sessions, logs, actionPending, onAllow, onDeny, onViewTimeline }) {
+  if (!sessions.length) return <EmptyState message="No blocked students for this assessment." />;
+
+  return (
+    <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+      {sessions.map((session) => (
+        <div key={session.sessionId} className="rounded-xl border border-red-200 bg-white p-5 shadow-sm">
+          <div className="mb-3 flex items-start justify-between gap-2">
+            <div>
+              <p className="text-sm font-semibold text-gray-900">{session.studentName || 'Student'}</p>
+              <p className="text-xs text-gray-500">ID: {session.studentId || 'N/A'}</p>
+              <p className="mt-1 text-xs text-gray-500">Session: {session.sessionId}</p>
+            </div>
+            <StatusBadge status={session.status || 'TERMINATED'} />
+          </div>
+
+          <div className="mb-4 rounded-lg border border-red-100 bg-red-50 px-3 py-2 text-xs text-red-700">
+            <p className="font-semibold">Block Reason</p>
+            <p className="mt-1 break-words">{session.rejectionReason || 'Violation threshold crossed'}</p>
+            <p className="mt-1 text-[11px] text-red-600">Current status: {session.status || 'TERMINATED'}</p>
+            <p className="mt-1 text-[11px] text-red-600">
+              Violation history entries: {logs.filter((entry) => String(entry?.studentId || '') === String(session.studentId || '')).length}
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 gap-2">
+            <button
+              onClick={() => onViewTimeline(session)}
+              className="inline-flex items-center justify-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-2 text-xs font-medium text-indigo-700 hover:bg-indigo-100"
+            >
+              <BarChart3 className="h-3.5 w-3.5" /> View Violation Timeline
+            </button>
+
+            <div className="grid grid-cols-2 gap-2">
+            <button
+              onClick={() => onAllow(session.sessionId)}
+              disabled={actionPending}
+              className="inline-flex items-center justify-center gap-1 rounded-lg bg-green-600 px-3 py-2 text-xs font-medium text-white hover:bg-green-700 disabled:opacity-50"
+            >
+              <CheckCircle className="h-3.5 w-3.5" /> Allow Reattempt
+            </button>
+            <button
+              onClick={() => onDeny(session.sessionId)}
+              disabled={actionPending}
+              className="inline-flex items-center justify-center gap-1 rounded-lg bg-red-600 px-3 py-2 text-xs font-medium text-white hover:bg-red-700 disabled:opacity-50"
+            >
+              <XCircle className="h-3.5 w-3.5" /> Deny Permanently
+            </button>
+            </div>
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function ViolationTimelineModal({ session, logs, onClose }) {
+  const timeline = (logs || [])
+    .filter((entry) => String(entry?.studentId || '') === String(session?.studentId || ''))
+    .sort((a, b) => new Date(a?.timestamp || 0).getTime() - new Date(b?.timestamp || 0).getTime());
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+      <div className="w-full max-w-3xl rounded-xl bg-white shadow-xl">
+        <div className="flex items-center justify-between border-b border-gray-200 px-4 py-3">
+          <div>
+            <h3 className="text-sm font-semibold text-gray-900">Violation Timeline</h3>
+            <p className="text-xs text-gray-500">{session?.studentName || 'Student'} • Session {session?.sessionId}</p>
+          </div>
+          <button onClick={onClose} className="rounded-lg px-3 py-1.5 text-xs text-gray-600 hover:bg-gray-100">Close</button>
+        </div>
+        <div className="max-h-[65vh] space-y-2 overflow-auto p-4">
+          {!timeline.length && <p className="text-xs text-gray-500">No violations recorded for this student in current assessment logs.</p>}
+          {timeline.map((item, idx) => (
+            <div key={`${item?.violationType || 'event'}-${item?.timestamp || idx}`} className="rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold text-gray-800">{prettifyViolationType(item?.violationType)}</span>
+                <span className="text-gray-500">{item?.timestamp ? new Date(item.timestamp).toLocaleString() : 'N/A'}</span>
+              </div>
+              <p className="mt-1 text-gray-600">{formatEventDetails(item?.details)}</p>
+              <p className="mt-1 text-[11px] text-gray-500">Severity: {item?.severity || 'N/A'}</p>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 // ─── Violation Logs Tab ──────────────────────────────────────
 
 function LogsTab({ logs, loading }) {
@@ -1979,6 +2235,7 @@ function StatusBadge({ status }) {
     ENDED: "bg-gray-100 text-gray-600",
     REJECTED: "bg-red-100 text-red-700",
     TERMINATED: "bg-red-100 text-red-700",
+    BLOCKED: "bg-red-100 text-red-700",
     INVALIDATED: "bg-gray-800 text-white",
   };
   return (

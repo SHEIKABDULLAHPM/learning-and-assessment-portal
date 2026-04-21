@@ -21,10 +21,6 @@ public class DataInitializer {
                     "faculty@example.com", "Faculty User", "faculty123", "FACULTY001", User.Role.FACULTY);
             seedIfAbsent(userRepository, passwordEncoder,
                     "instructor@example.com", "Instructor User", "instructor123", "INSTRUCTOR001", User.Role.INSTRUCTOR);
-            // ensureDefaultAccount(userRepository, passwordEncoder,
-            //     "faculty@example.com", "Faculty User", "faculty123", "FACULTY001", User.Role.FACULTY);
-            // ensureDefaultAccount(userRepository, passwordEncoder,
-            //     "instructor@example.com", "Instructor User", "instructor123", "INSTRUCTOR001", User.Role.INSTRUCTOR);
         };
     }
 
@@ -40,37 +36,5 @@ public class DataInitializer {
             repo.save(user);
             log.info("Seeded default {} account: {}", role, email);
         }
-    }
-
-    private void ensureDefaultAccount(UserRepository repo,
-                                      PasswordEncoder encoder,
-                                      String email,
-                                      String fullName,
-                                      String password,
-                                      String authId,
-                                      User.Role role) {
-        repo.findByEmail(email).ifPresent(user -> {
-            boolean changed = false;
-            if (user.getAuthId() == null || user.getAuthId().isBlank()) {
-                user.setAuthId(authId);
-                changed = true;
-            }
-            if (user.getRole() != role) {
-                user.setRole(role);
-                changed = true;
-            }
-            if (!encoder.matches(password, user.getPasswordHash())) {
-                user.setPasswordHash(encoder.encode(password));
-                changed = true;
-            }
-            if (user.getFullName() == null || user.getFullName().isBlank()) {
-                user.setFullName(fullName);
-                changed = true;
-            }
-            if (changed) {
-                repo.save(user);
-                log.info("Normalized default account {}", email);
-            }
-        });
     }
 }

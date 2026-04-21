@@ -33,6 +33,7 @@ def report_violation(session_id: str, violation: dict) -> None:
         response = _http.post(
             config.BACKEND_VIOLATION_ENDPOINT,
             json=payload,
+            headers={"X-AI-Callback-Secret": config.AI_CALLBACK_SECRET},
             timeout=3,
         )
         if response.status_code != 200:

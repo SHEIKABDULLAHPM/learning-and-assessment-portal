@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Terminal, ChevronDown, ChevronUp, Clipboard, Check, Clock, Cpu, XCircle, CheckCircle2, AlertTriangle, FileInput } from 'lucide-react';
 import { cn } from '../../lib/utils';
+import { getExecutionStatusColorClass, isExecutionError, isExecutionSuccess } from '../../features/coding/executionStatus';
 
 export default function OutputPanel({
   result,
@@ -44,8 +45,8 @@ export default function OutputPanel({
     window.addEventListener('mouseup', handleMouseUp);
   };
 
-  const isSuccess = result?.statusCode === 200 && result?.statusDescription === 'Success';
-  const isError = result?.error || result?.statusDescription === 'Error' || result?.statusDescription === 'Compilation Error';
+  const isSuccess = isExecutionSuccess(result);
+  const isError = isExecutionError(result);
 
   const getStatusIcon = () => {
     if (!result) return null;
@@ -55,10 +56,7 @@ export default function OutputPanel({
   };
 
   const getStatusColor = () => {
-    if (!result) return 'text-gray-400';
-    if (isSuccess) return 'text-green-400';
-    if (isError) return 'text-red-400';
-    return 'text-yellow-400';
+    return getExecutionStatusColorClass(result, { empty: 'text-gray-400' });
   };
 
   const hasOutput = result || error;

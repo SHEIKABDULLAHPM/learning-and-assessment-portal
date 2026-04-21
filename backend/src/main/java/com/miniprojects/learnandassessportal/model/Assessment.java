@@ -74,6 +74,10 @@ public class Assessment {
     @Builder.Default
     private List<AssessmentQuestion> questions = new ArrayList<>();
 
+    @OneToOne(mappedBy = "assessment", cascade = CascadeType.ALL, orphanRemoval = true, fetch = FetchType.LAZY)
+    @JsonIgnoreProperties({"assessment"})
+    private ProctoringPolicy proctoringPolicy;
+
     public enum AssessmentStatus {
         DRAFT, SCHEDULED, IN_PROGRESS, COMPLETED, CANCELLED
     }

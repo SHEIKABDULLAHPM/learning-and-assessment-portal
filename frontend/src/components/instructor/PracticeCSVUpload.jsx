@@ -1,17 +1,16 @@
 import { useRef, useState } from 'react';
-import { Download, UploadCloud, Loader2, CheckCircle2, XCircle, AlertTriangle, X } from 'lucide-react';
+import { Download, UploadCloud, Loader2 } from 'lucide-react';
 import {
   uploadPracticeProblemsCsv,
   downloadPracticeQuestionTemplate,
   PRACTICE_QUESTION_SAMPLE_PREVIEW,
-} from '../../features/coding/practiceService';
+} from '../../features/coding/practice';
 import Modal from '../ui/Modal';
 import toast from 'react-hot-toast';
 
 export default function PracticeCSVUpload({ onUploadSuccess }) {
   const fileInputRef = useRef(null);
   const [isUploading, setIsUploading] = useState(false);
-  const [report, setReport] = useState(null);
   const [showFormatModal, setShowFormatModal] = useState(false);
 
   const handleFileChange = async (event) => {
@@ -31,18 +30,20 @@ export default function PracticeCSVUpload({ onUploadSuccess }) {
     }
 
     setIsUploading(true);
-    setReport(null);
 
     try {
       const result = await uploadPracticeProblemsCsv(file);
-      setReport(result);
 
-      if (result.errorCount === 0) {
+      const duplicateCount = result.duplicateCount || 0;
+
+      if (result.errorCount === 0 && duplicateCount === 0) {
         toast.success(`${result.successCount} practice problem(s) imported successfully`);
+      } else if (duplicateCount > 0 && result.errorCount === 0) {
+        toast.success('Upload completed. Duplicate questions were detected and skipped.');
       } else if (result.successCount > 0) {
         toast.success(`${result.successCount} imported, ${result.errorCount} row(s) had errors`);
       } else {
-        toast.error('All rows failed. Check error details below.');
+        toast.error('Upload failed. Please verify the CSV content and try again.');
       }
 
       if (result.successCount > 0) {
@@ -51,7 +52,6 @@ export default function PracticeCSVUpload({ onUploadSuccess }) {
     } catch (error) {
       const msg = error.response?.data?.error || error.response?.data?.message || 'Failed to upload CSV';
       toast.error(typeof msg === 'string' ? msg : 'Failed to upload CSV');
-      setReport(null);
     } finally {
       setIsUploading(false);
       event.target.value = null;
@@ -148,65 +148,6 @@ export default function PracticeCSVUpload({ onUploadSuccess }) {
           </div>
         </div>
       </Modal>
-
-      {report && (
-        <div className="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden">
-          <div className="px-5 py-3 bg-gray-50 border-b border-gray-200 flex items-center justify-between">
-            <h3 className="text-sm font-semibold text-gray-700">Upload Report</h3>
-            <button onClick={() => setReport(null)} className="p-1 text-gray-400 hover:text-gray-600 rounded">
-              <X className="h-4 w-4" />
-            </button>
-          </div>
-
-          <div className="p-5">
-            <div className="grid grid-cols-3 gap-4 mb-4">
-              <div className="text-center p-3 rounded-lg bg-gray-50">
-                <p className="text-xl font-bold text-gray-900">{report.totalRows}</p>
-                <p className="text-xs text-gray-500">Total Rows</p>
-              </div>
-              <div className="text-center p-3 rounded-lg bg-green-50">
-                <p className="text-xl font-bold text-green-600">{report.successCount}</p>
-                <p className="text-xs text-green-600">Imported</p>
-              </div>
-              <div className="text-center p-3 rounded-lg bg-red-50">
-                <p className="text-xl font-bold text-red-600">{report.errorCount}</p>
-                <p className="text-xs text-red-600">Errors</p>
-              </div>
-            </div>
-
-            {report.errorCount === 0 ? (
-              <div className="flex items-center gap-2 text-green-700 bg-green-50 rounded-lg p-3">
-                <CheckCircle2 className="h-5 w-5 flex-shrink-0" />
-                <p className="text-sm font-medium">All practice questions imported successfully.</p>
-              </div>
-            ) : report.successCount > 0 ? (
-              <div className="flex items-center gap-2 text-amber-700 bg-amber-50 rounded-lg p-3">
-                <AlertTriangle className="h-5 w-5 flex-shrink-0" />
-                <p className="text-sm font-medium">Partially imported. Some rows had errors.</p>
-              </div>
-            ) : (
-              <div className="flex items-center gap-2 text-red-700 bg-red-50 rounded-lg p-3">
-                <XCircle className="h-5 w-5 flex-shrink-0" />
-                <p className="text-sm font-medium">Upload failed. All rows had errors.</p>
-              </div>
-            )}
-
-            {report.errors?.length > 0 && (
-              <div className="mt-4">
-                <h4 className="text-xs font-semibold text-red-600 uppercase tracking-wide mb-2">Error Details</h4>
-                <div className="border border-red-200 rounded-lg divide-y divide-red-100 max-h-48 overflow-y-auto">
-                  {report.errors.map((err, idx) => (
-                    <div key={idx} className="px-3 py-2 text-sm flex items-start gap-2">
-                      <span className="text-red-500 font-mono text-xs mt-0.5 shrink-0">Row {err.row}:</span>
-                      <span className="text-red-700">{err.error}</span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-          </div>
-        </div>
-      )}
     </div>
   );
 }

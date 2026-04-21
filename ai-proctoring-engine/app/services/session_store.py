@@ -25,6 +25,8 @@ class SessionStore:
 
     def create(self, session_id: str, student_id: str, assessment_id: str) -> dict:
         with self._lock:
+            if session_id in self._sessions:
+                raise ValueError("Session already active")
             if len(self._sessions) >= self._max_sessions:
                 raise ValueError(
                     f"Session capacity reached ({self._max_sessions} active sessions)."

@@ -13,7 +13,7 @@ import logging
 import os
 import threading
 
-from flask import Flask
+from flask import Flask, jsonify, request
 from flask_cors import CORS
 import numpy as np
 
@@ -84,10 +84,20 @@ def create_app() -> Flask:
     app.config["SECRET_KEY"] = config.SECRET_KEY
 
     # ── CORS ─────────────────────────────────────────────────────
-    CORS(app, resources={r"/*": {"origins": "*"}})
+    CORS(app, resources={r"/*": {"origins": config.CORS_ALLOWED_ORIGINS}})
 
     # ── SocketIO ──────────────────────────────────────────────────
-    socketio.init_app(app, cors_allowed_origins="*", async_mode="threading")
+    socketio.init_app(app, cors_allowed_origins=config.SOCKET_ALLOWED_ORIGINS, async_mode="threading")
+
+    @app.before_request
+    def enforce_ai_service_key():
+        if not request.path.startswith("/api/ai/"):
+            return None
+
+        supplied_key = request.headers.get("X-AI-Service-Key")
+        if supplied_key != config.AI_SERVICE_API_KEY:
+            return jsonify({"error": "UNAUTHORIZED", "message": "Invalid AI service key"}), 401
+        return None
 
     # ── Shared analyzer singleton (accessible via current_app.analyzer) ──
     from app.detectors.analyzer import ProctoringAnalyzer

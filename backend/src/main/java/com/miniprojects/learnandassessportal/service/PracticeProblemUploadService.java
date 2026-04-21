@@ -66,9 +66,16 @@ public class PracticeProblemUploadService {
         validateFile(file);
 
         List<Map<String, Object>> rowErrors = new ArrayList<>();
+        List<Map<String, Object>> skippedDuplicates = new ArrayList<>();
         int successCount = 0;
         int totalRows = 0;
+        int duplicateCount = 0;
         int nextOrder = (int) practiceProblemRepository.count() + 1;
+        Set<String> existingSignatures = new HashSet<>();
+
+        for (PracticeProblem existing : practiceProblemRepository.findAll()) {
+            existingSignatures.add(PracticeProblemService.buildDuplicateSignature(existing));
+        }
 
         try (Reader reader = new InputStreamReader(file.getInputStream(), StandardCharsets.UTF_8);
              CSVParser parser = CSVFormat.DEFAULT
@@ -96,6 +103,17 @@ public class PracticeProblemUploadService {
                 int rowNum = totalRows + 1;
                 try {
                     PracticeProblem problem = processRow(record, headerMap);
+                    String signature = PracticeProblemService.buildDuplicateSignature(problem);
+                    if (existingSignatures.contains(signature)) {
+                        duplicateCount++;
+                        skippedDuplicates.add(Map.of(
+                                "row", rowNum,
+                                "reason", "Duplicate question detected and skipped"
+                        ));
+                        continue;
+                    }
+
+                    existingSignatures.add(signature);
                     problem.setProblemOrder(nextOrder++);
                     practiceProblemRepository.save(problem);
                     successCount++;
@@ -108,7 +126,9 @@ public class PracticeProblemUploadService {
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("totalRows", totalRows);
         result.put("successCount", successCount);
+        result.put("duplicateCount", duplicateCount);
         result.put("errorCount", rowErrors.size());
+        result.put("duplicates", skippedDuplicates);
         result.put("errors", rowErrors);
         return result;
     }

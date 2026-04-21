@@ -68,7 +68,15 @@ public class ProctoringSession {
     private Integer totalWarnings = 0;
 
     @Builder.Default
+    private Integer tabSwitchCount = 0;
+
+    @Builder.Default
     private Double riskScore = 0.0;
+
+    @Column(columnDefinition = "LONGTEXT")
+    private String policySnapshotJson;
+
+    private Integer policyVersion;
 
     @Builder.Default
     private Boolean flagged = false;
@@ -96,6 +104,24 @@ public class ProctoringSession {
 
     @Column(length = 128)
     private String sessionTokenHash;
+
+    @Column(length = 128)
+    private String deviceHash;
+
+    @Column(length = 255)
+    private String userAgent;
+
+    @Column(length = 120)
+    private String devicePlatform;
+
+    @Column(length = 80)
+    private String screenResolution;
+
+    @Column(length = 80)
+    private String timezone;
+
+    @Column(length = 80)
+    private String ipAddress;
 
     public enum ApprovalStatus {
         PENDING, APPROVED, REJECTED

@@ -1,19 +1,51 @@
--- 1. Find the User ID and save it as a temporary variable
-SET @uid = (SELECT user_id FROM users WHERE email = 'harrish1709@gmail.com');
+-- Run this first from PowerShell:
+-- docker exec -it lap-mysql mysql -uroot -p learning_portal
 
--- 2. Delete their login tokens
+-- Target user
+SET @email = 'sheikabdullahpeer@gmail.com';
+SET @uid = (SELECT user_id FROM users WHERE email = @email LIMIT 1);
+
+-- Safety check
+SELECT @uid AS user_id, @email AS email;
+
+-- If @uid is NULL, stop here.
+
+START TRANSACTION;
+
+-- 1) Assessment submissions (blocks users delete via FK)
+DELETE FROM assessment_submissions WHERE student_id = @uid;
+
+-- 2) Refresh/login tokens
 DELETE FROM refresh_tokens WHERE user_id = @uid;
 
--- 3. Delete any proctoring violations linked to their sessions
-DELETE pv FROM proctoring_violations pv 
-JOIN proctoring_sessions ps ON pv.session_id = ps.id 
+-- 3) Proctoring violations tied to this student's sessions
+DELETE pv
+FROM proctoring_violations pv
+JOIN proctoring_sessions ps ON pv.session_id = ps.id
 WHERE ps.student_id = @uid;
 
--- 4. Delete their proctoring sessions
+-- 4) Proctoring sessions
 DELETE FROM proctoring_sessions WHERE student_id = @uid;
 
--- 5. Delete their booked exam slots
+-- 5) Booked slots
 DELETE FROM assessment_slots WHERE student_id = @uid;
 
--- 6. Finally, delete the user account
+-- 6) Finally delete user
 DELETE FROM users WHERE user_id = @uid;
+
+-- Verify any remaining references to this user in known tables
+SELECT
+	(SELECT COUNT(*) FROM assessment_submissions WHERE student_id = @uid) AS submissions_left,
+	(SELECT COUNT(*) FROM refresh_tokens WHERE user_id = @uid) AS tokens_left,
+	(SELECT COUNT(*) FROM proctoring_sessions WHERE student_id = @uid) AS proctoring_sessions_left,
+	(SELECT COUNT(*) FROM assessment_slots WHERE student_id = @uid) AS slots_left,
+	(SELECT COUNT(*) FROM users WHERE user_id = @uid) AS user_left;
+
+COMMIT;
+
+-- Optional: discover other FK dependencies to users.user_id
+-- SELECT TABLE_NAME, COLUMN_NAME, CONSTRAINT_NAME
+-- FROM information_schema.KEY_COLUMN_USAGE
+-- WHERE REFERENCED_TABLE_SCHEMA = 'learning_portal'
+--   AND REFERENCED_TABLE_NAME = 'users'
+--   AND REFERENCED_COLUMN_NAME = 'user_id';

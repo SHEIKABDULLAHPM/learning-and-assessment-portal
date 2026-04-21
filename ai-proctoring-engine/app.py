@@ -16,4 +16,4 @@ Do NOT import from this module in new code.
 # Backward-compatibility shim: re-export the Flask ``app`` instance so that
 # any tool still referencing ``app:app`` continues to work during migration.
 # ---------------------------------------------------------------------------
-from main import app  # noqa: F401 – required by gunicorn ``app:app`` shim
+from main import flask_app as app  # noqa: F401 – required by gunicorn ``app:app`` shim

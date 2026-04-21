@@ -11,6 +11,7 @@ import {
   getMyActiveSession,
   heartbeat,
 } from '../features/proctoring/proctoringService';
+import { isAiProctoringEnabled } from '../features/proctoring/proctoringPolicy';
 import useWebSocket from './useWebSocket';
 
 const CAPTURE_INTERVAL_MS = 1500; // send a frame every 1.5 seconds
@@ -25,6 +26,9 @@ const FACE_CAPTURE_MAX_ATTEMPTS = 6;
 const FACE_CAPTURE_RETRY_DELAY_MS = 300;
 const ANALYSIS_FAILURE_WARNING_THRESHOLD = 3;
 const AUDIO_ANALYSIS_INTERVAL_MS = 3000;
+const START_SETUP_ERROR_MESSAGE = 'Failed to start proctoring setup. Please retry.';
+const START_EXAM_ERROR_MESSAGE = 'Failed to start exam session. Please retry.';
+const DUPLICATE_SESSION_ERROR_REGEX = /already\s+active|already\s+exists|active\s+session|duplicate\s+session/i;
 
 const extractApiErrorMessage = (err, fallback) => {
   const data = err?.response?.data;
@@ -55,6 +59,11 @@ const extractApiErrorMessage = (err, fallback) => {
   return fallback;
 };
 
+const shouldRecoverFromDuplicateSessionStartError = (statusCode, message) => {
+  const duplicateSessionHint = DUPLICATE_SESSION_ERROR_REGEX.test(message || '');
+  return statusCode === 409 || (statusCode === 400 && duplicateSessionHint);
+};
+
 /**
  * useProctoring - manages webcam capture, face registration, and
  * periodic frame analysis for a proctored exam session.
@@ -64,6 +73,7 @@ export default function useProctoring({
   studentId,
   enabled = false,
   existingSessionId,
+  policy,
   onViolation,
   onWarning,
   onStatusChange,
@@ -71,6 +81,7 @@ export default function useProctoring({
   const [session, setSession] = useState(null);
   const [status, setStatus] = useState('IDLE');
   const [sessionToken, setSessionToken] = useState(null);
+  const [runtimePolicy, setRuntimePolicy] = useState(null);
   const [webcamReady, setWebcamReady] = useState(false);
   const [screenReady, setScreenReady] = useState(false);
   const [identityVerification, setIdentityVerification] = useState({
@@ -102,6 +113,24 @@ export default function useProctoring({
   const audioContextRef = useRef(null);
   const audioAnalyserRef = useRef(null);
   const audioInFlightRef = useRef(false);
+  const aiProctoringEnabledRef = useRef(true);
+  const audioMonitoringEnabledRef = useRef(true);
+
+  const effectivePolicy = useMemo(
+    () => ({
+      aiProctoring: true,
+      audioMonitoring: true,
+      ...(policy || {}),
+      ...(runtimePolicy || {}),
+    }),
+    [policy, runtimePolicy]
+  );
+  const aiProctoringEnabled = isAiProctoringEnabled(effectivePolicy);
+
+  useEffect(() => {
+    aiProctoringEnabledRef.current = aiProctoringEnabled;
+    audioMonitoringEnabledRef.current = !!effectivePolicy.audioMonitoring;
+  }, [aiProctoringEnabled, effectivePolicy.audioMonitoring]);
 
   const emitViolation = useCallback(
     (violationType, message, details = {}) => {
@@ -152,6 +181,7 @@ export default function useProctoring({
 
   const startAudioMonitor = useCallback(
     (sid, token) => {
+      if (!aiProctoringEnabledRef.current || !audioMonitoringEnabledRef.current) return;
       if (!streamRef.current || !token || !sid) return;
 
       stopAudioMonitor();
@@ -224,21 +254,96 @@ export default function useProctoring({
     [encodeFloat32ToBase64Pcm16, emitViolation, stopAudioMonitor]
   );
 
+  const safeMediaStatusUpdate = useCallback(
+    async (sid, payload, options = {}) => {
+      const {
+        context = 'media-status-sync',
+        retries = 2,
+        suppressWarning = false,
+      } = options;
+
+      if (!sid) {
+        console.warn(`[proctoring] Skipping ${context}: missing sessionId`, { payload });
+        return null;
+      }
+
+      let lastError;
+      for (let attempt = 1; attempt <= retries; attempt += 1) {
+        try {
+          return await updateMediaStatus(sid, payload);
+        } catch (err) {
+          lastError = err;
+          const statusCode = err?.response?.status;
+          const message = extractApiErrorMessage(err, 'Unable to sync media status');
+          console.warn(`[proctoring] ${context} failed (attempt ${attempt}/${retries})`, {
+            sessionId: sid,
+            statusCode,
+            message,
+          });
+          if (attempt < retries) {
+            await new Promise((resolve) => setTimeout(resolve, 250 * attempt));
+          }
+        }
+      }
+
+      if (!suppressWarning) {
+        const userMessage = extractApiErrorMessage(
+          lastError,
+          'Temporary setup sync issue detected. You can continue setup and retry if needed.'
+        );
+        onWarning?.({
+          event: 'WARNING',
+          warningType: 'MEDIA_SYNC_FAILED',
+          message: userMessage,
+          timestamp: new Date().toISOString(),
+          details: { context },
+        });
+      }
+      return null;
+    },
+    [onWarning]
+  );
+
   // WebSocket for real-time updates
   const sessionId = session?.sessionId;
 
   const handleWsMessage = useCallback(
     (data) => {
-      if (data.event === 'WARNING') {
+      const event = String(data?.event || data?.eventType || data?.legacyEvent || '').toUpperCase();
+      const incomingPolicy = data?.policy && typeof data.policy === 'object'
+        ? data.policy
+        : {
+            aiProctoring: data?.aiProctoring,
+            audioMonitoring: data?.audioMonitoring,
+            faceDetectionEnabled: data?.faceDetectionEnabled,
+            multipleFaceDetection: data?.multipleFaceDetection,
+            tabSwitchDetectionEnabled: data?.tabSwitchDetectionEnabled,
+            clipboardMonitoring: data?.clipboardMonitoring,
+            policyVersion: data?.policyVersion,
+          };
+
+      if (incomingPolicy && Object.values(incomingPolicy).some((v) => v !== undefined)) {
+        setRuntimePolicy((prev) => ({ ...prev, ...incomingPolicy }));
+      }
+
+      if (event === 'AI_MONITORING_ENABLED' || event === 'AI_MONITORING_DISABLED') {
+        if (event === 'AI_MONITORING_DISABLED') {
+          stopAudioMonitor();
+        }
+        onStatusChange?.(data);
+        return;
+      }
+
+      if (event === 'WARNING') {
         onWarning?.(data);
-      } else if (data.event === 'VIOLATION') {
+      } else if (event === 'VIOLATION' || event === 'VIOLATION_DETECTED') {
         onViolation?.(data);
       } else if (data.status) {
         setStatus(data.status);
         onStatusChange?.(data);
       }
     },
-    [onViolation, onWarning, onStatusChange]
+    [onViolation, onWarning, onStatusChange, stopAudioMonitor]
   );
 
   useWebSocket({
@@ -358,9 +463,13 @@ export default function useProctoring({
           setScreenReady(false);
           const currentSessionId = existingSessionId || session?.sessionId;
           if (currentSessionId) {
-            updateMediaStatus(currentSessionId, {
+            safeMediaStatusUpdate(currentSessionId, {
               screenReady: false,
               reason: 'SCREEN_SHARE_ENDED',
+            }, {
+              context: 'screen-share-ended',
+              retries: 1,
+              suppressWarning: true,
             }).catch(() => {});
           }
           setMediaErrors((prev) => ({
@@ -379,9 +488,12 @@ export default function useProctoring({
 
       const currentSessionId = existingSessionId || session?.sessionId;
       if (currentSessionId) {
-        updateMediaStatus(currentSessionId, {
+        safeMediaStatusUpdate(currentSessionId, {
           screenReady: true,
           reason: 'SCREEN_SHARE_READY',
+        }, {
+          context: 'screen-share-ready',
+          retries: 2,
         }).catch(() => {});
       }
       return true;
@@ -399,7 +511,7 @@ export default function useProctoring({
       }));
       return false;
     }
-  }, [emitViolation, existingSessionId, session]);
+  }, [emitViolation, existingSessionId, safeMediaStatusUpdate, session]);
 
   const stopWebcam = useCallback(() => {
     stopAudioMonitor();
@@ -494,10 +606,14 @@ export default function useProctoring({
         lastScreenMediaSyncAtRef.current = now;
         screenSyncInFlightRef.current = true;
         const screenFrameBase64 = canvas.toDataURL('image/jpeg', 0.5).split(',')[1];
-        updateMediaStatus(currentSessionId, {
+        safeMediaStatusUpdate(currentSessionId, {
           screenReady: true,
           screenFrameBase64,
           reason: 'SCREEN_FRAME_SYNC',
+        }, {
+          context: 'screen-frame-sync',
+          retries: 1,
+          suppressWarning: true,
         })
           .catch(() => {})
           .finally(() => {
@@ -540,7 +656,7 @@ export default function useProctoring({
         lastScreenFingerprintRef.current = fingerprint;
       }
     }, SCREEN_MONITOR_INTERVAL_MS);
-  }, [emitViolation, existingSessionId, session]);
+  }, [emitViolation, existingSessionId, safeMediaStatusUpdate, session]);
 
   const captureFrame = useCallback(() => {
     const video = videoRef.current;
@@ -569,6 +685,7 @@ export default function useProctoring({
       if (heartbeatRef.current) clearInterval(heartbeatRef.current);
 
       intervalRef.current = setInterval(async () => {
+        if (!aiProctoringEnabledRef.current) return;
         if (analysisInFlightRef.current) return;
         const frame = captureFrame();
         if (!frame) return;
@@ -618,20 +735,45 @@ export default function useProctoring({
 
       heartbeatRef.current = setInterval(async () => {
         try {
+          const online = typeof navigator === 'undefined' ? true : navigator.onLine !== false;
           await heartbeat(sid, token, {
             clientTimestamp: Date.now(),
-            networkState: 'OK',
-            deviceState: 'ACTIVE',
+            networkState: online ? 'OK' : 'OFFLINE',
+            deviceState: online ? 'ACTIVE' : 'INACTIVE',
           });
         } catch {
           // ignore heartbeat failures
         }
       }, HEARTBEAT_INTERVAL_MS);
 
-      startAudioMonitor(sid, token);
+      if (aiProctoringEnabledRef.current && audioMonitoringEnabledRef.current) {
+        startAudioMonitor(sid, token);
+      }
     },
     [captureFrame, emitViolation, onWarning, startAudioMonitor]
   );
+
+  useEffect(() => {
+    const sid = existingSessionId || session?.sessionId;
+    if (!sid || !sessionToken) return;
+
+    if (aiProctoringEnabled && effectivePolicy.audioMonitoring && streamRef.current) {
+      if (!audioIntervalRef.current) {
+        startAudioMonitor(sid, sessionToken);
+      }
+      return;
+    }
+
+    stopAudioMonitor();
+  }, [
+    aiProctoringEnabled,
+    effectivePolicy.audioMonitoring,
+    existingSessionId,
+    session?.sessionId,
+    sessionToken,
+    startAudioMonitor,
+    stopAudioMonitor,
+  ]);
 
   const stopAnalysisLoop = useCallback(() => {
     if (intervalRef.current) {
@@ -645,6 +787,48 @@ export default function useProctoring({
     stopAudioMonitor();
   }, [stopAudioMonitor]);
 
+  const buildDeviceContext = useCallback(() => {
+    if (typeof window === 'undefined') {
+      return {
+        deviceHash: null,
+        userAgent: null,
+        platform: null,
+        screenResolution: null,
+        timezone: null,
+      };
+    }
+
+    const userAgent = window.navigator?.userAgent || null;
+    const platform = window.navigator?.platform || null;
+    const screenResolution = window.screen
+      ? `${window.screen.width || 0}x${window.screen.height || 0}`
+      : null;
+    const timezone = Intl.DateTimeFormat?.().resolvedOptions?.().timeZone || null;
+
+    const raw = [
+      userAgent || '',
+      platform || '',
+      screenResolution || '',
+      timezone || '',
+      String(window.devicePixelRatio || ''),
+      String(window.navigator?.hardwareConcurrency || ''),
+      String(window.navigator?.language || ''),
+    ].join('|');
+
+    let hash = 0;
+    for (let i = 0; i < raw.length; i += 1) {
+      hash = ((hash << 5) - hash + raw.charCodeAt(i)) | 0;
+    }
+
+    return {
+      deviceHash: `dv-${Math.abs(hash)}`,
+      userAgent,
+      platform,
+      screenResolution,
+      timezone,
+    };
+  }, []);
+
   const startSession = useCallback(async () => {
     if (!assessmentId) return false;
     setStatus('STARTING');
@@ -656,6 +840,18 @@ export default function useProctoring({
     });
 
     try {
+      if (!aiProctoringEnabled) {
+        const data = await startProctoringSession(assessmentId, {
+          studentId,
+          webcamReady: false,
+          screenReady: false,
+          ...buildDeviceContext(),
+        });
+        setSession(data);
+        setStatus(data.status || 'APPROVED');
+        return true;
+      }
+
       const camOk = await initWebcam();
       if (!camOk) {
         setStatus('WEBCAM_DENIED');
@@ -676,22 +872,30 @@ export default function useProctoring({
           studentId,
           webcamReady: true,
           screenReady: true,
+          ...buildDeviceContext(),
         });
       } catch (startErr) {
         const statusCode = startErr?.response?.status;
+        const startErrMessage = extractApiErrorMessage(startErr, START_SETUP_ERROR_MESSAGE);
 
         // Recover from race/duplication errors by reusing the student's active session.
-        if (statusCode === 400 || statusCode === 409) {
-          const existing = await getMyActiveSession(assessmentId);
-          if (existing?.sessionId) {
-            data = {
-              sessionId: existing.sessionId,
-              status: existing.status || 'PENDING_APPROVAL',
-              assessmentId: existing.assessmentId,
-              studentId: existing.studentId,
-              startedAt: existing.startedAt,
-            };
-          } else {
+        // Do not run this fallback for unrelated 400s (role mismatch, bad payload, auth state),
+        // because that can hide the real backend error with a generic secondary failure.
+        if (shouldRecoverFromDuplicateSessionStartError(statusCode, startErrMessage)) {
+          try {
+            const existing = await getMyActiveSession(assessmentId);
+            if (existing?.sessionId) {
+              data = {
+                sessionId: existing.sessionId,
+                status: existing.status || 'PENDING_APPROVAL',
+                assessmentId: existing.assessmentId,
+                studentId: existing.studentId,
+                startedAt: existing.startedAt,
+              };
+            } else {
+              throw startErr;
+            }
+          } catch {
             throw startErr;
           }
         } else {
@@ -702,10 +906,13 @@ export default function useProctoring({
       setSession(data);
       setStatus(data.status || 'PENDING_APPROVAL');
 
-      await updateMediaStatus(data.sessionId, {
+      await safeMediaStatusUpdate(data.sessionId, {
         webcamReady: true,
         screenReady: true,
         reason: 'INITIAL_SETUP_COMPLETE',
+      }, {
+        context: 'initial-setup-complete',
+        retries: 2,
       });
 
       await new Promise((r) => setTimeout(r, 1000));
@@ -750,7 +957,7 @@ export default function useProctoring({
       return true;
     } catch (err) {
       console.error('Failed to start proctoring session:', err);
-      const apiMessage = extractApiErrorMessage(err, 'Failed to start proctoring setup. Please retry.');
+      const apiMessage = extractApiErrorMessage(err, START_SETUP_ERROR_MESSAGE);
       if (/Identity verification confidence/i.test(apiMessage)) {
         setStatus('IDENTITY_CHECK_FAILED');
         setMediaErrors((prev) => ({
@@ -773,7 +980,18 @@ export default function useProctoring({
       setStatus('ERROR');
       return false;
     }
-  }, [assessmentId, studentId, initWebcam, initScreenShare, startScreenMonitor, captureFaceWithRetry, stopWebcam]);
+  }, [
+    assessmentId,
+    studentId,
+    initWebcam,
+    initScreenShare,
+    startScreenMonitor,
+    captureFaceWithRetry,
+    stopWebcam,
+    safeMediaStatusUpdate,
+    aiProctoringEnabled,
+    buildDeviceContext,
+  ]);
 
   const startExamSession = useCallback(async () => {
     if (startExamInFlightRef.current) return false;
@@ -784,6 +1002,19 @@ export default function useProctoring({
 
       if (!targetSessionId) {
         return startSession();
+      }
+
+      if (!aiProctoringEnabled) {
+        if (sessionToken) {
+          return true;
+        }
+
+        const data = await startApprovedSession(targetSessionId);
+        setSession((prev) => prev || { sessionId: targetSessionId });
+        setSessionToken(data.sessionToken);
+        setStatus(data.status || 'IN_PROGRESS');
+        startAnalysisLoop(targetSessionId, data.sessionToken);
+        return true;
       }
 
       const camOk = webcamReady || (await initWebcam());
@@ -805,7 +1036,7 @@ export default function useProctoring({
       startAnalysisLoop(targetSessionId, data.sessionToken);
       return true;
     } catch (err) {
-      const apiMessage = extractApiErrorMessage(err, 'Failed to start exam session. Please retry.');
+      const apiMessage = extractApiErrorMessage(err, START_EXAM_ERROR_MESSAGE);
       setMediaErrors((prev) => ({
         ...prev,
         webcam: {
@@ -829,6 +1060,7 @@ export default function useProctoring({
     sessionToken,
     startAnalysisLoop,
     startScreenMonitor,
+    aiProctoringEnabled,
   ]);
 
   const endSession = useCallback(async () => {
@@ -879,6 +1111,11 @@ export default function useProctoring({
 
         // getDisplayMedia must be called from a user gesture in most browsers,
         // so we intentionally do not auto-request media during resume.
+        if (!aiProctoringEnabled) {
+          setStatus(data?.status || 'APPROVED');
+          return;
+        }
+
         if (webcamReady && screenReady) {
           setStatus(data?.status || 'APPROVED');
         } else {
@@ -896,7 +1133,7 @@ export default function useProctoring({
     return () => {
       cancelled = true;
     };
-  }, [existingSessionId, enabled, webcamReady, screenReady]);
+  }, [existingSessionId, enabled, webcamReady, screenReady, aiProctoringEnabled]);
 
   useEffect(() => {
     return () => {
@@ -933,11 +1170,17 @@ export default function useProctoring({
     []
   );
 
-  const monitoringReady = webcamReady && screenReady && !!(existingSessionId || session?.sessionId);
-  const streamHealth = webcamReady && screenReady ? 'HEALTHY' : 'OFFLINE';
+  const hasSession = !!(existingSessionId || session?.sessionId);
+  const monitoringReady = aiProctoringEnabled
+    ? webcamReady && screenReady && hasSession
+    : hasSession;
+  const streamHealth = aiProctoringEnabled
+    ? (webcamReady && screenReady ? 'HEALTHY' : 'OFFLINE')
+    : (hasSession ? 'HEALTHY' : 'OFFLINE');
 
   return {
     session,
+    sessionToken,
     status,
     streamHealth,
     webcamReady,

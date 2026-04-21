@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import toast from 'react-hot-toast';
 import { X, Plus, Trash2 } from 'lucide-react';
-import { createPracticeProblem, updatePracticeProblem, DIFFICULTY_CONFIG, PLATFORM_CONFIG } from '../../features/coding/practiceService';
+import { createPracticeProblem, updatePracticeProblem, DIFFICULTY_CONFIG, PLATFORM_CONFIG } from '../../features/coding/practice';
 
 export default function PracticeProblemsModal({ problem, onClose, onSuccess }) {
   const isEditing = !!problem;

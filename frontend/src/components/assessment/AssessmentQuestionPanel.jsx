@@ -15,7 +15,7 @@ export default function AssessmentQuestionPanel({ question }) {
   const diff = DIFFICULTY_BADGE[question.difficulty] || DIFFICULTY_BADGE.EASY;
 
   return (
-    <div className="h-full overflow-y-auto p-6 bg-[#1e1e1e] text-gray-200">
+    <div data-question-content className="h-full overflow-y-auto p-6 bg-[#1e1e1e] text-gray-200 select-none">
       {/* Title + Difficulty */}
       <div className="flex items-center gap-3 mb-4">
         <h2 className="text-xl font-bold text-white">{question.title}</h2>

@@ -1,7 +1,7 @@
 import { useState, useCallback } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Code2, Menu } from 'lucide-react';
-import { getPracticeProblems } from '../../features/coding/practiceService';
+import { getPracticeProblems } from '../../features/coding/practice';
 import { POPULAR_LANGUAGES } from '../../features/coding/codeService';
 import { useCodeExecution } from '../../hooks/useCodeExecution';
 import LoadingSpinner from '../../components/common/LoadingSpinner';

@@ -1,9 +1,9 @@
 package com.miniprojects.learnandassessportal.controller;
 
+import com.miniprojects.learnandassessportal.dto.practice.BulkDeletePracticeProblemsRequest;
 import com.miniprojects.learnandassessportal.model.PracticeProblem;
 import com.miniprojects.learnandassessportal.service.PracticeProblemService;
 import com.miniprojects.learnandassessportal.service.PracticeProblemUploadService;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -21,12 +21,16 @@ import java.util.Map;
 @RestController
 @RequestMapping("/api/practice-problems")
 public class PracticeProblemController {
+    private final PracticeProblemService practiceProblemService;
+    private final PracticeProblemUploadService practiceProblemUploadService;
 
-    @Autowired
-    private PracticeProblemService practiceProblemService;
-
-    @Autowired
-    private PracticeProblemUploadService practiceProblemUploadService;
+    public PracticeProblemController(
+            PracticeProblemService practiceProblemService,
+            PracticeProblemUploadService practiceProblemUploadService
+    ) {
+        this.practiceProblemService = practiceProblemService;
+        this.practiceProblemUploadService = practiceProblemUploadService;
+    }
 
     @GetMapping
     public List<PracticeProblem> getAllProblems() {
@@ -54,6 +58,27 @@ public class PracticeProblemController {
     public ResponseEntity<?> deleteProblem(@PathVariable Long problemId) {
         practiceProblemService.deleteProblem(problemId);
         return ResponseEntity.ok("Problem deleted successfully");
+    }
+
+    @PostMapping("/bulk-delete")
+    public ResponseEntity<?> bulkDeleteProblems(@RequestBody BulkDeletePracticeProblemsRequest request) {
+        int deletedCount = practiceProblemService.bulkDeleteProblems(
+                request != null ? request.getProblemIds() : null
+        );
+        return ResponseEntity.ok(Map.of(
+                "message", "Selected problems deleted successfully",
+                "deletedCount", deletedCount
+        ));
+    }
+
+    // Backward-compatible route if any client still issues DELETE with raw array body.
+    @DeleteMapping("/bulk-delete")
+    public ResponseEntity<?> bulkDeleteProblemsLegacy(@RequestBody(required = false) List<Long> problemIds) {
+        int deletedCount = practiceProblemService.bulkDeleteProblems(problemIds);
+        return ResponseEntity.ok(Map.of(
+                "message", "Selected problems deleted successfully",
+                "deletedCount", deletedCount
+        ));
     }
 
     @PostMapping("/upload-csv")

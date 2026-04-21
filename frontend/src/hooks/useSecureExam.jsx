@@ -1,17 +1,32 @@
-import { useEffect, useRef, useCallback, useState } from 'react';
-import { reportViolation, updateMediaStatus } from '../features/proctoring/proctoringService';
+import { useEffect, useRef, useCallback, useState, useMemo } from 'react';
+import { reportViolation } from '../features/proctoring/proctoringService';
+import useKeyboardControl from './useKeyboardControl';
 
 const RISK_TERMINATION_THRESHOLD = 100;
 const EVENT_COOLDOWN_MS = 1200;
-const TAB_SWITCH_TERMINATION_COUNT = 3;
+const TAB_SWITCH_TERMINATION_COUNT = 2;
 const INACTIVITY_TIMEOUT_MS = 120000;
-const HARD_TERMINATION_EVENT_MAP = {
-  'tab-switch': 'TAB_SWITCH_DETECTED',
-  'window-blur': 'WINDOW_BLUR_DETECTED',
-  'fullscreen-exit': 'FULLSCREEN_EXIT_DETECTED',
-  'multi-tab': 'MULTI_TAB_DETECTED',
-  'unload-attempt': 'UNLOAD_ATTEMPT_DETECTED',
-  'inactivity-timeout': 'INACTIVITY_TIMEOUT',
+const API_BASE_PATH = import.meta.env.VITE_API_BASE_URL || '/api';
+
+const stripTrailingSlashes = (value) => String(value || '').replace(/\/+$/g, '');
+
+const resolveApiBaseUrl = () => {
+  if (typeof window === 'undefined') {
+    return stripTrailingSlashes(API_BASE_PATH);
+  }
+
+  try {
+    return stripTrailingSlashes(new URL(API_BASE_PATH, window.location.origin).toString());
+  } catch {
+    return stripTrailingSlashes(window.location.origin);
+  }
+};
+
+const buildApiUrl = (pathAfterApiRoot) => {
+  const normalizedPath = String(pathAfterApiRoot || '').startsWith('/')
+    ? String(pathAfterApiRoot)
+    : `/${String(pathAfterApiRoot || '')}`;
+  return `${resolveApiBaseUrl()}${normalizedPath}`;
 };
 
 const SECURITY_EVENT_CONFIG = {
@@ -21,9 +36,10 @@ const SECURITY_EVENT_CONFIG = {
   'multi-tab': { category: 'violation', severity: 'HIGH', riskDelta: 28, pattern: 'multi-tab' },
   'devtools-open': { category: 'violation', severity: 'HIGH', riskDelta: 24, pattern: 'devtools' },
   devtools: { category: 'warning', severity: 'LOW', riskDelta: 10, pattern: 'devtools' },
-  clipboard: { category: 'warning', severity: 'LOW', riskDelta: 4, pattern: 'clipboard' },
-  contextmenu: { category: 'warning', severity: 'LOW', riskDelta: 4, pattern: 'right-click' },
-  keyboard: { category: 'warning', severity: 'LOW', riskDelta: 6, pattern: 'restricted-keys' },
+  clipboard: { category: 'control', severity: 'LOW', riskDelta: 0, pattern: 'clipboard' },
+  contextmenu: { category: 'control', severity: 'LOW', riskDelta: 0, pattern: 'right-click' },
+  keyboard: { category: 'control', severity: 'LOW', riskDelta: 0, pattern: 'restricted-keys' },
+  'text-selection': { category: 'control', severity: 'LOW', riskDelta: 0, pattern: 'text-selection' },
   'recording-tool': { category: 'violation', severity: 'HIGH', riskDelta: 20, pattern: 'capture-device' },
   'unload-attempt': { category: 'violation', severity: 'MEDIUM', riskDelta: 12, pattern: 'exit-attempt' },
 };
@@ -55,10 +71,11 @@ const getEventConfig = (type) => {
  *
  * Features:
  *  - Full-screen mode request
- *  - Copy/paste/cut disabled
- *  - Right-click disabled
+ *  - Copy/paste/cut controls (configurable)
+ *  - Right-click control (configurable)
  *  - Tab-switching / visibility-change detection
- *  - Keyboard-shortcut restriction (Ctrl+C/V/P/S/U, F12, etc.)
+ *  - Keyboard-shortcut blocking (configurable)
+ *  - Question text-selection control (configurable)
  *  - Fullscreen-exit detection
  *  - Reports violations to backend when sessionId is provided
  *
@@ -67,18 +84,19 @@ const getEventConfig = (type) => {
  * @param {function} options.onViolation – callback with { type, message } on breach
  * @param {function} options.onWarning – callback with warning guidance payload
  * @param {function} options.onRiskUpdate – callback with cumulative risk snapshot
- * @param {function} options.onTerminate – callback with { reason, count } for hard-stop conditions
  * @param {string}   options.sessionId  – proctoring session ID for backend reporting
+ * @param {string}   options.sessionToken – signed session token required for backend violation reporting
  * @param {string|number} options.assessmentId – assessment id for single-tab exam lock
  * @returns {{ requestFullscreen, exitFullscreen, violations, riskScore, warningCount, violationCount }}
  */
 export default function useSecureExam({
   enabled = true,
+  policy,
   onViolation,
   onWarning,
   onRiskUpdate,
-  onTerminate,
   sessionId,
+  sessionToken,
   assessmentId,
 } = {}) {
   const [violations, setViolations] = useState([]);
@@ -93,66 +111,105 @@ export default function useSecureExam({
   const violationCountRef = useRef(0);
   const tabSwitchCountRef = useRef(0);
   const inactivityTimerRef = useRef(null);
+  const warningThresholdNotifiedRef = useRef(false);
+
+  const effectivePolicy = useMemo(
+    () => ({
+      tabSwitchDetectionEnabled: true,
+      multiTabDetectionEnabled: true,
+      tabSwitchLimit: TAB_SWITCH_TERMINATION_COUNT,
+      copyPasteAllowed: false,
+      pasteInAnswersAllowed: false,
+      fullscreenRequired: true,
+      clipboardMonitoring: true,
+      rightClickDisabled: true,
+      keyboardBlockingEnabled: true,
+      textSelectionDisabled: true,
+      warningThreshold: 3,
+      autoTerminate: true,
+      maxViolationLimit: 5,
+      ...(policy || {}),
+    }),
+    [policy]
+  );
 
   const sessionIdRef = useRef(sessionId);
+  const sessionTokenRef = useRef(sessionToken);
+
   useEffect(() => {
     sessionIdRef.current = sessionId;
   }, [sessionId]);
+  useEffect(() => {
+    sessionTokenRef.current = sessionToken;
+  }, [sessionToken]);
 
   const assessmentKey = assessmentId != null ? String(assessmentId) : 'global';
   const tabLockStorageKey = `secure-exam-lock:${assessmentKey}`;
 
-  const pushTerminationToBackend = useCallback((policyReason) => {
-    if (!sessionIdRef.current || !policyReason) return;
-    updateMediaStatus(sessionIdRef.current, {
-      reason: policyReason,
-    }).catch(() => {});
-  }, []);
-
-  const triggerTermination = useCallback((reason, policyReason = null) => {
-    if (terminatedRef.current) return;
-    terminatedRef.current = true;
-    pushTerminationToBackend(policyReason);
-    onTerminate?.({
-      reason,
-      policyReason,
-      riskScore: riskScoreRef.current,
-      warningCount: warningCountRef.current,
-      violationCount: violationCountRef.current,
-    });
-  }, [onTerminate, pushTerminationToBackend]);
-
-  const registerSecurityEvent = useCallback((type, message, context = {}) => {
+  const registerSecurityEvent = useCallback((type, message, context = {}, options = {}) => {
     if (terminatedRef.current) {
       return;
     }
 
+    const { forceTrack = false } = options;
+
     const key = String(type || '').trim().toLowerCase();
+    const cooldownSuffix = context?.cooldownKey ? `:${String(context.cooldownKey).trim().toLowerCase()}` : '';
+    const cooldownKey = `${key}${cooldownSuffix}`;
     const now = Date.now();
-    const lastAt = eventCooldownRef.current[key] || 0;
+    const lastAt = eventCooldownRef.current[cooldownKey] || 0;
     if (now - lastAt < EVENT_COOLDOWN_MS) {
       return;
     }
-    eventCooldownRef.current[key] = now;
+    eventCooldownRef.current[cooldownKey] = now;
 
     const config = getEventConfig(type);
-    const nextRisk = Math.min(RISK_TERMINATION_THRESHOLD, riskScoreRef.current + config.riskDelta);
-    riskScoreRef.current = nextRisk;
-    setRiskScore(nextRisk);
+    if ((key === 'tab-switch' || key === 'window-blur') && !effectivePolicy.tabSwitchDetectionEnabled) {
+      return;
+    }
+    if (key === 'multi-tab' && !effectivePolicy.multiTabDetectionEnabled) {
+      return;
+    }
+    if (key === 'fullscreen-exit' && !effectivePolicy.fullscreenRequired) {
+      return;
+    }
+    if (key === 'contextmenu' && !effectivePolicy.rightClickDisabled && !forceTrack) {
+      return;
+    }
+    if (key === 'keyboard' && !effectivePolicy.keyboardBlockingEnabled && !forceTrack) {
+      return;
+    }
 
-    if (config.category === 'warning') {
-      warningCountRef.current += 1;
-      setWarningCount(warningCountRef.current);
-    } else {
-      violationCountRef.current += 1;
-      setViolationCount(violationCountRef.current);
+    if (key === 'clipboard' && !effectivePolicy.clipboardMonitoring && !forceTrack) {
+      return;
+    }
+
+    const isControlEvent = config.category === 'control';
+    const appliedRiskDelta = isControlEvent ? 0 : config.riskDelta;
+    const nextRisk = isControlEvent
+      ? riskScoreRef.current
+      : Math.min(RISK_TERMINATION_THRESHOLD, riskScoreRef.current + appliedRiskDelta);
+
+    if (!isControlEvent) {
+      riskScoreRef.current = nextRisk;
+      setRiskScore(nextRisk);
+    }
+
+    if (!isControlEvent) {
+      if (config.category === 'warning') {
+        warningCountRef.current += 1;
+        setWarningCount(warningCountRef.current);
+      } else {
+        violationCountRef.current += 1;
+        setViolationCount(violationCountRef.current);
+      }
     }
 
     const payload = {
       type: key,
       category: config.category,
       severity: config.severity,
-      riskDelta: config.riskDelta,
+      riskDelta: appliedRiskDelta,
       riskScore: nextRisk,
       warningCount: warningCountRef.current,
       violationCount: violationCountRef.current,
@@ -169,14 +226,16 @@ export default function useSecureExam({
 
     setViolations((prev) => [...prev, payload]);
 
-    if (config.category === 'warning') {
-      onWarning?.(payload);
-    } else {
-      onViolation?.(payload);
+    if (!isControlEvent) {
+      if (config.category === 'warning') {
+        onWarning?.(payload);
+      } else {
+        onViolation?.(payload);
+      }
+      onRiskUpdate?.(payload);
     }
-    onRiskUpdate?.(payload);
 
-    if (sessionIdRef.current) {
+    if (sessionIdRef.current && sessionTokenRef.current && (!isControlEvent || forceTrack)) {
       const backendViolationType = normalizeBackendViolationType(key, config.category);
       const details = JSON.stringify({
         message,
@@ -194,25 +253,71 @@ export default function useSecureExam({
         confidence: 1,
         details,
         detectedAt: payload.timestamp,
-      }).catch(() => {});
+      }, sessionTokenRef.current).catch(() => {});
     }
 
-    const policyReason = HARD_TERMINATION_EVENT_MAP[key] || null;
-
-    if (policyReason) {
-      triggerTermination(`policy-${key}`, policyReason);
+    const tabSwitchLimit = Math.max(1, Number(effectivePolicy.tabSwitchLimit || TAB_SWITCH_TERMINATION_COUNT));
+    if (key === 'tab-switch' && tabSwitchCountRef.current >= tabSwitchLimit && effectivePolicy.autoTerminate) {
+      onWarning?.({
+        type: 'termination-threshold-reached',
+        policyReason: 'TAB_SWITCH_LIMIT_REACHED',
+        message: 'Tab-switch limit reached. Backend policy enforcement is evaluating this session.',
+        tabSwitchCount: tabSwitchCountRef.current,
+      });
       return;
     }
 
-    if (key === 'tab-switch' && tabSwitchCountRef.current >= TAB_SWITCH_TERMINATION_COUNT) {
-      triggerTermination('repeated-tab-switch', 'TAB_SWITCH_DETECTED');
+    if (!warningThresholdNotifiedRef.current && warningCountRef.current >= Math.max(1, Number(effectivePolicy.warningThreshold || 3))) {
+      warningThresholdNotifiedRef.current = true;
+      onWarning?.({
+        type: 'warning-threshold',
+        message: `Warning threshold reached (${warningCountRef.current}).`,
+        warningCount: warningCountRef.current,
+        riskScore: nextRisk,
+      });
+    }
+
+    if (effectivePolicy.autoTerminate && violationCountRef.current >= Math.max(1, Number(effectivePolicy.maxViolationLimit || 5))) {
+      onWarning?.({
+        type: 'termination-threshold-reached',
+        policyReason: 'POLICY_MAX_VIOLATIONS_REACHED',
+        message: 'Violation limit reached. Backend policy enforcement is evaluating this session.',
+        violationCount: violationCountRef.current,
+      });
       return;
     }
 
-    if (nextRisk >= RISK_TERMINATION_THRESHOLD) {
-      triggerTermination('risk-threshold-reached', 'INACTIVITY_TIMEOUT');
+    if (effectivePolicy.autoTerminate && nextRisk >= RISK_TERMINATION_THRESHOLD) {
+      onWarning?.({
+        type: 'termination-threshold-reached',
+        policyReason: 'RISK_THRESHOLD_REACHED',
+        message: 'Risk threshold reached. Backend policy enforcement is evaluating this session.',
+        riskScore: nextRisk,
+      });
     }
-  }, [onViolation, onWarning, onRiskUpdate, triggerTermination]);
+  }, [effectivePolicy.autoTerminate, effectivePolicy.clipboardMonitoring, effectivePolicy.fullscreenRequired, effectivePolicy.keyboardBlockingEnabled, effectivePolicy.maxViolationLimit, effectivePolicy.multiTabDetectionEnabled, effectivePolicy.rightClickDisabled, effectivePolicy.tabSwitchDetectionEnabled, effectivePolicy.tabSwitchLimit, effectivePolicy.warningThreshold, onViolation, onWarning, onRiskUpdate]);
+
+  const handleKeyboardSecurityEvent = useCallback((event) => {
+    if (!event) {
+      return;
+    }
+
+    registerSecurityEvent(
+      event.type || 'keyboard',
+      event.message || 'Suspicious keyboard/clipboard interaction detected',
+      event.context || {},
+      { forceTrack: true }
+    );
+  }, [registerSecurityEvent]);
+
+  useKeyboardControl({
+    enabled,
+    keyboardBlockingEnabled: effectivePolicy.keyboardBlockingEnabled,
+    clipboardBlockingEnabled: !effectivePolicy.copyPasteAllowed || effectivePolicy.pasteInAnswersAllowed,
+    copyPasteAllowed: effectivePolicy.copyPasteAllowed,
+    pasteInAnswersAllowed: effectivePolicy.pasteInAnswersAllowed,
+    onSecurityEvent: handleKeyboardSecurityEvent,
+  });
 
   // ── Fullscreen helpers ──────────────────────────────────────
   const requestFullscreen = useCallback(() => {
@@ -221,7 +326,15 @@ export default function useSecureExam({
       el.requestFullscreen ||
       el.webkitRequestFullscreen ||
       el.msRequestFullscreen;
-    if (rfs) rfs.call(el).catch(() => {});
+
+    if (!rfs) {
+      return;
+    }
+
+    const maybePromise = rfs.call(el);
+    if (maybePromise && typeof maybePromise.catch === 'function') {
+      maybePromise.catch(() => {});
+    }
   }, []);
 
   const exitFullscreen = useCallback(() => {
@@ -229,7 +342,14 @@ export default function useSecureExam({
       document.exitFullscreen ||
       document.webkitExitFullscreen ||
       document.msExitFullscreen;
-    if (efs && document.fullscreenElement) efs.call(document).catch(() => {});
+    if (!efs || !document.fullscreenElement) {
+      return;
+    }
+
+    const maybePromise = efs.call(document);
+    if (maybePromise && typeof maybePromise.catch === 'function') {
+      maybePromise.catch(() => {});
+    }
   }, []);
 
   useEffect(() => {
@@ -280,72 +400,72 @@ export default function useSecureExam({
 
     resetInactivityTimer();
 
-    // ── Copy / Cut / Paste ─────────────────────────────────
-    // Allow clipboard within the code editor (textarea, input, Monaco)
-    const blockClipboard = (e) => {
-      const tag = e.target?.tagName?.toLowerCase();
-      const isEditable = tag === 'textarea' || tag === 'input'
-        || e.target?.isContentEditable
-        || e.target?.closest?.('.monaco-editor');
-      if (isEditable) return; // allow clipboard inside the editor
-      e.preventDefault();
-      registerSecurityEvent('clipboard', `${e.type} action blocked`);
-    };
-
     // ── Right-click ────────────────────────────────────────
     const blockContextMenu = (e) => {
+      const blocked = effectivePolicy.rightClickDisabled;
+      if (blocked) {
+        e.preventDefault();
+      }
+
+      registerSecurityEvent(
+        'contextmenu',
+        blocked ? 'Right-click blocked by policy' : 'Right-click attempted',
+        {
+          blocked,
+          targetTag: e.target?.tagName,
+          cooldownKey: blocked ? 'blocked' : 'attempt',
+        },
+        { forceTrack: true }
+      );
+    };
+
+    const blockTextSelection = (e) => {
+      if (!effectivePolicy.textSelectionDisabled) {
+        return;
+      }
+      const inQuestionArea = !!e.target?.closest?.('[data-question-content]');
+      if (!inQuestionArea) {
+        return;
+      }
       e.preventDefault();
-      registerSecurityEvent('contextmenu', 'Right-click blocked');
+
+      registerSecurityEvent(
+        'text-selection',
+        'Question text selection blocked by policy',
+        {
+          blocked: true,
+          inQuestionArea,
+          cooldownKey: 'blocked',
+        },
+        { forceTrack: true }
+      );
     };
 
     // ── Tab / visibility change ────────────────────────────
     const handleVisibilityChange = () => {
+      if (!effectivePolicy.tabSwitchDetectionEnabled) return;
       if (document.hidden) {
         registerSecurityEvent('tab-switch', 'Browser tab switch detected');
       }
     };
 
     const handleBlur = () => {
+      if (!effectivePolicy.tabSwitchDetectionEnabled) return;
       registerSecurityEvent('window-blur', 'Window lost focus');
     };
 
     // ── Fullscreen exit ────────────────────────────────────
     const handleFullscreenChange = () => {
+      if (!effectivePolicy.fullscreenRequired) return;
       if (!document.fullscreenElement) {
         registerSecurityEvent('fullscreen-exit', 'Exited fullscreen mode');
         requestFullscreen();
       }
     };
 
-    // ── Keyboard shortcuts ─────────────────────────────────
-    const restrictedKeys = (e) => {
-      // Allow Ctrl+C/V/X inside the code editor (textarea, input, Monaco)
-      const tag = e.target?.tagName?.toLowerCase();
-      const isEditable = tag === 'textarea' || tag === 'input'
-        || e.target?.isContentEditable
-        || e.target?.closest?.('.monaco-editor');
-
-      const isClipboardKey = e.ctrlKey && ['c', 'v', 'x'].includes(e.key.toLowerCase());
-      if (isEditable && isClipboardKey) return; // allow within editor
-
-      const blocked =
-        // Ctrl+C, Ctrl+V, Ctrl+X, Ctrl+P, Ctrl+S, Ctrl+U, Ctrl+Shift+I
-        (e.ctrlKey && ['c', 'v', 'x', 'p', 's', 'u'].includes(e.key.toLowerCase())) ||
-        (e.ctrlKey && e.shiftKey && ['i', 'j', 'c', 'k'].includes(e.key.toLowerCase())) ||
-        // F12, F5
-        ['F12', 'F5'].includes(e.key) ||
-        // Alt+Tab cannot be prevented, but flag Alt usage
-        (e.altKey && ['Tab', 'F4'].includes(e.key));
-
-      if (blocked) {
-        e.preventDefault();
-        e.stopPropagation();
-        registerSecurityEvent('keyboard', `Blocked key combo: ${e.ctrlKey ? 'Ctrl+' : ''}${e.shiftKey ? 'Shift+' : ''}${e.key}`);
-      }
-    };
-
     const handleStorage = (e) => {
       if (e.key !== tabLockStorageKey || !e.newValue) return;
+      if (!effectivePolicy.multiTabDetectionEnabled) return;
       try {
         const parsed = JSON.parse(e.newValue);
         if (parsed?.tabId && parsed.tabId !== tabId) {
@@ -401,7 +521,7 @@ export default function useSecureExam({
       const sid = sessionIdRef.current;
       if (!sid) return;
 
-      const endpoint = `/api/proctoring/sessions/${encodeURIComponent(sid)}/media-status`;
+      const endpoint = buildApiUrl(`/proctoring/sessions/${encodeURIComponent(sid)}/media-status`);
       const body = JSON.stringify({ reason: 'BROWSER_CLOSED' });
       if (navigator.sendBeacon) {
         const blob = new Blob([body], { type: 'application/json' });
@@ -418,14 +538,11 @@ export default function useSecureExam({
     };
 
     // ── Attach event listeners ─────────────────────────────
-    document.addEventListener('copy', blockClipboard, true);
-    document.addEventListener('cut', blockClipboard, true);
-    document.addEventListener('paste', blockClipboard, true);
+    document.addEventListener('selectstart', blockTextSelection, true);
     document.addEventListener('contextmenu', blockContextMenu, true);
     document.addEventListener('visibilitychange', handleVisibilityChange);
     document.addEventListener('fullscreenchange', handleFullscreenChange);
-    // window.addEventListener('blur', handleBlur);
-    document.addEventListener('keydown', restrictedKeys, true);
+    window.addEventListener('blur', handleBlur);
     window.addEventListener('storage', handleStorage);
     window.addEventListener('beforeunload', onBeforeUnload);
     window.addEventListener('mousemove', resetInactivityTimer, true);
@@ -435,17 +552,16 @@ export default function useSecureExam({
     window.addEventListener('scroll', resetInactivityTimer, true);
 
     // Request fullscreen on mount
-    requestFullscreen();
+    if (effectivePolicy.fullscreenRequired) {
+      requestFullscreen();
+    }
 
     return () => {
-      document.removeEventListener('copy', blockClipboard, true);
-      document.removeEventListener('cut', blockClipboard, true);
-      document.removeEventListener('paste', blockClipboard, true);
+      document.removeEventListener('selectstart', blockTextSelection, true);
       document.removeEventListener('contextmenu', blockContextMenu, true);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       document.removeEventListener('fullscreenchange', handleFullscreenChange);
       window.removeEventListener('blur', handleBlur);
-      document.removeEventListener('keydown', restrictedKeys, true);
       window.removeEventListener('storage', handleStorage);
       window.removeEventListener('beforeunload', onBeforeUnload);
       window.removeEventListener('mousemove', resetInactivityTimer, true);
@@ -470,9 +586,11 @@ export default function useSecureExam({
           localStorage.removeItem(tabLockStorageKey);
         }
       }
-      exitFullscreen();
+      if (effectivePolicy.fullscreenRequired) {
+        exitFullscreen();
+      }
     };
-  }, [enabled, registerSecurityEvent, requestFullscreen, exitFullscreen, tabLockStorageKey]);
+  }, [effectivePolicy.fullscreenRequired, effectivePolicy.multiTabDetectionEnabled, effectivePolicy.rightClickDisabled, effectivePolicy.tabSwitchDetectionEnabled, effectivePolicy.textSelectionDisabled, enabled, registerSecurityEvent, requestFullscreen, exitFullscreen, tabLockStorageKey]);
 
   return {
     requestFullscreen,

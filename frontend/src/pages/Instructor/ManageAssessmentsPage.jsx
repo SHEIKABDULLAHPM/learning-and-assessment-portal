@@ -3,7 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   Calendar, Clock, MapPin, Users, Trash2,
-  ChevronRight, Search, Code2, Eye, BookOpen, Settings, FileText, Upload
+  ChevronRight, Search, Code2, Eye, BookOpen, Settings, FileText, Upload, Shield
 } from 'lucide-react';
 import {
   getMyAssessments, deleteAssessment, ensureAssessmentForCourse,
@@ -195,6 +195,12 @@ export default function ManageAssessmentsPage() {
                       className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-gray-600 bg-gray-100 rounded-lg hover:bg-gray-200 transition-colors"
                     >
                       <Settings className="h-3.5 w-3.5" /> Settings
+                    </button>
+                    <button
+                      onClick={() => handleAction(course.courseId, 'security')}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-indigo-700 bg-indigo-50 rounded-lg hover:bg-indigo-100 transition-colors"
+                    >
+                      <Shield className="h-3.5 w-3.5" /> Security
                     </button>
                     <button
                       onClick={() => handleAction(course.courseId, 'students')}

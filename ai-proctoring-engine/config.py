@@ -12,7 +12,24 @@ DEBUG = os.getenv("DEBUG", "false").lower() == "true"
 
 # Backend communication
 BACKEND_URL = os.getenv("BACKEND_URL", "http://backend:8081")
-BACKEND_VIOLATION_ENDPOINT = f"{BACKEND_URL}/api/proctoring/violations/report"
+BACKEND_VIOLATION_ENDPOINT = os.getenv(
+    "BACKEND_VIOLATION_ENDPOINT",
+    f"{BACKEND_URL}/api/proctoring/violations/ingest",
+)
+AI_CALLBACK_SECRET = os.getenv("AI_CALLBACK_SECRET", "change-me-ai-callback-secret")
+AI_SERVICE_API_KEY = os.getenv("AI_SERVICE_API_KEY", "change-me-ai-service-key")
+
+# CORS / Socket origin allow-list
+CORS_ALLOWED_ORIGINS = [
+    origin.strip()
+    for origin in os.getenv("CORS_ALLOWED_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000").split(",")
+    if origin.strip()
+]
+SOCKET_ALLOWED_ORIGINS = [
+    origin.strip()
+    for origin in os.getenv("SOCKET_ALLOWED_ORIGINS", ",".join(CORS_ALLOWED_ORIGINS)).split(",")
+    if origin.strip()
+]
 
 # Detection thresholds
 YOLO_CONFIDENCE = float(os.getenv("YOLO_CONFIDENCE", "0.5"))
@@ -34,6 +51,10 @@ FACE_VERIFY_INTERVAL = int(os.getenv("FACE_VERIFY_INTERVAL", "15"))
 HEAD_POSE_INTERVAL = int(os.getenv("HEAD_POSE_INTERVAL", "2"))
 MAX_VIOLATIONS_PER_SESSION = int(os.getenv("MAX_VIOLATIONS_PER_SESSION", "500"))
 REST_ANALYSIS_WORKERS = int(os.getenv("REST_ANALYSIS_WORKERS", "4"))
+MAX_FRAME_BASE64_CHARS = int(os.getenv("MAX_FRAME_BASE64_CHARS", "6000000"))
+MAX_FRAME_BYTES = int(os.getenv("MAX_FRAME_BYTES", "4500000"))
+MAX_AUDIO_BASE64_CHARS = int(os.getenv("MAX_AUDIO_BASE64_CHARS", "2500000"))
+MAX_AUDIO_BYTES = int(os.getenv("MAX_AUDIO_BYTES", "1800000"))
 OMP_NUM_THREADS = os.getenv("OMP_NUM_THREADS", "2")
 MKL_NUM_THREADS = os.getenv("MKL_NUM_THREADS", "2")
 TF_NUM_INTRAOP_THREADS = os.getenv("TF_NUM_INTRAOP_THREADS", "2")

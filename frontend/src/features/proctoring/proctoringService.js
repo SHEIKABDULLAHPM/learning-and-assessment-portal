@@ -27,6 +27,11 @@ export const startProctoringSession = async (assessmentId, media = {}) => {
     studentId: parsedStudentId,
     webcamReady: media.webcamReady,
     screenReady: media.screenReady,
+    deviceHash: media.deviceHash,
+    userAgent: media.userAgent,
+    platform: media.platform,
+    screenResolution: media.screenResolution,
+    timezone: media.timezone,
   });
   return response.data;
 };
@@ -54,6 +59,11 @@ export const getMyActiveSession = async (assessmentId) => {
   const response = await api.get(`/proctoring/sessions/my-active`, {
     params: { assessmentId },
   });
+  return response.data;
+};
+
+export const getProctoringIntegrationHealth = async () => {
+  const response = await api.get('/proctoring/integration/health');
   return response.data;
 };
 
@@ -186,10 +196,21 @@ export const allowSessionRejoin = async (sessionId) => {
   return response.data;
 };
 
+export const overrideSession = async (sessionId, action, reason) => {
+  const response = await api.post(`/proctoring/sessions/${sessionId}/override`, {
+    action,
+    reason,
+  });
+  return response.data;
+};
+
 // ─── Logs / Violations ────────────────────────────────────────
 
-export const reportViolation = async (data) => {
-  const response = await api.post("/proctoring/violations/report", data);
+export const reportViolation = async (data, sessionToken) => {
+  const requestConfig = sessionToken
+    ? { headers: { "X-Session-Token": sessionToken } }
+    : undefined;
+  const response = await api.post("/proctoring/violations/report", data, requestConfig);
   return response.data;
 };
 

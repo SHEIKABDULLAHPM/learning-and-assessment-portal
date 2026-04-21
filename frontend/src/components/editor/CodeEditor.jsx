@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useCodeExecution } from '../../hooks/useCodeExecution';
+import { getExecutionStatusColorClass } from '../../features/coding/executionStatus';
 import { POPULAR_LANGUAGES } from '../../features/coding/codeService';
 
 const DEFAULT_CODE = {
@@ -21,10 +22,7 @@ export default function CodeEditor() {
   };
 
   const getStatusColor = () => {
-    if (!result) return '';
-    if (result.statusCode === 200 && result.statusDescription === 'Success') return 'text-green-400';
-    if (result.error) return 'text-red-400';
-    return 'text-yellow-400';
+    return getExecutionStatusColorClass(result, { empty: '' });
   };
 
   return (

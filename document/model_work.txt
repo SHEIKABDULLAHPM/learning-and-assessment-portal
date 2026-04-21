@@ -1,0 +1,18 @@
+audio detection
+  rms (root mean square) for background noise detection
+  spectral entropy (tone,white noise)
+  voice band ratio (audio frequencies over time)
+
+yolo:
+  single person,multiple persons detection
+  object detection like phones,laptops etc..,
+
+face detection:
+  facenet using deepface
+  capture face via embeddings
+  every 15 sec it checks whether the original face matches
+
+head pose detection:
+  head look away, eye open/close detection 
+  left eye,right eye,chin,left ear,right ear distance calculation
+  based on the distance it checks the look away frames and whether eye is closed or open

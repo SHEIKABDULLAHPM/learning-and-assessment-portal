@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { useForm } from 'react-hook-form';
+import { useForm, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { courseSchema } from '../../features/instructor/schemas';
 import api from '../../lib/axios';
@@ -16,13 +16,13 @@ export default function EditCoursePage() {
     register,
     handleSubmit,
     setValue,
-    watch,
+    control,
     formState: { errors, isSubmitting },
   } = useForm({
     resolver: zodResolver(courseSchema),
   });
 
-  const thumbnailUrl = watch('thumbnail');
+  const thumbnailUrl = useWatch({ control, name: 'thumbnail' });
 
   // Load Course Data
   useEffect(() => {

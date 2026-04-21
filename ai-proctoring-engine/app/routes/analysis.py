@@ -23,6 +23,16 @@ _ACTIVE_FRAME_SESSIONS: set[str] = set()
 _ACTIVE_LOCK = threading.Lock()
 
 
+def _error(code: str, message: str, status: int):
+    return jsonify({"error": code, "message": message}), status
+
+
+def _validate_active_session(session_id: str):
+    if not session_store.exists(session_id):
+        return _error("SESSION_NOT_ACTIVE", "Session is not active", 404)
+    return None
+
+
 def _add_violation_metadata(session_id: str, violation: dict) -> dict:
     meta = session_store.get(session_id) or {}
     enriched = dict(violation)
@@ -68,7 +78,14 @@ def register_face():
     image_data = data.get("imageData", "")
 
     if not session_id or not image_data:
-        return jsonify({"error": "sessionId and imageData are required"}), 400
+        return _error("INVALID_REQUEST", "sessionId and imageData are required", 400)
+
+    inactive = _validate_active_session(session_id)
+    if inactive is not None:
+        return inactive
+
+    if len(image_data) > config.MAX_FRAME_BASE64_CHARS:
+        return _error("PAYLOAD_TOO_LARGE", "Frame payload exceeds configured size limit", 413)
 
     try:
         frame = decode_frame(image_data)
@@ -78,7 +95,8 @@ def register_face():
             return (
                 jsonify(
                     {
-                        "error": "No face detected",
+                        "error": "FACE_NOT_DETECTED",
+                        "message": "No face detected",
                         "details": "Please ensure you are in a well-lit area and looking directly at the camera.",
                     }
                 ),
@@ -106,7 +124,7 @@ def register_face():
 
     except Exception:
         logger.exception("Face registration critical failure")
-        return jsonify({"error": "Internal image processing error"}), 500
+        return _error("INTERNAL_ERROR", "Internal image processing error", 500)
 
 
 @analysis_bp.post("/analyze_frame")
@@ -116,19 +134,35 @@ def analyze_frame():
     image_data = data.get("imageData", "")
 
     if not session_id or not image_data:
-        return jsonify({"error": "Missing data"}), 400
-    if not session_store.exists(session_id):
-        return jsonify({"error": "Session not found"}), 404
+        return _error("INVALID_REQUEST", "sessionId and imageData are required", 400)
+
+    inactive = _validate_active_session(session_id)
+    if inactive is not None:
+        return inactive
+
+    if len(image_data) > config.MAX_FRAME_BASE64_CHARS:
+        return _error("PAYLOAD_TOO_LARGE", "Frame payload exceeds configured size limit", 413)
 
     session_store.update_latest_frame(session_id, image_data)
 
     try:
         frame_count = session_store.increment_frame(session_id)
     except KeyError:
-        return jsonify({"error": "Session not found"}), 404
+        return _error("SESSION_NOT_ACTIVE", "Session is not active", 404)
 
     if frame_count % config.FRAME_SKIP != 0:
-        return jsonify({"success": True, "message": "Frame skipped by throttle", "frameCount": frame_count}), 200
+        return (
+            jsonify(
+                {
+                    "success": True,
+                    "message": "Frame skipped by throttle",
+                    "frameCount": frame_count,
+                    "processing_ms": 0,
+                    "violations": [],
+                }
+            ),
+            200,
+        )
 
     with _ACTIVE_LOCK:
         if session_id in _ACTIVE_FRAME_SESSIONS:
@@ -138,6 +172,8 @@ def analyze_frame():
                         "success": True,
                         "message": "Frame dropped due to in-flight analysis",
                         "frameCount": frame_count,
+                        "processing_ms": 0,
+                        "violations": [],
                     }
                 ),
                 202,
@@ -152,7 +188,7 @@ def analyze_frame():
         with _ACTIVE_LOCK:
             _ACTIVE_FRAME_SESSIONS.discard(session_id)
         logger.exception("Failed to enqueue frame analysis for session %s", session_id)
-        return jsonify({"error": "Frame analysis queue unavailable"}), 503
+        return _error("ANALYSIS_UNAVAILABLE", "Frame analysis queue unavailable", 503)
 
     return (
         jsonify(
@@ -160,6 +196,8 @@ def analyze_frame():
                 "success": True,
                 "message": "Frame accepted for async AI processing",
                 "frameCount": frame_count,
+                "processing_ms": 0,
+                "violations": [],
             }
         ),
         202,
@@ -173,10 +211,20 @@ def analyze_audio():
     audio_b64 = data.get("audioData")
 
     if not session_id or not audio_b64:
-        return jsonify({"error": "Missing audio payload"}), 400
+        return _error("INVALID_REQUEST", "sessionId and audioData are required", 400)
+
+    inactive = _validate_active_session(session_id)
+    if inactive is not None:
+        return inactive
+
+    if len(audio_b64) > config.MAX_AUDIO_BASE64_CHARS:
+        return _error("PAYLOAD_TOO_LARGE", "Audio payload exceeds configured size limit", 413)
 
     try:
         audio_bytes = base64.b64decode(audio_b64)
+        if len(audio_bytes) > config.MAX_AUDIO_BYTES:
+            return _error("PAYLOAD_TOO_LARGE", "Decoded audio exceeds configured size limit", 413)
+
         violations = current_app.analyzer.analyze_audio(session_id, audio_bytes)
 
         if violations:
@@ -187,4 +235,4 @@ def analyze_audio():
 
     except Exception:
         logger.exception("Audio processing error")
-        return jsonify({"error": "Audio analysis failed"}), 500
+        return _error("INTERNAL_ERROR", "Audio analysis failed", 500)

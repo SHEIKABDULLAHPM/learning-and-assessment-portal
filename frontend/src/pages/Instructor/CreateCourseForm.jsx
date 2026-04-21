@@ -1,13 +1,13 @@
-import { useForm } from 'react-hook-form';
+import { useForm, useWatch } from 'react-hook-form';
 import api from '../../lib/axios';
 import toast from 'react-hot-toast';
 import { useNavigate, Link } from 'react-router-dom';
 import { ArrowLeft, Image, Loader2 } from 'lucide-react';
 
 export default function CreateCourseForm() {
-  const { register, handleSubmit, watch, formState: { errors, isSubmitting } } = useForm();
+  const { register, handleSubmit, control, formState: { errors, isSubmitting } } = useForm();
   const navigate = useNavigate();
-  const thumbnailUrl = watch('thumbnail');
+  const thumbnailUrl = useWatch({ control, name: 'thumbnail' });
 
   const onSubmit = async (data) => {
     try {

@@ -1,10 +1,14 @@
-import { createElement, useState, useCallback } from 'react';
+import { createElement, useState, useCallback, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { Camera, Monitor, Shield, Loader2, CheckCircle, XCircle, AlertTriangle } from 'lucide-react';
-import { getAssessment } from '../../features/assessment/assessmentService';
+import {
+  getAssessment,
+  getAssessmentProctoringPolicy,
+} from '../../features/assessment/assessmentService';
 import useProctoring from '../../hooks/useProctoring';
 import { useAuth } from '../../hooks/useAuth';
+import { isAiProctoringEnabled } from '../../features/proctoring/proctoringPolicy';
 import toast from 'react-hot-toast';
 
 export default function ProctoringSetupPage() {
@@ -18,6 +22,14 @@ export default function ProctoringSetupPage() {
     queryFn: () => getAssessment(assessmentId),
     enabled: !!assessmentId,
   });
+
+  const { data: proctoringPolicy, isLoading: loadingPolicy } = useQuery({
+    queryKey: ['assessment-proctoring-policy', assessmentId],
+    queryFn: () => getAssessmentProctoringPolicy(assessmentId),
+    enabled: !!assessmentId,
+  });
+
+  const aiProctoringEnabled = isAiProctoringEnabled(proctoringPolicy);
 
   const handleViolation = useCallback((v) => {
     toast.error(`Violation: ${v.violationType || v.message || 'Unknown'}`);
@@ -58,11 +70,22 @@ export default function ProctoringSetupPage() {
   } = useProctoring({
     assessmentId,
     studentId: user?.userId,
-    enabled: true,
+    enabled: !!assessmentId,
+    policy: proctoringPolicy,
     onViolation: handleViolation,
     onWarning: handleWarning,
     onStatusChange: handleStatusChange,
   });
+
+  useEffect(() => {
+    if (aiProctoringEnabled) return;
+    if (!session?.sessionId) return;
+    if (status !== 'APPROVED' && status !== 'IN_PROGRESS') return;
+
+    navigate(`/student/assessment/${assessmentId}/exam`, {
+      state: { sessionId: session.sessionId },
+    });
+  }, [aiProctoringEnabled, assessmentId, navigate, session?.sessionId, status]);
 
   const statusMessage = {
     IDLE: 'Click "Begin Setup" to start the proctoring process.',
@@ -74,7 +97,7 @@ export default function ProctoringSetupPage() {
     APPROVED: 'Session approved! Redirecting to exam...',
     REJECTED: 'Your session was rejected by faculty.',
     TERMINATED: 'Your session was terminated.',
-    ERROR: 'Setup failed. Check the details below and retry.',
+    ERROR: 'Setup failed. Please check the details below and retry.',
   };
 
   const statusColor = {
@@ -90,10 +113,43 @@ export default function ProctoringSetupPage() {
     ERROR: 'text-red-600',
   };
 
-  if (loadingAssessment) {
+  if (loadingAssessment || loadingPolicy) {
     return (
       <div className="min-h-screen flex items-center justify-center">
         <Loader2 className="h-8 w-8 animate-spin text-indigo-500" />
+      </div>
+    );
+  }
+
+  if (!aiProctoringEnabled) {
+    return (
+      <div className="min-h-screen bg-linear-to-br from-slate-50 to-indigo-50 flex items-center justify-center p-4">
+        <div className="w-full max-w-2xl">
+          <div className="bg-white rounded-2xl shadow-lg border border-gray-100 overflow-hidden">
+            <div className="bg-emerald-600 px-6 py-4">
+              <div className="flex items-center gap-3">
+                <Shield className="h-6 w-6 text-white" />
+                <div>
+                  <h1 className="text-lg font-bold text-white">Assessment Ready</h1>
+                  <p className="text-emerald-100 text-sm">{assessment?.title || 'Assessment'}</p>
+                </div>
+              </div>
+            </div>
+
+            <div className="p-6 space-y-4">
+              <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-800">
+                AI proctoring is disabled by the instructor for this assessment.
+                Browser security and backend secure-session monitoring are still enforced.
+              </div>
+              <button
+                onClick={startSession}
+                className="w-full rounded-xl bg-emerald-600 px-6 py-3 text-sm font-semibold text-white shadow-sm hover:bg-emerald-700 transition"
+              >
+                Start Secure Assessment Mode
+              </button>
+            </div>
+          </div>
+        </div>
       </div>
     );
   }

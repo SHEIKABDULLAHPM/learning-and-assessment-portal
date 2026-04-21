@@ -4,7 +4,12 @@ import { useQuery } from '@tanstack/react-query';
 import {
   Shield, AlertTriangle, CheckCircle2, ArrowRight, ArrowLeft
 } from 'lucide-react';
-import { getAssessment, EXAM_GUIDELINES } from '../../features/assessment/assessmentService';
+import {
+  getAssessment,
+  EXAM_GUIDELINES,
+  getAssessmentProctoringPolicy,
+} from '../../features/assessment/assessmentService';
+import { isAiProctoringEnabled } from '../../features/proctoring/proctoringPolicy';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
 
 export default function AssessmentGuidelinesPage() {
@@ -18,13 +23,25 @@ export default function AssessmentGuidelinesPage() {
     enabled: !!assessmentId,
   });
 
-  if (isLoading) {
+  const { data: proctoringPolicy, isLoading: loadingPolicy } = useQuery({
+    queryKey: ['assessment-proctoring-policy', assessmentId],
+    queryFn: () => getAssessmentProctoringPolicy(assessmentId),
+    enabled: !!assessmentId,
+  });
+
+  const aiProctoringEnabled = isAiProctoringEnabled(proctoringPolicy);
+
+  if (isLoading || loadingPolicy) {
     return <LoadingSpinner message="Loading assessment details..." className="h-screen" />;
   }
 
   const handleStart = () => {
     if (!accepted) return;
-    navigate(`/student/assessment/${assessmentId}/proctoring`);
+    navigate(
+      aiProctoringEnabled
+        ? `/student/assessment/${assessmentId}/proctoring`
+        : `/student/assessment/${assessmentId}/exam`
+    );
   };
 
   return (

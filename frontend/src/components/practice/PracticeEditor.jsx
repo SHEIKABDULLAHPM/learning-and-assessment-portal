@@ -2,7 +2,7 @@ import { useState, useEffect, useRef, useCallback } from 'react';
 import Editor from '@monaco-editor/react';
 import { Play, RotateCcw, Settings, ChevronDown } from 'lucide-react';
 import { POPULAR_LANGUAGES } from '../../features/coding/codeService';
-import { DEFAULT_STARTER_CODE } from '../../features/coding/practiceService';
+import { DEFAULT_STARTER_CODE } from '../../features/coding/practice';
 import { cn } from '../../lib/utils';
 
 export default function PracticeEditor({

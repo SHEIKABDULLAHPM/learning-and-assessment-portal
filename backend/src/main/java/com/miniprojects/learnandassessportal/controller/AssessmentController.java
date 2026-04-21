@@ -110,6 +110,56 @@ public class AssessmentController {
         return ResponseEntity.ok(assessment);
     }
 
+    @GetMapping("/{assessmentId}/proctoring-policy")
+    public ResponseEntity<ProctoringPolicy> getProctoringPolicy(@PathVariable Long assessmentId) {
+        return ResponseEntity.ok(assessmentService.getOrCreateProctoringPolicy(assessmentId));
+    }
+
+    @PutMapping("/{assessmentId}/proctoring-policy")
+    public ResponseEntity<ProctoringPolicy> updateProctoringPolicy(
+            @PathVariable Long assessmentId,
+            @RequestBody ProctoringPolicyRequest request,
+            @AuthenticationPrincipal UserDetails userDetails
+    ) {
+        if (userDetails == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        }
+        return ResponseEntity.ok(
+                assessmentService.updateProctoringPolicy(assessmentId, request, userDetails.getUsername())
+        );
+    }
+
+    @PostMapping("/{assessmentId}/proctoring-policy/reset")
+    public ResponseEntity<ProctoringPolicy> resetProctoringPolicy(
+            @PathVariable Long assessmentId,
+            @AuthenticationPrincipal UserDetails userDetails
+    ) {
+        if (userDetails == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        }
+        return ResponseEntity.ok(
+                assessmentService.resetProctoringPolicy(assessmentId, userDetails.getUsername())
+        );
+    }
+
+    @GetMapping("/{assessmentId}/proctoring-policy/preview")
+    public ResponseEntity<Map<String, Object>> previewProctoringPolicy(@PathVariable Long assessmentId) {
+        return ResponseEntity.ok(assessmentService.previewProctoringPolicy(assessmentId));
+    }
+
+    @GetMapping("/{assessmentId}/proctoring-policy/state")
+    public ResponseEntity<Map<String, Object>> getProctoringPolicyState(
+            @PathVariable Long assessmentId,
+            @AuthenticationPrincipal UserDetails userDetails
+    ) {
+        if (userDetails == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        }
+        return ResponseEntity.ok(
+                assessmentService.getProctoringPolicyState(assessmentId, userDetails.getUsername())
+        );
+    }
+
     // ─── Question Management (Instructor) ─────────────────────────
 
     @PostMapping("/{assessmentId}/questions")

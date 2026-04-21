@@ -10,19 +10,19 @@ import useSecureExam from '../../hooks/useSecureExam';
 import useProctoring from '../../hooks/useProctoring';
 import {
   getAssessment,
+  getAssessmentProctoringPolicy,
   getMyAssessmentQuestions,
   runAssessmentCode,
   submitAssessmentCode,
   finishAssessment
 } from '../../features/assessment/assessmentService';
 import { POPULAR_LANGUAGES } from '../../features/coding/codeService';
-import { DEFAULT_STARTER_CODE } from '../../features/coding/practiceService';
+import { DEFAULT_STARTER_CODE } from '../../features/coding/practice';
+import { isAiProctoringEnabled } from '../../features/proctoring/proctoringPolicy';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
 import ExamTimer from '../../components/assessment/ExamTimer';
     import AssessmentQuestionPanel from '../../components/assessment/AssessmentQuestionPanel';
 import toast from 'react-hot-toast';
-
-const RISK_TERMINATION_THRESHOLD = 100;
 
 const TRACKED_WARNING_TYPES = new Set([
   'tab-switch',
@@ -101,6 +101,17 @@ export default function SecureAssessmentPage() {
   const [securityGuidance, setSecurityGuidance] = useState('');
   const violationToastAtRef = useRef({});
   const forcedExitHandledRef = useRef(false);
+  const backNavBlockedToastAtRef = useRef(0);
+
+  const { data: proctoringPolicy, isLoading: loadingProctoringPolicy } = useQuery({
+    queryKey: ['assessment-proctoring-policy', assessmentId],
+    queryFn: () => getAssessmentProctoringPolicy(assessmentId),
+    enabled: !!assessmentId,
+    refetchInterval: 3000,
+    refetchOnWindowFocus: true,
+  });
+
+  const aiProctoringEnabled = isAiProctoringEnabled(proctoringPolicy);
 
   const showRealtimeToast = useCallback((toastKey, message, level = 'warning') => {
     const key = String(toastKey || 'generic');
@@ -171,6 +182,7 @@ export default function SecureAssessmentPage() {
   // Resume proctoring session — continues webcam/screen capture and AI analysis
   const {
     status: proctoringStatus,
+    sessionToken,
     streamHealth,
     webcamReady,
     screenReady,
@@ -186,48 +198,53 @@ export default function SecureAssessmentPage() {
     assessmentId,
     enabled: !!sessionId,
     existingSessionId: sessionId,
+    policy: proctoringPolicy,
     onViolation: handleViolation,
     onWarning: handleSecurityWarning,
     onStatusChange: (payload) => {
       const status = String(payload?.status || '').toUpperCase();
+      const reason = String(payload?.rejectionReason || payload?.reason || '').toUpperCase();
       if (forcedExitHandledRef.current) {
         return;
       }
 
       if (status === 'TERMINATED' || status === 'INVALIDATED' || status === 'REJECTED') {
         forcedExitHandledRef.current = true;
-        toast.error(payload?.rejectionReason || payload?.reason || 'Session ended by faculty review.');
+        const disconnectLikeTermination = [
+          'INACTIVITY_TIMEOUT',
+          'SESSION_LEFT',
+          'BROWSER_CLOSED',
+          'SCREEN_SHARE_ENDED',
+          'SCREEN_TRACK_ENDED',
+          'MANUAL_EXIT',
+          'TERMINATED_INACTIVITY_TIMEOUT',
+          'TERMINATED_DEVICE_INACTIVE',
+        ].some((token) => reason.includes(token));
+
+        if (disconnectLikeTermination) {
+          toast.error('Connection or monitoring was interrupted. Your assessment has been auto-submitted.');
+        } else {
+          toast.error(payload?.rejectionReason || payload?.reason || 'Session ended by faculty review.');
+        }
+
         endProctoringSession();
-        navigate('/student/assessments', { replace: true });
+        if (disconnectLikeTermination) {
+          navigate(`/student/assessment/${assessmentId}/result`, { replace: true });
+        } else {
+          navigate('/student/assessments', { replace: true });
+        }
       }
     },
   });
 
-  const handleSecurityTermination = useCallback((summary = {}) => {
-    if (forcedExitHandledRef.current) {
-      return;
-    }
-    forcedExitHandledRef.current = true;
-
-    const reason = String(summary?.reason || '').toLowerCase();
-    if (reason === 'repeated-tab-switch') {
-      toast.error('Assessment terminated due to repeated tab switching.');
-    } else {
-      toast.error(
-        `Assessment auto-terminated at risk ${Math.round(summary?.riskScore ?? RISK_TERMINATION_THRESHOLD)}%.`
-      );
-    }
-    endProctoringSession();
-    navigate('/student/assessments', { replace: true });
-  }, [endProctoringSession, navigate]);
-
   const secureExam = useSecureExam({
-    enabled: !!sessionId && monitoringReady,
+    enabled: !!sessionId && !loadingProctoringPolicy,
+    policy: proctoringPolicy,
     onViolation: handleViolation,
     onWarning: handleSecurityWarning,
     onRiskUpdate: handleSecurityRiskUpdate,
-    onTerminate: handleSecurityTermination,
     sessionId,
+    sessionToken,
     assessmentId,
   });
   const {
@@ -238,20 +255,32 @@ export default function SecureAssessmentPage() {
   const examActivationRequestedRef = useRef(false);
 
   useEffect(() => {
-    if (!sessionId || !monitoringReady || examActivationRequestedRef.current) {
+    // Re-arm activation only when session context changes.
+    examActivationRequestedRef.current = false;
+  }, [sessionId]);
+
+  useEffect(() => {
+    if (loadingProctoringPolicy) {
+      return;
+    }
+
+    if (!sessionId) {
+      toast('Secure exam setup is required before starting this assessment.');
+      navigate(`/student/assessment/${assessmentId}/proctoring`, { replace: true });
+      return;
+    }
+
+    if (examActivationRequestedRef.current) {
       return;
     }
 
     examActivationRequestedRef.current = true;
-    startExamSession().then((started) => {
-      if (!started) {
-        examActivationRequestedRef.current = false;
-      }
-    });
-  }, [monitoringReady, sessionId, startExamSession]);
+    startExamSession();
+  }, [assessmentId, loadingProctoringPolicy, navigate, sessionId, startExamSession]);
 
   // Question state
   const [activeQuestionIdx, setActiveQuestionIdx] = useState(0);
+  const [maxReachedQuestionIdx, setMaxReachedQuestionIdx] = useState(0);
   const [codeMap, setCodeMap] = useState({}); // { questionId: code }
   const [langMap, setLangMap] = useState({}); // { questionId: language }
   const [testResults, setTestResults] = useState({}); // { questionId: result }
@@ -307,6 +336,71 @@ export default function SecureAssessmentPage() {
 
   const currentQuestion = questions[activeQuestionIdx];
   const currentQuestionId = currentQuestion?.questionId;
+  const oneQuestionMode = !!proctoringPolicy?.oneQuestionAtATimeMode;
+  const noBackNavigation = !!proctoringPolicy?.noBackNavigationEnabled;
+
+  useEffect(() => {
+    if (!noBackNavigation) {
+      return undefined;
+    }
+
+    const pushCurrentLocation = () => {
+      window.history.pushState({ secureExamLock: true }, '', window.location.href);
+    };
+
+    pushCurrentLocation();
+
+    const onPopState = () => {
+      pushCurrentLocation();
+      const now = Date.now();
+      if (now - backNavBlockedToastAtRef.current > 1500) {
+        backNavBlockedToastAtRef.current = now;
+        toast.error('Browser back navigation is disabled for this exam.');
+      }
+    };
+
+    window.addEventListener('popstate', onPopState);
+    return () => {
+      window.removeEventListener('popstate', onPopState);
+    };
+  }, [noBackNavigation]);
+
+  const canNavigateToQuestion = useCallback((targetIdx) => {
+    if (targetIdx < 0 || targetIdx >= questions.length) {
+      return false;
+    }
+
+    if (!oneQuestionMode && !noBackNavigation) {
+      return true;
+    }
+
+    if (targetIdx === activeQuestionIdx) {
+      return true;
+    }
+
+    if (targetIdx > maxReachedQuestionIdx + 1) {
+      return false;
+    }
+
+    if (noBackNavigation && targetIdx < activeQuestionIdx) {
+      return false;
+    }
+
+    if (oneQuestionMode && Math.abs(targetIdx - activeQuestionIdx) > 1) {
+      return false;
+    }
+
+    return true;
+  }, [activeQuestionIdx, maxReachedQuestionIdx, noBackNavigation, oneQuestionMode, questions.length]);
+
+  const navigateQuestion = useCallback((targetIdx) => {
+    if (!canNavigateToQuestion(targetIdx)) {
+      toast.error('Question navigation is restricted by exam security settings');
+      return;
+    }
+    setMaxReachedQuestionIdx((prev) => Math.max(prev, targetIdx));
+    setActiveQuestionIdx(targetIdx);
+  }, [canNavigateToQuestion]);
 
   // Run code mutation (visible test cases only)
   const runMutation = useMutation({
@@ -420,7 +514,9 @@ export default function SecureAssessmentPage() {
   const isRunning = runMutation.isPending || submitMutation.isPending;
   const visibleResultRows = currentResult?.testResults?.filter((tr) => !tr.isHidden) || [];
   const hiddenResultCount = currentResult?.testResults?.filter((tr) => tr.isHidden).length || 0;
-  const requiresMonitoringPrompt = !monitoringReady || ['MEDIA_SETUP_REQUIRED', 'RESUMING'].includes(proctoringStatus);
+  const requiresMonitoringPrompt =
+    aiProctoringEnabled &&
+    (!monitoringReady || ['MEDIA_SETUP_REQUIRED', 'RESUMING'].includes(proctoringStatus));
 
   return (
     <div className="h-screen flex flex-col bg-[#1e1e1e] overflow-hidden select-none">
@@ -509,6 +605,11 @@ export default function SecureAssessmentPage() {
             <span className="text-sm font-semibold text-white">
               {assessment?.title || 'Secure Assessment'}
             </span>
+            <span className={`text-[10px] px-2 py-1 rounded border ${aiProctoringEnabled ? 'text-emerald-300 border-emerald-500/40 bg-emerald-500/10' : 'text-sky-300 border-sky-500/40 bg-sky-500/10'}`}>
+              {aiProctoringEnabled
+                ? 'Advanced AI Proctoring Enabled'
+                : 'Secure Browser Proctoring Enabled (AI Disabled)'}
+            </span>
           </div>
 
           {/* Question tabs */}
@@ -516,14 +617,15 @@ export default function SecureAssessmentPage() {
             {questions.map((q, idx) => (
               <button
                 key={q.questionId}
-                onClick={() => setActiveQuestionIdx(idx)}
+                onClick={() => navigateQuestion(idx)}
+                disabled={oneQuestionMode || !canNavigateToQuestion(idx)}
                 className={`px-3 py-1 text-xs font-medium rounded-md transition-colors ${
                   idx === activeQuestionIdx
                     ? 'bg-blue-600 text-white'
                     : submittedQuestions.has(q.questionId)
                     ? 'bg-green-600/20 text-green-400 hover:bg-green-600/30'
                     : 'bg-gray-700 text-gray-400 hover:bg-gray-600'
-                }`}
+                } disabled:opacity-50 disabled:cursor-not-allowed`}
               >
                 Q{idx + 1} - {q.difficulty}
                 {submittedQuestions.has(q.questionId) && ' ✓'}
@@ -572,6 +674,27 @@ export default function SecureAssessmentPage() {
       <div className="flex-1 flex min-h-0">
         {/* Left: Question panel */}
         <div className="h-full overflow-hidden" style={{ width: `${leftWidth}%` }}>
+          <div className="px-3 py-2 bg-[#252526] border-b border-gray-700 flex items-center justify-between">
+            <span className="text-xs text-gray-300">
+              Question {activeQuestionIdx + 1} of {questions.length}
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                onClick={() => navigateQuestion(activeQuestionIdx - 1)}
+                disabled={activeQuestionIdx === 0 || noBackNavigation}
+                className="inline-flex items-center gap-1 rounded bg-gray-700 px-2 py-1 text-[11px] text-gray-200 disabled:opacity-40"
+              >
+                <ChevronLeft className="h-3 w-3" /> Prev
+              </button>
+              <button
+                onClick={() => navigateQuestion(activeQuestionIdx + 1)}
+                disabled={activeQuestionIdx >= questions.length - 1 || !canNavigateToQuestion(activeQuestionIdx + 1)}
+                className="inline-flex items-center gap-1 rounded bg-gray-700 px-2 py-1 text-[11px] text-gray-200 disabled:opacity-40"
+              >
+                Next <ChevronRight className="h-3 w-3" />
+              </button>
+            </div>
+          </div>
           <AssessmentQuestionPanel question={currentQuestion} />
         </div>
 

@@ -38,6 +38,8 @@ services:
       JDOODLE_CLIENT_SECRET: ${JDOODLE_CLIENT_SECRET:-}
       CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-*}
       AI_SERVICE_URL: ${AI_SERVICE_URL:-http://ai-proctoring-engine:5000}
+      AI_SERVICE_API_KEY: ${AI_SERVICE_API_KEY:-change-me-ai-service-key}
+      PROCTORING_AI_CALLBACK_SECRET: ${AI_CALLBACK_SECRET:-change-me-ai-callback-secret}
       JWT_SECRET: ${JWT_SECRET:-change-me-to-a-long-64-byte-secret-for-dev-only-please-0123456789}
       JWT_ACCESS_MINUTES: ${JWT_ACCESS_MINUTES:-15}
       JWT_REFRESH_DAYS: ${JWT_REFRESH_DAYS:-14}
@@ -94,8 +96,6 @@ services:
       dockerfile: Dockerfile
     container_name: lap-ai-proctoring
     restart: unless-stopped
-    ports:
-      - "0.0.0.0:${AI_SERVICE_PORT:-5000}:5000"
     # CRITICAL: This block tells Docker to give the container access to the RTX 3060
     deploy:
       resources:
@@ -106,6 +106,8 @@ services:
               capabilities: [gpu]
     environment:
       BACKEND_URL: http://backend:${SERVER_PORT:-8081}
+      AI_SERVICE_API_KEY: ${AI_SERVICE_API_KEY:-change-me-ai-service-key}
+      AI_CALLBACK_SECRET: ${AI_CALLBACK_SECRET:-change-me-ai-callback-secret}
       # BACKEND_URL: http://10.173.112.15:8081
       YOLO_CONFIDENCE: ${YOLO_CONFIDENCE:-0.45}
       YOLO_MODEL: yolov8n.pt
@@ -132,6 +134,8 @@ services:
       GUNICORN_TIMEOUT: ${GUNICORN_TIMEOUT:-120}
       NVIDIA_VISIBLE_DEVICES: ${NVIDIA_VISIBLE_DEVICES:-all}
       NVIDIA_DRIVER_CAPABILITIES: ${NVIDIA_DRIVER_CAPABILITIES:-compute,utility}
+      CORS_ALLOWED_ORIGINS: ${AI_CORS_ALLOWED_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
+      SOCKET_ALLOWED_ORIGINS: ${AI_SOCKET_ALLOWED_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
       # Helps prevent fragmentation on your 12GB VRAM
       PYTORCH_CUDA_ALLOC_CONF: "max_split_size_mb:128" 
 

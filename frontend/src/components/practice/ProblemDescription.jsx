@@ -1,5 +1,5 @@
 import { ExternalLink, Tag, AlertTriangle } from 'lucide-react';
-import { DIFFICULTY_CONFIG, PLATFORM_CONFIG } from '../../features/coding/practiceService';
+import { DIFFICULTY_CONFIG, PLATFORM_CONFIG } from '../../features/coding/practice';
 import { cn } from '../../lib/utils';
 
 export default function ProblemDescription({ problem }) {

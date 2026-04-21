@@ -47,6 +47,31 @@ export const updateAssessmentSettings = async (assessmentId, data) => {
   return response.data;
 };
 
+export const getAssessmentProctoringPolicy = async (assessmentId) => {
+  const response = await api.get(`/assessments/${assessmentId}/proctoring-policy`);
+  return response.data;
+};
+
+export const updateAssessmentProctoringPolicy = async (assessmentId, data) => {
+  const response = await api.put(`/assessments/${assessmentId}/proctoring-policy`, data);
+  return response.data;
+};
+
+export const resetAssessmentProctoringPolicy = async (assessmentId) => {
+  const response = await api.post(`/assessments/${assessmentId}/proctoring-policy/reset`);
+  return response.data;
+};
+
+export const previewAssessmentProctoringPolicy = async (assessmentId) => {
+  const response = await api.get(`/assessments/${assessmentId}/proctoring-policy/preview`);
+  return response.data;
+};
+
+export const getAssessmentProctoringPolicyState = async (assessmentId) => {
+  const response = await api.get(`/assessments/${assessmentId}/proctoring-policy/state`);
+  return response.data;
+};
+
 // ─── Question Management ──────────────────────────────────────
 
 export const addQuestion = async (assessmentId, question) => {

@@ -1,8 +1,11 @@
 package com.miniprojects.learnandassessportal.service;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.miniprojects.learnandassessportal.dto.*;
 import com.miniprojects.learnandassessportal.model.*;
 import com.miniprojects.learnandassessportal.repository.*;
+import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -27,7 +30,18 @@ public class AssessmentService {
     @Autowired private AssessmentResultRepository resultRepository;
     @Autowired private CourseRepository courseRepository;
     @Autowired private UserRepository userRepository;
+    @Autowired private ProctoringPolicyRepository proctoringPolicyRepository;
+    @Autowired private ProctoringSessionRepository proctoringSessionRepository;
     @Autowired private JDoodleService jdoodleService;
+    @Autowired private ObjectMapper objectMapper;
+    @Autowired private SimpMessagingTemplate messagingTemplate;
+
+        private static final List<ProctoringSession.SessionStatus> POLICY_LOCK_STATUSES = List.of(
+            ProctoringSession.SessionStatus.PENDING_APPROVAL,
+            ProctoringSession.SessionStatus.APPROVED,
+            ProctoringSession.SessionStatus.IN_PROGRESS,
+            ProctoringSession.SessionStatus.RECONNECTED
+        );
 
     // ─── Assessment CRUD ──────────────────────────────────────────
 
@@ -62,6 +76,7 @@ public class AssessmentService {
                 .build();
 
         assessment = assessmentRepository.save(assessment);
+        ensureDefaultProctoringPolicy(assessment);
 
         if (request.getQuestions() != null) {
             for (AssessmentQuestionRequest qReq : request.getQuestions()) {
@@ -121,7 +136,9 @@ public class AssessmentService {
                 .status(Assessment.AssessmentStatus.DRAFT)
                 .build();
 
-        return assessmentRepository.save(assessment);
+            assessment = assessmentRepository.save(assessment);
+            ensureDefaultProctoringPolicy(assessment);
+            return assessment;
     }
 
     @Transactional
@@ -285,15 +302,28 @@ public class AssessmentService {
         List<AssessmentQuestion> mediumQuestions = questionRepository
                 .findByAssessment_AssessmentIdAndDifficulty(assessmentId, AssessmentQuestion.Difficulty.MEDIUM);
 
-        // Use userId as seed for deterministic but varied assignment
-        Random random = new Random(userId.hashCode() + assessmentId.hashCode());
+        Assessment assessment = getAssessmentById(assessmentId);
+        ProctoringPolicy policy = ensureDefaultProctoringPolicy(assessment);
+        boolean questionRandomizationEnabled = policy == null || Boolean.TRUE.equals(policy.getQuestionRandomizationEnabled());
+
         List<AssessmentQuestion> assigned = new ArrayList<>();
 
-        if (!easyQuestions.isEmpty()) {
-            assigned.add(easyQuestions.get(random.nextInt(easyQuestions.size())));
-        }
-        if (!mediumQuestions.isEmpty()) {
-            assigned.add(mediumQuestions.get(random.nextInt(mediumQuestions.size())));
+        if (questionRandomizationEnabled) {
+            // Use userId as seed for deterministic but varied assignment.
+            Random random = new Random(userId.hashCode() + assessmentId.hashCode());
+            if (!easyQuestions.isEmpty()) {
+                assigned.add(easyQuestions.get(random.nextInt(easyQuestions.size())));
+            }
+            if (!mediumQuestions.isEmpty()) {
+                assigned.add(mediumQuestions.get(random.nextInt(mediumQuestions.size())));
+            }
+        } else {
+            easyQuestions.stream()
+                    .min(Comparator.comparing(AssessmentQuestion::getQuestionId))
+                    .ifPresent(assigned::add);
+            mediumQuestions.stream()
+                    .min(Comparator.comparing(AssessmentQuestion::getQuestionId))
+                    .ifPresent(assigned::add);
         }
 
         return assigned.stream()
@@ -568,8 +598,12 @@ public class AssessmentService {
         User student = userRepository.findById(request.getUserId())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Student not found"));
 
-        List<AssessmentTestCase> allTests = testCaseRepository
-                .findByQuestion_QuestionIdOrderByTestCaseOrderAsc(question.getQuestionId());
+        ProctoringPolicy policy = ensureDefaultProctoringPolicy(assessment);
+        boolean hiddenTestCasesEnabled = policy == null || Boolean.TRUE.equals(policy.getHiddenTestCasesEnabled());
+
+        List<AssessmentTestCase> evaluationTests = hiddenTestCasesEnabled
+            ? testCaseRepository.findByQuestion_QuestionIdOrderByTestCaseOrderAsc(question.getQuestionId())
+            : testCaseRepository.findByQuestion_QuestionIdAndIsHiddenOrderByTestCaseOrderAsc(question.getQuestionId(), false);
 
         // Save or update submission
         AssessmentSubmission submission = submissionRepository
@@ -592,7 +626,7 @@ public class AssessmentService {
         try {
             // Step 2: Compile and execute against all test cases (visible + hidden)
             AssessmentCodeRunResponse result = executeAgainstTestCases(
-                    request.getSourceCode(), request.getLanguage(), allTests, true);
+                    request.getSourceCode(), request.getLanguage(), evaluationTests, hiddenTestCasesEnabled);
 
             int visiblePassed = 0, hiddenPassed = 0;
             for (AssessmentCodeRunResponse.TestCaseResult tcr : result.getTestResults()) {
@@ -605,10 +639,10 @@ public class AssessmentService {
             // Step 3: Update saved submission with evaluation outcome
             submission.setVisibleTestsPassed(visiblePassed);
             submission.setHiddenTestsPassed(hiddenPassed);
-            submission.setTotalTestCases(allTests.size());
+                submission.setTotalTestCases(evaluationTests.size());
             submission.setTotalPassed(visiblePassed + hiddenPassed);
-            submission.setScore(allTests.isEmpty() ? 0.0 :
-                    (double) (visiblePassed + hiddenPassed) / allTests.size() * 100);
+                submission.setScore(evaluationTests.isEmpty() ? 0.0 :
+                    (double) (visiblePassed + hiddenPassed) / evaluationTests.size() * 100);
             submission.setStatus(determineStatus(submission));
             submission.setOutput(result.getOutput());
             submission.setError(result.getError());
@@ -772,6 +806,385 @@ public class AssessmentService {
                 .filter(r -> r.getCodeReviewEligible() &&
                         r.getReviewStatus() != AssessmentResult.ReviewStatus.PENDING)
                 .collect(Collectors.toList());
+    }
+
+    // ─── Proctoring Policy ──────────────────────────────────────
+
+    @Transactional
+    public ProctoringPolicy getOrCreateProctoringPolicy(Long assessmentId) {
+        Assessment assessment = getAssessmentById(assessmentId);
+        return ensureDefaultProctoringPolicy(assessment);
+    }
+
+    @Transactional
+    public ProctoringPolicy updateProctoringPolicy(
+            Long assessmentId,
+            ProctoringPolicyRequest request,
+            String instructorEmail
+    ) {
+        Assessment assessment = getAssessmentById(assessmentId);
+        if (!assessment.getInstructor().getEmail().equals(instructorEmail)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "You do not own this assessment");
+        }
+        assertPolicyEditable(assessmentId);
+
+        ProctoringPolicy policy = ensureDefaultProctoringPolicy(assessment);
+
+        if (request.getAiProctoring() != null) policy.setAiProctoring(request.getAiProctoring());
+        if (request.getTabSwitchDetectionEnabled() != null) {
+            policy.setTabSwitchDetectionEnabled(request.getTabSwitchDetectionEnabled());
+        }
+        if (request.getMultiTabDetectionEnabled() != null) {
+            policy.setMultiTabDetectionEnabled(request.getMultiTabDetectionEnabled());
+        }
+        if (request.getTabSwitchLimit() != null) {
+            policy.setTabSwitchLimit(Math.max(1, request.getTabSwitchLimit()));
+        }
+        if (request.getCopyPasteAllowed() != null) policy.setCopyPasteAllowed(request.getCopyPasteAllowed());
+        if (request.getPasteInAnswersAllowed() != null) {
+            policy.setPasteInAnswersAllowed(request.getPasteInAnswersAllowed());
+        }
+        if (request.getFullscreenRequired() != null) policy.setFullscreenRequired(request.getFullscreenRequired());
+        if (request.getClipboardMonitoring() != null) policy.setClipboardMonitoring(request.getClipboardMonitoring());
+        if (request.getRightClickDisabled() != null) policy.setRightClickDisabled(request.getRightClickDisabled());
+        if (request.getKeyboardBlockingEnabled() != null) {
+            policy.setKeyboardBlockingEnabled(request.getKeyboardBlockingEnabled());
+        }
+        if (request.getTextSelectionDisabled() != null) {
+            policy.setTextSelectionDisabled(request.getTextSelectionDisabled());
+        }
+        if (request.getFaceDetectionEnabled() != null) policy.setFaceDetectionEnabled(request.getFaceDetectionEnabled());
+        if (request.getMultipleFaceDetection() != null) {
+            policy.setMultipleFaceDetection(request.getMultipleFaceDetection());
+        }
+        if (request.getAudioMonitoring() != null) policy.setAudioMonitoring(request.getAudioMonitoring());
+        if (request.getWarningThreshold() != null) {
+            policy.setWarningThreshold(Math.max(1, request.getWarningThreshold()));
+        }
+        if (request.getAutoTerminate() != null) policy.setAutoTerminate(request.getAutoTerminate());
+        if (request.getMaxViolationLimit() != null) {
+            policy.setMaxViolationLimit(Math.max(1, request.getMaxViolationLimit()));
+        }
+        if (request.getHeartbeatTimeoutSeconds() != null) {
+            policy.setHeartbeatTimeoutSeconds(Math.max(5, request.getHeartbeatTimeoutSeconds()));
+        }
+        if (request.getDisconnectAutoSubmit() != null) {
+            policy.setDisconnectAutoSubmit(request.getDisconnectAutoSubmit());
+        }
+        if (request.getSingleDeviceLogin() != null) {
+            policy.setSingleDeviceLogin(request.getSingleDeviceLogin());
+        }
+        if (request.getQuestionRandomizationEnabled() != null) {
+            policy.setQuestionRandomizationEnabled(request.getQuestionRandomizationEnabled());
+        }
+        if (request.getOneQuestionAtATimeMode() != null) {
+            policy.setOneQuestionAtATimeMode(request.getOneQuestionAtATimeMode());
+        }
+        if (request.getNoBackNavigationEnabled() != null) {
+            policy.setNoBackNavigationEnabled(request.getNoBackNavigationEnabled());
+        }
+        if (request.getHiddenTestCasesEnabled() != null) {
+            policy.setHiddenTestCasesEnabled(request.getHiddenTestCasesEnabled());
+        }
+
+        policy.setPolicyVersion((policy.getPolicyVersion() == null ? 0 : policy.getPolicyVersion()) + 1);
+        ProctoringPolicy savedPolicy = proctoringPolicyRepository.save(policy);
+        List<ProctoringSession> updatedSessions = syncPolicyToNonTerminalSessions(assessment, savedPolicy);
+        publishPolicyUpdateEvents(assessment, savedPolicy, updatedSessions);
+        return savedPolicy;
+    }
+
+    @Transactional
+    public ProctoringPolicy resetProctoringPolicy(Long assessmentId, String instructorEmail) {
+        Assessment assessment = getAssessmentById(assessmentId);
+        if (!assessment.getInstructor().getEmail().equals(instructorEmail)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "You do not own this assessment");
+        }
+        assertPolicyEditable(assessmentId);
+
+        ProctoringPolicy policy = ensureDefaultProctoringPolicy(assessment);
+        int nextVersion = (policy.getPolicyVersion() == null ? 0 : policy.getPolicyVersion()) + 1;
+
+        policy.setAiProctoring(true);
+        policy.setTabSwitchDetectionEnabled(true);
+        policy.setMultiTabDetectionEnabled(true);
+        policy.setTabSwitchLimit(2);
+        policy.setCopyPasteAllowed(false);
+        policy.setPasteInAnswersAllowed(false);
+        policy.setFullscreenRequired(true);
+        policy.setClipboardMonitoring(true);
+        policy.setRightClickDisabled(true);
+        policy.setKeyboardBlockingEnabled(true);
+        policy.setTextSelectionDisabled(true);
+        policy.setFaceDetectionEnabled(true);
+        policy.setMultipleFaceDetection(true);
+        policy.setAudioMonitoring(true);
+        policy.setWarningThreshold(3);
+        policy.setAutoTerminate(true);
+        policy.setMaxViolationLimit(5);
+        policy.setHeartbeatTimeoutSeconds(30);
+        policy.setDisconnectAutoSubmit(true);
+        policy.setSingleDeviceLogin(true);
+        policy.setQuestionRandomizationEnabled(true);
+        policy.setOneQuestionAtATimeMode(false);
+        policy.setNoBackNavigationEnabled(false);
+        policy.setHiddenTestCasesEnabled(true);
+        policy.setPolicyVersion(nextVersion);
+
+        ProctoringPolicy savedPolicy = proctoringPolicyRepository.save(policy);
+        List<ProctoringSession> updatedSessions = syncPolicyToNonTerminalSessions(assessment, savedPolicy);
+        publishPolicyUpdateEvents(assessment, savedPolicy, updatedSessions);
+        return savedPolicy;
+    }
+
+    @Transactional(readOnly = true)
+    public Map<String, Object> previewProctoringPolicy(Long assessmentId) {
+        ProctoringPolicy policy = getOrCreateProctoringPolicy(assessmentId);
+        Map<String, Object> summary = new LinkedHashMap<>();
+        summary.put("assessmentId", assessmentId);
+        summary.put("policyVersion", policy.getPolicyVersion());
+        summary.put("aiProctoring", policy.getAiProctoring());
+        Map<String, Object> securityControls = new LinkedHashMap<>();
+        securityControls.put("fullscreenRequired", policy.getFullscreenRequired());
+        securityControls.put("tabSwitchDetectionEnabled", policy.getTabSwitchDetectionEnabled());
+        securityControls.put("multiTabDetectionEnabled", policy.getMultiTabDetectionEnabled());
+        securityControls.put("tabSwitchLimit", policy.getTabSwitchLimit());
+        securityControls.put("copyPasteAllowed", policy.getCopyPasteAllowed());
+        securityControls.put("pasteInAnswersAllowed", policy.getPasteInAnswersAllowed());
+        securityControls.put("clipboardMonitoring", policy.getClipboardMonitoring());
+        securityControls.put("rightClickDisabled", policy.getRightClickDisabled());
+        securityControls.put("keyboardBlockingEnabled", policy.getKeyboardBlockingEnabled());
+        securityControls.put("textSelectionDisabled", policy.getTextSelectionDisabled());
+        securityControls.put("singleDeviceLogin", policy.getSingleDeviceLogin());
+        securityControls.put("heartbeatTimeoutSeconds", policy.getHeartbeatTimeoutSeconds());
+        securityControls.put("disconnectAutoSubmit", policy.getDisconnectAutoSubmit());
+        summary.put("securityControls", securityControls);
+        summary.put("aiMonitoring", Map.of(
+                "faceDetectionEnabled", policy.getFaceDetectionEnabled(),
+                "multipleFaceDetection", policy.getMultipleFaceDetection(),
+                "audioMonitoring", policy.getAudioMonitoring()
+        ));
+        summary.put("violationRules", Map.of(
+                "warningThreshold", policy.getWarningThreshold(),
+                "autoTerminate", policy.getAutoTerminate(),
+                "maxViolationLimit", policy.getMaxViolationLimit()
+        ));
+        summary.put("assessmentFlow", Map.of(
+            "questionRandomizationEnabled", policy.getQuestionRandomizationEnabled(),
+            "oneQuestionAtATimeMode", policy.getOneQuestionAtATimeMode(),
+            "noBackNavigationEnabled", policy.getNoBackNavigationEnabled(),
+            "hiddenTestCasesEnabled", policy.getHiddenTestCasesEnabled()
+        ));
+        summary.put("state", buildPolicyMutabilityState(assessmentId, policy));
+        summary.put("updatedAt", policy.getUpdatedAt());
+        return summary;
+    }
+
+    @Transactional(readOnly = true)
+    public Map<String, Object> getProctoringPolicyState(Long assessmentId, String instructorEmail) {
+        Assessment assessment = getAssessmentById(assessmentId);
+        if (!assessment.getInstructor().getEmail().equals(instructorEmail)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "You do not own this assessment");
+        }
+
+        ProctoringPolicy policy = ensureDefaultProctoringPolicy(assessment);
+        return buildPolicyMutabilityState(assessmentId, policy);
+    }
+
+    private ProctoringPolicy ensureDefaultProctoringPolicy(Assessment assessment) {
+        return proctoringPolicyRepository.findByAssessment_AssessmentId(assessment.getAssessmentId())
+                .orElseGet(() -> {
+                    ProctoringPolicy policy = ProctoringPolicy.builder()
+                            .assessment(assessment)
+                            .aiProctoring(true)
+                            .tabSwitchDetectionEnabled(true)
+                            .multiTabDetectionEnabled(true)
+                            .tabSwitchLimit(2)
+                            .copyPasteAllowed(false)
+                            .pasteInAnswersAllowed(false)
+                            .fullscreenRequired(true)
+                            .clipboardMonitoring(true)
+                            .rightClickDisabled(true)
+                            .keyboardBlockingEnabled(true)
+                            .textSelectionDisabled(true)
+                            .faceDetectionEnabled(true)
+                            .multipleFaceDetection(true)
+                            .audioMonitoring(true)
+                            .warningThreshold(3)
+                            .autoTerminate(true)
+                            .maxViolationLimit(5)
+                            .heartbeatTimeoutSeconds(30)
+                            .disconnectAutoSubmit(true)
+                            .singleDeviceLogin(true)
+                            .questionRandomizationEnabled(true)
+                            .oneQuestionAtATimeMode(false)
+                            .noBackNavigationEnabled(false)
+                            .hiddenTestCasesEnabled(true)
+                            .policyVersion(1)
+                            .build();
+                    assessment.setProctoringPolicy(policy);
+                    return proctoringPolicyRepository.save(policy);
+                });
+    }
+
+    private List<ProctoringSession> syncPolicyToNonTerminalSessions(Assessment assessment, ProctoringPolicy policy) {
+        List<ProctoringSession.SessionStatus> syncStatuses = List.of(
+                ProctoringSession.SessionStatus.PENDING_APPROVAL,
+                ProctoringSession.SessionStatus.APPROVED,
+                ProctoringSession.SessionStatus.IN_PROGRESS,
+                ProctoringSession.SessionStatus.RECONNECTED
+        );
+
+        List<ProctoringSession> sessions = proctoringSessionRepository
+                .findByAssessment_AssessmentIdAndStatusInOrderByStartedAtDesc(
+                        assessment.getAssessmentId(),
+                        syncStatuses
+                );
+
+        if (sessions.isEmpty()) {
+            return List.of();
+        }
+
+        String snapshotJson = buildPolicySnapshotJson(policy);
+        Integer policyVersion = policy.getPolicyVersion();
+
+        sessions.forEach(session -> {
+            session.setPolicySnapshotJson(snapshotJson);
+            session.setPolicyVersion(policyVersion);
+        });
+        return proctoringSessionRepository.saveAll(sessions);
+    }
+
+    private void publishPolicyUpdateEvents(
+            Assessment assessment,
+            ProctoringPolicy policy,
+            List<ProctoringSession> updatedSessions
+    ) {
+        Map<String, Object> policyPayload = new LinkedHashMap<>();
+        policyPayload.put("assessmentId", assessment.getAssessmentId());
+        policyPayload.put("policyVersion", policy.getPolicyVersion());
+        policyPayload.put("aiProctoring", Boolean.TRUE.equals(policy.getAiProctoring()));
+        policyPayload.put("audioMonitoring", Boolean.TRUE.equals(policy.getAudioMonitoring()));
+        policyPayload.put("faceDetectionEnabled", Boolean.TRUE.equals(policy.getFaceDetectionEnabled()));
+        policyPayload.put("multipleFaceDetection", Boolean.TRUE.equals(policy.getMultipleFaceDetection()));
+        policyPayload.put("clipboardMonitoring", Boolean.TRUE.equals(policy.getClipboardMonitoring()));
+        policyPayload.put("tabSwitchDetectionEnabled", Boolean.TRUE.equals(policy.getTabSwitchDetectionEnabled()));
+        policyPayload.put("multiTabDetectionEnabled", Boolean.TRUE.equals(policy.getMultiTabDetectionEnabled()));
+        policyPayload.put("rightClickDisabled", Boolean.TRUE.equals(policy.getRightClickDisabled()));
+        policyPayload.put("keyboardBlockingEnabled", Boolean.TRUE.equals(policy.getKeyboardBlockingEnabled()));
+        policyPayload.put("textSelectionDisabled", Boolean.TRUE.equals(policy.getTextSelectionDisabled()));
+        policyPayload.put("singleDeviceLogin", Boolean.TRUE.equals(policy.getSingleDeviceLogin()));
+        policyPayload.put("heartbeatTimeoutSeconds", policy.getHeartbeatTimeoutSeconds());
+        policyPayload.put("disconnectAutoSubmit", Boolean.TRUE.equals(policy.getDisconnectAutoSubmit()));
+        policyPayload.put("questionRandomizationEnabled", Boolean.TRUE.equals(policy.getQuestionRandomizationEnabled()));
+        policyPayload.put("oneQuestionAtATimeMode", Boolean.TRUE.equals(policy.getOneQuestionAtATimeMode()));
+        policyPayload.put("noBackNavigationEnabled", Boolean.TRUE.equals(policy.getNoBackNavigationEnabled()));
+        policyPayload.put("hiddenTestCasesEnabled", Boolean.TRUE.equals(policy.getHiddenTestCasesEnabled()));
+        policyPayload.put("timestamp", LocalDateTime.now().toString());
+
+        String aiEvent = Boolean.TRUE.equals(policy.getAiProctoring())
+                ? "AI_MONITORING_ENABLED"
+                : "AI_MONITORING_DISABLED";
+
+        Map<String, Object> assessmentEvent = new LinkedHashMap<>(policyPayload);
+        assessmentEvent.put("event", aiEvent);
+        assessmentEvent.put("eventType", aiEvent);
+        assessmentEvent.put("policy", policyPayload);
+        messagingTemplate.convertAndSend(
+                "/topic/proctoring/assessment/" + assessment.getAssessmentId() + "/alerts",
+                assessmentEvent
+        );
+
+        if (updatedSessions == null || updatedSessions.isEmpty()) {
+            return;
+        }
+
+        for (ProctoringSession session : updatedSessions) {
+            Map<String, Object> sessionEvent = new LinkedHashMap<>(assessmentEvent);
+            sessionEvent.put("sessionId", session.getSessionId());
+            sessionEvent.put("studentId", session.getStudent() == null ? null : session.getStudent().getUserId());
+            sessionEvent.put("studentName", session.getStudent() == null ? null : session.getStudent().getFullName());
+            sessionEvent.put("status", session.getStatus() == null ? null : session.getStatus().name());
+            messagingTemplate.convertAndSend(
+                    "/topic/proctoring/session/" + session.getSessionId() + "/status",
+                    sessionEvent
+            );
+        }
+    }
+
+    private String buildPolicySnapshotJson(ProctoringPolicy policy) {
+        Map<String, Object> snapshot = new LinkedHashMap<>();
+        snapshot.put("aiProctoring", policy.getAiProctoring());
+        snapshot.put("tabSwitchDetectionEnabled", policy.getTabSwitchDetectionEnabled());
+        snapshot.put("multiTabDetectionEnabled", policy.getMultiTabDetectionEnabled());
+        snapshot.put("tabSwitchLimit", policy.getTabSwitchLimit());
+        snapshot.put("copyPasteAllowed", policy.getCopyPasteAllowed());
+        snapshot.put("pasteInAnswersAllowed", policy.getPasteInAnswersAllowed());
+        snapshot.put("fullscreenRequired", policy.getFullscreenRequired());
+        snapshot.put("clipboardMonitoring", policy.getClipboardMonitoring());
+        snapshot.put("rightClickDisabled", policy.getRightClickDisabled());
+        snapshot.put("keyboardBlockingEnabled", policy.getKeyboardBlockingEnabled());
+        snapshot.put("textSelectionDisabled", policy.getTextSelectionDisabled());
+        snapshot.put("faceDetectionEnabled", policy.getFaceDetectionEnabled());
+        snapshot.put("multipleFaceDetection", policy.getMultipleFaceDetection());
+        snapshot.put("audioMonitoring", policy.getAudioMonitoring());
+        snapshot.put("warningThreshold", policy.getWarningThreshold());
+        snapshot.put("autoTerminate", policy.getAutoTerminate());
+        snapshot.put("maxViolationLimit", policy.getMaxViolationLimit());
+        snapshot.put("heartbeatTimeoutSeconds", policy.getHeartbeatTimeoutSeconds());
+        snapshot.put("disconnectAutoSubmit", policy.getDisconnectAutoSubmit());
+        snapshot.put("singleDeviceLogin", policy.getSingleDeviceLogin());
+        snapshot.put("questionRandomizationEnabled", policy.getQuestionRandomizationEnabled());
+        snapshot.put("oneQuestionAtATimeMode", policy.getOneQuestionAtATimeMode());
+        snapshot.put("noBackNavigationEnabled", policy.getNoBackNavigationEnabled());
+        snapshot.put("hiddenTestCasesEnabled", policy.getHiddenTestCasesEnabled());
+        snapshot.put("policyVersion", policy.getPolicyVersion());
+
+        try {
+            return objectMapper.writeValueAsString(snapshot);
+        } catch (JsonProcessingException ex) {
+            throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "Failed to build policy snapshot");
+        }
+    }
+
+    private Map<String, Object> buildPolicyMutabilityState(Long assessmentId, ProctoringPolicy policy) {
+        boolean hasActiveSession = hasPolicyLockingSession(assessmentId);
+        boolean editable = !hasActiveSession;
+
+        Map<String, Object> state = new LinkedHashMap<>();
+        state.put("assessmentId", assessmentId);
+        state.put("editable", editable);
+        state.put("status", editable ? "EDITABLE" : "LOCKED");
+        state.put("activeSessionInProgress", hasActiveSession);
+        state.put(
+            "message",
+            editable
+                ? "Policy can be updated until an exam session starts."
+                : "Policy updates are locked while sessions are active for this assessment."
+        );
+
+        if (policy != null) {
+            state.put("policyVersion", policy.getPolicyVersion());
+            state.put("updatedAt", policy.getUpdatedAt());
+        }
+
+        return state;
+    }
+
+    private boolean hasPolicyLockingSession(Long assessmentId) {
+        return proctoringSessionRepository.existsByAssessment_AssessmentIdAndStatusIn(
+                assessmentId,
+                POLICY_LOCK_STATUSES
+        );
+    }
+
+    private void assertPolicyEditable(Long assessmentId) {
+        if (hasPolicyLockingSession(assessmentId)) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Policy updates are locked while sessions are active for this assessment"
+            );
+        }
     }
 
     // ─── Private Helpers ─────────────────────────────────────────

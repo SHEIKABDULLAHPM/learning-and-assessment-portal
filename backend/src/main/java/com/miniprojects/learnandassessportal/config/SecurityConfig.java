@@ -5,6 +5,7 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
 import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
+import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
@@ -21,6 +22,7 @@ import java.util.stream.Collectors;
 
 @Configuration
 @EnableWebSecurity
+@EnableMethodSecurity
 public class SecurityConfig {
 
     private final JwtAuthenticationFilter jwtAuthenticationFilter;
@@ -43,7 +45,6 @@ public class SecurityConfig {
                 .authorizeHttpRequests(auth -> auth
                     .requestMatchers("/api/auth/**", "/error").permitAll()
                     .requestMatchers("/ws/**").permitAll()
-                    .requestMatchers("/api/proctoring/violations/report").permitAll()
                     .requestMatchers(HttpMethod.POST, "/api/courses/**").hasAnyRole("INSTRUCTOR", "ADMIN")
                     .requestMatchers(HttpMethod.PUT, "/api/courses/**").hasAnyRole("INSTRUCTOR", "ADMIN")
                     .requestMatchers(HttpMethod.DELETE, "/api/courses/**").hasAnyRole("INSTRUCTOR", "ADMIN")
@@ -60,7 +61,7 @@ public class SecurityConfig {
                     .requestMatchers(HttpMethod.PUT, "/api/practice-problems/**").hasAnyRole("INSTRUCTOR", "ADMIN")
                     .requestMatchers(HttpMethod.DELETE, "/api/practice-problems/**").hasAnyRole("INSTRUCTOR", "ADMIN")
                     .requestMatchers(HttpMethod.POST, "/api/assessments", "/api/assessments/ensure-for-course/**").hasAnyRole("INSTRUCTOR", "ADMIN")
-                    .requestMatchers(HttpMethod.PUT, "/api/assessments/*/settings", "/api/assessments/questions/**", "/api/assessments/slots/**").hasAnyRole("INSTRUCTOR", "ADMIN")
+                    .requestMatchers(HttpMethod.PUT, "/api/assessments/*/settings", "/api/assessments/*/proctoring-policy", "/api/assessments/questions/**", "/api/assessments/slots/**").hasAnyRole("INSTRUCTOR", "ADMIN")
                     .requestMatchers(HttpMethod.DELETE, "/api/assessments/**").hasAnyRole("INSTRUCTOR", "ADMIN")
                         .requestMatchers(
                             HttpMethod.POST,
@@ -69,6 +70,9 @@ public class SecurityConfig {
                             "/api/assessments/review/feedback"
                         ).hasAnyRole("INSTRUCTOR", "ADMIN")
                     .requestMatchers(HttpMethod.POST, "/api/assessments/*/book", "/api/assessments/run", "/api/assessments/submit", "/api/assessments/*/finish", "/api/assessments/review/request").hasRole("STUDENT")
+                    .requestMatchers(HttpMethod.POST, "/api/proctoring/violations/ingest").permitAll()
+                    .requestMatchers(HttpMethod.POST, "/api/assessments/*/proctoring-policy/reset").hasAnyRole("INSTRUCTOR", "ADMIN")
+                    .requestMatchers(HttpMethod.GET, "/api/assessments/*/proctoring-policy/state").hasAnyRole("INSTRUCTOR", "ADMIN")
                     .requestMatchers(HttpMethod.GET, "/api/assessments/*/my-questions", "/api/assessments/my-slots", "/api/assessments/my-results").hasRole("STUDENT")
                         .requestMatchers(HttpMethod.GET, "/api/courses/mine", "/api/assessments/mine", "/api/assessments/review/submissions", "/api/assessments/*/results").hasAnyRole("INSTRUCTOR", "ADMIN")
                         .requestMatchers(HttpMethod.GET, "/api/assessments/*/slots").hasAnyRole("INSTRUCTOR", "ADMIN")
@@ -83,17 +87,28 @@ public class SecurityConfig {
                             "/api/proctoring/sessions/*/end",
                             "/api/proctoring/sessions/*/heartbeat",
                                 "/api/proctoring/sessions/*/analyze-frame",
-                                "/api/proctoring/sessions/*/analyze-audio"
+                                "/api/proctoring/sessions/*/analyze-audio",
+                                "/api/proctoring/violations/report",
+                                "/api/proctoring/violation/event",
+                                "/api/proctoring/session/status/*"
                     ).hasRole("STUDENT")
+                    .requestMatchers(
+                                     "/api/proctoring/sessions/*/latest-frame",
+                                     "/api/proctoring/sessions/*/logs",
+                                     "/api/proctoring/integration/health")
+                        .hasAnyRole("FACULTY", "INSTRUCTOR", "ADMIN")
                     .requestMatchers("/api/proctoring/sessions/pending",
                                      "/api/proctoring/sessions/monitor",
                                      "/api/proctoring/sessions/*/approve",
                                      "/api/proctoring/sessions/*/reject",
                                      "/api/proctoring/sessions/*/warn",
                                      "/api/proctoring/sessions/*/terminate",
+                                     "/api/proctoring/session/terminate",
                                      "/api/proctoring/sessions/*/flag",
                                      "/api/proctoring/sessions/*/mark-invalid",
                                      "/api/proctoring/sessions/*/allow-rejoin",
+                                     "/api/proctoring/sessions/*/override",
+                                     "/api/proctoring/session/override",
                                      "/api/proctoring/assessments/*/logs",
                                      "/api/proctoring/assessments/*/summary")
                         .hasAnyRole("FACULTY", "INSTRUCTOR", "ADMIN")

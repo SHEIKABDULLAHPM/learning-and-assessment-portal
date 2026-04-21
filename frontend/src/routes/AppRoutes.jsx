@@ -29,6 +29,7 @@ import AssessmentResultPage from '../pages/Student/AssessmentResultPage';
 import ManageAssessmentsPage from '../pages/Instructor/ManageAssessmentsPage';
 import CreateAssessmentPage from '../pages/Instructor/CreateAssessmentPage';
 import AssessmentSettingsPage from '../pages/Instructor/AssessmentSettingsPage';
+import ExamSecuritySettingsPage from '../pages/Instructor/ExamSecuritySettingsPage';
 import ManageAssessmentQuestionsPage from '../pages/Instructor/ManageAssessmentQuestionsPage';
 import StudentAllocationsPage from '../pages/Instructor/StudentAllocationsPage';
 import AssessmentResultsPage from '../pages/Instructor/AssessmentResultsPage';
@@ -88,6 +89,7 @@ export default function AppRoutes() {
           <Route path="assessments" element={<ManageAssessmentsPage />} />
           <Route path="assessments/create" element={<CreateAssessmentPage />} />
           <Route path="assessments/:assessmentId/settings" element={<AssessmentSettingsPage />} />
+          <Route path="assessments/:assessmentId/security" element={<ExamSecuritySettingsPage />} />
           <Route path="assessments/:assessmentId/questions" element={<ManageAssessmentQuestionsPage />} />
           <Route path="assessments/:assessmentId/students" element={<StudentAllocationsPage />} />
           <Route path="assessments/:assessmentId/results" element={<AssessmentResultsPage />} />

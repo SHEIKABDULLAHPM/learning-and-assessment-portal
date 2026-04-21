@@ -44,15 +44,6 @@ class ProctoringAnalyzer:
         self._sessions: Dict[str, SessionState] = {}
         self._session_lock = threading.RLock()
 
-    def set_reference_embedding(self, session_id: str, embedding: np.ndarray) -> None:
-        with self._session_lock:
-            session = self._sessions.get(session_id)
-            if session is None:
-                session = SessionState()
-                self._sessions[session_id] = session
-            session.reference_embedding = embedding
-        logger.info("Reference embedding set for session %s", session_id)
-
     def get_or_create_session(self, session_id: str) -> SessionState:
         with self._session_lock:
             session = self._sessions.get(session_id)
@@ -74,7 +65,7 @@ class ProctoringAnalyzer:
         with self._session_lock:
             session = self.get_or_create_session(session_id)
             session.reference_embedding = embedding
-            logger.info(f"Reference embedding set for session {session_id}")
+            logger.info("Reference embedding set for session %s", session_id)
 
     def analyze_frame(self, session_id: str, frame: np.ndarray) -> List[dict]:
         if frame is None or frame.size == 0:
