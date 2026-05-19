@@ -7,7 +7,7 @@ RUN corepack enable && corepack prepare pnpm@9.12.3 --activate
 
 # Copy package files first for dependency caching
 COPY package.json pnpm-lock.yaml ./
-RUN pnpm install --frozen-lockfile
+RUN pnpm install --no-frozen-lockfile
 
 # Accept build args for Vite environment variables
 ARG VITE_GOOGLE_CLIENT_ID

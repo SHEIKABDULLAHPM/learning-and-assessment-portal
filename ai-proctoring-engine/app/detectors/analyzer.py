@@ -43,6 +43,7 @@ class ProctoringAnalyzer:
 
         self._sessions: Dict[str, SessionState] = {}
         self._session_lock = threading.RLock()
+        self._warmup_complete = False
 
     def get_or_create_session(self, session_id: str) -> SessionState:
         with self._session_lock:
@@ -51,6 +52,22 @@ class ProctoringAnalyzer:
                 session = SessionState()
                 self._sessions[session_id] = session
             return session
+
+    def warmup(self) -> None:
+        try:
+            self.yolo.ensure_loaded()
+            self.face_verifier.ensure_ready()
+            self._warmup_complete = True
+        except Exception as exc:
+            logger.warning("Model warmup failed: %s", exc)
+            self._warmup_complete = False
+
+    def model_status(self) -> Dict[str, object]:
+        return {
+            "yoloLoaded": self.yolo.is_loaded(),
+            "faceModelReady": self.face_verifier.is_ready(),
+            "warmupComplete": self._warmup_complete,
+        }
 
     def _resize_for_processing(self, frame: np.ndarray) -> np.ndarray:
         h, w = frame.shape[:2]

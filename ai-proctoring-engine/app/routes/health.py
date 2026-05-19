@@ -5,7 +5,7 @@ GET /health – lightweight liveness probe for Docker / load-balancer.
 """
 import logging
 
-from flask import Blueprint, jsonify
+from flask import Blueprint, jsonify, current_app
 
 from app.services.session_store import session_store
 
@@ -20,4 +20,5 @@ def health_check():
     return jsonify({
         "status": "healthy",
         "activeSessions": session_store.count(),
+        "models": current_app.analyzer.model_status(),
     })

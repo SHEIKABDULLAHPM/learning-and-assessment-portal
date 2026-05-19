@@ -59,6 +59,12 @@ class YOLODetector:
             logger.error("Failed to load YOLO model: %s", exc)
             raise
 
+    def is_loaded(self) -> bool:
+        return self._model is not None
+
+    def ensure_loaded(self) -> None:
+        self._load_model()
+
     def detect(self, frame: np.ndarray) -> Tuple[List[DetectionResult], int]:
         self._load_model()
         results: List[DetectionResult] = []

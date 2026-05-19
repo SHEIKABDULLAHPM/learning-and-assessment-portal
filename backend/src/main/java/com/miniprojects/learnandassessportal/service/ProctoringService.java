@@ -415,7 +415,7 @@ public class ProctoringService {
                     request.getReason(),
                     sessionId);
         }
-        if (shouldTerminateForSecurityReason(normalizedReason)) {
+        if (shouldTerminateForSecurityReason(normalizedReason) && STRICT_MONITORING_STATUSES.contains(session.getStatus())) {
             session = terminateSessionWithReason(
                     session,
                     normalizedReason,

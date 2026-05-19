@@ -35,6 +35,12 @@ class FaceVerifier:
                 logger.error("DeepFace init failed: %s", exc)
                 raise
 
+    def ensure_ready(self) -> None:
+        self._ensure_init()
+
+    def is_ready(self) -> bool:
+        return self._initialized
+
     def get_embedding_with_confidence(self, face_image: np.ndarray) -> Tuple[Optional[np.ndarray], Optional[float]]:
         self._ensure_init()
         if face_image is None or face_image.size == 0:

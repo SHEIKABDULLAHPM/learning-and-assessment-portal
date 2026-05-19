@@ -70,6 +70,7 @@ def _warmup_models(app: Flask) -> None:
                 warmup = np.zeros((480, 640, 3), dtype=np.uint8)
                 app.analyzer.analyze_frame("__warmup__", warmup)
                 app.analyzer.remove_session("__warmup__")
+                app.analyzer.warmup()
                 logger.info("Model warm-up complete.")
         except Exception as exc:
             logger.warning("Model warm-up failed: %s", exc)

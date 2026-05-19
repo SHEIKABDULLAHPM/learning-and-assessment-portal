@@ -136,11 +136,27 @@ export default function ProctoringSetupPage() {
               </div>
             </div>
 
-            <div className="p-6 space-y-4">
+            <div className="p-6 space-y-5">
               <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-800">
                 AI proctoring is disabled by the instructor for this assessment.
                 Browser security and backend secure-session monitoring are still enforced.
               </div>
+
+              <div className="space-y-3">
+                <h3 className="text-sm font-semibold text-gray-700">Pre-exam Checklist</h3>
+                <CheckItem label="Screen sharing access" checked={screenReady} icon={Monitor} />
+                <CheckItem label="Proctoring session created" checked={!!session} icon={Shield} />
+              </div>
+
+              <div className={`rounded-lg bg-gray-50 p-4 text-center ${statusColor[status] || 'text-gray-600'}`}>
+                <span className="text-sm font-medium">{statusMessage[status] || status}</span>
+                {(mediaErrors?.screen?.message || mediaErrors?.webcam?.message) && (
+                  <p className="mt-2 text-xs text-red-500">
+                    {mediaErrors?.screen?.message || mediaErrors?.webcam?.message}
+                  </p>
+                )}
+              </div>
+
               <button
                 onClick={startSession}
                 className="w-full rounded-xl bg-emerald-600 px-6 py-3 text-sm font-semibold text-white shadow-sm hover:bg-emerald-700 transition"

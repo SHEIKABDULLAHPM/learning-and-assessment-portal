@@ -10,10 +10,13 @@ import javax.crypto.spec.SecretKeySpec;
 import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
 import java.util.Base64;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 @Converter(autoApply = false)
 public class EncryptedStringConverter implements AttributeConverter<String, String> {
 
+    private static final Logger log = LoggerFactory.getLogger(EncryptedStringConverter.class);
     private static final SecureRandom SECURE_RANDOM = new SecureRandom();
     private static final int GCM_TAG_LENGTH_BITS = 128;
     private static final int IV_LENGTH_BYTES = 12;
@@ -43,7 +46,7 @@ public class EncryptedStringConverter implements AttributeConverter<String, Stri
 
     @Override
     public String convertToEntityAttribute(String dbData) {
-        if (dbData == null) {
+        if (dbData == null || dbData.isBlank()) {
             return null;
         }
         try {
@@ -62,7 +65,8 @@ public class EncryptedStringConverter implements AttributeConverter<String, Stri
             byte[] plaintext = cipher.doFinal(ciphertext);
             return new String(plaintext, StandardCharsets.UTF_8);
         } catch (Exception ex) {
-            throw new IllegalStateException("Failed to decrypt evidence", ex);
+            log.warn("Failed to decrypt evidence; returning null to avoid request failure.", ex);
+            return null;
         }
     }
 }

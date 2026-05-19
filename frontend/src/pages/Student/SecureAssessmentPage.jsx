@@ -251,13 +251,28 @@ export default function SecureAssessmentPage() {
     riskScore: hookRiskScore = 0,
     warningCount: hookWarningCount = 0,
     violationCount: hookViolationCount = 0,
+    requestFullscreen,
   } = secureExam;
   const examActivationRequestedRef = useRef(false);
+  const [isFullscreen, setIsFullscreen] = useState(
+    typeof document !== 'undefined' && !!document.fullscreenElement
+  );
 
   useEffect(() => {
     // Re-arm activation only when session context changes.
     examActivationRequestedRef.current = false;
   }, [sessionId]);
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return undefined;
+    const onFullscreenChange = () => {
+      setIsFullscreen(!!document.fullscreenElement);
+    };
+    document.addEventListener('fullscreenchange', onFullscreenChange);
+    return () => {
+      document.removeEventListener('fullscreenchange', onFullscreenChange);
+    };
+  }, []);
 
   useEffect(() => {
     if (loadingProctoringPolicy) {
@@ -514,9 +529,11 @@ export default function SecureAssessmentPage() {
   const isRunning = runMutation.isPending || submitMutation.isPending;
   const visibleResultRows = currentResult?.testResults?.filter((tr) => !tr.isHidden) || [];
   const hiddenResultCount = currentResult?.testResults?.filter((tr) => tr.isHidden).length || 0;
+  const fullscreenRequired = proctoringPolicy?.fullscreenRequired !== false;
   const requiresMonitoringPrompt =
-    aiProctoringEnabled &&
-    (!monitoringReady || ['MEDIA_SETUP_REQUIRED', 'RESUMING'].includes(proctoringStatus));
+    (aiProctoringEnabled &&
+      (!monitoringReady || ['MEDIA_SETUP_REQUIRED', 'RESUMING'].includes(proctoringStatus))) ||
+    (fullscreenRequired && !isFullscreen);
 
   return (
     <div className="h-screen flex flex-col bg-[#1e1e1e] overflow-hidden select-none">
@@ -574,6 +591,12 @@ export default function SecureAssessmentPage() {
                 <span>Screen sharing</span>
                 <span className={screenReady ? 'text-green-400' : 'text-red-300'}>{screenReady ? 'Ready' : 'Not connected'}</span>
               </div>
+              {fullscreenRequired && (
+                <div className="flex items-center justify-between rounded-lg bg-white/5 px-3 py-2">
+                  <span>Fullscreen</span>
+                  <span className={isFullscreen ? 'text-green-400' : 'text-red-300'}>{isFullscreen ? 'Active' : 'Required'}</span>
+                </div>
+              )}
               <div className="flex items-center justify-between rounded-lg bg-white/5 px-3 py-2">
                 <span>Monitoring session</span>
                 <span className="text-amber-300">{proctoringStatus}</span>
@@ -583,6 +606,9 @@ export default function SecureAssessmentPage() {
             <button
               onClick={() => {
                 examActivationRequestedRef.current = true;
+                if (fullscreenRequired) {
+                  requestFullscreen();
+                }
                 startExamSession().then((started) => {
                   if (!started) {
                     examActivationRequestedRef.current = false;

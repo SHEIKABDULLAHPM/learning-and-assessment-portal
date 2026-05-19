@@ -61,8 +61,6 @@ class ProctoringServiceWorkflowTest {
     private SimpMessagingTemplate messagingTemplate;
     @Mock
     private FrameCacheService frameCacheService;
-    @Mock
-    private AuditLogService auditLogService;
 
     @InjectMocks
     private ProctoringService proctoringService;

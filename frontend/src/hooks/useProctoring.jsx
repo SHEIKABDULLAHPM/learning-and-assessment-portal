@@ -11,15 +11,26 @@ import {
   getMyActiveSession,
   heartbeat,
 } from '../features/proctoring/proctoringService';
+import {
+  ensureCameraPermission,
+  ensureScreenPermission,
+  getMediaSessionSnapshot,
+  getMediaStreams,
+  releaseAllMediaStreams,
+  subscribeToMediaSession,
+  stopCameraStream,
+  stopScreenStream,
+} from '../features/proctoring/mediaSessionManager';
 import { isAiProctoringEnabled } from '../features/proctoring/proctoringPolicy';
 import useWebSocket from './useWebSocket';
 
-const CAPTURE_INTERVAL_MS = 1500; // send a frame every 1.5 seconds
+const CAPTURE_INTERVAL_MS = 1500;
 const HEARTBEAT_INTERVAL_MS = 10000;
 const SCREEN_MONITOR_INTERVAL_MS = 2000;
 const SCREEN_BLACK_THRESHOLD = 8;
 const SCREEN_BLACK_CONSECUTIVE_LIMIT = 3;
 const SCREEN_FREEZE_CONSECUTIVE_LIMIT = 6;
+const SCREEN_TRACK_FAILURE_LIMIT = 2;
 const VIOLATION_COOLDOWN_MS = 10000;
 const SCREEN_FRAME_SYNC_INTERVAL_MS = 2500;
 const FACE_CAPTURE_MAX_ATTEMPTS = 6;
@@ -35,7 +46,6 @@ const extractApiErrorMessage = (err, fallback) => {
 
   if (typeof data === 'string' && data.trim()) return data;
 
-  // Spring ProblemDetail shape may place useful text in title/detail.
   const problemTitle = typeof data?.title === 'string' ? data.title : null;
   const problemDetail = typeof data?.detail === 'string' ? data.detail : null;
   const problemStatus = Number.isFinite(Number(data?.status)) ? Number(data.status) : null;
@@ -78,12 +88,17 @@ export default function useProctoring({
   onWarning,
   onStatusChange,
 } = {}) {
+  const initialSharedMedia = getMediaSessionSnapshot();
   const [session, setSession] = useState(null);
   const [status, setStatus] = useState('IDLE');
   const [sessionToken, setSessionToken] = useState(null);
   const [runtimePolicy, setRuntimePolicy] = useState(null);
-  const [webcamReady, setWebcamReady] = useState(false);
-  const [screenReady, setScreenReady] = useState(false);
+  const [webcamReady, setWebcamReady] = useState(
+    Boolean(initialSharedMedia?.webcam?.stream && initialSharedMedia.webcam.status === 'ready')
+  );
+  const [screenReady, setScreenReady] = useState(
+    Boolean(initialSharedMedia?.screen?.stream && initialSharedMedia.screen.status === 'ready')
+  );
   const [identityVerification, setIdentityVerification] = useState({
     verified: false,
     confidence: null,
@@ -104,6 +119,7 @@ export default function useProctoring({
   const lastScreenFingerprintRef = useRef(null);
   const staleScreenCountRef = useRef(0);
   const blackScreenCountRef = useRef(0);
+  const screenTrackFailureCountRef = useRef(0);
   const lastViolationAtRef = useRef({});
   const lastScreenMediaSyncAtRef = useRef(0);
   const analysisInFlightRef = useRef(false);
@@ -115,6 +131,9 @@ export default function useProctoring({
   const audioInFlightRef = useRef(false);
   const aiProctoringEnabledRef = useRef(true);
   const audioMonitoringEnabledRef = useRef(true);
+  // Stable ref so syncFromSharedMedia can call safeMediaStatusUpdate
+  // without creating a forward-reference dependency (avoids TDZ in minified build).
+  const safeMediaStatusUpdateRef = useRef(null);
 
   const effectivePolicy = useMemo(
     () => ({
@@ -126,11 +145,113 @@ export default function useProctoring({
     [policy, runtimePolicy]
   );
   const aiProctoringEnabled = isAiProctoringEnabled(effectivePolicy);
+  const screenShareRequired = effectivePolicy?.screenMonitoring !== false;
 
   useEffect(() => {
     aiProctoringEnabledRef.current = aiProctoringEnabled;
     audioMonitoringEnabledRef.current = !!effectivePolicy.audioMonitoring;
   }, [aiProctoringEnabled, effectivePolicy.audioMonitoring]);
+
+  // Stable refs for values consumed inside the media-session subscriber.
+  // Using refs avoids re-subscribing every time session/sessionId changes,
+  // and avoids the forward-reference (TDZ) issue with safeMediaStatusUpdate.
+  const existingSessionIdRef = useRef(existingSessionId);
+  const sessionRef = useRef(session);
+  useEffect(() => { existingSessionIdRef.current = existingSessionId; }, [existingSessionId]);
+  useEffect(() => { sessionRef.current = session; }, [session]);
+
+  useEffect(() => {
+    const syncFromSharedMedia = () => {
+      const shared = getMediaSessionSnapshot();
+
+      const sharedWebcamTrack = shared.webcam?.stream
+        ?.getVideoTracks?.()
+        ?.find((track) => track.readyState === 'live');
+      if (shared.webcam?.stream && sharedWebcamTrack) {
+        streamRef.current = shared.webcam.stream;
+        setWebcamReady(true);
+        setMediaErrors((prev) => ({ ...prev, webcam: null }));
+        if (videoRef.current && videoRef.current.srcObject !== shared.webcam.stream) {
+          videoRef.current.srcObject = shared.webcam.stream;
+          videoRef.current.play?.().catch(() => {});
+        }
+      } else if (shared.webcam?.stream && !sharedWebcamTrack) {
+        stopCameraStream();
+      } else {
+        if (streamRef.current) {
+          streamRef.current = null;
+          setWebcamReady(false);
+          if (videoRef.current) {
+            videoRef.current.srcObject = null;
+          }
+
+          const currentSessionId = existingSessionIdRef.current || sessionRef.current?.sessionId;
+          if (currentSessionId && safeMediaStatusUpdateRef.current) {
+            safeMediaStatusUpdateRef.current(currentSessionId, {
+              webcamReady: false,
+              reason: 'WEBCAM_STREAM_ENDED',
+            }, {
+              context: 'webcam-stream-ended',
+              retries: 1,
+              suppressWarning: true,
+            }).catch(() => {});
+          }
+
+          setMediaErrors((prev) => ({
+            ...prev,
+            webcam: shared.webcam?.error || {
+              message: 'Camera stream stopped. Re-enable the camera to continue the assessment.',
+              code: 'WEBCAM_ENDED',
+            },
+          }));
+        }
+      }
+
+      if (shared.screen?.stream) {
+        screenStreamRef.current = shared.screen.stream;
+        setScreenReady(true);
+        setMediaErrors((prev) => ({ ...prev, screen: null }));
+      } else {
+        if (screenStreamRef.current) {
+          if (screenMonitorRef.current) {
+            clearInterval(screenMonitorRef.current);
+            screenMonitorRef.current = null;
+          }
+          if (screenVideoElRef.current) {
+            screenVideoElRef.current.srcObject = null;
+            screenVideoElRef.current = null;
+          }
+          screenCanvasElRef.current = null;
+          screenStreamRef.current = null;
+          setScreenReady(false);
+
+          const currentSessionId = existingSessionIdRef.current || sessionRef.current?.sessionId;
+          if (currentSessionId && safeMediaStatusUpdateRef.current) {
+            safeMediaStatusUpdateRef.current(currentSessionId, {
+              screenReady: false,
+              reason: 'SCREEN_SHARE_ENDED',
+            }, {
+              context: 'screen-share-ended',
+              retries: 1,
+              suppressWarning: true,
+            }).catch(() => {});
+          }
+
+          setMediaErrors((prev) => ({
+            ...prev,
+            screen: shared.screen?.error || {
+              message: 'Screen sharing stopped. Please share your screen again.',
+              code: 'SCREEN_ENDED',
+            },
+          }));
+        }
+      }
+    };
+
+    syncFromSharedMedia();
+    return subscribeToMediaSession(syncFromSharedMedia);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const emitViolation = useCallback(
     (violationType, message, details = {}) => {
@@ -304,7 +425,10 @@ export default function useProctoring({
     [onWarning]
   );
 
-  // WebSocket for real-time updates
+  // Keep the stable ref up-to-date after every render so syncFromSharedMedia
+  // (which runs in a subscription callback) always calls the latest version.
+  safeMediaStatusUpdateRef.current = safeMediaStatusUpdate;
+
   const sessionId = session?.sessionId;
 
   const handleWsMessage = useCallback(
@@ -355,29 +479,39 @@ export default function useProctoring({
 
   const initWebcam = useCallback(async () => {
     try {
-      if (!navigator.mediaDevices?.getUserMedia) {
-        setMediaErrors({
-          webcam: {
-            message: 'Camera APIs are not available in this browser.',
-            code: 'NOT_SUPPORTED',
-          },
-        });
+      const shared = getMediaStreams();
+      const sharedTrack = shared.webcam?.getVideoTracks?.()?.find((track) => track.readyState === 'live');
+      if (shared.webcam && sharedTrack) {
+        streamRef.current = shared.webcam;
+        if (videoRef.current) {
+          videoRef.current.srcObject = shared.webcam;
+          videoRef.current.play?.().catch(() => {});
+        }
+        setWebcamReady(true);
+        setMediaErrors((prev) => ({ ...prev, webcam: null }));
+        return true;
+      }
+      if (shared.webcam && !sharedTrack) {
+        stopCameraStream();
+      }
+
+      const result = await ensureCameraPermission();
+      if (!result.ok || !result.stream) {
         setWebcamReady(false);
+        setMediaErrors((prev) => ({
+          ...prev,
+          webcam: result.error || {
+            message: 'Unable to access camera. Please allow permissions and retry.',
+            code: 'WEBCAM_ERROR',
+          },
+        }));
         return false;
       }
 
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: {
-          width: { ideal: 960, max: 1280 },
-          height: { ideal: 540, max: 720 },
-          frameRate: { ideal: 15, max: 24 },
-          facingMode: 'user',
-        },
-        audio: true,
-      });
-      streamRef.current = stream;
+      streamRef.current = result.stream;
       if (videoRef.current) {
-        videoRef.current.srcObject = stream;
+        videoRef.current.srcObject = result.stream;
+        videoRef.current.play?.().catch(() => {});
       }
       setWebcamReady(true);
       setMediaErrors((prev) => ({ ...prev, webcam: null }));
@@ -402,36 +536,43 @@ export default function useProctoring({
         clearInterval(screenMonitorRef.current);
         screenMonitorRef.current = null;
       }
-      if (screenVideoElRef.current) {
-        screenVideoElRef.current.srcObject = null;
-        screenVideoElRef.current = null;
+
+      const shared = getMediaStreams();
+      const sharedTrack = shared.screen?.getVideoTracks?.()?.find((track) => track.readyState === 'live');
+      if (shared.screen && sharedTrack) {
+        screenStreamRef.current = shared.screen;
+        setScreenReady(true);
+        setMediaErrors((prev) => ({ ...prev, screen: null }));
+        const currentSessionId = existingSessionId || session?.sessionId;
+        if (currentSessionId) {
+          safeMediaStatusUpdate(currentSessionId, {
+            screenReady: true,
+            reason: 'SCREEN_SHARE_READY',
+          }, {
+            context: 'screen-share-ready',
+            retries: 2,
+          }).catch(() => {});
+        }
+        return true;
       }
-      if (screenStreamRef.current) {
-        screenStreamRef.current.getTracks().forEach((t) => {
-          t.onended = null;
-          t.onmute = null;
-          t.stop();
-        });
-        screenStreamRef.current = null;
+      if (shared.screen && !sharedTrack) {
+        stopScreenStream();
       }
 
-      if (!navigator.mediaDevices?.getDisplayMedia) {
+      const result = await ensureScreenPermission();
+      if (!result.ok || !result.stream) {
+        setScreenReady(false);
         setMediaErrors((prev) => ({
           ...prev,
-          screen: {
-            message: 'Screen sharing APIs are not available in this browser.',
-            code: 'NOT_SUPPORTED',
+          screen: result.error || {
+            message: 'Unable to start screen sharing. Please allow permissions and retry.',
+            code: 'SCREEN_ERROR',
           },
         }));
-        setScreenReady(false);
         return false;
       }
 
-      const stream = await navigator.mediaDevices.getDisplayMedia({
-        video: true,
-        audio: false,
-      });
-
+      const stream = result.stream;
       const [videoTrack] = stream.getVideoTracks();
       if (videoTrack) {
         const settings = videoTrack.getSettings?.() || {};
@@ -444,11 +585,16 @@ export default function useProctoring({
           );
         }
 
+        const priorMute = videoTrack.onmute;
+        const priorEnded = videoTrack.onended;
+
         videoTrack.onmute = () => {
+          priorMute?.();
           emitViolation('screen-muted', 'Screen share became unavailable or was switched away.');
         };
 
         videoTrack.onended = () => {
+          priorEnded?.();
           emitViolation('screen-share-ended', 'Screen sharing stopped during the exam.');
           if (screenMonitorRef.current) {
             clearInterval(screenMonitorRef.current);
@@ -554,6 +700,9 @@ export default function useProctoring({
       video.srcObject = stream;
       screenVideoElRef.current = video;
       video.play().catch(() => {});
+    } else if (screenVideoElRef.current.srcObject !== stream) {
+      screenVideoElRef.current.srcObject = stream;
+      screenVideoElRef.current.play().catch(() => {});
     }
 
     if (!screenCanvasElRef.current) {
@@ -563,17 +712,59 @@ export default function useProctoring({
       screenCanvasElRef.current = canvas;
     }
 
+    const handleScreenTrackFailure = (message, code) => {
+      screenTrackFailureCountRef.current += 1;
+      if (screenTrackFailureCountRef.current < SCREEN_TRACK_FAILURE_LIMIT) {
+        return;
+      }
+
+      screenTrackFailureCountRef.current = 0;
+      if (screenMonitorRef.current) {
+        clearInterval(screenMonitorRef.current);
+        screenMonitorRef.current = null;
+      }
+      if (screenVideoElRef.current) {
+        screenVideoElRef.current.srcObject = null;
+        screenVideoElRef.current = null;
+      }
+      screenCanvasElRef.current = null;
+      lastScreenFingerprintRef.current = null;
+      staleScreenCountRef.current = 0;
+      blackScreenCountRef.current = 0;
+      screenStreamRef.current = null;
+      setScreenReady(false);
+      setMediaErrors((prev) => ({
+        ...prev,
+        screen: {
+          message,
+          code,
+        },
+      }));
+
+      const currentSessionId = existingSessionIdRef.current || sessionRef.current?.sessionId;
+      const safeUpdate = safeMediaStatusUpdateRef.current;
+      if (currentSessionId && safeUpdate) {
+        safeUpdate(currentSessionId, { screenReady: false }, {
+          context: 'screen-track-failed',
+          retries: 1,
+          suppressWarning: true,
+        }).catch(() => {});
+      }
+    };
+
     screenMonitorRef.current = setInterval(() => {
       const screenTrack = screenStreamRef.current?.getVideoTracks?.()[0];
       if (!screenTrack) {
-        emitViolation('screen-track-missing', 'Screen sharing track is missing.');
+        handleScreenTrackFailure('Screen sharing track is missing. Please re-share your screen.', 'SCREEN_TRACK_MISSING');
         return;
       }
 
       if (screenTrack.readyState !== 'live') {
-        emitViolation('screen-track-ended', 'Screen sharing track is no longer live.');
+        handleScreenTrackFailure('Screen sharing track ended. Please re-share your screen.', 'SCREEN_TRACK_ENDED');
         return;
       }
+
+      screenTrackFailureCountRef.current = 0;
 
       if (screenTrack.muted) {
         emitViolation('screen-muted', 'Screen sharing track is muted.');
@@ -598,15 +789,16 @@ export default function useProctoring({
       ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
 
       const now = Date.now();
-      const currentSessionId = existingSessionId || session?.sessionId;
-      if (currentSessionId && now - lastScreenMediaSyncAtRef.current >= SCREEN_FRAME_SYNC_INTERVAL_MS) {
+      const currentSessionId = existingSessionIdRef.current || sessionRef.current?.sessionId;
+      const safeUpdate = safeMediaStatusUpdateRef.current;
+      if (currentSessionId && safeUpdate && now - lastScreenMediaSyncAtRef.current >= SCREEN_FRAME_SYNC_INTERVAL_MS) {
         if (screenSyncInFlightRef.current) {
           return;
         }
         lastScreenMediaSyncAtRef.current = now;
         screenSyncInFlightRef.current = true;
         const screenFrameBase64 = canvas.toDataURL('image/jpeg', 0.5).split(',')[1];
-        safeMediaStatusUpdate(currentSessionId, {
+        safeUpdate(currentSessionId, {
           screenReady: true,
           screenFrameBase64,
           reason: 'SCREEN_FRAME_SYNC',
@@ -656,7 +848,7 @@ export default function useProctoring({
         lastScreenFingerprintRef.current = fingerprint;
       }
     }, SCREEN_MONITOR_INTERVAL_MS);
-  }, [emitViolation, existingSessionId, safeMediaStatusUpdate, session]);
+  }, [emitViolation]);
 
   const captureFrame = useCallback(() => {
     const video = videoRef.current;
@@ -841,10 +1033,18 @@ export default function useProctoring({
 
     try {
       if (!aiProctoringEnabled) {
+        if (screenShareRequired) {
+          const screenOk = screenReady || (await initScreenShare());
+          if (!screenOk) {
+            setStatus('MEDIA_SETUP_REQUIRED');
+            return false;
+          }
+          startScreenMonitor();
+        }
         const data = await startProctoringSession(assessmentId, {
           studentId,
           webcamReady: false,
-          screenReady: false,
+          screenReady: screenShareRequired && (screenReady || !!screenStreamRef.current),
           ...buildDeviceContext(),
         });
         setSession(data);
@@ -860,6 +1060,7 @@ export default function useProctoring({
 
       const screenOk = await initScreenShare();
       if (!screenOk) {
+        releaseAllMediaStreams();
         stopWebcam();
         setStatus('MEDIA_SETUP_REQUIRED');
         return false;
@@ -878,9 +1079,6 @@ export default function useProctoring({
         const statusCode = startErr?.response?.status;
         const startErrMessage = extractApiErrorMessage(startErr, START_SETUP_ERROR_MESSAGE);
 
-        // Recover from race/duplication errors by reusing the student's active session.
-        // Do not run this fallback for unrelated 400s (role mismatch, bad payload, auth state),
-        // because that can hide the real backend error with a generic secondary failure.
         if (shouldRecoverFromDuplicateSessionStartError(statusCode, startErrMessage)) {
           try {
             const existing = await getMyActiveSession(assessmentId);
@@ -991,6 +1189,8 @@ export default function useProctoring({
     safeMediaStatusUpdate,
     aiProctoringEnabled,
     buildDeviceContext,
+    screenReady,
+    screenShareRequired,
   ]);
 
   const startExamSession = useCallback(async () => {
@@ -1007,6 +1207,15 @@ export default function useProctoring({
       if (!aiProctoringEnabled) {
         if (sessionToken) {
           return true;
+        }
+
+        if (screenShareRequired) {
+          const screenOk = screenReady || (await initScreenShare());
+          if (!screenOk) {
+            setStatus('MEDIA_SETUP_REQUIRED');
+            return false;
+          }
+          startScreenMonitor();
         }
 
         const data = await startApprovedSession(targetSessionId);
@@ -1061,10 +1270,12 @@ export default function useProctoring({
     startAnalysisLoop,
     startScreenMonitor,
     aiProctoringEnabled,
+    screenShareRequired,
   ]);
 
   const endSession = useCallback(async () => {
     stopAnalysisLoop();
+    releaseAllMediaStreams();
     stopWebcam();
     stopScreenShare();
     if (session?.sessionId) {
@@ -1109,10 +1320,12 @@ export default function useProctoring({
         const data = await getSessionStatus(existingSessionId);
         if (cancelled) return;
 
-        // getDisplayMedia must be called from a user gesture in most browsers,
-        // so we intentionally do not auto-request media during resume.
         if (!aiProctoringEnabled) {
-          setStatus(data?.status || 'APPROVED');
+          if (screenShareRequired && !screenReady) {
+            setStatus('MEDIA_SETUP_REQUIRED');
+          } else {
+            setStatus(data?.status || 'APPROVED');
+          }
           return;
         }
 
@@ -1133,15 +1346,13 @@ export default function useProctoring({
     return () => {
       cancelled = true;
     };
-  }, [existingSessionId, enabled, webcamReady, screenReady, aiProctoringEnabled]);
+  }, [existingSessionId, enabled, webcamReady, screenReady, aiProctoringEnabled, screenShareRequired]);
 
   useEffect(() => {
     return () => {
       stopAnalysisLoop();
-      stopWebcam();
-      stopScreenShare();
     };
-  }, [stopAnalysisLoop, stopWebcam, stopScreenShare]);
+  }, [stopAnalysisLoop]);
 
   useEffect(() => {
     const stream = streamRef.current;
@@ -1173,10 +1384,10 @@ export default function useProctoring({
   const hasSession = !!(existingSessionId || session?.sessionId);
   const monitoringReady = aiProctoringEnabled
     ? webcamReady && screenReady && hasSession
-    : hasSession;
+    : (hasSession && (!screenShareRequired || screenReady));
   const streamHealth = aiProctoringEnabled
     ? (webcamReady && screenReady ? 'HEALTHY' : 'OFFLINE')
-    : (hasSession ? 'HEALTHY' : 'OFFLINE');
+    : ((hasSession && (!screenShareRequired || screenReady)) ? 'HEALTHY' : 'OFFLINE');
 
   return {
     session,
