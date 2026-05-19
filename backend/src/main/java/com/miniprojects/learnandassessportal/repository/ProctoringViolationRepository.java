@@ -4,6 +4,7 @@ import com.miniprojects.learnandassessportal.model.ProctoringViolation;
 import org.springframework.data.jpa.repository.JpaRepository;
 
 import java.util.List;
+import java.time.LocalDateTime;
 
 public interface ProctoringViolationRepository extends JpaRepository<ProctoringViolation, Long> {
 
@@ -12,6 +13,8 @@ public interface ProctoringViolationRepository extends JpaRepository<ProctoringV
     List<ProctoringViolation> findBySession_Assessment_AssessmentIdOrderByDetectedAtDesc(Long assessmentId);
 
     List<ProctoringViolation> findBySession_SessionIdInOrderByDetectedAtDesc(List<String> sessionIds);
+
+    long deleteByDetectedAtBefore(LocalDateTime cutoff);
 
     void deleteBySession_Assessment_Course_CourseId(Integer courseId);
 }

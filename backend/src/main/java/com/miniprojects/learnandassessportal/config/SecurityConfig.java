@@ -113,7 +113,7 @@ public class SecurityConfig {
                                      "/api/proctoring/assessments/*/summary")
                         .hasAnyRole("FACULTY", "INSTRUCTOR", "ADMIN")
                     .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
-                        .requestMatchers(HttpMethod.GET, "/api/courses/**", "/api/modules/**").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/courses/**", "/api/modules/**").authenticated()
                         .requestMatchers(HttpMethod.GET, "/api/code/languages").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/assessments/available").permitAll()
                         .anyRequest().authenticated()

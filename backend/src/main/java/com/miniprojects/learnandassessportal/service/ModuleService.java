@@ -7,9 +7,11 @@ import com.miniprojects.learnandassessportal.repository.CourseRepository;
 import com.miniprojects.learnandassessportal.repository.ModuleRepository;
 import com.miniprojects.learnandassessportal.repository.QuizAttemptRepository;
 import com.miniprojects.learnandassessportal.repository.QuizRepository;
-import org.springframework.beans.factory.annotation.Autowired;
+import com.miniprojects.learnandassessportal.security.AuthorizationPolicyService;
+import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
@@ -17,16 +19,23 @@ import org.springframework.web.server.ResponseStatusException;
 import java.util.List;
 
 @Service
+@RequiredArgsConstructor
 public class ModuleService {
-    @Autowired private CourseRepository courseRepository;
-    @Autowired private ModuleRepository moduleRepository;
-    @Autowired private QuizAttemptRepository quizAttemptRepository;
-    @Autowired private QuizRepository quizRepository;
-    @Autowired private JdbcTemplate jdbcTemplate;
+    private static final String MODULE_NOT_FOUND = "Module not found with ID: ";
 
-    public Module createModule(Integer courseId, ModuleRequest request) {
+    private final CourseRepository courseRepository;
+    private final ModuleRepository moduleRepository;
+    private final QuizAttemptRepository quizAttemptRepository;
+    private final QuizRepository quizRepository;
+    private final JdbcTemplate jdbcTemplate;
+    private final AuthorizationPolicyService authorizationPolicyService;
+
+    @PreAuthorize("hasAuthority('MODULE_EDIT')")
+    public Module createModule(Integer courseId, ModuleRequest request, String instructorEmail) {
+        authorizationPolicyService.assertCourseOwner(courseId, instructorEmail);
         Course course = courseRepository.findById(courseId)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Course not found with ID: " + courseId));
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
+                    "Course not found with ID: " + courseId));
 
         Module module = new Module();
         module.setTitle(request.getTitle());
@@ -44,12 +53,16 @@ public class ModuleService {
 
     public Module getModuleById(Integer moduleId) {
         return moduleRepository.findById(moduleId)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Module not found with ID: " + moduleId));
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
+                    MODULE_NOT_FOUND + moduleId));
     }
 
-    public Module updateModule(Integer moduleId, ModuleRequest request) {
+    @PreAuthorize("hasAuthority('MODULE_EDIT')")
+    public Module updateModule(Integer moduleId, ModuleRequest request, String instructorEmail) {
+        authorizationPolicyService.assertModuleOwner(moduleId, instructorEmail);
         Module module = moduleRepository.findById(moduleId)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Module not found with ID: " + moduleId));
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
+                    MODULE_NOT_FOUND + moduleId));
 
         if (request.getTitle() != null) {
             module.setTitle(request.getTitle());
@@ -62,9 +75,12 @@ public class ModuleService {
     }
 
     @Transactional
-    public void deleteModule(Integer moduleId) {
+    @PreAuthorize("hasAuthority('MODULE_EDIT')")
+    public void deleteModule(Integer moduleId, String instructorEmail) {
+        authorizationPolicyService.assertModuleOwner(moduleId, instructorEmail);
         Module module = moduleRepository.findById(moduleId)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Module not found with ID: " + moduleId));
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
+                    MODULE_NOT_FOUND + moduleId));
         cleanupUploadedFiles(moduleId);
         quizAttemptRepository.deleteByQuiz_Module_ModuleId(moduleId);
         quizRepository.deleteByModule_ModuleId(moduleId);
@@ -74,8 +90,7 @@ public class ModuleService {
     private void cleanupUploadedFiles(Integer moduleId) {
         Integer tableExists = jdbcTemplate.queryForObject(
                 "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'uploaded_files'",
-                Integer.class
-        );
+                Integer.class);
         if (tableExists != null && tableExists > 0) {
             jdbcTemplate.update("DELETE FROM uploaded_files WHERE module_id = ?", moduleId);
         }

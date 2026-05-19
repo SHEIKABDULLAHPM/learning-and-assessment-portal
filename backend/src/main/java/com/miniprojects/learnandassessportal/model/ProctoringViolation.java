@@ -2,6 +2,7 @@ package com.miniprojects.learnandassessportal.model;
 
 import jakarta.persistence.*;
 import lombok.*;
+import com.miniprojects.learnandassessportal.security.EncryptedStringConverter;
 
 import java.time.LocalDateTime;
 
@@ -30,6 +31,7 @@ public class ProctoringViolation {
     private Double confidence;
 
     @Column(columnDefinition = "TEXT")
+    @Convert(converter = EncryptedStringConverter.class)
     private String details;
 
     private String frameId;

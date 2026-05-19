@@ -18,21 +18,30 @@ public class JwtUtils {
     private final SecretKey jwtSecretKey;
     private final long accessTokenExpiryMs;
     private final String issuer;
+    private final String audience;
 
     public JwtUtils(
             @Value("${jwt.secret:change-me-to-a-long-64-byte-secret-for-dev-only-please-0123456789}") String jwtSecret,
             @Value("${jwt.access-minutes:15}") long accessMinutes,
-            @Value("${jwt.issuer:lap-auth}") String issuer
-    ) {
+            @Value("${jwt.issuer:lap-auth}") String issuer,
+            @Value("${jwt.audience:lap-clients}") String audience) {
+        if (jwtSecret == null || jwtSecret.getBytes(StandardCharsets.UTF_8).length < 32) {
+            throw new IllegalStateException("JWT secret must be at least 32 bytes");
+        }
+        if (jwtSecret.contains("change-me")) {
+            throw new IllegalStateException("JWT secret must be overridden in production");
+        }
         this.jwtSecretKey = Keys.hmacShaKeyFor(jwtSecret.getBytes(StandardCharsets.UTF_8));
         this.accessTokenExpiryMs = accessMinutes * 60_000L;
         this.issuer = issuer;
+        this.audience = audience;
     }
 
     public String generateAccessToken(User user) {
         return Jwts.builder()
                 .id(UUID.randomUUID().toString())
                 .issuer(issuer)
+            .audience().add(audience).and()
                 .subject(user.getEmail())
                 .claim("role", user.getRole().toString())
                 .claim("userId", user.getUserId())
@@ -55,11 +64,11 @@ public class JwtUtils {
     public Integer getUserIdFromToken(String token) {
         Claims claims = parseClaims(token);
         Object userIdClaim = claims.get("userId");
-        if (userIdClaim instanceof Integer) {
-            return (Integer) userIdClaim;
+        if (userIdClaim instanceof Integer integer) {
+            return integer;
         }
-        if (userIdClaim instanceof Number) {
-            return ((Number) userIdClaim).intValue();
+        if (userIdClaim instanceof Number number) {
+            return number.intValue();
         }
         return null;
     }
@@ -74,10 +83,21 @@ public class JwtUtils {
     }
 
     private Claims parseClaims(String token) {
-        return Jwts.parser()
+        Claims claims = Jwts.parser()
                 .verifyWith(jwtSecretKey)
                 .build()
                 .parseSignedClaims(token)
                 .getPayload();
+        if (claims.getIssuer() == null || !claims.getIssuer().equals(issuer)) {
+            throw new IllegalArgumentException("Invalid token issuer");
+        }
+        if (claims.getAudience() == null || !claims.getAudience().contains(audience)) {
+            throw new IllegalArgumentException("Invalid token audience");
+        }
+        Date expiration = claims.getExpiration();
+        if (expiration == null || expiration.before(new Date())) {
+            throw new IllegalArgumentException("Token expired");
+        }
+        return claims;
     }
 }

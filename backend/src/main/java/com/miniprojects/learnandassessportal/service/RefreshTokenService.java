@@ -5,6 +5,7 @@ import com.miniprojects.learnandassessportal.model.RefreshToken;
 import com.miniprojects.learnandassessportal.model.User;
 import com.miniprojects.learnandassessportal.repository.RefreshTokenRepository;
 import com.miniprojects.learnandassessportal.utils.JwtUtils;
+import com.miniprojects.learnandassessportal.service.AuditLogService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
@@ -17,6 +18,7 @@ import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.time.LocalDateTime;
 import java.util.Base64;
+import java.util.Map;
 
 @Service
 @RequiredArgsConstructor
@@ -24,6 +26,7 @@ public class RefreshTokenService {
 
     private final RefreshTokenRepository refreshTokenRepository;
     private final JwtUtils jwtUtils;
+    private final AuditLogService auditLogService;
 
     @Value("${jwt.refresh-days:14}")
     private long refreshDays;
@@ -52,6 +55,20 @@ public class RefreshTokenService {
             existing.setRevokedAt(now);
             refreshTokenRepository.save(existing);
             revoked += 1;
+        }
+        if (revoked > 0) {
+            auditLogService.logEvent(
+                    user.getEmail(),
+                    user.getRole() == null ? null : user.getRole().name(),
+                    "SESSION",
+                    String.valueOf(user.getUserId()),
+                    "REFRESH_SESSION_REVOKED",
+                    null,
+                    Map.of("revokedSessions", revoked),
+                    ip,
+                    userAgent,
+                    "Refresh token rotation"
+            );
         }
 
         String rawToken = generateRawToken();
@@ -94,6 +111,18 @@ public class RefreshTokenService {
         User user = existing.getUser();
         String newRefreshToken = issueRefreshToken(user, ip, userAgent);
         String accessToken = jwtUtils.generateAccessToken(user);
+        auditLogService.logEvent(
+            user.getEmail(),
+            user.getRole() == null ? null : user.getRole().name(),
+            "SESSION",
+            String.valueOf(user.getUserId()),
+            "REFRESH_ROTATED",
+            null,
+            Map.of("issuedAt", LocalDateTime.now().toString()),
+            ip,
+            userAgent,
+            "Refresh rotation"
+        );
         return new AuthTokens(accessToken, newRefreshToken, user.getRole().name(), user.getUserId());
     }
 
@@ -107,6 +136,21 @@ public class RefreshTokenService {
                 .ifPresent(token -> {
                     token.setRevokedAt(LocalDateTime.now());
                     refreshTokenRepository.save(token);
+                    User user = token.getUser();
+                    if (user != null) {
+                        auditLogService.logEvent(
+                                user.getEmail(),
+                                user.getRole() == null ? null : user.getRole().name(),
+                                "SESSION",
+                                String.valueOf(user.getUserId()),
+                                "REFRESH_REVOKED",
+                                null,
+                                Map.of("revokedAt", LocalDateTime.now().toString()),
+                                token.getIpAddress(),
+                                token.getUserAgent(),
+                                "Logout"
+                        );
+                    }
                 });
     }
 

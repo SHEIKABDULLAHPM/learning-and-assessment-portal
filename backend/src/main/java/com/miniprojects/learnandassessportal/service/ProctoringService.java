@@ -11,6 +11,9 @@ import com.miniprojects.learnandassessportal.repository.AssessmentRepository;
 import com.miniprojects.learnandassessportal.repository.ProctoringSessionRepository;
 import com.miniprojects.learnandassessportal.repository.ProctoringViolationRepository;
 import com.miniprojects.learnandassessportal.repository.UserRepository;
+import com.miniprojects.learnandassessportal.repository.ProctoringActionApprovalRepository;
+import com.miniprojects.learnandassessportal.security.AuthorizationPolicyService;
+import com.miniprojects.learnandassessportal.model.ProctoringActionApproval;
 import com.miniprojects.learnandassessportal.service.ai.AiProctoringGateway;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -36,6 +39,7 @@ import java.time.LocalDateTime;
 import java.time.Duration;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
+import java.time.ZoneOffset;
 
 @Service
 @RequiredArgsConstructor
@@ -51,6 +55,9 @@ public class ProctoringService {
     private final FrameCacheService frameCacheService;
     private final AiProctoringGateway aiProctoringGateway;
     private final AssessmentService assessmentService;
+    private final AuditLogService auditLogService;
+    private final AuthorizationPolicyService authorizationPolicyService;
+    private final ProctoringActionApprovalRepository actionApprovalRepository;
 
     @Value("${proctoring.heartbeat-timeout-seconds:45}")
     private long heartbeatTimeoutSeconds;
@@ -58,21 +65,37 @@ public class ProctoringService {
     @Value("${proctoring.identity-confidence-threshold:0.75}")
     private double identityConfidenceThreshold;
 
+    @Value("${proctoring.session-token-ttl-minutes:20}")
+    private long sessionTokenTtlMinutes;
+
+    @Value("${proctoring.evidence-retention-days:90}")
+    private long evidenceRetentionDays;
+
+    @Value("${proctoring.approval.two-person.enabled:false}")
+    private boolean twoPersonApprovalEnabled;
+
+    @Value("${ai.service.require-signed-responses:false}")
+    private boolean requireSignedAiResponses;
+
+    @Value("${ai.service.signing-key:}")
+    private String aiResponseSigningKey;
+
+    @Value("${ai.service.model-version:}")
+    private String aiModelVersion;
+
     private static final SecureRandom SECURE_RANDOM = new SecureRandom();
     private static final int AI_ANALYZE_MAX_RETRIES = 3;
     private static final long AI_RETRY_BACKOFF_MS = 250;
     private static final long AI_WARNING_COOLDOWN_MS = 30_000;
-        private static final Set<ProctoringSession.SessionStatus> ACTIVE_ENFORCEABLE_STATUSES = EnumSet.of(
+    private static final Set<ProctoringSession.SessionStatus> ACTIVE_ENFORCEABLE_STATUSES = EnumSet.of(
             ProctoringSession.SessionStatus.PENDING_APPROVAL,
             ProctoringSession.SessionStatus.APPROVED,
             ProctoringSession.SessionStatus.IN_PROGRESS,
-            ProctoringSession.SessionStatus.RECONNECTED
-        );
-        private static final Set<ProctoringSession.SessionStatus> STRICT_MONITORING_STATUSES = EnumSet.of(
+            ProctoringSession.SessionStatus.RECONNECTED);
+    private static final Set<ProctoringSession.SessionStatus> STRICT_MONITORING_STATUSES = EnumSet.of(
             ProctoringSession.SessionStatus.IN_PROGRESS,
-            ProctoringSession.SessionStatus.RECONNECTED
-        );
-        private static final Set<String> BASE_SECURITY_TERMINATION_REASONS = Set.of(
+            ProctoringSession.SessionStatus.RECONNECTED);
+    private static final Set<String> BASE_SECURITY_TERMINATION_REASONS = Set.of(
             "TAB_SWITCH_DETECTED",
             "WINDOW_BLUR_DETECTED",
             "FULLSCREEN_EXIT_DETECTED",
@@ -83,31 +106,27 @@ public class ProctoringService {
             "INACTIVITY_TIMEOUT",
             "SESSION_LEFT",
             "SCREEN_SHARE_ENDED",
-            "SCREEN_TRACK_ENDED"
-        );
-        private static final Set<String> SECURITY_TERMINATION_REASONS = BASE_SECURITY_TERMINATION_REASONS;
-        private static final Set<String> REJOIN_BLOCK_TERMINATION_REASONS = mergeTerminationReasons(
+            "SCREEN_TRACK_ENDED");
+    private static final Set<String> SECURITY_TERMINATION_REASONS = BASE_SECURITY_TERMINATION_REASONS;
+    private static final Set<String> REJOIN_BLOCK_TERMINATION_REASONS = mergeTerminationReasons(
             BASE_SECURITY_TERMINATION_REASONS,
             "AI_VIOLATION_DETECTED",
             "AUDIO_VIOLATION_DETECTED",
             "CLIENT_VIOLATION_REPORTED",
             "POLICY_MAX_VIOLATIONS_REACHED",
-            "TAB_SWITCH_LIMIT_REACHED"
-        );
-        private static final String FACULTY_REJOIN_ALLOWED_REASON = "FACULTY_REJOIN_ALLOWED";
-        private static final Set<String> FACULTY_VISIBLE_TERMINATION_REASONS = REJOIN_BLOCK_TERMINATION_REASONS;
-        private static final Set<String> AUTO_TERMINATION_EXCLUDED_VIOLATIONS = Set.of(
+            "TAB_SWITCH_LIMIT_REACHED");
+    private static final String FACULTY_REJOIN_ALLOWED_REASON = "FACULTY_REJOIN_ALLOWED";
+    private static final Set<String> FACULTY_VISIBLE_TERMINATION_REASONS = REJOIN_BLOCK_TERMINATION_REASONS;
+    private static final Set<String> AUTO_TERMINATION_EXCLUDED_VIOLATIONS = Set.of(
             "AI_SERVICE_UNAVAILABLE",
-            "WARNING_FACULTY_MESSAGE"
-        );
-        private static final Set<String> AUTO_SUBMIT_TERMINATION_REASONS = Set.of(
+            "WARNING_FACULTY_MESSAGE");
+    private static final Set<String> AUTO_SUBMIT_TERMINATION_REASONS = Set.of(
             "INACTIVITY_TIMEOUT",
             "SESSION_LEFT",
             "BROWSER_CLOSED",
             "SCREEN_SHARE_ENDED",
             "SCREEN_TRACK_ENDED",
-            "MANUAL_EXIT"
-        );
+            "MANUAL_EXIT");
     private static final int DEFAULT_WARNING_THRESHOLD = 3;
     private static final int DEFAULT_TAB_SWITCH_LIMIT = 2;
     private static final int DEFAULT_MAX_VIOLATION_LIMIT = 5;
@@ -126,8 +145,7 @@ public class ProctoringService {
     public void enforceHeartbeatTimeouts() {
         List<ProctoringSession.SessionStatus> activeStatuses = List.of(
                 ProctoringSession.SessionStatus.IN_PROGRESS,
-                ProctoringSession.SessionStatus.RECONNECTED
-        );
+                ProctoringSession.SessionStatus.RECONNECTED);
 
         LocalDateTime now = LocalDateTime.now();
         List<ProctoringSession> activeSessions = sessionRepository.findByStatusInOrderByStartedAtDesc(activeStatuses);
@@ -149,14 +167,37 @@ public class ProctoringService {
                 terminateSessionWithReason(
                         session,
                         "INACTIVITY_TIMEOUT",
-                        "TERMINATED_INACTIVITY_TIMEOUT"
-                );
+                        "TERMINATED_INACTIVITY_TIMEOUT");
             }
         }
     }
 
+    @Scheduled(cron = "0 0 3 * * *")
     @Transactional
-    public StartProctoringSessionResponse startSession(StartProctoringSessionRequest request, String authenticatedEmail) {
+    public void purgeExpiredEvidence() {
+        if (evidenceRetentionDays <= 0) {
+            return;
+        }
+        LocalDateTime cutoff = LocalDateTime.now().minusDays(evidenceRetentionDays);
+        long deleted = violationRepository.deleteByDetectedAtBefore(cutoff);
+        if (deleted > 0) {
+            auditLogService.logEvent(
+                    "system",
+                    "SYSTEM",
+                    "EVIDENCE",
+                    null,
+                    "EVIDENCE_PURGE",
+                    Map.of("cutoff", cutoff.toString()),
+                    Map.of("deleted", deleted),
+                    null,
+                    null,
+                    "Retention policy");
+        }
+    }
+
+    @Transactional
+    public StartProctoringSessionResponse startSession(StartProctoringSessionRequest request, String authenticatedEmail,
+            String ipAddress) {
         if (request.getAssessmentId() == null) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "assessmentId is required");
         }
@@ -164,7 +205,8 @@ public class ProctoringService {
         Assessment assessment = assessmentRepository.findById(request.getAssessmentId())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Assessment not found"));
 
-        // Never trust request-provided student identifiers. Bind to authenticated principal only.
+        // Never trust request-provided student identifiers. Bind to authenticated
+        // principal only.
         User student = findStudentByEmail(authenticatedEmail);
 
         if (student.getRole() != User.Role.STUDENT) {
@@ -202,6 +244,7 @@ public class ProctoringService {
                 .devicePlatform(safeTrim(request.getPlatform(), 120))
                 .screenResolution(safeTrim(request.getScreenResolution(), 80))
                 .timezone(safeTrim(request.getTimezone(), 80))
+                .ipAddress(safeTrim(ipAddress, 80))
                 .policySnapshotJson(buildPolicySnapshotJson(assessment))
                 .policyVersion(resolvePolicyVersion(assessment))
                 .build();
@@ -213,7 +256,8 @@ public class ProctoringService {
 
         session = sessionRepository.save(session);
         try {
-            // Session persistence should not fail if broker delivery is temporarily unavailable.
+            // Session persistence should not fail if broker delivery is temporarily
+            // unavailable.
             publishSessionState(session, aiEnabled ? "REQUESTED" : "AUTO_APPROVED_NON_AI");
         } catch (RuntimeException ex) {
             log.warn("Failed to publish proctoring state for session {}: {}", session.getSessionId(), ex.getMessage());
@@ -235,16 +279,14 @@ public class ProctoringService {
                 ProctoringSession.SessionStatus.PENDING_APPROVAL,
                 ProctoringSession.SessionStatus.APPROVED,
                 ProctoringSession.SessionStatus.IN_PROGRESS,
-                ProctoringSession.SessionStatus.RECONNECTED
-        );
+                ProctoringSession.SessionStatus.RECONNECTED);
 
         Optional<ProctoringSession> session;
         if (assessmentId != null) {
             session = sessionRepository.findByAssessment_AssessmentIdAndStudent_UserIdAndStatusIn(
                     assessmentId,
                     student.getUserId(),
-                    activeStatuses
-            );
+                    activeStatuses);
         } else {
             session = sessionRepository.findByStudent_UserIdOrderByStartedAtDesc(student.getUserId())
                     .stream()
@@ -258,21 +300,13 @@ public class ProctoringService {
 
     @Transactional(readOnly = true)
     public Map<String, Object> getIntegrationHealth() {
-        Map<String, Object> payload = new HashMap<>();
-        payload.put("backend", "UP");
-        payload.put("heartbeatTimeoutSeconds", heartbeatTimeoutSeconds);
-        payload.put("identityConfidenceThreshold", identityConfidenceThreshold);
-
+        String status = "UP";
         try {
-            Map<String, Object> aiHealth = aiProctoringGateway.health();
-            payload.put("ai", "UP");
-            payload.put("aiHealth", aiHealth);
+            aiProctoringGateway.health();
         } catch (Exception ex) {
-            payload.put("ai", "DOWN");
-            payload.put("aiError", ex.getMessage());
+            status = "DEGRADED";
         }
-
-        return payload;
+        return Map.of("status", status);
     }
 
     @Transactional
@@ -288,7 +322,7 @@ public class ProctoringService {
 
         Double faceConfidence = null;
         Double aiThreshold = null;
-        double effectiveThreshold = identityConfidenceThreshold;
+        double effectiveThreshold = validateConfidenceThreshold(identityConfidenceThreshold);
         boolean identityVerified = true;
 
         if (isAiMonitoringEnabled(session)) {
@@ -296,7 +330,9 @@ public class ProctoringService {
             Map<String, Object> aiFaceResult = registerFaceInAi(session.getSessionId(), request.getFrameBase64());
             faceConfidence = toDouble(aiFaceResult.get("faceConfidence"));
             aiThreshold = toDouble(aiFaceResult.get("confidenceThreshold"));
-            effectiveThreshold = aiThreshold != null ? aiThreshold : identityConfidenceThreshold;
+            effectiveThreshold = aiThreshold != null
+                    ? validateConfidenceThreshold(aiThreshold)
+                    : validateConfidenceThreshold(identityConfidenceThreshold);
             identityVerified = Boolean.TRUE.equals(aiFaceResult.get("identityVerified"));
 
             if (faceConfidence != null) {
@@ -316,29 +352,24 @@ public class ProctoringService {
         payload.put("policy", buildMonitoringPolicyPayload(session));
         if (!identityVerified) {
             payload.put(
-                "message",
-                String.format(
-                    "Identity verification confidence %.2f is below threshold %.2f. Please retry face capture.",
-                    faceConfidence == null ? 0.0 : faceConfidence,
-                    effectiveThreshold
-                )
-            );
+                    "message",
+                    String.format(
+                            "Identity verification confidence %.2f is below threshold %.2f. Please retry face capture.",
+                            faceConfidence == null ? 0.0 : faceConfidence,
+                            effectiveThreshold));
         }
         return payload;
     }
 
-    @Retryable(
-        retryFor = {
+    @Retryable(retryFor = {
             SQLException.class,
             CannotAcquireLockException.class,
             PessimisticLockingFailureException.class
-        },
-        maxAttempts = 3,
-        backoff = @Backoff(delay = 500)
-    )
+    }, maxAttempts = 3, backoff = @Backoff(delay = 500))
 
     @Transactional
-    public Map<String, Object> updateMediaStatus(String sessionId, UpdateMediaStatusRequest request, String studentEmail) {
+    public Map<String, Object> updateMediaStatus(String sessionId, UpdateMediaStatusRequest request,
+            String studentEmail) {
         if (request == null) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "payload is required");
         }
@@ -366,8 +397,7 @@ public class ProctoringService {
                 request.getWebcamReady(),
                 request.getScreenReady(),
                 request.getScreenFrameBase64() != null && !request.getScreenFrameBase64().isBlank(),
-                request.getReason()
-        );
+                request.getReason());
         if (request.getWebcamReady() != null) {
             session.setWebcamReady(request.getWebcamReady());
         }
@@ -383,15 +413,13 @@ public class ProctoringService {
             log.warn(
                     "Ignoring unrecognized media-status reason '{}' for session {}",
                     request.getReason(),
-                    sessionId
-            );
+                    sessionId);
         }
         if (shouldTerminateForSecurityReason(normalizedReason)) {
             session = terminateSessionWithReason(
                     session,
                     normalizedReason,
-                    "TERMINATED_SECURITY_POLICY"
-            );
+                    "TERMINATED_SECURITY_POLICY");
 
             Map<String, Object> payload = new HashMap<>();
             payload.put("sessionId", session.getSessionId());
@@ -410,8 +438,7 @@ public class ProctoringService {
             log.warn(
                     "Failed to publish media status update for session {}: {}",
                     session.getSessionId(),
-                    ex.getMessage()
-            );
+                    ex.getMessage());
         }
 
         Map<String, Object> payload = new HashMap<>();
@@ -423,16 +450,16 @@ public class ProctoringService {
         return payload;
     }
 
-        @Transactional(readOnly = true)
-        public Map<String, Object> getSessionStatus(String sessionId, String studentEmail) {
+    @Transactional(readOnly = true)
+    public Map<String, Object> getSessionStatus(String sessionId, String studentEmail) {
         ProctoringSession session = validateSessionOwnership(sessionId, studentEmail);
         return toSessionPayload(session, "STATUS");
-        }
+    }
 
-        @Transactional
+    @Transactional
     public StartApprovedSessionResponse startApprovedSession(String sessionId, String studentEmail) {
         ProctoringSession session = sessionRepository.findBySessionId(sessionId)
-            .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Session not found"));
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Session not found"));
 
         if (studentEmail == null || session.getStudent() == null
                 || !session.getStudent().getEmail().equalsIgnoreCase(studentEmail)) {
@@ -444,50 +471,50 @@ public class ProctoringService {
         }
 
         if (session.getStatus() != ProctoringSession.SessionStatus.APPROVED
-            && session.getStatus() != ProctoringSession.SessionStatus.PENDING_APPROVAL
-            && session.getStatus() != ProctoringSession.SessionStatus.IN_PROGRESS
-            && session.getStatus() != ProctoringSession.SessionStatus.RECONNECTED) {
+                && session.getStatus() != ProctoringSession.SessionStatus.PENDING_APPROVAL
+                && session.getStatus() != ProctoringSession.SessionStatus.IN_PROGRESS
+                && session.getStatus() != ProctoringSession.SessionStatus.RECONNECTED) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Session cannot be started in current state");
         }
 
         session.setStatus(ProctoringSession.SessionStatus.IN_PROGRESS);
         String sessionToken = generateSessionToken();
         session.setSessionTokenHash(hashToken(sessionToken));
+        session.setSessionTokenIssuedAt(LocalDateTime.now());
+        session.setSessionTokenExpiresAt(LocalDateTime.now().plusMinutes(sessionTokenTtlMinutes));
         session.setLastHeartbeatAt(LocalDateTime.now());
         session = sessionRepository.save(session);
         publishSessionState(session, "STARTED");
 
         return StartApprovedSessionResponse.builder()
-            .sessionId(session.getSessionId())
-            .status(session.getStatus().name())
-            .startedAt(session.getStartedAt())
-            .sessionToken(sessionToken)
-            .build();
-        }
+                .sessionId(session.getSessionId())
+                .status(session.getStatus().name())
+                .startedAt(session.getStartedAt())
+                .sessionToken(sessionToken)
+                .build();
+    }
 
-        @Transactional(readOnly = true)
-        public List<Map<String, Object>> getPendingSessions(Long assessmentId) {
+    @Transactional(readOnly = true)
+    public List<Map<String, Object>> getPendingSessions(Long assessmentId) {
         List<ProctoringSession> sessions;
         if (assessmentId == null) {
             sessions = sessionRepository.findByApprovalStatusOrderByStartedAtDesc(
-                ProctoringSession.ApprovalStatus.PENDING
-            );
+                    ProctoringSession.ApprovalStatus.PENDING);
         } else {
             sessions = sessionRepository.findByAssessment_AssessmentIdAndApprovalStatusOrderByStartedAtDesc(
-                assessmentId,
-                ProctoringSession.ApprovalStatus.PENDING
-            );
+                    assessmentId,
+                    ProctoringSession.ApprovalStatus.PENDING);
         }
 
         return sessions.stream()
-            .map(s -> toSessionPayload(s, "PENDING"))
-            .toList();
-        }
+                .map(s -> toSessionPayload(s, "PENDING"))
+                .toList();
+    }
 
-        @Transactional
-        public Map<String, Object> approveSession(String sessionId, String facultyEmail) {
+    @Transactional
+    public Map<String, Object> approveSession(String sessionId, String facultyEmail) {
         ProctoringSession session = sessionRepository.findBySessionId(sessionId)
-            .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Session not found"));
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Session not found"));
 
         User faculty = findFacultyByEmail(facultyEmail);
 
@@ -503,12 +530,12 @@ public class ProctoringService {
 
         publishSessionState(session, "APPROVED");
         return toSessionPayload(session, "APPROVED");
-        }
+    }
 
-        @Transactional
-        public Map<String, Object> rejectSession(String sessionId, String reason, String facultyEmail) {
+    @Transactional
+    public Map<String, Object> rejectSession(String sessionId, String reason, String facultyEmail) {
         ProctoringSession session = sessionRepository.findBySessionId(sessionId)
-            .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Session not found"));
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Session not found"));
 
         User faculty = findFacultyByEmail(facultyEmail);
 
@@ -521,51 +548,54 @@ public class ProctoringService {
 
         publishSessionState(session, "REJECTED");
         return toSessionPayload(session, "REJECTED");
-        }
+    }
 
-        @Transactional(readOnly = true)
-        public List<Map<String, Object>> getMonitorSessions(Long assessmentId) {
+    @Transactional(readOnly = true)
+    public List<Map<String, Object>> getMonitorSessions(Long assessmentId) {
         List<ProctoringSession.SessionStatus> monitorStatuses = List.of(
-            ProctoringSession.SessionStatus.APPROVED,
+                ProctoringSession.SessionStatus.APPROVED,
                 ProctoringSession.SessionStatus.IN_PROGRESS,
                 ProctoringSession.SessionStatus.RECONNECTED,
-                ProctoringSession.SessionStatus.TERMINATED
-        );
+                ProctoringSession.SessionStatus.TERMINATED);
 
         List<ProctoringSession> sessions = (assessmentId == null
-            ? sessionRepository.findByStatusInOrderByStartedAtDesc(monitorStatuses)
-            : sessionRepository.findByAssessment_AssessmentIdAndStatusInOrderByStartedAtDesc(assessmentId, monitorStatuses))
-            .stream()
-            .filter(s -> s.getStatus() != ProctoringSession.SessionStatus.TERMINATED || isRejoinBlockedTermination(s))
-            .toList();
+                ? sessionRepository.findByStatusInOrderByStartedAtDesc(monitorStatuses)
+                : sessionRepository.findByAssessment_AssessmentIdAndStatusInOrderByStartedAtDesc(assessmentId,
+                        monitorStatuses))
+                .stream()
+                .filter(s -> s.getStatus() != ProctoringSession.SessionStatus.TERMINATED
+                        || isRejoinBlockedTermination(s))
+                .toList();
 
         // Fetch latest violation per session in one query
         List<String> sessionIds = sessions.stream().map(ProctoringSession::getSessionId).toList();
         Map<String, ProctoringViolation> latestViolations = new HashMap<>();
         if (!sessionIds.isEmpty()) {
-            List<ProctoringViolation> violations = violationRepository.findBySession_SessionIdInOrderByDetectedAtDesc(sessionIds);
+            List<ProctoringViolation> violations = violationRepository
+                    .findBySession_SessionIdInOrderByDetectedAtDesc(sessionIds);
             for (ProctoringViolation v : violations) {
                 latestViolations.putIfAbsent(v.getSession().getSessionId(), v);
             }
         }
 
         return sessions.stream()
-            .map(s -> {
-                Map<String, Object> payload = toSessionPayload(s, "LIVE");
-                ProctoringViolation latestViolation = latestViolations.get(s.getSessionId());
-                if (latestViolation != null) {
-                    payload.put("latestViolationType", latestViolation.getViolationType());
-                    payload.put("latestViolationDetails", latestViolation.getDetails());
-                    payload.put("latestViolationSeverity", latestViolation.getSeverity());
-                    payload.put("latestViolationAt", latestViolation.getDetectedAt());
-                }
-                return payload;
-            })
-            .toList();
-        }
+                .map(s -> {
+                    Map<String, Object> payload = toSessionPayload(s, "LIVE");
+                    ProctoringViolation latestViolation = latestViolations.get(s.getSessionId());
+                    if (latestViolation != null) {
+                        payload.put("latestViolationType", latestViolation.getViolationType());
+                        payload.put("latestViolationDetails", latestViolation.getDetails());
+                        payload.put("latestViolationSeverity", latestViolation.getSeverity());
+                        payload.put("latestViolationAt", latestViolation.getDetectedAt());
+                    }
+                    return payload;
+                })
+                .toList();
+    }
 
     @Transactional
-    public AnalyzeFrameResponse analyzeFrame(String sessionId, String sessionToken, AnalyzeFrameRequest request, String studentEmail) {
+    public AnalyzeFrameResponse analyzeFrame(String sessionId, String sessionToken, AnalyzeFrameRequest request,
+            String studentEmail) {
         ProctoringSession session = findAnalyzableSession(sessionId, sessionToken, studentEmail);
 
         if (request.getFrameBase64() == null || request.getFrameBase64().isBlank()) {
@@ -578,14 +608,15 @@ public class ProctoringService {
         if (!isAiMonitoringEnabled(session)) {
             publishSessionState(session, "AI_MONITORING_DISABLED");
             return AnalyzeFrameResponse.builder()
-                .sessionId(session.getSessionId())
-                .processingMs(0L)
-                .totalViolations(session.getTotalViolations())
-                .violations(List.of())
-                .build();
+                    .sessionId(session.getSessionId())
+                    .processingMs(0L)
+                    .totalViolations(session.getTotalViolations())
+                    .violations(List.of())
+                    .build();
         }
 
         Map<String, Object> aiResponse = callAiService(session, request);
+        validateAiResponseIntegrity(session.getSessionId(), aiResponse);
         if (Boolean.TRUE.equals(aiResponse.get("aiUnavailable"))) {
             String detail = String.valueOf(aiResponse.getOrDefault("aiErrorDetail", "AI service unavailable"));
             publishAiServiceWarning(session, detail);
@@ -593,8 +624,8 @@ public class ProctoringService {
 
         List<Map<String, Object>> violationsRaw = objectMapper.convertValue(
                 aiResponse.getOrDefault("violations", List.of()),
-                new TypeReference<>() {}
-        );
+                new TypeReference<>() {
+                });
 
         List<ProctoringViolationDto> violationDtos = new ArrayList<>();
 
@@ -653,13 +684,12 @@ public class ProctoringService {
             alertPayload.put("studentName", session.getStudent().getFullName());
             alertPayload.put("violations", violationDtos);
             alertPayload.put("totalViolations", session.getTotalViolations());
-                alertPayload.put("totalWarnings", session.getTotalWarnings());
-                alertPayload.put("riskScore", session.getRiskScore());
+            alertPayload.put("totalWarnings", session.getTotalWarnings());
+            alertPayload.put("riskScore", session.getRiskScore());
             alertPayload.put("at", LocalDateTime.now().toString());
             messagingTemplate.convertAndSend(
                     "/topic/proctoring/assessment/" + session.getAssessment().getAssessmentId() + "/alerts",
-                    alertPayload
-            );
+                    alertPayload);
         }
         publishSessionState(session, "FRAME_ANALYZED");
 
@@ -674,7 +704,8 @@ public class ProctoringService {
     }
 
     @Transactional
-    public AnalyzeFrameResponse analyzeAudio(String sessionId, String sessionToken, AnalyzeAudioRequest request, String studentEmail) {
+    public AnalyzeFrameResponse analyzeAudio(String sessionId, String sessionToken, AnalyzeAudioRequest request,
+            String studentEmail) {
         ProctoringSession session = findAnalyzableSession(sessionId, sessionToken, studentEmail);
 
         if (request.getAudioBase64() == null || request.getAudioBase64().isBlank()) {
@@ -692,6 +723,7 @@ public class ProctoringService {
         }
 
         Map<String, Object> aiResponse = callAiAudioService(session, request);
+        validateAiResponseIntegrity(session.getSessionId(), aiResponse);
         if (Boolean.TRUE.equals(aiResponse.get("aiUnavailable"))) {
             String detail = String.valueOf(aiResponse.getOrDefault("aiErrorDetail", "AI audio service unavailable"));
             publishAiServiceWarning(session, detail);
@@ -699,8 +731,8 @@ public class ProctoringService {
 
         List<Map<String, Object>> violationsRaw = objectMapper.convertValue(
                 aiResponse.getOrDefault("violations", List.of()),
-                new TypeReference<>() {}
-        );
+                new TypeReference<>() {
+                });
 
         List<ProctoringViolationDto> violationDtos = new ArrayList<>();
 
@@ -765,8 +797,7 @@ public class ProctoringService {
 
             messagingTemplate.convertAndSend(
                     "/topic/proctoring/assessment/" + session.getAssessment().getAssessmentId() + "/alerts",
-                    alertPayload
-            );
+                    alertPayload);
         }
         publishSessionState(session, "AUDIO_ANALYZED");
 
@@ -794,6 +825,10 @@ public class ProctoringService {
         }
         session.setEndedAt(LocalDateTime.now());
         session.setSessionTokenHash(null);
+        session.setSessionTokenIssuedAt(null);
+        session.setSessionTokenExpiresAt(null);
+        session.setSessionTokenIssuedAt(null);
+        session.setSessionTokenExpiresAt(null);
         sessionRepository.save(session);
         frameCacheService.removeSession(session.getSessionId());
         publishSessionState(session, "ENDED");
@@ -806,27 +841,51 @@ public class ProctoringService {
                 .build();
     }
 
-        @Transactional
-        public EndProctoringSessionResponse terminateSessionByFaculty(String sessionId, String facultyEmail) {
+    @Transactional
+    public EndProctoringSessionResponse terminateSessionByFaculty(String sessionId, String facultyEmail) {
         findFacultyByEmail(facultyEmail);
 
         ProctoringSession session = sessionRepository.findBySessionId(sessionId)
-            .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Session not found"));
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Session not found"));
 
+        if (!ensureTwoPersonApproval(session, "TERMINATE", facultyEmail, "Faculty termination")) {
+            return EndProctoringSessionResponse.builder()
+                    .sessionId(session.getSessionId())
+                    .status("PENDING_APPROVAL")
+                    .totalViolations(session.getTotalViolations())
+                    .endedAt(null)
+                    .build();
+        }
+
+        String beforeStatus = session.getStatus().name();
         session.setStatus(ProctoringSession.SessionStatus.TERMINATED);
         session.setEndedAt(LocalDateTime.now());
         session.setSessionTokenHash(null);
+        session.setSessionTokenExpiresAt(null);
+        session.setSessionTokenIssuedAt(null);
         sessionRepository.save(session);
         frameCacheService.removeSession(session.getSessionId());
         publishSessionState(session, "TERMINATED_BY_FACULTY");
 
+        auditLogService.logEvent(
+                facultyEmail,
+                null,
+                "PROCTORING_SESSION",
+                session.getSessionId(),
+                "TERMINATE_SESSION",
+                Map.of("status", beforeStatus),
+                Map.of("status", session.getStatus().name()),
+                null,
+                null,
+                "Faculty termination");
+
         return EndProctoringSessionResponse.builder()
-            .sessionId(session.getSessionId())
-            .status(session.getStatus().name())
-            .totalViolations(session.getTotalViolations())
-            .endedAt(session.getEndedAt())
-            .build();
-        }
+                .sessionId(session.getSessionId())
+                .status(session.getStatus().name())
+                .totalViolations(session.getTotalViolations())
+                .endedAt(session.getEndedAt())
+                .build();
+    }
 
     @Transactional
     public Map<String, Object> allowRejoinByFaculty(String sessionId, String facultyEmail) {
@@ -838,7 +897,8 @@ public class ProctoringService {
         Long assessmentId = referenceSession.getAssessment().getAssessmentId();
         Integer studentId = referenceSession.getStudent().getUserId();
 
-        List<ProctoringSession> blockedSessions = sessionRepository.findByAssessment_AssessmentIdOrderByStartedAtDesc(assessmentId)
+        List<ProctoringSession> blockedSessions = sessionRepository
+                .findByAssessment_AssessmentIdOrderByStartedAtDesc(assessmentId)
                 .stream()
                 .filter(s -> Objects.equals(s.getStudent().getUserId(), studentId))
                 .filter(this::isRejoinBlockedTermination)
@@ -872,13 +932,14 @@ public class ProctoringService {
         findFacultyByEmail(reviewerEmail);
         ProctoringSession session = sessionRepository.findBySessionId(sessionId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Session not found"));
+        assertFacultyAccessToAssessment(session.getAssessment().getAssessmentId(), reviewerEmail);
 
         List<ProctoringViolationDto> logs = violationRepository.findBySession_SessionIdOrderByDetectedAtDesc(sessionId)
                 .stream()
                 .map(this::toDto)
                 .toList();
 
-        return ProctoringSessionLogsResponse.builder()
+        ProctoringSessionLogsResponse response = ProctoringSessionLogsResponse.builder()
                 .sessionId(session.getSessionId())
                 .assessmentId(session.getAssessment().getAssessmentId())
                 .studentId(session.getStudent().getUserId())
@@ -889,20 +950,49 @@ public class ProctoringService {
                 .endedAt(session.getEndedAt())
                 .logs(logs)
                 .build();
+        auditLogService.logEvent(
+                reviewerEmail,
+                null,
+                "EVIDENCE",
+                session.getSessionId(),
+                "EVIDENCE_SESSION_LOG_ACCESS",
+                null,
+                Map.of("count", logs.size()),
+                null,
+                null,
+                "Session logs viewed");
+        return response;
     }
 
     @Transactional(readOnly = true)
-    public List<ProctoringViolationDto> getAssessmentLogs(Long assessmentId) {
-        return violationRepository.findBySession_Assessment_AssessmentIdOrderByDetectedAtDesc(assessmentId)
+    public List<ProctoringViolationDto> getAssessmentLogs(Long assessmentId, String reviewerEmail) {
+        assertFacultyAccessToAssessment(assessmentId, reviewerEmail);
+        List<ProctoringViolationDto> logs = violationRepository
+                .findBySession_Assessment_AssessmentIdOrderByDetectedAtDesc(assessmentId)
                 .stream()
                 .map(this::toDto)
                 .toList();
+        auditLogService.logEvent(
+                reviewerEmail,
+                null,
+                "EVIDENCE",
+                String.valueOf(assessmentId),
+                "EVIDENCE_ASSESSMENT_LOG_ACCESS",
+                null,
+                Map.of("count", logs.size()),
+                null,
+                null,
+                "Assessment logs viewed");
+        return logs;
     }
 
     @Transactional(readOnly = true)
-    public Map<String, Object> getAssessmentSummary(Long assessmentId) {
-        List<ProctoringSession> sessions = sessionRepository.findByAssessment_AssessmentIdOrderByStartedAtDesc(assessmentId);
-        List<ProctoringViolation> logs = violationRepository.findBySession_Assessment_AssessmentIdOrderByDetectedAtDesc(assessmentId);
+    public Map<String, Object> getAssessmentSummary(Long assessmentId, String reviewerEmail) {
+        assertFacultyAccessToAssessment(assessmentId, reviewerEmail);
+        List<ProctoringSession> sessions = sessionRepository
+                .findByAssessment_AssessmentIdOrderByStartedAtDesc(assessmentId);
+        List<ProctoringViolation> logs = violationRepository
+                .findBySession_Assessment_AssessmentIdOrderByDetectedAtDesc(assessmentId);
 
         int totalViolations = 0;
         int totalWarnings = 0;
@@ -930,7 +1020,8 @@ public class ProctoringService {
             row.put("studentName", session.getStudent() == null ? "Unknown" : session.getStudent().getFullName());
             row.put("status", status);
             row.put("rejectionReason", session.getRejectionReason());
-            row.put("blocked", REJOIN_BLOCK_TERMINATION_REASONS.contains(normalizePolicyReason(session.getRejectionReason())));
+            row.put("blocked",
+                    REJOIN_BLOCK_TERMINATION_REASONS.contains(normalizePolicyReason(session.getRejectionReason())));
             row.put("totalViolations", sessionViolations);
             row.put("totalWarnings", sessionWarnings);
             row.put("riskScore", sessionRisk);
@@ -952,21 +1043,30 @@ public class ProctoringService {
         payload.put("maxRiskScore", maxRisk);
         payload.put("statusCounts", statusCounts);
         payload.put("candidates", candidates);
+        auditLogService.logEvent(
+            reviewerEmail,
+            null,
+            "EVIDENCE",
+            String.valueOf(assessmentId),
+            "EVIDENCE_SUMMARY_ACCESS",
+            null,
+            Map.of("sessionCount", sessions.size(), "violationCount", logs.size()),
+            null,
+            null,
+            "Assessment summary viewed");
         return payload;
     }
 
-   @Retryable(
-        retryFor = {
+    @Retryable(retryFor = {
             SQLException.class,
             CannotAcquireLockException.class,
             PessimisticLockingFailureException.class
-        },
-        maxAttempts = 3,
-        backoff = @Backoff(delay = 500, multiplier = 2) // Wait 500ms, then 1000ms
+    }, maxAttempts = 3, backoff = @Backoff(delay = 500, multiplier = 2) // Wait 500ms, then 1000ms
     )
 
     @Transactional
-    public ProctoringViolationDto reportViolation(ReportViolationRequest request, String sessionToken, String studentEmail) {
+    public ProctoringViolationDto reportViolation(ReportViolationRequest request, String sessionToken,
+            String studentEmail) {
         if (request == null || request.getSessionId() == null || request.getSessionId().isBlank()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "sessionId is required");
         }
@@ -1025,9 +1125,8 @@ public class ProctoringService {
         alertPayload.put("timestamp", LocalDateTime.now().toString());
 
         messagingTemplate.convertAndSend(
-            "/topic/proctoring/assessment/" + session.getAssessment().getAssessmentId() + "/alerts",
-            alertPayload
-        );
+                "/topic/proctoring/assessment/" + session.getAssessment().getAssessmentId() + "/alerts",
+                alertPayload);
         publishSessionState(session, "VIOLATION_REPORTED");
 
         return dto;
@@ -1095,25 +1194,28 @@ public class ProctoringService {
 
         messagingTemplate.convertAndSend(
                 "/topic/proctoring/assessment/" + session.getAssessment().getAssessmentId() + "/alerts",
-                alertPayload
-        );
+                alertPayload);
         publishSessionState(session, "VIOLATION_REPORTED");
 
         return dto;
     }
 
-        @Transactional
-        public Map<String, Object> reviewBlockedSession(String sessionId, ProctoringOverrideRequest request, String facultyEmail) {
+    @Transactional
+    public Map<String, Object> reviewBlockedSession(String sessionId, ProctoringOverrideRequest request,
+            String facultyEmail) {
         User faculty = findFacultyByEmail(facultyEmail);
 
         ProctoringSession session = sessionRepository.findBySessionId(sessionId)
-            .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Session not found"));
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Session not found"));
 
         String action = normalizePolicyReason(request != null ? request.getAction() : null);
         if (action == null) {
             action = "KEEP_BLOCKED";
         }
         String reason = request != null ? request.getReason() : null;
+        if (reason == null || reason.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "reason is required for override actions");
+        }
 
         Map<String, Object> payload = new HashMap<>();
         payload.put("sessionId", session.getSessionId());
@@ -1126,26 +1228,32 @@ public class ProctoringService {
         payload.put("timestamp", LocalDateTime.now().toString());
 
         if ("ALLOW_REATTEMPT".equals(action)) {
+            if (!ensureTwoPersonApproval(session, "OVERRIDE_ALLOW_REATTEMPT", facultyEmail, reason)) {
+                payload.put("status", "PENDING_APPROVAL");
+                payload.put("message", "Second approver required");
+                return payload;
+            }
             List<ProctoringSession> blockedSessions = sessionRepository
-                .findByAssessment_AssessmentIdOrderByStartedAtDesc(session.getAssessment().getAssessmentId())
-                .stream()
-                .filter(s -> Objects.equals(s.getStudent().getUserId(), session.getStudent().getUserId()))
-                .filter(s -> s.getStatus() == ProctoringSession.SessionStatus.TERMINATED)
-                .filter(s -> REJOIN_BLOCK_TERMINATION_REASONS.contains(normalizePolicyReason(s.getRejectionReason())))
-                .toList();
+                    .findByAssessment_AssessmentIdOrderByStartedAtDesc(session.getAssessment().getAssessmentId())
+                    .stream()
+                    .filter(s -> Objects.equals(s.getStudent().getUserId(), session.getStudent().getUserId()))
+                    .filter(s -> s.getStatus() == ProctoringSession.SessionStatus.TERMINATED)
+                    .filter(s -> REJOIN_BLOCK_TERMINATION_REASONS
+                            .contains(normalizePolicyReason(s.getRejectionReason())))
+                    .toList();
 
             for (ProctoringSession blocked : blockedSessions) {
-            blocked.setRejectionReason("REATTEMPT_ALLOWED");
-            sessionRepository.save(blocked);
+                blocked.setRejectionReason("REATTEMPT_ALLOWED");
+                sessionRepository.save(blocked);
             }
 
             ProctoringViolation audit = ProctoringViolation.builder()
-                .session(session)
-                .violationType("REATTEMPT_ALLOWED")
-                .severity("LOW")
-                .confidence(1.0)
-                .details(reason == null || reason.isBlank() ? "Faculty allowed reattempt" : reason)
-                .build();
+                    .session(session)
+                    .violationType("REATTEMPT_ALLOWED")
+                    .severity("LOW")
+                    .confidence(1.0)
+                    .details(reason == null || reason.isBlank() ? "Faculty allowed reattempt" : reason)
+                    .build();
             violationRepository.save(audit);
 
             Map<String, Object> notify = new HashMap<>();
@@ -1155,20 +1263,34 @@ public class ProctoringService {
             notify.put("decision", "ALLOW_REATTEMPT");
             notify.putAll(payload);
             messagingTemplate.convertAndSend(
-                "/topic/proctoring/assessment/" + session.getAssessment().getAssessmentId() + "/alerts",
-                notify
-            );
+                    "/topic/proctoring/assessment/" + session.getAssessment().getAssessmentId() + "/alerts",
+                    notify);
             messagingTemplate.convertAndSend(
-                "/topic/proctoring/session/" + session.getSessionId() + "/status",
-                notify
-            );
+                    "/topic/proctoring/session/" + session.getSessionId() + "/status",
+                    notify);
 
             payload.put("blocked", false);
             payload.put("message", "Reattempt has been allowed by instructor review");
+            auditLogService.logEvent(
+                    facultyEmail,
+                    faculty.getRole().name(),
+                    "PROCTORING_SESSION",
+                    session.getSessionId(),
+                    "OVERRIDE_ALLOW_REATTEMPT",
+                    Map.of("action", "ALLOW_REATTEMPT"),
+                    Map.of("status", session.getStatus().name()),
+                    null,
+                    null,
+                    reason);
             return payload;
         }
 
         if ("MARK_INVALID".equals(action) || "INVALIDATE".equals(action)) {
+            if (!ensureTwoPersonApproval(session, "OVERRIDE_MARK_INVALID", facultyEmail, reason)) {
+                payload.put("status", "PENDING_APPROVAL");
+                payload.put("message", "Second approver required");
+                return payload;
+            }
             session.setStatus(ProctoringSession.SessionStatus.INVALIDATED);
             session.setEndedAt(LocalDateTime.now());
             sessionRepository.save(session);
@@ -1182,23 +1304,33 @@ public class ProctoringService {
             notify.put("status", "INVALIDATED");
             notify.putAll(payload);
             messagingTemplate.convertAndSend(
-                "/topic/proctoring/session/" + session.getSessionId() + "/status",
-                notify
-            );
+                    "/topic/proctoring/session/" + session.getSessionId() + "/status",
+                    notify);
 
             payload.put("blocked", true);
             payload.put("status", "INVALIDATED");
             payload.put("message", "Session marked invalid by instructor");
+            auditLogService.logEvent(
+                    facultyEmail,
+                    faculty.getRole().name(),
+                    "PROCTORING_SESSION",
+                    session.getSessionId(),
+                    "OVERRIDE_MARK_INVALID",
+                    Map.of("action", "MARK_INVALID"),
+                    Map.of("status", session.getStatus().name()),
+                    null,
+                    null,
+                    reason);
             return payload;
         }
 
         ProctoringViolation audit = ProctoringViolation.builder()
-            .session(session)
-            .violationType("KEEP_BLOCKED")
-            .severity("MEDIUM")
-            .confidence(1.0)
-            .details(reason == null || reason.isBlank() ? "Instructor retained block" : reason)
-            .build();
+                .session(session)
+                .violationType("KEEP_BLOCKED")
+                .severity("MEDIUM")
+                .confidence(1.0)
+                .details(reason == null || reason.isBlank() ? "Instructor retained block" : reason)
+                .build();
         violationRepository.save(audit);
 
         Map<String, Object> notify = new HashMap<>();
@@ -1208,27 +1340,54 @@ public class ProctoringService {
         notify.put("decision", "KEEP_BLOCKED");
         notify.putAll(payload);
         messagingTemplate.convertAndSend(
-            "/topic/proctoring/assessment/" + session.getAssessment().getAssessmentId() + "/alerts",
-            notify
-        );
+                "/topic/proctoring/assessment/" + session.getAssessment().getAssessmentId() + "/alerts",
+                notify);
 
         payload.put("blocked", true);
         payload.put("message", "Student remains blocked pending/after instructor review");
+        auditLogService.logEvent(
+                facultyEmail,
+                faculty.getRole().name(),
+                "PROCTORING_SESSION",
+                session.getSessionId(),
+                "OVERRIDE_KEEP_BLOCKED",
+                Map.of("action", "KEEP_BLOCKED"),
+                Map.of("status", session.getStatus().name()),
+                null,
+                null,
+                reason);
         return payload;
-        }
+    }
 
     // ─── Frame Cache Methods (Faculty Live Feed) ──────────────────────
 
     public Map<String, String> getLatestWebcamFrame(String sessionId, String reviewerEmail) {
         findFacultyByEmail(reviewerEmail);
+        ProctoringSession session = sessionRepository.findBySessionId(sessionId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Session not found"));
+        assertFacultyAccessToAssessment(session.getAssessment().getAssessmentId(), reviewerEmail);
         String frame = frameCacheService.getWebcamFrame(sessionId);
         String screenFrame = frameCacheService.getScreenFrame(sessionId);
-        if (frame == null && screenFrame == null) return Map.of();
+        if (frame == null && screenFrame == null)
+            return Map.of();
 
         Map<String, String> payload = new HashMap<>();
         payload.put("sessionId", sessionId);
-        if (frame != null) payload.put("frame", frame);
-        if (screenFrame != null) payload.put("screenFrame", screenFrame);
+        if (frame != null)
+            payload.put("frame", frame);
+        if (screenFrame != null)
+            payload.put("screenFrame", screenFrame);
+        auditLogService.logEvent(
+                reviewerEmail,
+                null,
+                "EVIDENCE",
+                sessionId,
+                "EVIDENCE_FRAME_ACCESS",
+                null,
+                Map.of("webcam", frame != null, "screen", screenFrame != null),
+                null,
+                null,
+                "Live frame accessed");
         return payload;
     }
 
@@ -1265,8 +1424,7 @@ public class ProctoringService {
 
         messagingTemplate.convertAndSend(
                 "/topic/proctoring/session/" + session.getSessionId() + "/status",
-                payload
-        );
+                payload);
 
         return payload;
     }
@@ -1300,11 +1458,31 @@ public class ProctoringService {
         ProctoringSession session = sessionRepository.findBySessionId(sessionId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Session not found"));
 
+        if (!ensureTwoPersonApproval(session, "MARK_INVALID", facultyEmail, "Mark invalid")) {
+            return Map.of(
+                    "sessionId", session.getSessionId(),
+                    "status", "PENDING_APPROVAL",
+                    "message", "Second approver required");
+        }
+
+        String beforeStatus = session.getStatus().name();
         session.setStatus(ProctoringSession.SessionStatus.INVALIDATED);
         session.setEndedAt(LocalDateTime.now());
         sessionRepository.save(session);
         frameCacheService.removeSession(session.getSessionId());
         publishSessionState(session, "INVALIDATED");
+
+        auditLogService.logEvent(
+                facultyEmail,
+                null,
+                "PROCTORING_SESSION",
+                session.getSessionId(),
+                "MARK_INVALID",
+                Map.of("status", beforeStatus),
+                Map.of("status", session.getStatus().name()),
+                null,
+                null,
+                "Mark invalid");
 
         Map<String, Object> result = new HashMap<>();
         result.put("sessionId", session.getSessionId());
@@ -1339,7 +1517,8 @@ public class ProctoringService {
     }
 
     @Transactional
-    public Map<String, Object> heartbeat(String sessionId, String sessionToken, HeartbeatRequest request, String studentEmail) {
+    public Map<String, Object> heartbeat(String sessionId, String sessionToken, HeartbeatRequest request,
+            String studentEmail) {
         ProctoringSession session = validateSessionOwnership(sessionId, studentEmail);
         validateSessionToken(session, sessionToken);
         if (session.getStatus() != ProctoringSession.SessionStatus.IN_PROGRESS
@@ -1359,8 +1538,7 @@ public class ProctoringService {
                 session = terminateSessionWithReason(
                         session,
                         "INACTIVITY_TIMEOUT",
-                        "TERMINATED_INACTIVITY_TIMEOUT"
-                );
+                        "TERMINATED_INACTIVITY_TIMEOUT");
 
                 Map<String, Object> payload = new HashMap<>();
                 payload.put("sessionId", session.getSessionId());
@@ -1380,8 +1558,7 @@ public class ProctoringService {
             session = terminateSessionWithReason(
                     session,
                     "INACTIVITY_TIMEOUT",
-                    "TERMINATED_DEVICE_INACTIVE"
-            );
+                    "TERMINATED_DEVICE_INACTIVE");
 
             Map<String, Object> payload = new HashMap<>();
             payload.put("sessionId", session.getSessionId());
@@ -1413,7 +1590,8 @@ public class ProctoringService {
     }
 
     private void terminateAnyActiveStudentSession(Long assessmentId, Integer studentId) {
-        List<ProctoringSession> existingSessions = sessionRepository.findByAssessment_AssessmentIdOrderByStartedAtDesc(assessmentId)
+        List<ProctoringSession> existingSessions = sessionRepository
+                .findByAssessment_AssessmentIdOrderByStartedAtDesc(assessmentId)
                 .stream()
                 .filter(s -> Objects.equals(s.getStudent().getUserId(), studentId))
                 .filter(s -> s.getStatus() == ProctoringSession.SessionStatus.PENDING_APPROVAL
@@ -1440,21 +1618,19 @@ public class ProctoringService {
         boolean blocked = sessionRepository.findByAssessment_AssessmentIdOrderByStartedAtDesc(assessmentId)
                 .stream()
                 .filter(s -> Objects.equals(s.getStudent().getUserId(), studentId))
-            .anyMatch(this::isRejoinBlockedTermination);
+                .anyMatch(this::isRejoinBlockedTermination);
 
         if (blocked) {
             throw new ResponseStatusException(
                     HttpStatus.FORBIDDEN,
-                    "Assessment has already ended due to a violation. Rejoining is not allowed."
-            );
+                    "Assessment has already ended due to a violation. Rejoining is not allowed.");
         }
     }
 
     private void enforceImmediateTerminationOnDetectedViolations(
             ProctoringSession session,
             List<ProctoringViolationDto> detectedViolations,
-            String terminationReason
-    ) {
+            String terminationReason) {
         if (session == null || detectedViolations == null || detectedViolations.isEmpty()) {
             return;
         }
@@ -1506,6 +1682,8 @@ public class ProctoringService {
         session.setStatus(ProctoringSession.SessionStatus.TERMINATED);
         session.setEndedAt(LocalDateTime.now());
         session.setSessionTokenHash(null);
+        session.setSessionTokenIssuedAt(null);
+        session.setSessionTokenExpiresAt(null);
         if (normalizedReason != null && !normalizedReason.isBlank()) {
             session.setRejectionReason(normalizedReason);
         }
@@ -1526,9 +1704,8 @@ public class ProctoringService {
         terminationPayload.put("riskScore", session.getRiskScore());
         terminationPayload.put("timestamp", LocalDateTime.now().toString());
         messagingTemplate.convertAndSend(
-            "/topic/proctoring/session/" + session.getSessionId() + "/status",
-            terminationPayload
-        );
+                "/topic/proctoring/session/" + session.getSessionId() + "/status",
+                terminationPayload);
 
         if (REJOIN_BLOCK_TERMINATION_REASONS.contains(normalizedReason)) {
             Map<String, Object> blockedPayload = new HashMap<>();
@@ -1545,12 +1722,10 @@ public class ProctoringService {
 
             messagingTemplate.convertAndSend(
                     "/topic/proctoring/session/" + session.getSessionId() + "/status",
-                    blockedPayload
-            );
+                    blockedPayload);
             messagingTemplate.convertAndSend(
                     "/topic/proctoring/assessment/" + session.getAssessment().getAssessmentId() + "/alerts",
-                    blockedPayload
-            );
+                    blockedPayload);
 
             Map<String, Object> instructorAction = new HashMap<>();
             instructorAction.put("event", "REATTEMPT_REQUESTED");
@@ -1564,8 +1739,7 @@ public class ProctoringService {
             instructorAction.put("timestamp", LocalDateTime.now().toString());
             messagingTemplate.convertAndSend(
                     "/topic/proctoring/assessment/" + session.getAssessment().getAssessmentId() + "/alerts",
-                    instructorAction
-            );
+                    instructorAction);
         }
 
         publishSessionState(session, event);
@@ -1586,20 +1760,19 @@ public class ProctoringService {
         try {
             assessmentService.finishAssessment(
                     session.getAssessment().getAssessmentId(),
-                    session.getStudent().getUserId()
-            );
+                    session.getStudent().getUserId());
         } catch (Exception ex) {
             log.warn(
                     "Failed to auto-submit assessment {} for student {} after session termination {}",
                     session.getAssessment().getAssessmentId(),
                     session.getStudent().getUserId(),
                     normalizedReason,
-                    ex
-            );
+                    ex);
         }
     }
 
-    private void publishViolationDetectedEvent(ProctoringSession session, List<ProctoringViolationDto> violations, String source) {
+    private void publishViolationDetectedEvent(ProctoringSession session, List<ProctoringViolationDto> violations,
+            String source) {
         if (session == null || violations == null || violations.isEmpty()) {
             return;
         }
@@ -1620,12 +1793,10 @@ public class ProctoringService {
 
         messagingTemplate.convertAndSend(
                 "/topic/proctoring/session/" + session.getSessionId() + "/status",
-                payload
-        );
+                payload);
         messagingTemplate.convertAndSend(
                 "/topic/proctoring/assessment/" + session.getAssessment().getAssessmentId() + "/alerts",
-                payload
-        );
+                payload);
     }
 
     private void appendTerminationReasonViolation(ProctoringSession session, String normalizedReason) {
@@ -1658,10 +1829,81 @@ public class ProctoringService {
                 && faculty.getRole() != User.Role.ADMIN) {
             throw new ResponseStatusException(
                     HttpStatus.FORBIDDEN,
-                    "Only faculty, instructor, or admin can review session requests"
-            );
+                    "Only faculty, instructor, or admin can review session requests");
         }
         return faculty;
+    }
+
+    private void assertFacultyAccessToAssessment(Long assessmentId, String facultyEmail) {
+        User faculty = findFacultyByEmail(facultyEmail);
+        if (faculty.getRole() == User.Role.ADMIN || faculty.getRole() == User.Role.FACULTY) {
+            return;
+        }
+        if (faculty.getRole() == User.Role.INSTRUCTOR) {
+            authorizationPolicyService.assertAssessmentOwner(assessmentId, facultyEmail);
+            return;
+        }
+        throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Faculty access required");
+    }
+
+    private boolean ensureTwoPersonApproval(ProctoringSession session, String actionType, String requestedBy,
+            String justification) {
+        if (!twoPersonApprovalEnabled) {
+            return true;
+        }
+
+        Optional<ProctoringActionApproval> pending = actionApprovalRepository
+                .findTopBySessionIdAndActionTypeAndStatusOrderByRequestedAtDesc(
+                        session.getSessionId(),
+                        actionType,
+                        "PENDING");
+
+        if (pending.isEmpty()) {
+            ProctoringActionApproval approval = ProctoringActionApproval.builder()
+                    .sessionId(session.getSessionId())
+                    .assessmentId(session.getAssessment().getAssessmentId())
+                    .actionType(actionType)
+                    .requestedBy(requestedBy)
+                    .status("PENDING")
+                    .justification(justification)
+                    .requestedAt(LocalDateTime.now())
+                    .build();
+            actionApprovalRepository.save(approval);
+            auditLogService.logEvent(
+                    requestedBy,
+                    null,
+                    "PROCTORING_ACTION",
+                    session.getSessionId(),
+                    "APPROVAL_REQUESTED",
+                    Map.of("action", actionType),
+                    Map.of("status", "PENDING"),
+                    null,
+                    null,
+                    justification);
+            return false;
+        }
+
+        ProctoringActionApproval approval = pending.get();
+        if (approval.getRequestedBy() != null && approval.getRequestedBy().equalsIgnoreCase(requestedBy)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Second approver required for this action");
+        }
+
+        approval.setApprovedBy(requestedBy);
+        approval.setApprovedAt(LocalDateTime.now());
+        approval.setStatus("APPROVED");
+        actionApprovalRepository.save(approval);
+        auditLogService.logEvent(
+                requestedBy,
+                null,
+                "PROCTORING_ACTION",
+                session.getSessionId(),
+                "APPROVAL_GRANTED",
+                Map.of("action", actionType),
+                Map.of("status", "APPROVED"),
+                null,
+                null,
+                justification);
+        return true;
     }
 
     private Map<String, Object> toSessionPayload(ProctoringSession session, String event) {
@@ -1680,7 +1922,8 @@ public class ProctoringService {
         payload.put("studentName", session.getStudent().getFullName());
         payload.put("studentEmail", session.getStudent().getEmail());
         payload.put("status", session.getStatus() == null ? "UNKNOWN" : session.getStatus().name());
-        payload.put("approvalStatus", session.getApprovalStatus() == null ? "UNKNOWN" : session.getApprovalStatus().name());
+        payload.put("approvalStatus",
+                session.getApprovalStatus() == null ? "UNKNOWN" : session.getApprovalStatus().name());
         payload.put("webcamReady", Boolean.TRUE.equals(session.getWebcamReady()));
         payload.put("screenReady", Boolean.TRUE.equals(session.getScreenReady()));
         payload.put("totalViolations", session.getTotalViolations() == null ? 0 : session.getTotalViolations());
@@ -1719,25 +1962,21 @@ public class ProctoringService {
         Long assessmentId = session.getAssessment().getAssessmentId();
         try {
             messagingTemplate.convertAndSend(
-                "/topic/proctoring/session/" + session.getSessionId() + "/status",
-                payload
-            );
+                    "/topic/proctoring/session/" + session.getSessionId() + "/status",
+                    payload);
             messagingTemplate.convertAndSend(
-                "/topic/proctoring/assessment/" + assessmentId + "/pending",
-                payload
-            );
+                    "/topic/proctoring/assessment/" + assessmentId + "/pending",
+                    payload);
             messagingTemplate.convertAndSend(
-                "/topic/proctoring/assessment/" + assessmentId + "/live",
-                payload
-            );
+                    "/topic/proctoring/assessment/" + assessmentId + "/live",
+                    payload);
         } catch (RuntimeException ex) {
             log.warn(
-                "Failed to publish proctoring event '{}' for session {} (assessment {}): {}",
-                event,
-                session.getSessionId(),
-                assessmentId,
-                ex.getMessage()
-            );
+                    "Failed to publish proctoring event '{}' for session {} (assessment {}): {}",
+                    event,
+                    session.getSessionId(),
+                    assessmentId,
+                    ex.getMessage());
         }
     }
 
@@ -1774,10 +2013,10 @@ public class ProctoringService {
                 String body = ex.getResponseBodyAsString();
 
                 boolean aiSessionMissing = ex.getStatusCode() == HttpStatus.NOT_FOUND
-                    && body != null
-                    && (body.contains("Session is not active")
-                        || body.contains("Session not found")
-                        || body.contains("SESSION_NOT_ACTIVE"));
+                        && body != null
+                        && (body.contains("Session is not active")
+                                || body.contains("Session not found")
+                                || body.contains("SESSION_NOT_ACTIVE"));
 
                 boolean transientError = ex.getStatusCode().is5xxServerError()
                         || ex.getStatusCode() == HttpStatus.TOO_MANY_REQUESTS
@@ -1815,8 +2054,7 @@ public class ProctoringService {
                 "processing_ms", 0,
                 "violations", List.of(),
                 "aiUnavailable", true,
-                "aiErrorDetail", "AI service unavailable: " + message
-        );
+                "aiErrorDetail", "AI service unavailable: " + message);
     }
 
     private Map<String, Object> callAiAudioService(ProctoringSession session, AnalyzeAudioRequest request) {
@@ -1837,8 +2075,7 @@ public class ProctoringService {
                     "processing_ms", 0,
                     "violations", List.of(),
                     "aiUnavailable", true,
-                    "aiErrorDetail", "AI audio service unavailable: " + ex.getMessage()
-            );
+                    "aiErrorDetail", "AI audio service unavailable: " + ex.getMessage());
         }
     }
 
@@ -1862,8 +2099,19 @@ public class ProctoringService {
 
         messagingTemplate.convertAndSend(
                 "/topic/proctoring/session/" + sessionId + "/status",
-                payload
-        );
+                payload);
+
+        auditLogService.logEvent(
+                session.getStudent().getEmail(),
+                session.getStudent().getRole().name(),
+                "AI_SERVICE",
+                sessionId,
+                "AI_UNAVAILABLE",
+                null,
+                Map.of("detail", detail),
+                null,
+                null,
+                "AI outage fallback");
     }
 
     private String buildPolicySnapshotJson(Assessment assessment) {
@@ -1898,7 +2146,8 @@ public class ProctoringService {
             snapshot.put("aiProctoring", Boolean.TRUE.equals(policy.getAiProctoring()));
             snapshot.put("tabSwitchDetectionEnabled", Boolean.TRUE.equals(policy.getTabSwitchDetectionEnabled()));
             snapshot.put("multiTabDetectionEnabled", Boolean.TRUE.equals(policy.getMultiTabDetectionEnabled()));
-            snapshot.put("tabSwitchLimit", Math.max(1, policy.getTabSwitchLimit() == null ? DEFAULT_TAB_SWITCH_LIMIT : policy.getTabSwitchLimit()));
+            snapshot.put("tabSwitchLimit", Math.max(1,
+                    policy.getTabSwitchLimit() == null ? DEFAULT_TAB_SWITCH_LIMIT : policy.getTabSwitchLimit()));
             snapshot.put("copyPasteAllowed", Boolean.TRUE.equals(policy.getCopyPasteAllowed()));
             snapshot.put("pasteInAnswersAllowed", Boolean.TRUE.equals(policy.getPasteInAnswersAllowed()));
             snapshot.put("fullscreenRequired", Boolean.TRUE.equals(policy.getFullscreenRequired()));
@@ -1909,10 +2158,15 @@ public class ProctoringService {
             snapshot.put("faceDetectionEnabled", Boolean.TRUE.equals(policy.getFaceDetectionEnabled()));
             snapshot.put("multipleFaceDetection", Boolean.TRUE.equals(policy.getMultipleFaceDetection()));
             snapshot.put("audioMonitoring", Boolean.TRUE.equals(policy.getAudioMonitoring()));
-            snapshot.put("warningThreshold", Math.max(1, policy.getWarningThreshold() == null ? DEFAULT_WARNING_THRESHOLD : policy.getWarningThreshold()));
+            snapshot.put("warningThreshold", Math.max(1,
+                    policy.getWarningThreshold() == null ? DEFAULT_WARNING_THRESHOLD : policy.getWarningThreshold()));
             snapshot.put("autoTerminate", Boolean.TRUE.equals(policy.getAutoTerminate()));
-            snapshot.put("maxViolationLimit", Math.max(1, policy.getMaxViolationLimit() == null ? DEFAULT_MAX_VIOLATION_LIMIT : policy.getMaxViolationLimit()));
-            snapshot.put("heartbeatTimeoutSeconds", Math.max(5, policy.getHeartbeatTimeoutSeconds() == null ? DEFAULT_HEARTBEAT_TIMEOUT_SECONDS : policy.getHeartbeatTimeoutSeconds()));
+            snapshot.put("maxViolationLimit",
+                    Math.max(1, policy.getMaxViolationLimit() == null ? DEFAULT_MAX_VIOLATION_LIMIT
+                            : policy.getMaxViolationLimit()));
+            snapshot.put("heartbeatTimeoutSeconds",
+                    Math.max(5, policy.getHeartbeatTimeoutSeconds() == null ? DEFAULT_HEARTBEAT_TIMEOUT_SECONDS
+                            : policy.getHeartbeatTimeoutSeconds()));
             snapshot.put("disconnectAutoSubmit", Boolean.TRUE.equals(policy.getDisconnectAutoSubmit()));
             snapshot.put("singleDeviceLogin", Boolean.TRUE.equals(policy.getSingleDeviceLogin()));
             snapshot.put("questionRandomizationEnabled", Boolean.TRUE.equals(policy.getQuestionRandomizationEnabled()));
@@ -1929,7 +2183,8 @@ public class ProctoringService {
     }
 
     private Integer resolvePolicyVersion(Assessment assessment) {
-        if (assessment != null && assessment.getProctoringPolicy() != null && assessment.getProctoringPolicy().getPolicyVersion() != null) {
+        if (assessment != null && assessment.getProctoringPolicy() != null
+                && assessment.getProctoringPolicy().getPolicyVersion() != null) {
             return assessment.getProctoringPolicy().getPolicyVersion();
         }
         return 1;
@@ -1937,7 +2192,9 @@ public class ProctoringService {
 
     private Map<String, Object> resolveAssessmentPolicy(Assessment assessment) {
         try {
-            return objectMapper.readValue(buildPolicySnapshotJson(assessment), new TypeReference<Map<String, Object>>() {});
+            return objectMapper.readValue(buildPolicySnapshotJson(assessment),
+                    new TypeReference<Map<String, Object>>() {
+                    });
         } catch (Exception ignored) {
             return new HashMap<>();
         }
@@ -1957,7 +2214,9 @@ public class ProctoringService {
     private Map<String, Object> resolveSessionPolicy(ProctoringSession session) {
         if (session != null && session.getPolicySnapshotJson() != null && !session.getPolicySnapshotJson().isBlank()) {
             try {
-                return objectMapper.readValue(session.getPolicySnapshotJson(), new TypeReference<Map<String, Object>>() {});
+                return objectMapper.readValue(session.getPolicySnapshotJson(),
+                        new TypeReference<Map<String, Object>>() {
+                        });
             } catch (Exception ignored) {
                 // Fallback to defaults below.
             }
@@ -1965,7 +2224,9 @@ public class ProctoringService {
 
         if (session != null && session.getAssessment() != null) {
             try {
-                return objectMapper.readValue(buildPolicySnapshotJson(session.getAssessment()), new TypeReference<Map<String, Object>>() {});
+                return objectMapper.readValue(buildPolicySnapshotJson(session.getAssessment()),
+                        new TypeReference<Map<String, Object>>() {
+                        });
             } catch (Exception ignored) {
                 // Fallback to hard defaults below.
             }
@@ -2001,14 +2262,17 @@ public class ProctoringService {
 
     private boolean policyFlag(Map<String, Object> policy, String key, boolean defaultValue) {
         Object value = policy.get(key);
-        if (value instanceof Boolean b) return b;
-        if (value instanceof String s) return Boolean.parseBoolean(s);
+        if (value instanceof Boolean b)
+            return b;
+        if (value instanceof String s)
+            return Boolean.parseBoolean(s);
         return defaultValue;
     }
 
     private int policyInt(Map<String, Object> policy, String key, int defaultValue) {
         Object value = policy.get(key);
-        if (value instanceof Number n) return Math.max(1, n.intValue());
+        if (value instanceof Number n)
+            return Math.max(1, n.intValue());
         if (value instanceof String s) {
             try {
                 return Math.max(1, Integer.parseInt(s));
@@ -2021,9 +2285,11 @@ public class ProctoringService {
 
     private boolean shouldTrackViolation(ProctoringSession session, String violationType) {
         String normalized = normalizePolicyReason(violationType);
-        if (normalized == null) return true;
+        if (normalized == null)
+            return true;
 
-        // These are control-only browser restrictions and should not be treated as violations.
+        // These are control-only browser restrictions and should not be treated as
+        // violations.
         if (isControlOnlyClientEvent(normalized)) {
             return false;
         }
@@ -2052,13 +2318,15 @@ public class ProctoringService {
         if (normalized.contains("FULLSCREEN") && !fullscreenRequired) {
             return false;
         }
-        if ((normalized.contains("COPY") || normalized.contains("PASTE") || normalized.contains("CLIPBOARD")) && copyPasteAllowed) {
+        if ((normalized.contains("COPY") || normalized.contains("PASTE") || normalized.contains("CLIPBOARD"))
+                && copyPasteAllowed) {
             return false;
         }
         if (normalized.contains("PASTE") && pasteInAnswersAllowed) {
             return false;
         }
-        if ((normalized.contains("COPY") || normalized.contains("PASTE") || normalized.contains("CLIPBOARD")) && !clipboardMonitoring) {
+        if ((normalized.contains("COPY") || normalized.contains("PASTE") || normalized.contains("CLIPBOARD"))
+                && !clipboardMonitoring) {
             return false;
         }
         if ((normalized.contains("RIGHT_CLICK") || normalized.contains("CONTEXTMENU")) && !rightClickDisabled) {
@@ -2067,13 +2335,15 @@ public class ProctoringService {
         if (normalized.contains("KEYBOARD") && !keyboardBlockingEnabled) {
             return false;
         }
-        if ((normalized.contains("NO_FACE") || normalized.contains("NO_PERSON") || normalized.contains("FACE_NOT_VISIBLE")) && !faceDetectionEnabled) {
+        if ((normalized.contains("NO_FACE") || normalized.contains("NO_PERSON")
+                || normalized.contains("FACE_NOT_VISIBLE")) && !faceDetectionEnabled) {
             return false;
         }
         if (normalized.contains("MULTIPLE_FACE") && !multipleFaceDetection) {
             return false;
         }
-        if ((normalized.contains("VOICE") || normalized.contains("NOISE") || normalized.contains("SPEAKER") || normalized.contains("AUDIO")) && !audioMonitoring) {
+        if ((normalized.contains("VOICE") || normalized.contains("NOISE") || normalized.contains("SPEAKER")
+                || normalized.contains("AUDIO")) && !audioMonitoring) {
             return false;
         }
 
@@ -2128,17 +2398,20 @@ public class ProctoringService {
         payload.put("keyboardBlockingEnabled", policyFlag(policy, "keyboardBlockingEnabled", true));
         payload.put("textSelectionDisabled", policyFlag(policy, "textSelectionDisabled", true));
         payload.put("singleDeviceLogin", policyFlag(policy, "singleDeviceLogin", true));
-        payload.put("heartbeatTimeoutSeconds", policyInt(policy, "heartbeatTimeoutSeconds", DEFAULT_HEARTBEAT_TIMEOUT_SECONDS));
+        payload.put("heartbeatTimeoutSeconds",
+                policyInt(policy, "heartbeatTimeoutSeconds", DEFAULT_HEARTBEAT_TIMEOUT_SECONDS));
         payload.put("disconnectAutoSubmit", policyFlag(policy, "disconnectAutoSubmit", true));
         payload.put("questionRandomizationEnabled", policyFlag(policy, "questionRandomizationEnabled", true));
         payload.put("oneQuestionAtATimeMode", policyFlag(policy, "oneQuestionAtATimeMode", false));
         payload.put("noBackNavigationEnabled", policyFlag(policy, "noBackNavigationEnabled", false));
         payload.put("hiddenTestCasesEnabled", policyFlag(policy, "hiddenTestCasesEnabled", true));
-        payload.put("policyVersion", policyInt(policy, "policyVersion", session.getPolicyVersion() == null ? 1 : session.getPolicyVersion()));
+        payload.put("policyVersion", policyInt(policy, "policyVersion",
+                session.getPolicyVersion() == null ? 1 : session.getPolicyVersion()));
         return payload;
     }
 
-    private void publishRiskScoreUpdate(ProctoringSession session, String violationType, String severity, double delta) {
+    private void publishRiskScoreUpdate(ProctoringSession session, String violationType, String severity,
+            double delta) {
         Map<String, Object> payload = new HashMap<>();
         payload.put("event", "RISK");
         payload.put("eventType", "RISK_SCORE_UPDATE");
@@ -2154,8 +2427,7 @@ public class ProctoringService {
 
         messagingTemplate.convertAndSend(
                 "/topic/proctoring/session/" + session.getSessionId() + "/status",
-                payload
-        );
+                payload);
     }
 
     private void enforcePolicyThresholds(ProctoringSession session, String violationType) {
@@ -2178,8 +2450,7 @@ public class ProctoringService {
             warningPayload.put("timestamp", LocalDateTime.now().toString());
             messagingTemplate.convertAndSend(
                     "/topic/proctoring/session/" + session.getSessionId() + "/status",
-                    warningPayload
-            );
+                    warningPayload);
         }
 
         if (!autoTerminate || !ACTIVE_ENFORCEABLE_STATUSES.contains(session.getStatus())) {
@@ -2203,8 +2474,10 @@ public class ProctoringService {
     }
 
     private Double toDouble(Object value) {
-        if (value == null) return null;
-        if (value instanceof Number n) return n.doubleValue();
+        if (value == null)
+            return null;
+        if (value instanceof Number n)
+            return n.doubleValue();
         try {
             return Double.parseDouble(value.toString());
         } catch (Exception ex) {
@@ -2213,8 +2486,10 @@ public class ProctoringService {
     }
 
     private Long toLong(Object value) {
-        if (value == null) return 0L;
-        if (value instanceof Number n) return n.longValue();
+        if (value == null)
+            return 0L;
+        if (value instanceof Number n)
+            return n.longValue();
         try {
             return Long.parseLong(value.toString());
         } catch (Exception ex) {
@@ -2222,12 +2497,90 @@ public class ProctoringService {
         }
     }
 
+    private double validateConfidenceThreshold(double threshold) {
+        if (threshold < 0.0 || threshold > 1.0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "confidenceThreshold must be between 0.0 and 1.0");
+        }
+        return threshold;
+    }
+
+    private void validateAiResponseIntegrity(String sessionId, Map<String, Object> aiResponse) {
+        if (!requireSignedAiResponses) {
+            return;
+        }
+        if (aiResponseSigningKey == null || aiResponseSigningKey.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "AI response signing key not configured");
+        }
+        if (aiResponse == null || aiResponse.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "AI response missing");
+        }
+        Object modelVersionObj = aiResponse.get("modelVersion");
+        Object timestampObj = aiResponse.get("timestamp");
+        Object signatureObj = aiResponse.get("signature");
+        if (modelVersionObj == null || timestampObj == null || signatureObj == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "AI response signature missing");
+        }
+        String modelVersion = String.valueOf(modelVersionObj);
+        String signature = String.valueOf(signatureObj);
+        long timestamp = Long.parseLong(String.valueOf(timestampObj));
+
+        if (aiModelVersion != null && !aiModelVersion.isBlank() && !aiModelVersion.equals(modelVersion)) {
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "AI model version mismatch");
+        }
+
+        long now = System.currentTimeMillis() / 1000;
+        if (Math.abs(now - timestamp) > 120) {
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "AI response timestamp expired");
+        }
+
+        String violationsJson = "[]";
+        try {
+            Object violations = aiResponse.getOrDefault("violations", List.of());
+            violationsJson = objectMapper.writeValueAsString(violations);
+        } catch (Exception ignored) {
+            // Leave default.
+        }
+
+        String payload = sessionId + "." + timestamp + "." + modelVersion + "." + violationsJson;
+        String expected = hmacSha256(payload, aiResponseSigningKey);
+        if (!constantTimeEquals(expected, signature)) {
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "AI response signature invalid");
+        }
+    }
+
+    private String hmacSha256(String data, String key) {
+        try {
+            javax.crypto.Mac mac = javax.crypto.Mac.getInstance("HmacSHA256");
+            mac.init(new javax.crypto.spec.SecretKeySpec(key.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
+            byte[] digest = mac.doFinal(data.getBytes(StandardCharsets.UTF_8));
+            return Base64.getEncoder().encodeToString(digest);
+        } catch (Exception ex) {
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "AI signature validation failed");
+        }
+    }
+
+    private boolean constantTimeEquals(String expected, String actual) {
+        if (expected == null || actual == null) {
+            return false;
+        }
+        byte[] a = expected.getBytes(StandardCharsets.UTF_8);
+        byte[] b = actual.getBytes(StandardCharsets.UTF_8);
+        if (a.length != b.length) {
+            return false;
+        }
+        int result = 0;
+        for (int i = 0; i < a.length; i++) {
+            result |= a[i] ^ b[i];
+        }
+        return result == 0;
+    }
+
     private void startAiSession(ProctoringSession session) {
         aiProctoringGateway.startProctoringSession(
                 session.getSessionId(),
                 session.getStudent().getUserId(),
-                session.getAssessment().getAssessmentId()
-        );
+                session.getAssessment().getAssessmentId());
     }
 
     private Map<String, Object> registerFaceInAi(String sessionId, String frameBase64) {
@@ -2303,6 +2656,10 @@ public class ProctoringService {
         if (sessionToken == null || sessionToken.isBlank()) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Session token missing");
         }
+        if (session.getSessionTokenExpiresAt() != null
+                && session.getSessionTokenExpiresAt().isBefore(LocalDateTime.now())) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Session token expired");
+        }
         String expectedHash = session.getSessionTokenHash();
         if (expectedHash == null || !expectedHash.equals(hashToken(sessionToken))) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid session token");
@@ -2311,25 +2668,25 @@ public class ProctoringService {
 
     @Transactional
     public void reportConcurrentLoginAttempt(Integer studentId, String ipAddress, String userAgent) {
-        if (studentId == null) return;
+        if (studentId == null)
+            return;
 
         List<ProctoringSession.SessionStatus> activeStatuses = List.of(
                 ProctoringSession.SessionStatus.APPROVED,
                 ProctoringSession.SessionStatus.IN_PROGRESS,
-                ProctoringSession.SessionStatus.RECONNECTED
-        );
+                ProctoringSession.SessionStatus.RECONNECTED);
 
         List<ProctoringSession> activeSessions = sessionRepository
                 .findByStudent_UserIdAndStatusInOrderByStartedAtDesc(studentId, activeStatuses);
 
-        if (activeSessions.isEmpty()) return;
+        if (activeSessions.isEmpty())
+            return;
 
         for (ProctoringSession session : activeSessions) {
             String details = String.format(
                     "Concurrent login attempt detected during proctored exam. ip=%s, userAgent=%s",
                     ipAddress == null ? "unknown" : ipAddress,
-                    userAgent == null ? "unknown" : userAgent
-            );
+                    userAgent == null ? "unknown" : userAgent);
 
             ProctoringViolation violation = ProctoringViolation.builder()
                     .session(session)
@@ -2362,8 +2719,7 @@ public class ProctoringService {
 
             messagingTemplate.convertAndSend(
                     "/topic/proctoring/assessment/" + session.getAssessment().getAssessmentId() + "/alerts",
-                    alertPayload
-            );
+                    alertPayload);
             publishSessionState(session, "CONCURRENT_LOGIN_ATTEMPT");
         }
     }
@@ -2427,7 +2783,8 @@ public class ProctoringService {
         if (violationType.contains("SPEAKER") || violationType.contains("VOICE") || violationType.contains("NOISE")) {
             return 10.0;
         }
-        if (violationType.contains("TAB") || violationType.contains("FULLSCREEN") || violationType.contains("WINDOW_BLUR")) {
+        if (violationType.contains("TAB") || violationType.contains("FULLSCREEN")
+                || violationType.contains("WINDOW_BLUR")) {
             return 10.0;
         }
         if (violationType.contains("DEVTOOLS") || violationType.contains("RECORDING")) {

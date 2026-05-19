@@ -61,6 +61,8 @@ class ProctoringServiceWorkflowTest {
     private SimpMessagingTemplate messagingTemplate;
     @Mock
     private FrameCacheService frameCacheService;
+    @Mock
+    private AuditLogService auditLogService;
 
     @InjectMocks
     private ProctoringService proctoringService;
@@ -96,7 +98,7 @@ class ProctoringServiceWorkflowTest {
 
         ResponseStatusException ex = assertThrows(
                 ResponseStatusException.class,
-                () -> proctoringService.startSession(request, student.getEmail())
+            () -> proctoringService.startSession(request, student.getEmail(), "127.0.0.1")
         );
 
         assertEquals(HttpStatus.FORBIDDEN, ex.getStatusCode());

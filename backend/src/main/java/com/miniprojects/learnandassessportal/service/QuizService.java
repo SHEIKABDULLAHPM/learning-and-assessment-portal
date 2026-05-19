@@ -9,34 +9,37 @@ import com.miniprojects.learnandassessportal.model.QuizAttempt;
 import com.miniprojects.learnandassessportal.model.User;
 import com.miniprojects.learnandassessportal.repository.ModuleRepository;
 import com.miniprojects.learnandassessportal.repository.QuizAttemptRepository;
-import com.miniprojects.learnandassessportal.  repository.QuizRepository;
+import com.miniprojects.learnandassessportal.repository.QuizRepository;
 import com.miniprojects.learnandassessportal.repository.UserRepository;
-import org.springframework.beans.factory.annotation.Autowired;
+import com.miniprojects.learnandassessportal.security.AuthorizationPolicyService;
+import lombok.RequiredArgsConstructor;
+import org.springframework.http.HttpStatus;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.text.Normalizer;
 import java.time.LocalDateTime;
 import java.util.*;
 
 @Service
+@RequiredArgsConstructor
 public class QuizService {
+    private static final Random RANDOM = new Random();
 
-    @Autowired
-    private QuizRepository quizRepository;
+    private final QuizRepository quizRepository;
+    private final ModuleRepository moduleRepository;
+    private final QuizAttemptRepository quizAttemptRepository;
+    private final UserRepository userRepository;
+    private final AuthorizationPolicyService authorizationPolicyService;
 
-    @Autowired
-    private ModuleRepository moduleRepository;
-
-    @Autowired
-    private QuizAttemptRepository quizAttemptRepository;
-
-    @Autowired
-    private UserRepository userRepository;
-
-    public Quiz saveQuiz(Integer moduleId, Quiz quiz) {
+    @PreAuthorize("hasAuthority('MODULE_EDIT')")
+    public Quiz saveQuiz(Integer moduleId, Quiz quiz, String instructorEmail) {
+        authorizationPolicyService.assertModuleOwner(moduleId, instructorEmail);
         Module module = moduleRepository.findById(moduleId)
-                .orElseThrow(() -> new RuntimeException("Module not found with id: " + moduleId));
+            .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
+                "Module not found with id: " + moduleId));
 
         quiz.setModule(module);
 
@@ -55,12 +58,14 @@ public class QuizService {
 
     public Quiz getQuizById(Long quizId) {
         return quizRepository.findById(quizId)
-                .orElseThrow(() -> new RuntimeException("Quiz not found with id: " + quizId));
+            .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
+                "Quiz not found with id: " + quizId));
     }
 
     public Quiz getRandomizedQuizForModule(Integer moduleId, int numQuestions) {
         List<Quiz> quizzes = quizRepository.findByModule_ModuleId(moduleId);
-        if (quizzes.isEmpty()) return null;
+        if (quizzes.isEmpty())
+            return null;
 
         List<Question> allQuestions = new ArrayList<>();
         for (Quiz q : quizzes) {
@@ -69,15 +74,15 @@ public class QuizService {
             }
         }
 
-        if (allQuestions.isEmpty()) return null;
+        if (allQuestions.isEmpty())
+            return null;
 
         Collections.shuffle(allQuestions);
         int count = Math.min(numQuestions, allQuestions.size());
         List<Question> selectedQuestions = new ArrayList<>(allQuestions.subList(0, count));
 
-        Random random = new Random();
         for (Question q : selectedQuestions) {
-            randomizeOptions(q, random);
+            randomizeOptions(q, RANDOM);
         }
 
         Quiz randomQuiz = new Quiz();
@@ -101,16 +106,21 @@ public class QuizService {
         }
 
         List<String> options = new ArrayList<>();
-        if (question.getOptionA() != null && !question.getOptionA().isEmpty()) options.add(question.getOptionA());
-        if (question.getOptionB() != null && !question.getOptionB().isEmpty()) options.add(question.getOptionB());
-        if (question.getOptionC() != null && !question.getOptionC().isEmpty()) options.add(question.getOptionC());
-        if (question.getOptionD() != null && !question.getOptionD().isEmpty()) options.add(question.getOptionD());
+        if (question.getOptionA() != null && !question.getOptionA().isEmpty())
+            options.add(question.getOptionA());
+        if (question.getOptionB() != null && !question.getOptionB().isEmpty())
+            options.add(question.getOptionB());
+        if (question.getOptionC() != null && !question.getOptionC().isEmpty())
+            options.add(question.getOptionC());
+        if (question.getOptionD() != null && !question.getOptionD().isEmpty())
+            options.add(question.getOptionD());
 
-        if (options.size() < 2) return;
+        if (options.size() < 2)
+            return;
 
         Collections.shuffle(options, random);
 
-        String[] keys = {"A", "B", "C", "D"};
+        String[] keys = { "A", "B", "C", "D" };
         String newCorrectOption = null;
 
         for (int i = 0; i < options.size(); i++) {
@@ -121,6 +131,8 @@ public class QuizService {
                 case "B" -> question.setOptionB(optionText);
                 case "C" -> question.setOptionC(optionText);
                 case "D" -> question.setOptionD(optionText);
+                default -> {
+                }
             }
 
             if (areEquivalentAnswerTexts(originalCorrectText, optionText)) {
@@ -134,6 +146,15 @@ public class QuizService {
     }
 
     public QuizResultResponse evaluateQuiz(Integer moduleId, Long quizId, QuizSubmissionRequest submission) {
+        if (quizId != null) {
+            Quiz quiz = quizRepository.findById(quizId)
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
+                            "Quiz not found with id: " + quizId));
+            if (quiz.getModule() == null || !moduleId.equals(quiz.getModule().getModuleId())) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "Quiz " + quizId + " does not belong to module " + moduleId);
+            }
+        }
         // Build a complete question pool from ALL quizzes in this module
         // so we can find any question regardless of which quiz entity it belongs to
         Map<Long, Question> questionPool = new HashMap<>();
@@ -186,7 +207,8 @@ public class QuizService {
 
                 // Pure text-based comparison: compare submitted text against correct text
                 isCorrect = areEquivalentAnswerTexts(selectedText, correctText);
-                if (isCorrect) correctCount++;
+                if (isCorrect)
+                    correctCount++;
             }
 
             questionResults.add(new QuizResultResponse.QuestionResult(
@@ -197,8 +219,7 @@ public class QuizService {
                     selectedText,
                     correctText,
                     isCorrect,
-                    attempted
-            ));
+                    attempted));
         }
 
         // Calculate percentage based on ATTEMPTED questions only
@@ -207,11 +228,13 @@ public class QuizService {
                 : 0;
         boolean passed = percentage >= 50;
 
-        return new QuizResultResponse(correctCount, totalQuestions, attemptedCount, percentage, passed, questionResults);
+        return new QuizResultResponse(correctCount, totalQuestions, attemptedCount, percentage, passed,
+                questionResults);
     }
 
     private String getOptionText(Question question, String optionKey) {
-        if (optionKey == null) return null;
+        if (optionKey == null)
+            return null;
         return switch (optionKey) {
             case "A" -> question.getOptionA();
             case "B" -> question.getOptionB();
@@ -222,7 +245,8 @@ public class QuizService {
     }
 
     private String resolveAnswerToOptionKey(Question question, String answer) {
-        if (answer == null || answer.isBlank()) return null;
+        if (answer == null || answer.isBlank())
+            return null;
 
         Map<String, String> optionMap = getOptionMap(question);
 
@@ -242,15 +266,20 @@ public class QuizService {
 
     private Map<String, String> getOptionMap(Question question) {
         Map<String, String> map = new LinkedHashMap<>();
-        if (question.getOptionA() != null && !question.getOptionA().isBlank()) map.put("A", question.getOptionA());
-        if (question.getOptionB() != null && !question.getOptionB().isBlank()) map.put("B", question.getOptionB());
-        if (question.getOptionC() != null && !question.getOptionC().isBlank()) map.put("C", question.getOptionC());
-        if (question.getOptionD() != null && !question.getOptionD().isBlank()) map.put("D", question.getOptionD());
+        if (question.getOptionA() != null && !question.getOptionA().isBlank())
+            map.put("A", question.getOptionA());
+        if (question.getOptionB() != null && !question.getOptionB().isBlank())
+            map.put("B", question.getOptionB());
+        if (question.getOptionC() != null && !question.getOptionC().isBlank())
+            map.put("C", question.getOptionC());
+        if (question.getOptionD() != null && !question.getOptionD().isBlank())
+            map.put("D", question.getOptionD());
         return map;
     }
 
     private String normalizeForComparison(String value) {
-        if (value == null) return "";
+        if (value == null)
+            return "";
 
         String normalized = Normalizer.normalize(value, Normalizer.Form.NFKC)
                 .toLowerCase()
@@ -262,12 +291,14 @@ public class QuizService {
     }
 
     private boolean areEquivalentAnswerTexts(String left, String right) {
-        if (left == null || right == null) return false;
+        if (left == null || right == null)
+            return false;
         return normalizeForComparison(left).equals(normalizeForComparison(right));
     }
 
     private String normalizeLabel(String value) {
-        if (value == null) return null;
+        if (value == null)
+            return null;
         String normalized = value.trim().toUpperCase();
         return switch (normalized) {
             case "A", "OPTION A", "1" -> "A";
@@ -279,12 +310,16 @@ public class QuizService {
     }
 
     @Transactional
-    public void deleteQuiz(Integer moduleId, Long quizId) {
+    @PreAuthorize("hasAuthority('MODULE_EDIT')")
+    public void deleteQuiz(Integer moduleId, Long quizId, String instructorEmail) {
+        authorizationPolicyService.assertQuizOwner(quizId, instructorEmail);
         Quiz quiz = quizRepository.findById(quizId)
-                .orElseThrow(() -> new RuntimeException("Quiz not found with id: " + quizId));
+            .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
+                "Quiz not found with id: " + quizId));
 
         if (quiz.getModule() == null || !moduleId.equals(quiz.getModule().getModuleId())) {
-            throw new RuntimeException("Quiz " + quizId + " does not belong to module " + moduleId);
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Quiz " + quizId + " does not belong to module " + moduleId);
         }
 
         quizAttemptRepository.deleteByQuiz_QuizId(quizId);
@@ -294,7 +329,8 @@ public class QuizService {
     public QuizAttempt saveQuizAttempt(Long quizId, Integer userId, int score, int totalMarks, double percentage) {
         Quiz quiz = getQuizById(quizId);
         User student = userRepository.findById(userId)
-                .orElseThrow(() -> new RuntimeException("User not found with id: " + userId));
+            .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
+                "User not found with id: " + userId));
 
         QuizAttempt attempt = new QuizAttempt();
         attempt.setQuiz(quiz);
@@ -312,7 +348,8 @@ public class QuizService {
      * (i.e. has at least one attempt with percentage >= 50).
      */
     public boolean hasStudentPassedModule(Integer userId, Integer moduleId) {
-        if (userId == null || moduleId == null) return false;
+        if (userId == null || moduleId == null)
+            return false;
         return quizAttemptRepository
                 .existsByStudent_UserIdAndQuiz_Module_ModuleIdAndPercentageGreaterThanEqual(userId, moduleId, 50.0);
     }
@@ -331,8 +368,7 @@ public class QuizService {
                     submission.getUserId(),
                     result.getScore(),
                     result.getTotalAttempted(),
-                    result.getPercentage()
-            );
+                    result.getPercentage());
             result.setAttemptId(savedAttempt.getAttemptId());
         }
 

@@ -40,7 +40,7 @@ services:
       AI_SERVICE_URL: ${AI_SERVICE_URL:-http://ai-proctoring-engine:5000}
       AI_SERVICE_API_KEY: ${AI_SERVICE_API_KEY:-change-me-ai-service-key}
       PROCTORING_AI_CALLBACK_SECRET: ${AI_CALLBACK_SECRET:-change-me-ai-callback-secret}
-      JWT_SECRET: ${JWT_SECRET:-change-me-to-a-long-64-byte-secret-for-dev-only-please-0123456789}
+      JWT_SECRET: ${JWT_SECRET:-dev-only-please-override-with-a-64-byte-secret-0123456789abcdef0123456789abcdef}
       JWT_ACCESS_MINUTES: ${JWT_ACCESS_MINUTES:-15}
       JWT_REFRESH_DAYS: ${JWT_REFRESH_DAYS:-14}
       JWT_ISSUER: ${JWT_ISSUER:-lap-auth}

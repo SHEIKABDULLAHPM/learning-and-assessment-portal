@@ -2,8 +2,8 @@
 FROM node:22-bookworm-slim AS build
 WORKDIR /app
 
-# Install pnpm
-RUN corepack enable && corepack prepare pnpm@latest --activate
+# Install pnpm (match lockfile version)
+RUN corepack enable && corepack prepare pnpm@9.12.3 --activate
 
 # Copy package files first for dependency caching
 COPY package.json pnpm-lock.yaml ./

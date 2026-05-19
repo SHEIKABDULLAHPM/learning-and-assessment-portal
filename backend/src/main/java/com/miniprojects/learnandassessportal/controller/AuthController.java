@@ -3,6 +3,7 @@ package com.miniprojects.learnandassessportal.controller;
 import com.miniprojects.learnandassessportal.dto.*;
 import com.miniprojects.learnandassessportal.model.User;
 import com.miniprojects.learnandassessportal.service.AuthService;
+import com.miniprojects.learnandassessportal.service.AuditLogService;
 import com.miniprojects.learnandassessportal.service.ProctoringService;
 import com.miniprojects.learnandassessportal.service.RefreshTokenService;
 import com.miniprojects.learnandassessportal.utils.JwtUtils;
@@ -20,10 +21,16 @@ import java.util.Map;
 @RequestMapping("/api/auth")
 public class AuthController {
 
-    @Autowired private AuthService authService;
-    @Autowired private RefreshTokenService refreshTokenService;
-    @Autowired private ProctoringService proctoringService;
-    @Autowired private JwtUtils jwtUtils;
+    @Autowired
+    private AuthService authService;
+    @Autowired
+    private RefreshTokenService refreshTokenService;
+    @Autowired
+    private ProctoringService proctoringService;
+    @Autowired
+    private JwtUtils jwtUtils;
+    @Autowired
+    private AuditLogService auditLogService;
 
     @Value("${jwt.access-minutes:15}")
     private long accessMinutes;
@@ -68,15 +75,15 @@ public class AuthController {
 
     @PostMapping("/register")
     public ResponseEntity<AuthResponse> register(@RequestBody RegisterRequest request,
-                                                 HttpServletRequest httpRequest,
-                                                 HttpServletResponse httpResponse) {
+            HttpServletRequest httpRequest,
+            HttpServletResponse httpResponse) {
         User user = authService.register(request);
         String accessToken = authService.generateAccessTokenForUser(user);
-        RefreshTokenService.IssueRefreshTokenResult refreshIssue = refreshTokenService.issueRefreshTokenWithSessionGuard(
-                user,
-                httpRequest.getRemoteAddr(),
-                httpRequest.getHeader("User-Agent")
-        );
+        RefreshTokenService.IssueRefreshTokenResult refreshIssue = refreshTokenService
+                .issueRefreshTokenWithSessionGuard(
+                        user,
+                        httpRequest.getRemoteAddr(),
+                        httpRequest.getHeader("User-Agent"));
         httpResponse.addCookie(buildAccessCookie(accessToken));
         httpResponse.addCookie(buildRefreshCookie(refreshIssue.getRefreshToken()));
 
@@ -84,89 +91,140 @@ public class AuthController {
         response.setUserId(user.getUserId());
         response.setAuthId(user.getAuthId());
         applyConcurrentLoginMetadata(response, refreshIssue, user, httpRequest);
+        auditLogService.logEvent(
+                user.getEmail(),
+                user.getRole().name(),
+                "USER",
+                String.valueOf(user.getUserId()),
+                "LOGIN_REGISTER",
+                null,
+                Map.of("role", user.getRole().name(), "authId", user.getAuthId()),
+                httpRequest.getRemoteAddr(),
+                httpRequest.getHeader("User-Agent"),
+                null);
+        if (refreshIssue.isConcurrentLoginDetected()) {
+            auditLogService.logEvent(
+                    user.getEmail(),
+                    user.getRole().name(),
+                    "SESSION",
+                    String.valueOf(user.getUserId()),
+                    "SESSION_REVOKED_CONCURRENT_LOGIN",
+                    null,
+                    Map.of("revokedSessions", refreshIssue.getRevokedSessions()),
+                    httpRequest.getRemoteAddr(),
+                    httpRequest.getHeader("User-Agent"),
+                    "Concurrent login guard");
+        }
         return ResponseEntity.ok(response);
     }
 
     @PostMapping("/login")
     public ResponseEntity<AuthResponse> login(@RequestBody LoginRequest request,
-                                              HttpServletRequest httpRequest,
-                                              HttpServletResponse httpResponse) {
+            HttpServletRequest httpRequest,
+            HttpServletResponse httpResponse) {
         User user = authService.login(request);
         String accessToken = authService.generateAccessTokenForUser(user);
-        RefreshTokenService.IssueRefreshTokenResult refreshIssue = refreshTokenService.issueRefreshTokenWithSessionGuard(
-                user,
-                httpRequest.getRemoteAddr(),
-                httpRequest.getHeader("User-Agent")
-        );
+        RefreshTokenService.IssueRefreshTokenResult refreshIssue = refreshTokenService
+                .issueRefreshTokenWithSessionGuard(
+                        user,
+                        httpRequest.getRemoteAddr(),
+                        httpRequest.getHeader("User-Agent"));
         httpResponse.addCookie(buildAccessCookie(accessToken));
         httpResponse.addCookie(buildRefreshCookie(refreshIssue.getRefreshToken()));
 
         String message = refreshIssue.isConcurrentLoginDetected()
-            ? "Login successful. Previous active session was invalidated for security."
-            : "Login Successful";
+                ? "Login successful. Previous active session was invalidated for security."
+                : "Login Successful";
 
         AuthResponse response = new AuthResponse(message, user.getRole().name(), null);
         response.setUserId(user.getUserId());
         response.setAuthId(user.getAuthId());
         applyConcurrentLoginMetadata(response, refreshIssue, user, httpRequest);
+        auditLogService.logEvent(
+                user.getEmail(),
+                user.getRole().name(),
+                "USER",
+                String.valueOf(user.getUserId()),
+                "LOGIN_SUCCESS",
+                null,
+                Map.of("role", user.getRole().name(), "authId", user.getAuthId()),
+                httpRequest.getRemoteAddr(),
+                httpRequest.getHeader("User-Agent"),
+                null);
+        if (refreshIssue.isConcurrentLoginDetected()) {
+            auditLogService.logEvent(
+                    user.getEmail(),
+                    user.getRole().name(),
+                    "SESSION",
+                    String.valueOf(user.getUserId()),
+                    "SESSION_REVOKED_CONCURRENT_LOGIN",
+                    null,
+                    Map.of("revokedSessions", refreshIssue.getRevokedSessions()),
+                    httpRequest.getRemoteAddr(),
+                    httpRequest.getHeader("User-Agent"),
+                    "Concurrent login guard");
+        }
         return ResponseEntity.ok(response);
     }
 
     @PostMapping("/login/faculty")
     public ResponseEntity<AuthResponse> facultyLogin(@RequestBody RoleLoginRequest request,
-                                                     HttpServletRequest httpRequest,
-                                                     HttpServletResponse httpResponse) {
+            HttpServletRequest httpRequest,
+            HttpServletResponse httpResponse) {
         return roleLogin(request, User.Role.FACULTY, httpRequest, httpResponse);
     }
 
     @PostMapping("/login/instructor")
     public ResponseEntity<AuthResponse> instructorLogin(@RequestBody RoleLoginRequest request,
-                                                        HttpServletRequest httpRequest,
-                                                        HttpServletResponse httpResponse) {
+            HttpServletRequest httpRequest,
+            HttpServletResponse httpResponse) {
         return roleLogin(request, User.Role.INSTRUCTOR, httpRequest, httpResponse);
     }
 
     @PostMapping("/login/admin")
     public ResponseEntity<AuthResponse> adminLogin(@RequestBody RoleLoginRequest request,
-                                                   HttpServletRequest httpRequest,
-                                                   HttpServletResponse httpResponse) {
+            HttpServletRequest httpRequest,
+            HttpServletResponse httpResponse) {
         return roleLogin(request, User.Role.ADMIN, httpRequest, httpResponse);
     }
 
     @PostMapping("/google")
     public ResponseEntity<AuthResponse> googleLogin(@RequestBody GoogleLoginRequest request,
-                                                    HttpServletRequest httpRequest,
-                                                    HttpServletResponse httpResponse) {
+            HttpServletRequest httpRequest,
+            HttpServletResponse httpResponse) {
         AuthResponse authResponse = authService.googleLogin(request);
         if (authResponse.getToken() != null) {
             httpResponse.addCookie(buildAccessCookie(authResponse.getToken()));
             String email = jwtUtils.getEmailFromToken(authResponse.getToken());
             User user = authService.loadUserByEmail(email);
-                RefreshTokenService.IssueRefreshTokenResult refreshIssue = refreshTokenService.issueRefreshTokenWithSessionGuard(
-                    user,
-                    httpRequest.getRemoteAddr(),
-                    httpRequest.getHeader("User-Agent")
-            );
-                httpResponse.addCookie(buildRefreshCookie(refreshIssue.getRefreshToken()));
+            RefreshTokenService.IssueRefreshTokenResult refreshIssue = refreshTokenService
+                    .issueRefreshTokenWithSessionGuard(
+                            user,
+                            httpRequest.getRemoteAddr(),
+                            httpRequest.getHeader("User-Agent"));
+            httpResponse.addCookie(buildRefreshCookie(refreshIssue.getRefreshToken()));
             authResponse.setAuthId(user.getAuthId());
             authResponse.setToken(null);
-                authResponse.setMessage(refreshIssue.isConcurrentLoginDetected()
+            authResponse.setMessage(refreshIssue.isConcurrentLoginDetected()
                     ? "Login successful. Previous active session was invalidated for security."
                     : authResponse.getMessage());
-                applyConcurrentLoginMetadata(authResponse, refreshIssue, user, httpRequest);
+            applyConcurrentLoginMetadata(authResponse, refreshIssue, user, httpRequest);
         }
         return ResponseEntity.ok(authResponse);
     }
 
-    /** Returns the current authenticated user's info based on the access token cookie */
+    /**
+     * Returns the current authenticated user's info based on the access token
+     * cookie
+     */
     @GetMapping("/me")
     public ResponseEntity<?> me(HttpServletRequest request) {
         String token = extractTokenFromCookies(request);
         if (token == null || !jwtUtils.validateToken(token)) {
             return ResponseEntity.status(401).body(Map.of("message", "Not authenticated"));
         }
-        String email  = jwtUtils.getEmailFromToken(token);
-        String role   = jwtUtils.getRoleFromToken(token);
+        String email = jwtUtils.getEmailFromToken(token);
+        String role = jwtUtils.getRoleFromToken(token);
         Integer userId = jwtUtils.getUserIdFromToken(token);
         return ResponseEntity.ok(Map.of("email", email, "role", role, "userId", userId));
     }
@@ -180,13 +238,23 @@ public class AuthController {
         AuthTokens tokens = refreshTokenService.rotateAndIssue(
                 refreshToken,
                 request.getRemoteAddr(),
-                request.getHeader("User-Agent")
-        );
+                request.getHeader("User-Agent"));
         response.addCookie(buildAccessCookie(tokens.getAccessToken()));
         response.addCookie(buildRefreshCookie(tokens.getRefreshToken()));
 
         AuthResponse result = new AuthResponse("Refreshed", tokens.getRole(), null);
         result.setUserId(tokens.getUserId());
+        auditLogService.logEvent(
+                jwtUtils.getEmailFromToken(tokens.getAccessToken()),
+                tokens.getRole(),
+                "SESSION",
+                String.valueOf(tokens.getUserId()),
+                "SESSION_REFRESH",
+                null,
+                Map.of("accessExpiresInMinutes", accessMinutes),
+                request.getRemoteAddr(),
+                request.getHeader("User-Agent"),
+                null);
         return ResponseEntity.ok(result);
     }
 
@@ -195,27 +263,46 @@ public class AuthController {
     public ResponseEntity<?> logout(HttpServletRequest request, HttpServletResponse httpResponse) {
         String refreshToken = extractRefreshTokenFromCookies(request);
         refreshTokenService.revoke(refreshToken);
+        String token = extractTokenFromCookies(request);
+        String email = token != null && jwtUtils.validateToken(token) ? jwtUtils.getEmailFromToken(token) : null;
+        String role = token != null && jwtUtils.validateToken(token) ? jwtUtils.getRoleFromToken(token) : null;
         clearCookie(httpResponse, "access_token", "/");
         clearCookie(httpResponse, "refresh_token", "/api/auth");
         clearCookie(httpResponse, "jwt", "/");
+        auditLogService.logEvent(
+                email,
+                role,
+                "SESSION",
+                email,
+                "LOGOUT",
+                null,
+                Map.of("revoked", refreshToken != null),
+                request.getRemoteAddr(),
+                request.getHeader("User-Agent"),
+                null);
         return ResponseEntity.ok(Map.of("message", "Logged out"));
     }
 
     private String extractTokenFromCookies(HttpServletRequest request) {
-        if (request.getCookies() == null) return null;
+        if (request.getCookies() == null)
+            return null;
         for (Cookie c : request.getCookies()) {
-            if ("access_token".equals(c.getName())) return c.getValue();
+            if ("access_token".equals(c.getName()))
+                return c.getValue();
         }
         for (Cookie c : request.getCookies()) {
-            if ("jwt".equals(c.getName())) return c.getValue();
+            if ("jwt".equals(c.getName()))
+                return c.getValue();
         }
         return null;
     }
 
     private String extractRefreshTokenFromCookies(HttpServletRequest request) {
-        if (request.getCookies() == null) return null;
+        if (request.getCookies() == null)
+            return null;
         for (Cookie c : request.getCookies()) {
-            if ("refresh_token".equals(c.getName())) return c.getValue();
+            if ("refresh_token".equals(c.getName()))
+                return c.getValue();
         }
         return null;
     }
@@ -234,16 +321,16 @@ public class AuthController {
     }
 
     private ResponseEntity<AuthResponse> roleLogin(RoleLoginRequest request,
-                                                   User.Role role,
-                                                   HttpServletRequest httpRequest,
-                                                   HttpServletResponse httpResponse) {
+            User.Role role,
+            HttpServletRequest httpRequest,
+            HttpServletResponse httpResponse) {
         User user = authService.loginByAuthId(request, role);
         String accessToken = authService.generateAccessTokenForUser(user);
-        RefreshTokenService.IssueRefreshTokenResult refreshIssue = refreshTokenService.issueRefreshTokenWithSessionGuard(
-                user,
-                httpRequest.getRemoteAddr(),
-                httpRequest.getHeader("User-Agent")
-        );
+        RefreshTokenService.IssueRefreshTokenResult refreshIssue = refreshTokenService
+                .issueRefreshTokenWithSessionGuard(
+                        user,
+                        httpRequest.getRemoteAddr(),
+                        httpRequest.getHeader("User-Agent"));
 
         httpResponse.addCookie(buildAccessCookie(accessToken));
         httpResponse.addCookie(buildRefreshCookie(refreshIssue.getRefreshToken()));
@@ -255,13 +342,37 @@ public class AuthController {
         response.setUserId(user.getUserId());
         response.setAuthId(user.getAuthId());
         applyConcurrentLoginMetadata(response, refreshIssue, user, httpRequest);
+        auditLogService.logEvent(
+                user.getEmail(),
+                user.getRole().name(),
+                "USER",
+                String.valueOf(user.getUserId()),
+                "LOGIN_SUCCESS",
+                null,
+                Map.of("role", user.getRole().name(), "authId", user.getAuthId()),
+                httpRequest.getRemoteAddr(),
+                httpRequest.getHeader("User-Agent"),
+                "Role login");
+        if (refreshIssue.isConcurrentLoginDetected()) {
+            auditLogService.logEvent(
+                    user.getEmail(),
+                    user.getRole().name(),
+                    "SESSION",
+                    String.valueOf(user.getUserId()),
+                    "SESSION_REVOKED_CONCURRENT_LOGIN",
+                    null,
+                    Map.of("revokedSessions", refreshIssue.getRevokedSessions()),
+                    httpRequest.getRemoteAddr(),
+                    httpRequest.getHeader("User-Agent"),
+                    "Concurrent login guard");
+        }
         return ResponseEntity.ok(response);
     }
 
     private void applyConcurrentLoginMetadata(AuthResponse response,
-                                              RefreshTokenService.IssueRefreshTokenResult refreshIssue,
-                                              User user,
-                                              HttpServletRequest request) {
+            RefreshTokenService.IssueRefreshTokenResult refreshIssue,
+            User user,
+            HttpServletRequest request) {
         response.setConcurrentLoginDetected(refreshIssue.isConcurrentLoginDetected());
         response.setRevokedSessions(refreshIssue.getRevokedSessions());
 
@@ -269,8 +380,7 @@ public class AuthController {
             proctoringService.reportConcurrentLoginAttempt(
                     user.getUserId(),
                     request.getRemoteAddr(),
-                    request.getHeader("User-Agent")
-            );
+                    request.getHeader("User-Agent"));
         }
     }
 }

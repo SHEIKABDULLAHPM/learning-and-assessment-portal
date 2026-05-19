@@ -40,8 +40,7 @@ public class WebSocketAuthInterceptor implements ChannelInterceptor {
             var auth = new UsernamePasswordAuthenticationToken(
                     email,
                     null,
-                    List.of(new SimpleGrantedAuthority("ROLE_" + role))
-            );
+                    List.of(new SimpleGrantedAuthority("ROLE_" + role)));
             accessor.setUser(auth);
             accessor.getSessionAttributes().put("role", role);
             accessor.getSessionAttributes().put("email", email);
@@ -76,7 +75,7 @@ public class WebSocketAuthInterceptor implements ChannelInterceptor {
     }
 
     private boolean hasFacultyAccess(String role) {
-        return "FACULTY".equals(role) || "INSTRUCTOR".equals(role);
+        return "FACULTY".equals(role) || "INSTRUCTOR".equals(role) || "ADMIN".equals(role);
     }
 
     private String parseSessionId(String destination) {

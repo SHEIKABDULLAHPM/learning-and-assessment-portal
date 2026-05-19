@@ -3,6 +3,7 @@ package com.miniprojects.learnandassessportal.controller;
 import com.miniprojects.learnandassessportal.model.Course;
 import com.miniprojects.learnandassessportal.service.BulkUploadService;
 import com.miniprojects.learnandassessportal.service.CourseService;
+import com.miniprojects.learnandassessportal.security.AuthorizationPolicyService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -18,20 +19,31 @@ import java.util.List;
 @RequestMapping("/api/courses")
 public class CourseController {
 
-    @Autowired private CourseService courseService;
-    @Autowired private BulkUploadService bulkUploadService;
+    @Autowired
+    private CourseService courseService;
+    @Autowired
+    private BulkUploadService bulkUploadService;
+    @Autowired
+    private AuthorizationPolicyService authorizationPolicyService;
 
     @PostMapping("/{courseId}/bulk-upload")
     public ResponseEntity<?> bulkUploadContent(
             @PathVariable Integer courseId,
-            @RequestParam("file") MultipartFile file) {
+            @RequestParam("file") MultipartFile file,
+            @AuthenticationPrincipal UserDetails userDetails) {
+
+        if (userDetails == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        }
+        authorizationPolicyService.assertCourseOwner(courseId, userDetails.getUsername());
 
         bulkUploadService.processCsvBulkUpload(courseId, file);
         return ResponseEntity.ok("Bulk upload successful");
     }
+
     @PostMapping
     public ResponseEntity<Course> createCourse(@RequestBody Course course,
-                                               @AuthenticationPrincipal UserDetails userDetails) {
+            @AuthenticationPrincipal UserDetails userDetails) {
         if (userDetails == null) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
         }
@@ -61,14 +73,20 @@ public class CourseController {
 
     @PutMapping("/{id}")
     public ResponseEntity<Course> updateCourse(@PathVariable Integer id,
-                                               @RequestBody Course course,
-                                               @AuthenticationPrincipal UserDetails userDetails) {
+            @RequestBody Course course,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        if (userDetails == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        }
         return ResponseEntity.ok(courseService.updateCourse(id, course, userDetails.getUsername()));
     }
 
     @DeleteMapping("/{id}")
     public ResponseEntity<?> deleteCourse(@PathVariable Integer id,
-                                          @AuthenticationPrincipal UserDetails userDetails) {
+            @AuthenticationPrincipal UserDetails userDetails) {
+        if (userDetails == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        }
         courseService.deleteCourse(id, userDetails.getUsername());
         return ResponseEntity.ok("Course deleted successfully");
     }

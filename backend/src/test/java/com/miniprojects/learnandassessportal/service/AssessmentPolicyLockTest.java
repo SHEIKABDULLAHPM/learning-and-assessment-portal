@@ -14,6 +14,7 @@ import com.miniprojects.learnandassessportal.repository.CourseRepository;
 import com.miniprojects.learnandassessportal.repository.ProctoringPolicyRepository;
 import com.miniprojects.learnandassessportal.repository.ProctoringSessionRepository;
 import com.miniprojects.learnandassessportal.repository.UserRepository;
+import com.miniprojects.learnandassessportal.security.AuthorizationPolicyService;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
@@ -60,6 +61,10 @@ class AssessmentPolicyLockTest {
     private JDoodleService jdoodleService;
     @Mock
     private SimpMessagingTemplate messagingTemplate;
+    @Mock
+    private AuthorizationPolicyService authorizationPolicyService;
+    @Mock
+    private AuditLogService auditLogService;
 
     @InjectMocks
     private AssessmentService assessmentService;

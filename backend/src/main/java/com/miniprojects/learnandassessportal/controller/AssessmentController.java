@@ -2,6 +2,7 @@ package com.miniprojects.learnandassessportal.controller;
 
 import com.miniprojects.learnandassessportal.dto.*;
 import com.miniprojects.learnandassessportal.model.*;
+import com.miniprojects.learnandassessportal.repository.UserRepository;
 import com.miniprojects.learnandassessportal.service.AssessmentService;
 import com.miniprojects.learnandassessportal.service.AssessmentQuestionUploadService;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -28,6 +29,9 @@ public class AssessmentController {
 
     @Autowired
     private AssessmentQuestionUploadService assessmentQuestionUploadService;
+
+    @Autowired
+    private UserRepository userRepository;
 
     // ─── Assessment CRUD (Instructor) ─────────────────────────────
 
@@ -119,27 +123,23 @@ public class AssessmentController {
     public ResponseEntity<ProctoringPolicy> updateProctoringPolicy(
             @PathVariable Long assessmentId,
             @RequestBody ProctoringPolicyRequest request,
-            @AuthenticationPrincipal UserDetails userDetails
-    ) {
+            @AuthenticationPrincipal UserDetails userDetails) {
         if (userDetails == null) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
         }
         return ResponseEntity.ok(
-                assessmentService.updateProctoringPolicy(assessmentId, request, userDetails.getUsername())
-        );
+                assessmentService.updateProctoringPolicy(assessmentId, request, userDetails.getUsername()));
     }
 
     @PostMapping("/{assessmentId}/proctoring-policy/reset")
     public ResponseEntity<ProctoringPolicy> resetProctoringPolicy(
             @PathVariable Long assessmentId,
-            @AuthenticationPrincipal UserDetails userDetails
-    ) {
+            @AuthenticationPrincipal UserDetails userDetails) {
         if (userDetails == null) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
         }
         return ResponseEntity.ok(
-                assessmentService.resetProctoringPolicy(assessmentId, userDetails.getUsername())
-        );
+                assessmentService.resetProctoringPolicy(assessmentId, userDetails.getUsername()));
     }
 
     @GetMapping("/{assessmentId}/proctoring-policy/preview")
@@ -150,14 +150,12 @@ public class AssessmentController {
     @GetMapping("/{assessmentId}/proctoring-policy/state")
     public ResponseEntity<Map<String, Object>> getProctoringPolicyState(
             @PathVariable Long assessmentId,
-            @AuthenticationPrincipal UserDetails userDetails
-    ) {
+            @AuthenticationPrincipal UserDetails userDetails) {
         if (userDetails == null) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
         }
         return ResponseEntity.ok(
-                assessmentService.getProctoringPolicyState(assessmentId, userDetails.getUsername())
-        );
+                assessmentService.getProctoringPolicyState(assessmentId, userDetails.getUsername()));
     }
 
     // ─── Question Management (Instructor) ─────────────────────────
@@ -217,8 +215,10 @@ public class AssessmentController {
     @GetMapping("/{assessmentId}/my-questions")
     public ResponseEntity<List<AssessmentQuestion>> getMyQuestions(
             @PathVariable Long assessmentId,
-            @RequestParam Integer userId) {
-        return ResponseEntity.ok(assessmentService.getStudentQuestions(assessmentId, userId));
+            @RequestParam(required = false) Integer userId,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        Integer resolvedUserId = resolveStudentId(userDetails, userId);
+        return ResponseEntity.ok(assessmentService.getStudentQuestions(assessmentId, resolvedUserId));
     }
 
     // ─── Slot Booking (Student) ───────────────────────────────────
@@ -226,10 +226,12 @@ public class AssessmentController {
     @PostMapping("/{assessmentId}/book")
     public ResponseEntity<AssessmentSlot> bookSlot(
             @PathVariable Long assessmentId,
-            @RequestParam Integer userId,
-            @RequestBody AssessmentSlotRequest request) {
+            @RequestParam(required = false) Integer userId,
+            @RequestBody AssessmentSlotRequest request,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        Integer resolvedUserId = resolveStudentId(userDetails, userId);
         return ResponseEntity.status(HttpStatus.CREATED)
-                .body(assessmentService.bookSlot(assessmentId, userId, request));
+                .body(assessmentService.bookSlot(assessmentId, resolvedUserId, request));
     }
 
     @GetMapping("/{assessmentId}/slot-schedule")
@@ -238,8 +240,11 @@ public class AssessmentController {
     }
 
     @GetMapping("/my-slots")
-    public ResponseEntity<List<AssessmentSlot>> getMySlots(@RequestParam Integer userId) {
-        return ResponseEntity.ok(assessmentService.getStudentSlots(userId));
+    public ResponseEntity<List<AssessmentSlot>> getMySlots(
+            @RequestParam(required = false) Integer userId,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        Integer resolvedUserId = resolveStudentId(userDetails, userId);
+        return ResponseEntity.ok(assessmentService.getStudentSlots(resolvedUserId));
     }
 
     @GetMapping("/{assessmentId}/slots")
@@ -291,8 +296,10 @@ public class AssessmentController {
     @PostMapping("/{assessmentId}/finish")
     public ResponseEntity<AssessmentResultResponse> finishAssessment(
             @PathVariable Long assessmentId,
-            @RequestParam Integer userId) {
-        return ResponseEntity.ok(assessmentService.finishAssessment(assessmentId, userId));
+            @RequestParam(required = false) Integer userId,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        Integer resolvedUserId = resolveStudentId(userDetails, userId);
+        return ResponseEntity.ok(assessmentService.finishAssessment(assessmentId, resolvedUserId));
     }
 
     // ─── Results ──────────────────────────────────────────────────
@@ -300,18 +307,28 @@ public class AssessmentController {
     @GetMapping("/{assessmentId}/result")
     public ResponseEntity<AssessmentResultResponse> getResult(
             @PathVariable Long assessmentId,
-            @RequestParam Integer userId) {
-        return ResponseEntity.ok(assessmentService.getResult(assessmentId, userId));
+            @RequestParam(required = false) Integer userId,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        Integer resolvedUserId = resolveStudentId(userDetails, userId);
+        return ResponseEntity.ok(assessmentService.getResult(assessmentId, resolvedUserId));
     }
 
     @GetMapping("/my-results")
-    public ResponseEntity<List<AssessmentResult>> getMyResults(@RequestParam Integer userId) {
-        return ResponseEntity.ok(assessmentService.getStudentResults(userId));
+    public ResponseEntity<List<AssessmentResult>> getMyResults(
+            @RequestParam(required = false) Integer userId,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        Integer resolvedUserId = resolveStudentId(userDetails, userId);
+        return ResponseEntity.ok(assessmentService.getStudentResults(resolvedUserId));
     }
 
     @GetMapping("/{assessmentId}/results")
-    public ResponseEntity<List<AssessmentResult>> getAssessmentResults(@PathVariable Long assessmentId) {
-        return ResponseEntity.ok(assessmentService.getAssessmentResults(assessmentId));
+    public ResponseEntity<List<AssessmentResult>> getAssessmentResults(
+            @PathVariable Long assessmentId,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        if (userDetails == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        }
+        return ResponseEntity.ok(assessmentService.getAssessmentResults(assessmentId, userDetails.getUsername()));
     }
 
     // ─── Code Review ──────────────────────────────────────────────
@@ -337,5 +354,20 @@ public class AssessmentController {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
         }
         return ResponseEntity.ok(assessmentService.getReviewableSubmissions(userDetails.getUsername()));
+    }
+
+    private Integer resolveStudentId(UserDetails userDetails, Integer requestedUserId) {
+        if (userDetails == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        }
+        User user = userRepository.findByEmail(userDetails.getUsername())
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "User not found"));
+        if (user.getRole() != User.Role.STUDENT) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Student role required");
+        }
+        if (requestedUserId != null && !requestedUserId.equals(user.getUserId())) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Cannot act on another student");
+        }
+        return user.getUserId();
     }
 }

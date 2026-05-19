@@ -13,7 +13,9 @@ import com.miniprojects.learnandassessportal.repository.ProctoringViolationRepos
 import com.miniprojects.learnandassessportal.repository.QuizAttemptRepository;
 import com.miniprojects.learnandassessportal.repository.QuizRepository;
 import com.miniprojects.learnandassessportal.repository.UserRepository;
-import org.springframework.beans.factory.annotation.Autowired;
+import com.miniprojects.learnandassessportal.security.AuthorizationPolicyService;
+import lombok.RequiredArgsConstructor;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -22,39 +24,30 @@ import org.springframework.web.server.ResponseStatusException;
 import java.util.List;
 
 @Service
+@RequiredArgsConstructor
 public class CourseService {
-    @Autowired
-    private CourseRepository courseRepository;
-    @Autowired
-    private UserRepository userRepository;
-    @Autowired
-    private ModuleRepository moduleRepository;
-    @Autowired
-    private QuizRepository quizRepository;
-    @Autowired
-    private QuizAttemptRepository quizAttemptRepository;
-    @Autowired
-    private AssessmentRepository assessmentRepository;
-    @Autowired
-    private AssessmentSlotRepository assessmentSlotRepository;
-    @Autowired
-    private AssessmentSubmissionRepository assessmentSubmissionRepository;
-    @Autowired
-    private AssessmentResultRepository assessmentResultRepository;
-    @Autowired
-    private ProctoringSessionRepository proctoringSessionRepository;
-    @Autowired
-    private ProctoringViolationRepository proctoringViolationRepository;
+    private static final String COURSE_NOT_FOUND = "Course not found";
 
+    private final CourseRepository courseRepository;
+    private final UserRepository userRepository;
+    private final ModuleRepository moduleRepository;
+    private final QuizRepository quizRepository;
+    private final QuizAttemptRepository quizAttemptRepository;
+    private final AssessmentRepository assessmentRepository;
+    private final AssessmentSlotRepository assessmentSlotRepository;
+    private final AssessmentSubmissionRepository assessmentSubmissionRepository;
+    private final AssessmentResultRepository assessmentResultRepository;
+    private final ProctoringSessionRepository proctoringSessionRepository;
+    private final ProctoringViolationRepository proctoringViolationRepository;
+    private final AuthorizationPolicyService authorizationPolicyService;
+
+    @PreAuthorize("hasAuthority('COURSE_CREATE')")
     public Course createCourse(Course course, String instructorEmail) {
-        User instructor = userRepository.findByEmail(instructorEmail)
+        User instructor = authorizationPolicyService.requireUser(instructorEmail);
+        authorizationPolicyService.assertInstructorOrAdmin(instructor);
+        User refreshedInstructor = userRepository.findByEmail(instructorEmail)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Instructor not found"));
-
-        if (instructor.getRole() != User.Role.INSTRUCTOR) {
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Only instructors can create courses");
-        }
-
-        course.setInstructor(instructor);
+        course.setInstructor(refreshedInstructor);
         return courseRepository.save(course);
     }
 
@@ -66,13 +59,11 @@ public class CourseService {
         return courseRepository.findByInstructor_Email(instructorEmail);
     }
 
+    @PreAuthorize("hasAuthority('COURSE_EDIT')")
     public Course updateCourse(Integer courseId, Course updatedData, String email) {
+        authorizationPolicyService.assertCourseOwner(courseId, email);
         Course existingCourse = courseRepository.findById(courseId)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Course not found"));
-
-        if (!existingCourse.getInstructor().getEmail().equals(email)) {
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Unauthorized: You do not own this course");
-        }
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, COURSE_NOT_FOUND));
 
         existingCourse.setTitle(updatedData.getTitle());
         existingCourse.setDescription(updatedData.getDescription());
@@ -82,13 +73,11 @@ public class CourseService {
     }
 
     @Transactional
+    @PreAuthorize("hasAuthority('COURSE_DELETE')")
     public void deleteCourse(Integer courseId, String email) {
+        authorizationPolicyService.assertCourseOwner(courseId, email);
         Course existingCourse = courseRepository.findById(courseId)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Course not found"));
-
-        if (!existingCourse.getInstructor().getEmail().equals(email)) {
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Unauthorized: You do not own this course");
-        }
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, COURSE_NOT_FOUND));
 
         // Remove dependent entities in FK-safe order before deleting the course.
         proctoringViolationRepository.deleteBySession_Assessment_Course_CourseId(courseId);
@@ -107,6 +96,6 @@ public class CourseService {
 
     public Course getCourseById(Integer courseId) {
         return courseRepository.findById(courseId)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Course not found"));
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, COURSE_NOT_FOUND));
     }
 }

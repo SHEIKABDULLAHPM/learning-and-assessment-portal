@@ -2,6 +2,7 @@ package com.miniprojects.learnandassessportal.model;
 
 import jakarta.persistence.*;
 import lombok.*;
+import com.miniprojects.learnandassessportal.security.EncryptedStringConverter;
 
 import java.time.LocalDateTime;
 
@@ -29,6 +30,7 @@ public class ProctoringSession {
     private User student;
 
     @Column(columnDefinition = "TEXT")
+    @Convert(converter = EncryptedStringConverter.class)
     private String referenceEmbedding;
 
     @Builder.Default
@@ -104,6 +106,10 @@ public class ProctoringSession {
 
     @Column(length = 128)
     private String sessionTokenHash;
+
+    private LocalDateTime sessionTokenIssuedAt;
+
+    private LocalDateTime sessionTokenExpiresAt;
 
     @Column(length = 128)
     private String deviceHash;

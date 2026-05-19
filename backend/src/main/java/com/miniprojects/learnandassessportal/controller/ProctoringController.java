@@ -1,7 +1,10 @@
 package com.miniprojects.learnandassessportal.controller;
 
 import com.miniprojects.learnandassessportal.dto.*;
+import com.miniprojects.learnandassessportal.security.AiIngestSecurityService;
 import com.miniprojects.learnandassessportal.service.ProctoringService;
+import com.miniprojects.learnandassessportal.service.RateLimiterService;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -10,6 +13,7 @@ import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
+import jakarta.servlet.http.HttpServletRequest;
 
 import java.util.List;
 import java.util.Map;
@@ -19,12 +23,37 @@ import java.util.Map;
 public class ProctoringController {
 
     private final ProctoringService proctoringService;
+    private final AiIngestSecurityService aiIngestSecurityService;
+    private final RateLimiterService rateLimiterService;
+    private final ObjectMapper objectMapper;
 
     @Value("${proctoring.ai-callback-secret:change-me-ai-callback-secret}")
     private String aiCallbackSecret;
 
-    public ProctoringController(ProctoringService proctoringService) {
+    @Value("${proctoring.rate-limit.frame-per-minute:120}")
+    private int framePerMinute;
+
+    @Value("${proctoring.rate-limit.audio-per-minute:60}")
+    private int audioPerMinute;
+
+    @Value("${proctoring.rate-limit.heartbeat-per-minute:120}")
+    private int heartbeatPerMinute;
+
+    @Value("${proctoring.rate-limit.violation-per-minute:30}")
+    private int violationPerMinute;
+
+    @Value("${proctoring.rate-limit.ingest-per-minute:300}")
+    private int ingestPerMinute;
+
+    public ProctoringController(
+            ProctoringService proctoringService,
+            AiIngestSecurityService aiIngestSecurityService,
+            RateLimiterService rateLimiterService,
+            ObjectMapper objectMapper) {
         this.proctoringService = proctoringService;
+        this.aiIngestSecurityService = aiIngestSecurityService;
+        this.rateLimiterService = rateLimiterService;
+        this.objectMapper = objectMapper;
     }
 
     // ─── Session Lifecycle ────────────────────────────────────────
@@ -32,12 +61,13 @@ public class ProctoringController {
     @PostMapping("/sessions/start")
     public ResponseEntity<StartProctoringSessionResponse> startSession(
             @RequestBody StartProctoringSessionRequest request,
-            @AuthenticationPrincipal UserDetails userDetails) {
+            @AuthenticationPrincipal UserDetails userDetails,
+            HttpServletRequest httpRequest) {
         if (userDetails == null) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
         }
         return ResponseEntity.status(HttpStatus.CREATED)
-                .body(proctoringService.startSession(request, userDetails.getUsername()));
+                .body(proctoringService.startSession(request, userDetails.getUsername(), httpRequest.getRemoteAddr()));
     }
 
     @GetMapping("/sessions/{sessionId}/status")
@@ -95,7 +125,9 @@ public class ProctoringController {
         if (userDetails == null) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
         }
-        return ResponseEntity.ok(proctoringService.heartbeat(sessionId, sessionToken, request, userDetails.getUsername()));
+        rateLimiterService.assertAllowed("heartbeat:" + sessionId, heartbeatPerMinute, 60);
+        return ResponseEntity
+                .ok(proctoringService.heartbeat(sessionId, sessionToken, request, userDetails.getUsername()));
     }
 
     @PostMapping("/sessions/{sessionId}/end")
@@ -156,7 +188,8 @@ public class ProctoringController {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
         }
         Map<String, String> result = proctoringService.getLatestWebcamFrame(sessionId, userDetails.getUsername());
-        if (result.isEmpty()) return ResponseEntity.noContent().build();
+        if (result.isEmpty())
+            return ResponseEntity.noContent().build();
         return ResponseEntity.ok(result);
     }
 
@@ -171,7 +204,9 @@ public class ProctoringController {
         if (userDetails == null) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
         }
-        return ResponseEntity.ok(proctoringService.analyzeFrame(sessionId, sessionToken, request, userDetails.getUsername()));
+        rateLimiterService.assertAllowed("frame:" + sessionId, framePerMinute, 60);
+        return ResponseEntity
+                .ok(proctoringService.analyzeFrame(sessionId, sessionToken, request, userDetails.getUsername()));
     }
 
     @PostMapping("/sessions/{sessionId}/analyze-audio")
@@ -183,7 +218,9 @@ public class ProctoringController {
         if (userDetails == null) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
         }
-        return ResponseEntity.ok(proctoringService.analyzeAudio(sessionId, sessionToken, request, userDetails.getUsername()));
+        rateLimiterService.assertAllowed("audio:" + sessionId, audioPerMinute, 60);
+        return ResponseEntity
+                .ok(proctoringService.analyzeAudio(sessionId, sessionToken, request, userDetails.getUsername()));
     }
 
     @PostMapping("/sessions/{sessionId}/register-face")
@@ -218,6 +255,7 @@ public class ProctoringController {
         if (userDetails == null) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
         }
+        rateLimiterService.assertAllowed("violation:" + request.getSessionId(), violationPerMinute, 60);
         return ResponseEntity.ok(proctoringService.reportViolation(request, sessionToken, userDetails.getUsername()));
     }
 
@@ -229,16 +267,32 @@ public class ProctoringController {
         if (userDetails == null) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
         }
+        rateLimiterService.assertAllowed("violation:" + request.getSessionId(), violationPerMinute, 60);
         return ResponseEntity.ok(proctoringService.reportViolation(request, sessionToken, userDetails.getUsername()));
     }
 
     @PostMapping("/violations/ingest")
     public ResponseEntity<ProctoringViolationDto> ingestViolationFromAi(
-            @RequestBody ReportViolationRequest request,
-            @RequestHeader("X-AI-Callback-Secret") String callbackSecret) {
-        if (callbackSecret == null || !callbackSecret.equals(aiCallbackSecret)) {
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Invalid AI callback secret");
+            @RequestBody String rawBody,
+            @RequestHeader(value = "X-AI-Callback-Secret", required = false) String callbackSecret,
+            @RequestHeader(value = "X-AI-Api-Key", required = false) String apiKey,
+            @RequestHeader(value = "X-AI-Signature", required = false) String signature,
+            @RequestHeader(value = "X-AI-Nonce", required = false) String nonce,
+            @RequestHeader(value = "X-AI-Timestamp", required = false) String timestamp) {
+        if (callbackSecret != null && callbackSecret.equals(aiCallbackSecret)) {
+            // Legacy secret accepted for backward compatibility.
+        } else {
+            aiIngestSecurityService.validateOrThrow(rawBody, apiKey, signature, nonce, timestamp);
         }
+
+        ReportViolationRequest request;
+        try {
+            request = objectMapper.readValue(rawBody, ReportViolationRequest.class);
+        } catch (Exception ex) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid payload");
+        }
+
+        rateLimiterService.assertAllowed("ingest:" + request.getSessionId(), ingestPerMinute, 60);
         return ResponseEntity.ok(proctoringService.reportViolationFromAi(request));
     }
 
@@ -255,14 +309,22 @@ public class ProctoringController {
 
     @GetMapping("/assessments/{assessmentId}/logs")
     public ResponseEntity<List<ProctoringViolationDto>> getAssessmentLogs(
-            @PathVariable Long assessmentId) {
-        return ResponseEntity.ok(proctoringService.getAssessmentLogs(assessmentId));
+            @PathVariable Long assessmentId,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        if (userDetails == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        }
+        return ResponseEntity.ok(proctoringService.getAssessmentLogs(assessmentId, userDetails.getUsername()));
     }
 
     @GetMapping("/assessments/{assessmentId}/summary")
     public ResponseEntity<Map<String, Object>> getAssessmentSummary(
-            @PathVariable Long assessmentId) {
-        return ResponseEntity.ok(proctoringService.getAssessmentSummary(assessmentId));
+            @PathVariable Long assessmentId,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        if (userDetails == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        }
+        return ResponseEntity.ok(proctoringService.getAssessmentSummary(assessmentId, userDetails.getUsername()));
     }
 
     // ─── Faculty Actions ──────────────────────────────────────────

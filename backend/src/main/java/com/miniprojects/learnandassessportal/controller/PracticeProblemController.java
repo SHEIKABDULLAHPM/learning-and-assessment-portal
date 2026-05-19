@@ -2,14 +2,19 @@ package com.miniprojects.learnandassessportal.controller;
 
 import com.miniprojects.learnandassessportal.dto.practice.BulkDeletePracticeProblemsRequest;
 import com.miniprojects.learnandassessportal.model.PracticeProblem;
+import com.miniprojects.learnandassessportal.model.User;
+import com.miniprojects.learnandassessportal.repository.UserRepository;
 import com.miniprojects.learnandassessportal.service.PracticeProblemService;
 import com.miniprojects.learnandassessportal.service.PracticeProblemUploadService;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.util.List;
 import java.util.Map;
@@ -23,13 +28,15 @@ import java.util.Map;
 public class PracticeProblemController {
     private final PracticeProblemService practiceProblemService;
     private final PracticeProblemUploadService practiceProblemUploadService;
+    private final UserRepository userRepository;
 
     public PracticeProblemController(
             PracticeProblemService practiceProblemService,
-            PracticeProblemUploadService practiceProblemUploadService
-    ) {
+            PracticeProblemUploadService practiceProblemUploadService,
+            UserRepository userRepository) {
         this.practiceProblemService = practiceProblemService;
         this.practiceProblemUploadService = practiceProblemUploadService;
+        this.userRepository = userRepository;
     }
 
     @GetMapping
@@ -43,46 +50,61 @@ public class PracticeProblemController {
     }
 
     @PostMapping
-    public ResponseEntity<PracticeProblem> createProblem(@RequestBody PracticeProblem problem) {
+    public ResponseEntity<PracticeProblem> createProblem(
+            @RequestBody PracticeProblem problem,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        assertInstructorOrAdmin(userDetails);
         PracticeProblem created = practiceProblemService.createProblem(problem);
         return ResponseEntity.status(HttpStatus.CREATED).body(created);
     }
 
     @PutMapping("/{problemId}")
     public ResponseEntity<PracticeProblem> updateProblem(@PathVariable Long problemId,
-                                                          @RequestBody PracticeProblem problem) {
+            @RequestBody PracticeProblem problem,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        assertInstructorOrAdmin(userDetails);
         return ResponseEntity.ok(practiceProblemService.updateProblem(problemId, problem));
     }
 
     @DeleteMapping("/{problemId}")
-    public ResponseEntity<?> deleteProblem(@PathVariable Long problemId) {
+    public ResponseEntity<?> deleteProblem(
+            @PathVariable Long problemId,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        assertInstructorOrAdmin(userDetails);
         practiceProblemService.deleteProblem(problemId);
         return ResponseEntity.ok("Problem deleted successfully");
     }
 
     @PostMapping("/bulk-delete")
-    public ResponseEntity<?> bulkDeleteProblems(@RequestBody BulkDeletePracticeProblemsRequest request) {
+    public ResponseEntity<?> bulkDeleteProblems(
+            @RequestBody BulkDeletePracticeProblemsRequest request,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        assertInstructorOrAdmin(userDetails);
         int deletedCount = practiceProblemService.bulkDeleteProblems(
-                request != null ? request.getProblemIds() : null
-        );
+                request != null ? request.getProblemIds() : null);
         return ResponseEntity.ok(Map.of(
                 "message", "Selected problems deleted successfully",
-                "deletedCount", deletedCount
-        ));
+                "deletedCount", deletedCount));
     }
 
-    // Backward-compatible route if any client still issues DELETE with raw array body.
+    // Backward-compatible route if any client still issues DELETE with raw array
+    // body.
     @DeleteMapping("/bulk-delete")
-    public ResponseEntity<?> bulkDeleteProblemsLegacy(@RequestBody(required = false) List<Long> problemIds) {
+    public ResponseEntity<?> bulkDeleteProblemsLegacy(
+            @RequestBody(required = false) List<Long> problemIds,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        assertInstructorOrAdmin(userDetails);
         int deletedCount = practiceProblemService.bulkDeleteProblems(problemIds);
         return ResponseEntity.ok(Map.of(
                 "message", "Selected problems deleted successfully",
-                "deletedCount", deletedCount
-        ));
+                "deletedCount", deletedCount));
     }
 
     @PostMapping("/upload-csv")
-    public ResponseEntity<?> uploadPracticeProblemsCsv(@RequestParam("file") MultipartFile file) {
+    public ResponseEntity<?> uploadPracticeProblemsCsv(
+            @RequestParam("file") MultipartFile file,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        assertInstructorOrAdmin(userDetails);
         try {
             Map<String, Object> result = practiceProblemUploadService.uploadProblems(file);
             return ResponseEntity.ok(result);
@@ -101,5 +123,16 @@ public class PracticeProblemController {
                 .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=practice_questions_template.csv")
                 .contentType(new MediaType("text", "csv"))
                 .body(csv);
+    }
+
+    private void assertInstructorOrAdmin(UserDetails userDetails) {
+        if (userDetails == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        }
+        User user = userRepository.findByEmail(userDetails.getUsername())
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "User not found"));
+        if (user.getRole() != User.Role.INSTRUCTOR && user.getRole() != User.Role.ADMIN) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Instructor or admin role required");
+        }
     }
 }

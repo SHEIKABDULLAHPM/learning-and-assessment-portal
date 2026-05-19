@@ -5,7 +5,11 @@ import com.miniprojects.learnandassessportal.model.Module;
 import com.miniprojects.learnandassessportal.service.ModuleService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.HttpStatus;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.util.List;
 
@@ -19,8 +23,12 @@ public class ModuleController {
     @PostMapping("/courses/{courseId}/modules")
     public ResponseEntity<Module> createModule(
             @PathVariable Integer courseId,
-            @RequestBody ModuleRequest request) {
-        Module module = moduleService.createModule(courseId, request);
+            @RequestBody ModuleRequest request,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        if (userDetails == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        }
+        Module module = moduleService.createModule(courseId, request, userDetails.getUsername());
         return ResponseEntity.ok(module);
     }
 
@@ -39,14 +47,23 @@ public class ModuleController {
     @PutMapping("/modules/{moduleId}")
     public ResponseEntity<Module> updateModule(
             @PathVariable Integer moduleId,
-            @RequestBody ModuleRequest request) {
-        Module updated = moduleService.updateModule(moduleId, request);
+            @RequestBody ModuleRequest request,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        if (userDetails == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        }
+        Module updated = moduleService.updateModule(moduleId, request, userDetails.getUsername());
         return ResponseEntity.ok(updated);
     }
 
     @DeleteMapping("/modules/{moduleId}")
-    public ResponseEntity<String> deleteModule(@PathVariable Integer moduleId) {
-        moduleService.deleteModule(moduleId);
+    public ResponseEntity<String> deleteModule(
+            @PathVariable Integer moduleId,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        if (userDetails == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        }
+        moduleService.deleteModule(moduleId, userDetails.getUsername());
         return ResponseEntity.ok("Module deleted successfully");
     }
 }

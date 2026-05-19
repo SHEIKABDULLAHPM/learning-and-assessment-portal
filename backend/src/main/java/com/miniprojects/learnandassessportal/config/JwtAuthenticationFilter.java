@@ -1,5 +1,7 @@
 package com.miniprojects.learnandassessportal.config;
 
+import com.miniprojects.learnandassessportal.security.PermissionService;
+import com.miniprojects.learnandassessportal.security.Permission;
 import com.miniprojects.learnandassessportal.utils.JwtUtils;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
@@ -16,21 +18,24 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
-import java.util.Collections;
+import java.util.ArrayList;
+import java.util.List;
 
 @Component
 public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
     private final JwtUtils jwtUtils;
+    private final PermissionService permissionService;
 
-    public JwtAuthenticationFilter(JwtUtils jwtUtils) {
+    public JwtAuthenticationFilter(JwtUtils jwtUtils, PermissionService permissionService) {
         this.jwtUtils = jwtUtils;
+        this.permissionService = permissionService;
     }
 
     @Override
     protected void doFilterInternal(HttpServletRequest request,
-                                    HttpServletResponse response,
-                                    FilterChain filterChain) throws ServletException, IOException {
+            HttpServletResponse response,
+            FilterChain filterChain) throws ServletException, IOException {
 
         // 1. Try cookie first
         String token = extractTokenFromCookies(request);
@@ -47,18 +52,26 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             String email = jwtUtils.getEmailFromToken(token);
             String role = jwtUtils.getRoleFromToken(token);
 
+            List<SimpleGrantedAuthority> authorities = new ArrayList<>();
+            authorities.add(new SimpleGrantedAuthority("ROLE_" + role));
+            try {
+                var roleEnum = com.miniprojects.learnandassessportal.model.User.Role.valueOf(role);
+                for (Permission permission : permissionService.resolvePermissions(roleEnum)) {
+                    authorities.add(new SimpleGrantedAuthority(permission.name()));
+                }
+            } catch (Exception ignored) {
+                // If role parsing fails, fallback to role-only authorization.
+            }
+
             UserDetails userDetails = new User(
                     email,
                     "",
-                    Collections.singletonList(new SimpleGrantedAuthority("ROLE_" + role))
-            );
+                    authorities);
 
-            UsernamePasswordAuthenticationToken authentication =
-                    new UsernamePasswordAuthenticationToken(
-                            userDetails,
-                            null,
-                            userDetails.getAuthorities()
-                    );
+            UsernamePasswordAuthenticationToken authentication = new UsernamePasswordAuthenticationToken(
+                    userDetails,
+                    null,
+                    userDetails.getAuthorities());
 
             authentication.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));
             SecurityContextHolder.getContext().setAuthentication(authentication);
@@ -68,13 +81,16 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
     }
 
     private String extractTokenFromCookies(HttpServletRequest request) {
-        if (request.getCookies() == null) return null;
+        if (request.getCookies() == null)
+            return null;
         for (Cookie c : request.getCookies()) {
-            if ("access_token".equals(c.getName())) return c.getValue();
+            if ("access_token".equals(c.getName()))
+                return c.getValue();
         }
         // Backward-compatible fallback
         for (Cookie c : request.getCookies()) {
-            if ("jwt".equals(c.getName())) return c.getValue();
+            if ("jwt".equals(c.getName()))
+                return c.getValue();
         }
         return null;
     }

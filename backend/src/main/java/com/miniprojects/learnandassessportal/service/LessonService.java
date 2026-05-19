@@ -4,24 +4,33 @@ import com.miniprojects.learnandassessportal.model.Lesson;
 import com.miniprojects.learnandassessportal.model.Module;
 import com.miniprojects.learnandassessportal.repository.LessonRepository;
 import com.miniprojects.learnandassessportal.repository.ModuleRepository;
-import org.springframework.beans.factory.annotation.Autowired;
+import com.miniprojects.learnandassessportal.security.AuthorizationPolicyService;
+import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.util.List;
 
 @Service
+@RequiredArgsConstructor
 public class LessonService {
+    private static final String LESSON_NOT_FOUND = "Lesson not found with ID: ";
+    private static final String MODULE_NOT_FOUND = "Module not found with ID: ";
+    private static final String PDF_REQUIRED = "Google Drive link is required";
 
-    @Autowired
-    private LessonRepository lessonRepository;
-    @Autowired
-    private ModuleRepository moduleRepository;
+    private final LessonRepository lessonRepository;
+    private final ModuleRepository moduleRepository;
+    private final AuthorizationPolicyService authorizationPolicyService;
 
-    public Lesson addLesson(Long moduleId, String title, String type, String videoUrl, String pdfUrl, String textContent) {
+    @PreAuthorize("hasAuthority('MODULE_EDIT')")
+    public Lesson addLesson(Long moduleId, String title, String type, String videoUrl, String pdfUrl,
+            String textContent, String instructorEmail) {
+        authorizationPolicyService.assertModuleOwner(Math.toIntExact(moduleId), instructorEmail);
         Module module = moduleRepository.findById(Math.toIntExact(moduleId))
-                .orElseThrow(() -> new RuntimeException("Module not found"));
+            .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
+                MODULE_NOT_FOUND + moduleId));
 
         Lesson lesson = new Lesson();
         lesson.setTitle(title);
@@ -33,7 +42,9 @@ public class LessonService {
         if (contentType == Lesson.ContentType.VIDEO) {
             lesson.setVideoPath(videoUrl);
         } else if (contentType == Lesson.ContentType.PDF) {
-            if (pdfUrl == null || pdfUrl.isBlank()) throw new RuntimeException("Google Drive link is required");
+            if (pdfUrl == null || pdfUrl.isBlank()) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, PDF_REQUIRED);
+            }
             lesson.setPdfPath(pdfUrl);
         } else if (contentType == Lesson.ContentType.TEXT) {
             lesson.setTextContent(textContent);
@@ -47,16 +58,21 @@ public class LessonService {
 
     public Lesson getLessonById(Long lessonId) {
         return lessonRepository.findById(lessonId)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Lesson not found with ID: " + lessonId));
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
+                    LESSON_NOT_FOUND + lessonId));
     }
 
     public List<Lesson> getLessonsByModule(Integer moduleId) {
         return lessonRepository.findByModule_ModuleIdOrderByLessonOrderAsc(moduleId);
     }
 
-    public Lesson updateLesson(Long lessonId, String title, String type, String videoUrl, String pdfUrl, String textContent) {
+    @PreAuthorize("hasAuthority('MODULE_EDIT')")
+    public Lesson updateLesson(Long lessonId, String title, String type, String videoUrl, String pdfUrl,
+            String textContent, String instructorEmail) {
+        authorizationPolicyService.assertLessonOwner(lessonId, instructorEmail);
         Lesson lesson = lessonRepository.findById(lessonId)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Lesson not found with ID: " + lessonId));
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
+                    LESSON_NOT_FOUND + lessonId));
 
         if (title != null && !title.isBlank()) {
             lesson.setTitle(title);
@@ -78,9 +94,12 @@ public class LessonService {
         return lessonRepository.save(lesson);
     }
 
-    public void deleteLesson(Long lessonId) {
+    @PreAuthorize("hasAuthority('MODULE_EDIT')")
+    public void deleteLesson(Long lessonId, String instructorEmail) {
+        authorizationPolicyService.assertLessonOwner(lessonId, instructorEmail);
         Lesson lesson = lessonRepository.findById(lessonId)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Lesson not found with ID: " + lessonId));
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
+                    LESSON_NOT_FOUND + lessonId));
         lessonRepository.delete(lesson);
     }
 }
