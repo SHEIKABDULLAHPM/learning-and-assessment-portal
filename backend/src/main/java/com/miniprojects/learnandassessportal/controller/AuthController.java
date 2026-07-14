@@ -64,7 +64,7 @@ public class AuthController {
         Cookie cookie = new Cookie("refresh_token", token);
         cookie.setHttpOnly(true);
         cookie.setSecure(cookieSecure);
-        cookie.setPath("/api/auth");
+        cookie.setPath("/assessment/api/auth");
         cookie.setMaxAge((int) (refreshDays * 24 * 60 * 60));
         if (cookieDomain != null && !cookieDomain.isBlank()) {
             cookie.setDomain(cookieDomain);
@@ -267,7 +267,7 @@ public class AuthController {
         String email = token != null && jwtUtils.validateToken(token) ? jwtUtils.getEmailFromToken(token) : null;
         String role = token != null && jwtUtils.validateToken(token) ? jwtUtils.getRoleFromToken(token) : null;
         clearCookie(httpResponse, "access_token", "/");
-        clearCookie(httpResponse, "refresh_token", "/api/auth");
+        clearCookie(httpResponse, "refresh_token", "/assessment/api/auth");
         clearCookie(httpResponse, "jwt", "/");
         auditLogService.logEvent(
                 email,

@@ -9,6 +9,7 @@ import { useAuth } from '../../hooks/useAuth';
 import {
   getAvailableAssessments, getMySlots, bookSlot, getSlotSchedule, ASSESSMENT_STATUS, SLOT_STATUS
 } from '../../features/assessment/assessmentService';
+import SlotCalendar from '../../components/student/SlotCalendar';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
 import toast from 'react-hot-toast';
 
@@ -182,20 +183,15 @@ export default function AssessmentSlotsPage() {
 
                     <div className="mt-4 space-y-2">
                       <label className="block text-xs font-semibold text-gray-500 uppercase">Select Date</label>
-                      <select
-                        value={selected.slotDate || ''}
-                        onChange={(e) => setSelectedSlots((prev) => ({
+                      <SlotCalendar
+                        schedule={schedule}
+                        selectedDate={selected.slotDate}
+                        onSelect={(date) => setSelectedSlots((prev) => ({
                           ...prev,
-                          [assessment.assessmentId]: { slotDate: e.target.value, slotIndex: '' },
+                          [assessment.assessmentId]: { slotDate: date, slotIndex: '' },
                         }))}
-                        className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm"
                         disabled={isBooked}
-                      >
-                        <option value="">Choose date</option>
-                        {schedule.map((day) => (
-                          <option key={day.date} value={day.date}>{day.date}</option>
-                        ))}
-                      </select>
+                      />
 
                       <label className="block text-xs font-semibold text-gray-500 uppercase">Select Time Slot</label>
                       <select

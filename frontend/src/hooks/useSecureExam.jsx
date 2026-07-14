@@ -6,7 +6,7 @@ const RISK_TERMINATION_THRESHOLD = 100;
 const EVENT_COOLDOWN_MS = 1200;
 const TAB_SWITCH_TERMINATION_COUNT = 2;
 const INACTIVITY_TIMEOUT_MS = 120000;
-const API_BASE_PATH = import.meta.env.VITE_API_BASE_URL || '/api';
+const API_BASE_PATH = import.meta.env.VITE_API_BASE_URL || '/assessment/api';
 
 const stripTrailingSlashes = (value) => String(value || '').replace(/\/+$/g, '');
 

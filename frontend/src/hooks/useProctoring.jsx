@@ -24,19 +24,19 @@ import {
 import { isAiProctoringEnabled } from '../features/proctoring/proctoringPolicy';
 import useWebSocket from './useWebSocket';
 
-const CAPTURE_INTERVAL_MS = 1500;
+const CAPTURE_INTERVAL_MS = 800;
 const HEARTBEAT_INTERVAL_MS = 10000;
 const SCREEN_MONITOR_INTERVAL_MS = 2000;
 const SCREEN_BLACK_THRESHOLD = 8;
 const SCREEN_BLACK_CONSECUTIVE_LIMIT = 3;
-const SCREEN_FREEZE_CONSECUTIVE_LIMIT = 6;
+const SCREEN_FREEZE_CONSECUTIVE_LIMIT = 4;
 const SCREEN_TRACK_FAILURE_LIMIT = 2;
 const VIOLATION_COOLDOWN_MS = 10000;
 const SCREEN_FRAME_SYNC_INTERVAL_MS = 2500;
 const FACE_CAPTURE_MAX_ATTEMPTS = 6;
 const FACE_CAPTURE_RETRY_DELAY_MS = 300;
 const ANALYSIS_FAILURE_WARNING_THRESHOLD = 3;
-const AUDIO_ANALYSIS_INTERVAL_MS = 3000;
+const AUDIO_ANALYSIS_INTERVAL_MS = 2000;
 const START_SETUP_ERROR_MESSAGE = 'Failed to start proctoring setup. Please retry.';
 const START_EXAM_ERROR_MESSAGE = 'Failed to start exam session. Please retry.';
 const DUPLICATE_SESSION_ERROR_REGEX = /already\s+active|already\s+exists|active\s+session|duplicate\s+session/i;
@@ -105,6 +105,7 @@ export default function useProctoring({
     threshold: null,
   });
   const [mediaErrors, setMediaErrors] = useState({ webcam: null, screen: null });
+  const [remainingMinutes, setRemainingMinutes] = useState(null);
   const videoRef = useRef(null);
   const canvasRef = useRef(null);
   const streamRef = useRef(null);
@@ -314,7 +315,7 @@ export default function useProctoring({
         const audioContext = new AudioCtx();
         const source = audioContext.createMediaStreamSource(streamRef.current);
         const analyser = audioContext.createAnalyser();
-        analyser.fftSize = 2048;
+        analyser.fftSize = 8192;
         analyser.smoothingTimeConstant = 0.4;
 
         source.connect(analyser);
@@ -1033,18 +1034,10 @@ export default function useProctoring({
 
     try {
       if (!aiProctoringEnabled) {
-        if (screenShareRequired) {
-          const screenOk = screenReady || (await initScreenShare());
-          if (!screenOk) {
-            setStatus('MEDIA_SETUP_REQUIRED');
-            return false;
-          }
-          startScreenMonitor();
-        }
         const data = await startProctoringSession(assessmentId, {
           studentId,
           webcamReady: false,
-          screenReady: screenShareRequired && (screenReady || !!screenStreamRef.current),
+          screenReady: false,
           ...buildDeviceContext(),
         });
         setSession(data);
@@ -1209,20 +1202,13 @@ export default function useProctoring({
           return true;
         }
 
-        if (screenShareRequired) {
-          const screenOk = screenReady || (await initScreenShare());
-          if (!screenOk) {
-            setStatus('MEDIA_SETUP_REQUIRED');
-            return false;
-          }
-          startScreenMonitor();
-        }
-
         const data = await startApprovedSession(targetSessionId);
         setSession((prev) => prev || { sessionId: targetSessionId });
         setSessionToken(data.sessionToken);
         setStatus(data.status || 'IN_PROGRESS');
-        startAnalysisLoop(targetSessionId, data.sessionToken);
+        if (data.remainingMinutes) {
+          setRemainingMinutes(data.remainingMinutes);
+        }
         return true;
       }
 
@@ -1401,6 +1387,7 @@ export default function useProctoring({
     mediaSupport,
     mediaErrors,
     identityVerification,
+    remainingMinutes,
     startSession,
     startExamSession,
     endSession,

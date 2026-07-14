@@ -26,7 +26,7 @@ server {
     add_header X-Content-Type-Options "nosniff" always;
     add_header Referrer-Policy "strict-origin-when-cross-origin" always;
 
-    location / {
+    location /assessment/ {
         proxy_pass http://frontend:80;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
@@ -34,7 +34,7 @@ server {
         proxy_set_header X-Forwarded-Proto https;
     }
 
-    location /api/ {
+    location /assessment/api/ {
         proxy_pass http://backend:8081;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
@@ -43,7 +43,7 @@ server {
         client_max_body_size 50M;
     }
 
-    location /ws/ {
+    location /assessment/ws/ {
         proxy_pass http://backend:8081/ws/;
         proxy_http_version 1.1;
         proxy_set_header Upgrade $http_upgrade;
@@ -55,7 +55,7 @@ server {
         proxy_read_timeout 86400;
     }
 
-    location /api/ai/ {
+    location /assessment/api/ai/ {
         return 403;
     }
 }

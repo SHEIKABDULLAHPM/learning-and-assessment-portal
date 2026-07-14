@@ -2,20 +2,24 @@ import { useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import {
-  Shield, AlertTriangle, CheckCircle2, ArrowRight, ArrowLeft
+  Shield, AlertTriangle, CheckCircle2, ArrowRight, ArrowLeft, Loader2
 } from 'lucide-react';
 import {
   getAssessment,
   EXAM_GUIDELINES,
   getAssessmentProctoringPolicy,
 } from '../../features/assessment/assessmentService';
+import { startProctoringSession } from '../../features/proctoring/proctoringService';
 import { isAiProctoringEnabled } from '../../features/proctoring/proctoringPolicy';
+import { useAuth } from '../../hooks/useAuth';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
 
 export default function AssessmentGuidelinesPage() {
   const { assessmentId } = useParams();
   const navigate = useNavigate();
+  const { user } = useAuth();
   const [accepted, setAccepted] = useState(false);
+  const [starting, setStarting] = useState(false);
 
   const { data: assessment, isLoading } = useQuery({
     queryKey: ['assessment', assessmentId],
@@ -35,13 +39,26 @@ export default function AssessmentGuidelinesPage() {
     return <LoadingSpinner message="Loading assessment details..." className="h-screen" />;
   }
 
-  const handleStart = () => {
-    if (!accepted) return;
-    navigate(
-      aiProctoringEnabled
-        ? `/student/assessment/${assessmentId}/proctoring`
-        : `/student/assessment/${assessmentId}/exam`
-    );
+  const handleStart = async () => {
+    if (!accepted || starting) return;
+    if (aiProctoringEnabled) {
+      navigate(`/student/assessment/${assessmentId}/proctoring`);
+      return;
+    }
+    setStarting(true);
+    try {
+      const session = await startProctoringSession(assessmentId, {
+        studentId: user?.userId,
+        webcamReady: false,
+        screenReady: false,
+      });
+      navigate(`/student/assessment/${assessmentId}/exam`, {
+        state: { sessionId: session.sessionId, remainingMinutes: session.remainingMinutes },
+      });
+    } catch (err) {
+      console.error('Failed to start session:', err);
+      setStarting(false);
+    }
   };
 
   return (
@@ -130,16 +147,20 @@ export default function AssessmentGuidelinesPage() {
             </button>
             <button
               onClick={handleStart}
-              disabled={!accepted}
+              disabled={!accepted || starting}
               className={`inline-flex items-center gap-2 px-6 py-2.5 text-sm font-medium rounded-lg transition-all ${
-                accepted
+                accepted && !starting
                   ? 'bg-amber-500 hover:bg-amber-600 text-black shadow-lg shadow-amber-500/25'
                   : 'bg-gray-700 text-gray-500 cursor-not-allowed'
               }`}
             >
-              <CheckCircle2 className="h-4 w-4" />
-              Start Assessment
-              <ArrowRight className="h-4 w-4" />
+              {starting ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <CheckCircle2 className="h-4 w-4" />
+              )}
+              {starting ? 'Starting...' : 'Start Assessment'}
+              {!starting && <ArrowRight className="h-4 w-4" />}
             </button>
           </div>
         </div>

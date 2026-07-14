@@ -18,7 +18,7 @@ export default function useWebSocket({ enabled = true, url, subscriptions = [] }
   const deriveSockJsUrl = (apiBaseUrl) => {
     if (!apiBaseUrl) return null;
     if (apiBaseUrl.startsWith('/')) {
-      return '/ws';
+      return '/assessment/ws';
     }
 
     try {
@@ -35,7 +35,7 @@ export default function useWebSocket({ enabled = true, url, subscriptions = [] }
     }
   };
 
-  const wsUrl = url ?? envWsUrl ?? deriveSockJsUrl(envApiBaseUrl) ?? '/ws';
+  const wsUrl = url ?? envWsUrl ?? deriveSockJsUrl(envApiBaseUrl) ?? '/assessment/ws';
   const clientRef = useRef(null);
   const [connected, setConnected] = useState(false);
   const subsRef = useRef(subscriptions);

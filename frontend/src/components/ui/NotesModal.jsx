@@ -1,5 +1,7 @@
 import Modal from './Modal';
 
+const API_BASE = import.meta.env.VITE_API_BASE_URL || '/assessment/api';
+
 export default function NotesModal({ isOpen, onClose, lesson }) {
   if (!lesson) return null;
 
@@ -18,7 +20,7 @@ export default function NotesModal({ isOpen, onClose, lesson }) {
               PDF document attached to this lesson.
             </p>
             <a
-              href={`/api/modules/${lesson.module?.moduleId || '_'}/lessons/${lesson.lessonId}/content`}
+              href={`${API_BASE}/modules/${lesson.module?.moduleId || '_'}/lessons/${lesson.lessonId}/content`}
               target="_blank"
               rel="noopener noreferrer"
               className="inline-flex items-center px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 text-sm font-medium no-underline"

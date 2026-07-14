@@ -93,6 +93,7 @@ export default function SecureAssessmentPage() {
 
   // Get sessionId passed from ProctoringSetupPage
   const sessionId = location.state?.sessionId;
+  const remainingMinutesFromState = location.state?.remainingMinutes;
 
   // Security state
   const [securityRiskScore, setSecurityRiskScore] = useState(0);
@@ -193,6 +194,7 @@ export default function SecureAssessmentPage() {
     videoRef: proctoringVideoRef,
     canvasRef: proctoringCanvasRef,
     startExamSession,
+    remainingMinutes: hookRemainingMinutes,
     endSession: endProctoringSession,
   } = useProctoring({
     assessmentId,
@@ -681,7 +683,7 @@ export default function SecureAssessmentPage() {
           )}
 
           <ExamTimer
-            durationMinutes={assessment?.durationMinutes || 60}
+            durationMinutes={remainingMinutesFromState ?? hookRemainingMinutes ?? assessment?.durationMinutes ?? 60}
             onTimeUp={handleTimeUp}
           />
 

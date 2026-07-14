@@ -18,7 +18,7 @@ const httpsConfig = fs.existsSync(keyPath) && fs.existsSync(certPath)
 
 // https://vite.dev/config/
 export default defineConfig({
-  base: env.VITE_BASE_PATH || '/',
+  base: env.VITE_BASE_PATH || '/assessment/',
   plugins: [react()],
   server: {
     https: httpsConfig,
@@ -32,14 +32,16 @@ export default defineConfig({
         }
       : {}),
     proxy: {
-      '/api': {
+      '/assessment/api': {
         target: 'http://localhost:8081',
         changeOrigin: true,
+        rewrite: (path) => path.replace(/^\/assessment\/api/, '/api'),
       },
-      '/ws': {
+      '/assessment/ws': {
         target: 'http://localhost:8081',
         changeOrigin: true,
         ws: true,
+        rewrite: (path) => path.replace(/^\/assessment\/ws/, '/ws'),
       },
     },
   },

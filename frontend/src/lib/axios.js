@@ -2,7 +2,7 @@ import axios from 'axios';
 
 const configuredApiBaseUrl = import.meta.env.VITE_API_BASE_URL;
 // Default to same-origin API so LAN IP access works without extra env config.
-const apiBaseUrl = configuredApiBaseUrl || '/api';
+const apiBaseUrl = configuredApiBaseUrl || '/assessment/api';
 
 const api = axios.create({
   baseURL: apiBaseUrl,

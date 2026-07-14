@@ -14,4 +14,5 @@ public class StartProctoringSessionResponse {
     private Integer studentId;
     private String status;
     private LocalDateTime startedAt;
+    private Integer remainingMinutes;
 }

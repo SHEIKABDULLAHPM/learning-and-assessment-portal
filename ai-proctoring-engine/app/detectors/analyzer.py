@@ -20,7 +20,7 @@ class ProctoringAnalyzer:
         self.face_verify_interval = int(cfg.get("face_verify_interval", config.FACE_VERIFY_INTERVAL))
         self.head_pose_interval = int(cfg.get("head_pose_interval", config.HEAD_POSE_INTERVAL))
         self.max_processing_width = int(cfg.get("max_processing_width", config.MAX_PROCESSING_WIDTH))
-        self.person_miss_threshold = 5
+        self.person_miss_threshold = 3
 
         self.yolo = YOLODetector(
             confidence=cfg.get("yolo_confidence", config.YOLO_CONFIDENCE),
@@ -34,7 +34,7 @@ class ProctoringAnalyzer:
         self.head_tracker = HeadPoseTracker(
             pose_threshold=cfg.get("head_pose_threshold", config.HEAD_POSE_THRESHOLD),
             eye_threshold=cfg.get("eye_closed_threshold", config.EYE_CLOSED_THRESHOLD),
-            look_away_limit=35, # Could also be moved to config.py
+            look_away_limit=15,
             eye_closed_limit=cfg.get("eye_closed_consecutive_frames", config.EYE_CLOSED_CONSECUTIVE_FRAMES)
         )
         self.noise_detector = NoiseDetector(
@@ -159,7 +159,7 @@ class ProctoringAnalyzer:
         else:
             state.looking_away_events = max(0, state.looking_away_events - 1)
 
-        if state.no_person_streak >= 10:
+        if state.no_person_streak >= 6:
             return DetectionResult(
                 violation_type="SUSPICIOUS_ABSENCE",
                 confidence=1.0,
@@ -168,7 +168,7 @@ class ProctoringAnalyzer:
                 detected=True,
             )
 
-        if state.looking_away_events >= 15:
+        if state.looking_away_events >= 10:
             return DetectionResult(
                 violation_type="PROLONGED_GAZE_DEVIATION",
                 confidence=0.9,

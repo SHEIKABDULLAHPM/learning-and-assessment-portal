@@ -13,4 +13,5 @@ public class StartApprovedSessionResponse {
     private String status;
     private LocalDateTime startedAt;
     private String sessionToken;
+    private Integer remainingMinutes;
 }

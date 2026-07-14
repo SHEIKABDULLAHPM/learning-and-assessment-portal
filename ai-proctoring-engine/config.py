@@ -14,7 +14,7 @@ DEBUG = os.getenv("DEBUG", "false").lower() == "true"
 BACKEND_URL = os.getenv("BACKEND_URL", "http://backend:8081")
 BACKEND_VIOLATION_ENDPOINT = os.getenv(
     "BACKEND_VIOLATION_ENDPOINT",
-    f"{BACKEND_URL}/api/proctoring/violations/ingest",
+    f"{BACKEND_URL}/assessment/api/proctoring/violations/ingest",
 )
 AI_CALLBACK_SECRET = os.getenv("AI_CALLBACK_SECRET", "change-me-ai-callback-secret")
 AI_SERVICE_API_KEY = os.getenv("AI_SERVICE_API_KEY", "change-me-ai-service-key")
@@ -32,22 +32,22 @@ SOCKET_ALLOWED_ORIGINS = [
 ]
 
 # Detection thresholds
-YOLO_CONFIDENCE = float(os.getenv("YOLO_CONFIDENCE", "0.5"))
+YOLO_CONFIDENCE = float(os.getenv("YOLO_CONFIDENCE", "0.35"))
 YOLO_MODEL = os.getenv("YOLO_MODEL", "yolov8n.pt")
 YOLO_DEVICE = os.getenv("YOLO_DEVICE", "auto")
 YOLO_IMGSZ = int(os.getenv("YOLO_IMGSZ", "640"))
 YOLO_USE_FP16 = os.getenv("YOLO_USE_FP16", "true").lower() == "true"
-FACE_MATCH_THRESHOLD = float(os.getenv("FACE_MATCH_THRESHOLD", "0.6"))
-HEAD_POSE_THRESHOLD = float(os.getenv("HEAD_POSE_THRESHOLD", "25.0"))
-EYE_CLOSED_THRESHOLD = float(os.getenv("EYE_CLOSED_THRESHOLD", "0.22"))
-EYE_CLOSED_CONSECUTIVE_FRAMES = int(os.getenv("EYE_CLOSED_CONSECUTIVE_FRAMES", "10"))
-NOISE_THRESHOLD = float(os.getenv("NOISE_THRESHOLD", "0.7"))
+FACE_MATCH_THRESHOLD = float(os.getenv("FACE_MATCH_THRESHOLD", "0.55"))
+HEAD_POSE_THRESHOLD = float(os.getenv("HEAD_POSE_THRESHOLD", "20.0"))
+EYE_CLOSED_THRESHOLD = float(os.getenv("EYE_CLOSED_THRESHOLD", "0.25"))
+EYE_CLOSED_CONSECUTIVE_FRAMES = int(os.getenv("EYE_CLOSED_CONSECUTIVE_FRAMES", "4"))
+NOISE_THRESHOLD = float(os.getenv("NOISE_THRESHOLD", "0.5"))
 
 # Frame processing
-FRAME_SKIP = int(os.getenv("FRAME_SKIP", "3"))
+FRAME_SKIP = int(os.getenv("FRAME_SKIP", "1"))
 MAX_SESSIONS = int(os.getenv("MAX_SESSIONS", "50"))
 MAX_PROCESSING_WIDTH = int(os.getenv("MAX_PROCESSING_WIDTH", "640"))
-FACE_VERIFY_INTERVAL = int(os.getenv("FACE_VERIFY_INTERVAL", "15"))
+FACE_VERIFY_INTERVAL = int(os.getenv("FACE_VERIFY_INTERVAL", "10"))
 HEAD_POSE_INTERVAL = int(os.getenv("HEAD_POSE_INTERVAL", "2"))
 MAX_VIOLATIONS_PER_SESSION = int(os.getenv("MAX_VIOLATIONS_PER_SESSION", "500"))
 REST_ANALYSIS_WORKERS = int(os.getenv("REST_ANALYSIS_WORKERS", "4"))

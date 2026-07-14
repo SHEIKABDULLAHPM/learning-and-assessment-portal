@@ -511,7 +511,14 @@ public class AssessmentService {
                 ? assessment.getSlotEndDate()
                 : startDate;
 
-        LocalDate dateCursor = startDate;
+        LocalDate today = LocalDate.now();
+
+        LocalDate effectiveStart = startDate.isBefore(today) ? today : startDate;
+        if (effectiveStart.isAfter(endDate)) {
+            return days;
+        }
+
+        LocalDate dateCursor = effectiveStart;
         while (!dateCursor.isAfter(endDate)) {
             List<Map<String, Object>> slots = new ArrayList<>();
             for (int idx = 1; idx <= 12; idx++) {
@@ -519,12 +526,15 @@ public class AssessmentService {
                 boolean isBooked = slotRepository.existsByAssessment_AssessmentIdAndSlotDateAndSlotIndex(
                         assessmentId, dateCursor, idx);
 
+                boolean slotIsPast = dateCursor.equals(today) && slotTime.plusHours(1).isBefore(LocalTime.now());
+                boolean available = !isBooked && !slotIsPast;
+
                 Map<String, Object> slot = new LinkedHashMap<>();
                 slot.put("slotIndex", idx);
                 slot.put("slotTime", slotTime.toString());
                 slot.put("label", slotTime + " - " + slotTime.plusHours(1));
                 slot.put("booked", isBooked);
-                slot.put("available", !isBooked);
+                slot.put("available", available);
                 slots.add(slot);
             }
 
@@ -1345,6 +1355,16 @@ public class AssessmentService {
         }
         if (slotIndex < 1 || slotIndex > 12) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "slotIndex must be between 1 and 12");
+        }
+        LocalDate today = LocalDate.now();
+        if (slotDate.isBefore(today)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Cannot book a slot in the past");
+        }
+        if (slotDate.equals(today)) {
+            LocalTime slotTime = resolveSlotTime(assessment, slotIndex);
+            if (slotTime.plusHours(1).isBefore(LocalTime.now())) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Selected slot time has already passed");
+            }
         }
     }
 

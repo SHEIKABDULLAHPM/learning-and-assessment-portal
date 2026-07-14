@@ -4,10 +4,12 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.miniprojects.learnandassessportal.dto.*;
 import com.miniprojects.learnandassessportal.model.Assessment;
+import com.miniprojects.learnandassessportal.model.AssessmentSlot;
 import com.miniprojects.learnandassessportal.model.ProctoringSession;
 import com.miniprojects.learnandassessportal.model.ProctoringViolation;
 import com.miniprojects.learnandassessportal.model.User;
 import com.miniprojects.learnandassessportal.repository.AssessmentRepository;
+import com.miniprojects.learnandassessportal.repository.AssessmentSlotRepository;
 import com.miniprojects.learnandassessportal.repository.ProctoringSessionRepository;
 import com.miniprojects.learnandassessportal.repository.ProctoringViolationRepository;
 import com.miniprojects.learnandassessportal.repository.UserRepository;
@@ -35,7 +37,9 @@ import java.sql.SQLException;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.LocalTime;
 import java.time.Duration;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
@@ -48,6 +52,7 @@ public class ProctoringService {
 
     private final ProctoringSessionRepository sessionRepository;
     private final ProctoringViolationRepository violationRepository;
+    private final AssessmentSlotRepository slotRepository;
     private final AssessmentRepository assessmentRepository;
     private final UserRepository userRepository;
     private final ObjectMapper objectMapper;
@@ -172,6 +177,38 @@ public class ProctoringService {
         }
     }
 
+    @Scheduled(fixedDelay = 30000)
+    @Transactional
+    public void enforceApprovedSessionTimeouts() {
+        List<ProctoringSession.SessionStatus> staleStatuses = List.of(
+                ProctoringSession.SessionStatus.APPROVED);
+
+        LocalDateTime now = LocalDateTime.now();
+        List<ProctoringSession> staleSessions = sessionRepository.findByStatusInOrderByStartedAtDesc(staleStatuses);
+
+        for (ProctoringSession session : staleSessions) {
+            if (session.getLastHeartbeatAt() == null) {
+                long idleMinutes = Duration.between(session.getStartedAt(), now).toMinutes();
+                if (idleMinutes > 5) {
+                    terminateSessionWithReason(
+                            session,
+                            "INACTIVITY_TIMEOUT",
+                            "TERMINATED_STALE_APPROVED");
+                }
+                continue;
+            }
+            Map<String, Object> policy = resolveSessionPolicy(session);
+            int heartbeatLimitSeconds = policyInt(policy, "heartbeatTimeoutSeconds", (int) heartbeatTimeoutSeconds);
+            long gapSeconds = Duration.between(session.getLastHeartbeatAt(), now).getSeconds();
+            if (gapSeconds > heartbeatLimitSeconds) {
+                terminateSessionWithReason(
+                        session,
+                        "INACTIVITY_TIMEOUT",
+                        "TERMINATED_STALE_APPROVED");
+            }
+        }
+    }
+
     @Scheduled(cron = "0 0 3 * * *")
     @Transactional
     public void purgeExpiredEvidence() {
@@ -212,6 +249,29 @@ public class ProctoringService {
         if (student.getRole() != User.Role.STUDENT) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Only student sessions are supported");
         }
+
+        List<AssessmentSlot.SlotStatus> activeSlotStatuses = List.of(
+                AssessmentSlot.SlotStatus.BOOKED,
+                AssessmentSlot.SlotStatus.CONFIRMED);
+        AssessmentSlot bookedSlot = slotRepository
+                .findTopByAssessment_AssessmentIdAndStudent_UserIdAndSlotDateAndStatusIn(
+                        assessment.getAssessmentId(), student.getUserId(), LocalDate.now(), activeSlotStatuses)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.FORBIDDEN,
+                        "No active slot booking for today. Please book a slot first."));
+
+        LocalTime slotStart = bookedSlot.getSlotTime();
+        LocalTime slotEnd = slotStart.plusHours(1);
+        LocalTime now = LocalTime.now();
+        if (now.isBefore(slotStart) || now.isAfter(slotEnd)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                    "You can only start the exam during your booked slot time ("
+                            + slotStart + " - " + slotEnd + "). Current time: " + now);
+        }
+
+        long remainingSlotMinutes = Duration.between(now, slotEnd).toMinutes();
+        int cappedDuration = Math.min(
+                assessment.getDurationMinutes() != null ? assessment.getDurationMinutes() : 60,
+                Math.max(1, (int) remainingSlotMinutes));
 
         Map<String, Object> assessmentPolicy = resolveAssessmentPolicy(assessment);
         boolean aiEnabled = policyFlag(assessmentPolicy, "aiProctoring", true);
@@ -269,6 +329,7 @@ public class ProctoringService {
                 .studentId(student.getUserId())
                 .status(session.getStatus().name())
                 .startedAt(session.getStartedAt())
+                .remainingMinutes(cappedDuration)
                 .build();
     }
 
@@ -486,11 +547,32 @@ public class ProctoringService {
         session = sessionRepository.save(session);
         publishSessionState(session, "STARTED");
 
+        List<AssessmentSlot.SlotStatus> activeSlotStatuses = List.of(
+                AssessmentSlot.SlotStatus.BOOKED,
+                AssessmentSlot.SlotStatus.CONFIRMED);
+        Assessment assessment = session.getAssessment();
+        int cappedDuration = assessment.getDurationMinutes() != null ? assessment.getDurationMinutes() : 60;
+        try {
+            AssessmentSlot bookedSlot = slotRepository
+                    .findTopByAssessment_AssessmentIdAndStudent_UserIdAndSlotDateAndStatusIn(
+                            assessment.getAssessmentId(), session.getStudent().getUserId(),
+                            LocalDate.now(), activeSlotStatuses)
+                    .orElse(null);
+            if (bookedSlot != null) {
+                LocalTime slotEnd = bookedSlot.getSlotTime().plusHours(1);
+                long remainingSlotMinutes = Duration.between(LocalTime.now(), slotEnd).toMinutes();
+                cappedDuration = Math.min(cappedDuration, Math.max(1, (int) remainingSlotMinutes));
+            }
+        } catch (Exception e) {
+            log.warn("Could not calculate remaining slot minutes for session {}: {}", sessionId, e.getMessage());
+        }
+
         return StartApprovedSessionResponse.builder()
                 .sessionId(session.getSessionId())
                 .status(session.getStatus().name())
                 .startedAt(session.getStartedAt())
                 .sessionToken(sessionToken)
+                .remainingMinutes(cappedDuration)
                 .build();
     }
 
@@ -567,8 +649,18 @@ public class ProctoringService {
                         || isRejoinBlockedTermination(s))
                 .toList();
 
+        // Deduplicate: keep only the latest session per student to avoid
+        // showing multiple panels for the same student in the faculty monitor.
+        Map<Integer, ProctoringSession> latestPerStudent = new LinkedHashMap<>();
+        for (ProctoringSession s : sessions) {
+            Integer sid = s.getStudent().getUserId();
+            latestPerStudent.merge(sid, s, (a, b) ->
+                    a.getStartedAt().isAfter(b.getStartedAt()) ? a : b);
+        }
+        List<ProctoringSession> deduplicated = List.copyOf(latestPerStudent.values());
+
         // Fetch latest violation per session in one query
-        List<String> sessionIds = sessions.stream().map(ProctoringSession::getSessionId).toList();
+        List<String> sessionIds = deduplicated.stream().map(ProctoringSession::getSessionId).toList();
         Map<String, ProctoringViolation> latestViolations = new HashMap<>();
         if (!sessionIds.isEmpty()) {
             List<ProctoringViolation> violations = violationRepository
@@ -578,7 +670,7 @@ public class ProctoringService {
             }
         }
 
-        return sessions.stream()
+        return deduplicated.stream()
                 .map(s -> {
                     Map<String, Object> payload = toSessionPayload(s, "LIVE");
                     ProctoringViolation latestViolation = latestViolations.get(s.getSessionId());
@@ -827,8 +919,6 @@ public class ProctoringService {
         session.setSessionTokenHash(null);
         session.setSessionTokenIssuedAt(null);
         session.setSessionTokenExpiresAt(null);
-        session.setSessionTokenIssuedAt(null);
-        session.setSessionTokenExpiresAt(null);
         sessionRepository.save(session);
         frameCacheService.removeSession(session.getSessionId());
         publishSessionState(session, "ENDED");
@@ -1000,8 +1090,18 @@ public class ProctoringService {
         double maxRisk = 0.0;
         Map<String, Integer> statusCounts = new HashMap<>();
 
-        List<Map<String, Object>> candidates = new ArrayList<>();
+        // Deduplicate: keep only the latest session per student
+        Map<Integer, ProctoringSession> latestPerStudent = new LinkedHashMap<>();
         for (ProctoringSession session : sessions) {
+            Integer sid = session.getStudent() == null ? -1 : session.getStudent().getUserId();
+            latestPerStudent.merge(sid, session, (a, b) ->
+                    a.getStartedAt() != null && b.getStartedAt() != null
+                            ? (a.getStartedAt().isAfter(b.getStartedAt()) ? a : b)
+                            : (a.getStartedAt() != null ? a : b));
+        }
+
+        List<Map<String, Object>> candidates = new ArrayList<>();
+        for (ProctoringSession session : latestPerStudent.values()) {
             int sessionViolations = session.getTotalViolations() == null ? 0 : session.getTotalViolations();
             int sessionWarnings = session.getTotalWarnings() == null ? 0 : session.getTotalWarnings();
             double sessionRisk = session.getRiskScore() == null ? 0.0 : session.getRiskScore();

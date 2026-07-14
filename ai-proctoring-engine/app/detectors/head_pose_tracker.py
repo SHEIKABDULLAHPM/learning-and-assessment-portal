@@ -13,8 +13,8 @@ logger = logging.getLogger(__name__)
 
 class HeadPoseTracker:
     # Default fallbacks if not provided in __init__
-    _DEFAULT_LOOK_AWAY_LIMIT = 35
-    _DEFAULT_EYE_CLOSED_LIMIT = 25
+    _DEFAULT_LOOK_AWAY_LIMIT = 15
+    _DEFAULT_EYE_CLOSED_LIMIT = 10
 
     _LEFT_EYE = [362, 385, 387, 263, 373, 380]
     _RIGHT_EYE = [33, 160, 158, 133, 153, 144]

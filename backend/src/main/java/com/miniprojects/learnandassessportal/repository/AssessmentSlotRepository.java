@@ -15,6 +15,8 @@ public interface AssessmentSlotRepository extends JpaRepository<AssessmentSlot, 
     Optional<AssessmentSlot> findTopByAssessment_AssessmentIdAndStudent_UserIdOrderByBookedAtDesc(Long assessmentId, Integer userId);
     boolean existsByAssessment_AssessmentIdAndStudent_UserIdAndStatusIn(Long assessmentId, Integer userId, Collection<AssessmentSlot.SlotStatus> statuses);
     boolean existsByAssessment_AssessmentIdAndSlotDateAndSlotIndex(Long assessmentId, LocalDate slotDate, Integer slotIndex);
+    Optional<AssessmentSlot> findTopByAssessment_AssessmentIdAndStudent_UserIdAndSlotDateAndStatusIn(
+            Long assessmentId, Integer userId, LocalDate slotDate, Collection<AssessmentSlot.SlotStatus> statuses);
     List<AssessmentSlot> findByBookedAtBefore(LocalDateTime cutoff);
     long countByAssessment_AssessmentIdAndSlotDateAndSlotIndex(Long assessmentId, LocalDate slotDate, Integer slotIndex);
     void deleteByAssessment_Course_CourseId(Integer courseId);

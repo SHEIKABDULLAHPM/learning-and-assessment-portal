@@ -4,6 +4,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.miniprojects.learnandassessportal.model.AuditEvent;
 import com.miniprojects.learnandassessportal.repository.AuditEventRepository;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 
@@ -18,6 +20,7 @@ public class AuditLogService {
         this.objectMapper = objectMapper;
     }
 
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void logEvent(
             String actorEmail,
             String actorRole,
