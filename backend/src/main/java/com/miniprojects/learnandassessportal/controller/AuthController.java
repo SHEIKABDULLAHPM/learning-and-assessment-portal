@@ -118,13 +118,6 @@ public class AuthController {
         return roleLogin(request, User.Role.INSTRUCTOR, httpRequest, httpResponse);
     }
 
-    @PostMapping("/login/admin")
-    public ResponseEntity<AuthResponse> adminLogin(@RequestBody RoleLoginRequest request,
-                                                   HttpServletRequest httpRequest,
-                                                   HttpServletResponse httpResponse) {
-        return roleLogin(request, User.Role.ADMIN, httpRequest, httpResponse);
-    }
-
     @PostMapping("/google")
     public ResponseEntity<AuthResponse> googleLogin(@RequestBody GoogleLoginRequest request,
                                                     HttpServletRequest httpRequest,

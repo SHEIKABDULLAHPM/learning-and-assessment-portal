@@ -41,7 +41,7 @@ public class SchemaMigrationConfig {
                 ensureColumn(jdbcTemplate, "refresh_tokens", "created_at", "DATETIME NULL");
                 ensureColumn(jdbcTemplate, "refresh_tokens", "revoked", "TINYINT(1) NOT NULL DEFAULT 0");
 
-                // ADMIN role has been removed; normalize legacy records.
+                // Normalize any legacy ADMIN records to FACULTY
                 jdbcTemplate.execute("UPDATE users SET role = 'FACULTY' WHERE role = 'ADMIN'");
 
                 // Backfill defaults for existing data when possible

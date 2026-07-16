@@ -47,11 +47,6 @@ export default function AppRoutes() {
       <Route path="/faculty/login" element={<FacultyLoginPage />} />
       <Route path="/register" element={<RegisterPage />} />
 
-      {/* Admin users use instructor dashboard */}
-      <Route element={<ProtectedRoute allowedRoles="ADMIN" />}>
-        <Route path="/admin/dashboard" element={<Navigate to="/instructor/dashboard" replace />} />
-      </Route>
-
       {/* Student routes – only STUDENT role */}
       <Route element={<ProtectedRoute allowedRoles="STUDENT" />}>
         <Route path="/student" element={<StudentLayout />}>
@@ -75,8 +70,8 @@ export default function AppRoutes() {
         <Route path="/student/assessment/:assessmentId/proctoring" element={<ProctoringSetupPage />} />
       </Route>
 
-      {/* Instructor routes – INSTRUCTOR and ADMIN role */}
-      <Route element={<ProtectedRoute allowedRoles={["INSTRUCTOR", "ADMIN"]} />}>
+      {/* Instructor routes – INSTRUCTOR role only */}
+      <Route element={<ProtectedRoute allowedRoles="INSTRUCTOR" />}>
         <Route path="/instructor" element={<InstructorLayout />}>
           <Route index element={<Navigate to="dashboard" replace />} />
           <Route path="dashboard" element={<InstructorDashboard />} />

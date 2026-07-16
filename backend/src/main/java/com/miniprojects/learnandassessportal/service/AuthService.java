@@ -10,7 +10,6 @@ import com.miniprojects.learnandassessportal.repository.UserRepository;
 
 import com.miniprojects.learnandassessportal.utils.JwtUtils;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -22,8 +21,6 @@ import com.google.api.client.http.javanet.NetHttpTransport;
 import com.google.api.client.json.gson.GsonFactory;
 
 import java.util.Collections;
-import java.util.HashSet;
-import java.util.Set;
 import java.util.UUID;
 
 @Service
@@ -38,12 +35,6 @@ public class AuthService {
     @Autowired
     private JwtUtils jwtUtils;
 
-    @Value("${auth.admin-emails:}")
-    private String adminEmails;
-
-    @Value("${auth.admin-domains:}")
-    private String adminDomains;
-
     private static final String GOOGLE_CLIENT_ID = "179579451755-pi8s5oc9057drsoophil46p5vdpp22cc.apps.googleusercontent.com";
 
     public User register(RegisterRequest request) {
@@ -55,7 +46,7 @@ public class AuthService {
         user.setFullName(request.getFullName());
         user.setEmail(request.getEmail());
         user.setPasswordHash(passwordEncoder.encode(request.getPassword()));
-        user.setRole(determineRoleForNewUser(request.getEmail()));
+        user.setRole(User.Role.STUDENT);
 
         return userRepository.save(user);
     }
@@ -65,12 +56,6 @@ public class AuthService {
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "User not found"));
 
         validatePassword(request.getPassword(), user.getPasswordHash());
-
-        // Keep persisted role assignment and only auto-promote to ADMIN when configured.
-        if (shouldAutoPromoteToAdmin(user.getEmail(), user.getRole())) {
-            user.setRole(User.Role.ADMIN);
-            userRepository.save(user);
-        }
 
         return user;
     }
@@ -117,13 +102,10 @@ public class AuthService {
                     user = new User();
                     user.setEmail(email);
                     user.setFullName(name);
-                    user.setRole(determineRoleForNewUser(email));
+                    user.setRole(User.Role.STUDENT);
                     user.setPasswordHash(
                             passwordEncoder.encode(UUID.randomUUID().toString())
                     );
-                    userRepository.save(user);
-                } else if (shouldAutoPromoteToAdmin(email, user.getRole())) {
-                    user.setRole(User.Role.ADMIN);
                     userRepository.save(user);
                 }
 
@@ -139,56 +121,6 @@ public class AuthService {
         } catch (Exception e) {
             throw new RuntimeException("Google Login Failed: " + e.getMessage());
         }
-    }
-
-    private User.Role determineRoleForNewUser(String email) {
-        if (email == null) {
-            return User.Role.STUDENT;
-        }
-
-        String normalized = email.trim().toLowerCase();
-
-        if (isAdminEmail(normalized)) {
-            return User.Role.ADMIN;
-        }
-
-        return User.Role.STUDENT;
-    }
-
-    private boolean shouldAutoPromoteToAdmin(String email, User.Role currentRole) {
-        return currentRole != User.Role.ADMIN && email != null && isAdminEmail(email.trim().toLowerCase());
-    }
-
-    private boolean isAdminEmail(String email) {
-        Set<String> explicitAdminEmails = parseCsvToSet(adminEmails);
-        if (explicitAdminEmails.contains(email)) {
-            return true;
-        }
-
-        Set<String> adminDomainSet = parseCsvToSet(adminDomains);
-        for (String domain : adminDomainSet) {
-            String normalizedDomain = domain.startsWith("@") ? domain : "@" + domain;
-            if (email.endsWith(normalizedDomain)) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    private Set<String> parseCsvToSet(String value) {
-        Set<String> result = new HashSet<>();
-        if (value == null || value.isBlank()) {
-            return result;
-        }
-
-        String[] parts = value.split(",");
-        for (String part : parts) {
-            String candidate = part == null ? "" : part.trim().toLowerCase();
-            if (!candidate.isEmpty()) {
-                result.add(candidate);
-            }
-        }
-        return result;
     }
 
     private void validatePassword(String rawPassword, String encodedPassword) {

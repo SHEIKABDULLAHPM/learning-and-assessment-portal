@@ -1,45 +1,82 @@
 # Learning and Assessment Portal
 
-A full-stack web application for online learning and assessments, featuring interactive coding challenges, course management, and user authentication.
+A full-stack web application for online learning and assessments, featuring interactive coding challenges, course management, AI-powered proctoring, and three distinct user roles.
 
 ## 🚀 Features
 
+- **Role-Based Access**: Three user roles — **Instructor**, **Faculty**, and **Student** — each with distinct permissions and UI
 - **Interactive Code Editor**: Built-in Monaco Editor for coding assessments
-- **User Authentication**: Google OAuth integration for secure login
-- **Course Management**: Comprehensive learning portal with structured content
-- **Assessment System**: Create and take coding assessments with real-time evaluation
-- **Modern UI/UX**: Responsive design with Tailwind CSS
-- **Form Validation**: Robust form handling with React Hook Form and Zod
+- **AI-Powered Proctoring**: Real-time face detection, head-pose tracking, object detection, and audio analysis via a Python Flask microservice
+- **Secure Assessment Workflow**: Full-screen lockdown, tab-switch detection, clipboard restriction, keyboard shortcut blocking, and real-time violation reporting
+- **Real-Time Monitoring**: WebSocket-based live faculty dashboard with session approval, warnings, flags, and termination
+- **Course Management**: Full curriculum lifecycle — courses, modules, lessons, quizzes, and practice problems
+- **Assessment System**: Create coding assessments with visible/hidden test cases, automated JDoodle grading, slot booking, and code review workflow
+- **Automated Evaluation**: Code execution against test cases via JDoodle API with pass/fail/partial/error states
+- **Google OAuth**: Optional single sign-on via Google accounts
+- **Modern UI/UX**: Responsive design with Tailwind CSS, React 19, and TanStack Query
+- **Dockerized Deployment**: Multi-service Docker Compose orchestration
 
 ## 🛠️ Tech Stack
 
 ### Frontend
-- **React 19** - Latest React with modern features
-- **Vite** - Lightning-fast build tool
-- **React Router** - Client-side routing
-- **TanStack Query** - Powerful data fetching and caching
-- **Tailwind CSS** - Utility-first CSS framework
-- **Monaco Editor** - VSCode-powered code editor
-- **Lucide React** - Beautiful icon library
+- **React 19** with **Vite 7** — Latest React with modern build tooling
+- **React Router v7** — Role-based client-side routing with protected guards
+- **TanStack Query v5** — Server-state management with caching
+- **Tailwind CSS v4** — Utility-first CSS framework
+- **Monaco Editor** — VSCode-powered code editor
+- **STOMP over SockJS** — Real-time WebSocket proctoring feed
+- **Axios** — HTTP client with cookie-based auth
+- **react-hook-form** + **Zod v4** — Form validation
+- **Lucide React** — Icon library
 
 ### Backend
-- Spring Boot (Java 21) REST API with WebSocket support
-- MySQL 8 database
-- Python AI proctoring engine (Flask + Gunicorn)
+- **Java 21** with **Spring Boot 3.3.5**
+- **Spring Security** — JWT cookie-based authentication and role authorization
+- **Spring Data JPA** — ORM with MySQL
+- **Spring WebSocket** — STOMP broker for real-time proctoring events
+- **JDoodle API** — Remote code execution engine
+- **MySQL 8** — Primary database
+- **Lombok** — Boilerplate reduction
 
-### Key Libraries
-- `@react-oauth/google` - Google authentication
-- `axios` - HTTP client
-- `react-hook-form` + `zod` - Form validation
-- `react-hot-toast` - Elegant notifications
-- `jwt-decode` - JWT token handling
+### AI/Proctoring Engine
+- **Python Flask** microservice (Gunicorn)
+- **YOLOv8** — Person/phone/object detection
+- **DeepFace** — Face verification and identity matching
+- **MediaPipe** — Head pose and eye-state analysis
+- **OpenCV** — Frame processing
+- **Audio signal processing** — Voice activity, noise detection
+
+### Deployment
+- **Docker Compose** — Orchestrated multi-service deployment (frontend, backend, MySQL, AI engine)
+- **Nginx** — Production reverse proxy with Let's Encrypt
+- **GitHub Pages** — Frontend deployment workflow
+
+## 🏗️ Architecture
+
+```
+┌─────────────────┐     ┌──────────────────────────────────┐     ┌─────────────┐
+│  React SPA      │────▶│  Spring Boot Backend              │────▶│  MySQL 8     │
+│  (Vite)         │     │  ├── REST Controllers             │     └─────────────┘
+│                 │     │  ├── Security (JWT + Roles)       │              │
+│  Roles:         │     │  ├── Assessment Engine            │     ┌─────────────┐
+│  - Student      │     │  ├── WebSocket Broker             │────▶│  AI Engine   │
+│  - Instructor   │     │  └── Proctoring Orchestrator      │     │  (Flask)     │
+│  - Faculty      │     └──────────────────────────────────┘     └─────────────┘
+└─────────────────┘
+```
+
+## 👤 User Roles
+
+| Role | Description |
+|------|-------------|
+| **Student** | Enrolls in courses, takes quizzes, books assessment slots, attends proctored coding exams, views results, requests code review |
+| **Instructor** | Creates courses/modules/lessons, manages assessments and questions (CRUD), allocates student slots, reviews submissions, provides feedback, monitors proctoring sessions |
+| **Faculty** | Monitors live proctoring sessions, approves/rejects session requests, sends warnings, flags suspicious behavior, terminates sessions, reviews violation logs |
 
 ## 📦 Installation
 
 ### Prerequisites
 - Docker Desktop
-
-No local Node, Java, Python, pnpm, or mkcert installation is required for the standard workflow.
 
 ### Setup
 
@@ -53,283 +90,142 @@ No local Node, Java, Python, pnpm, or mkcert installation is required for the st
    ```bash
    cp .env.example .env
    ```
-   Then update secrets in `.env` (MySQL password, Google client id, JDoodle credentials).
+   Then update secrets in `.env` (MySQL password, Google client ID, JDoodle credentials).
 
 ## 🚀 Running the Application
 
-## Hybrid Deployment (Recommended for Your Setup)
-
-Use this model when you want the frontend on GitHub Pages and the backend stack on Docker:
-
-- Frontend: GitHub Pages (workflow `.github/workflows/frontend-deploy-github-pages.yml`)
-- Backend services: Docker (`mysql`, `backend`, `ai-proctoring-engine`, optional proxies)
-
-Production frontend URL:
-
-- `https://sheikabdullahpm.github.io/learning-and-assessment-portal/`
-
-### 1. Configure frontend build secrets in GitHub
-
-In repository settings, add these Actions secrets:
-
-- `VITE_API_BASE_URL` = your public backend API base URL (example: `https://api.yourdomain.com/api`)
-- `VITE_WS_URL` = your public backend WebSocket endpoint (example: `https://api.yourdomain.com/ws`)
-
-The GitHub Pages workflow injects these values at build time.
-
-### 2. Deploy backend + AI with Docker
-
-From repository root:
-
-```bash
-docker compose up -d --build mysql backend ai-proctoring-engine
-```
-
-To run the full connected stack in Docker (frontend + backend + mysql + ai-proctoring):
+### Full Docker Stack (Recommended)
 
 ```bash
 docker compose up -d --build
 ```
 
-Backend API health check:
+This starts all services:
+- **mysql** — Database (port 3307)
+- **backend** — Spring Boot API (port 8081)
+- **frontend** — Nginx-served React app (port 3000)
+- **ai-proctoring-engine** — Flask proctoring service (port 5000)
+
+### Access the Application
+
+| Service | URL |
+|---------|-----|
+| Frontend | `http://localhost:3000` |
+| Backend API | `http://localhost:8081` |
+| AI Service Health | `http://localhost:5000/health` |
+
+### Default Seed Accounts
+
+| Role | Auth ID | Password |
+|------|---------|----------|
+| Instructor | `INSTRUCTOR001` | `instructor123` |
+| Faculty | `FACULTY001` | `faculty123` |
+
+Students register via the sign-up page or Google OAuth.
+
+### Useful Commands
 
 ```bash
-curl -I http://localhost:8081/api/health || true
-```
-
-Optional HTTPS reverse proxy profile:
-
-```bash
-docker compose --profile https up -d nginx-proxy
-```
-
-### 3. Deploy frontend via GitHub Pages
-
-Push frontend changes to `main` and ensure Pages source is set to GitHub Actions.
-The workflow only runs for frontend and frontend-pages workflow changes.
-
-For GitHub Pages frontend to authenticate correctly with Docker backend, backend must be HTTPS and cookies must be cross-site compatible:
-
-```env
-SECURITY_COOKIE_SECURE=true
-SECURITY_COOKIE_SAMESITE=None
-SECURITY_COOKIE_DOMAIN=api.yourdomain.com
-```
-
-And ensure `CORS_ALLOWED_ORIGINS` includes:
-
-```env
-https://sheikabdullahpm.github.io
-```
-
-For Admin login support, configure at least one admin identifier in backend env:
-
-```env
-AUTH_ADMIN_EMAILS=admin@yourdomain.com
-# or
-AUTH_ADMIN_DOMAINS=admins.yourdomain.com
-```
-
-Admin portal endpoint in frontend: `/admin/login`
-
-### Docker-Only (Recommended)
-
-```bash
-docker compose up -d --build
-```
-
-This starts all services in containers:
-- `mysql`
-- `backend`
-- `frontend`
-- `ai-proctoring-engine`
-
-Check status:
-
-```bash
+# Check status
 docker compose ps
+
+# View logs
 docker compose logs -f backend
 docker compose logs -f frontend
-docker compose logs -f ai-proctoring-engine
-```
 
-Stop everything:
-
-```bash
+# Stop all services
 docker compose down
-```
 
-Stop and remove volumes (fresh DB):
-
-```bash
+# Stop and remove volumes (fresh database)
 docker compose down -v
 ```
 
-### Docker Services
+### Hybrid Deployment (Frontend on GitHub Pages + Backend on Docker)
 
-`docker-compose.yml` includes:
+1. Configure GitHub Actions secrets:
+   - `VITE_API_BASE_URL` — Your public backend API URL (e.g., `https://api.yourdomain.com/api`)
+   - `VITE_WS_URL` — Your public WebSocket endpoint (e.g., `https://api.yourdomain.com/ws`)
 
-- `frontend` (Nginx serving built React app)
-- `backend` (Spring Boot API)
-- `mysql`
-- `ai-proctoring-engine`
+2. Deploy backend services:
+   ```bash
+   docker compose up -d --build mysql backend ai-proctoring-engine
+   ```
 
-### Start With Docker
+3. Push frontend changes to `main` — GitHub Actions workflow deploys to Pages.
 
-```bash
-docker compose up -d --build
-```
+### HTTPS Setup (Nginx + Let's Encrypt)
 
-## Run Complete Project (Frontend + Backend + MySQL + AI)
-
-1. Ensure Docker Desktop is running.
-2. From repository root, create `.env` from `.env.example` and update values.
-3. Start all services:
-
-```bash
-docker compose up -d --build
-```
-
-4. Verify services:
-
-```bash
-docker compose ps
-docker compose logs -f mysql
-docker compose logs -f backend
-docker compose logs -f frontend
-```
-
-5. Access apps:
-- Frontend: `http://localhost:3000`
-- Backend API: `http://localhost:8081`
-- AI Service: `http://localhost:5000/health`
-
-## HTTPS In Docker (Nginx + Let's Encrypt)
-
-Use this flow to run the portal securely on `https://skillstreakcourse.com` so browser APIs (camera/microphone/screen capture) run in a secure context.
-
-### 1. Prerequisites
-
-1. Point DNS records to your server public IP:
-   - `skillstreakcourse.com` (A)
-   - `www.skillstreakcourse.com` (A)
-2. Open inbound ports `80` and `443` on your VM/firewall.
-3. In `.env`, set:
-
-```bash
-NGINX_DOMAIN=skillstreakcourse.com
-LETSENCRYPT_EMAIL=admin@skillstreakcourse.com
-```
-
-### 2. Start app + HTTP reverse proxy profile
+For browser APIs (camera/microphone) to work, run in a secure context:
 
 ```bash
 docker compose up -d --build mysql backend frontend ai-proctoring-engine
 docker compose --profile https up -d nginx-proxy
 ```
 
-At first boot, `nginx-proxy` serves HTTP config automatically (for ACME validation).
-
-### 3. Request initial certificate (Let's Encrypt)
-
-```bash
-docker compose --profile https run --rm certbot certonly \
-   --webroot -w /var/www/certbot \
-   -d skillstreakcourse.com -d www.skillstreakcourse.com \
-   --email "$LETSENCRYPT_EMAIL" --agree-tos --no-eff-email
-```
-
-### 4. Reload Nginx in HTTPS mode
-
-Restart proxy so it detects the new certificate and switches to TLS config:
-
-```bash
-docker compose --profile https restart nginx-proxy
-```
-
-### 5. Verify HTTPS
-
-```bash
-curl -I https://skillstreakcourse.com
-curl -I https://skillstreakcourse.com/api/health || true
-```
-
-Then open `https://skillstreakcourse.com` in browser and allow camera permissions.
-
-### 6. Certificate renewal
-
-Run periodically (for example every 12 hours via cron):
-
-```bash
-docker compose --profile https run --rm certbot renew --webroot -w /var/www/certbot
-docker compose --profile https exec nginx-proxy nginx -s reload
-```
-
-Linux cron example:
-
-```cron
-0 */12 * * * cd /path/to/learning-and-assessment-portal && docker compose --profile https run --rm certbot renew --webroot -w /var/www/certbot && docker compose --profile https exec nginx-proxy nginx -s reload
-```
-
-### Notes
-
-- Existing Caddy-based production profile remains available (`--profile prod`).
-- Nginx + Certbot profile in this repo is `--profile https`.
-- Do not run Caddy and `nginx-proxy` together on the same host ports `80/443`.
+Then request a Let's Encrypt certificate and restart the proxy (see full instructions in `docker-compose.yml`).
 
 ## 📁 Project Structure
 
 ```
 learning-and-assessment-portal/
-├── frontend/              # React frontend application
+├── frontend/                  # React (Vite) SPA
 │   ├── src/
-│   │   ├── components/   # Reusable UI components
-│   │   ├── pages/        # Page components
-│   │   ├── hooks/        # Custom React hooks
-│   │   ├── lib/          # Utilities and helpers
-│   │   └── App.jsx       # Main app component
-│   ├── public/           # Static assets
-│   └── package.json
-├── backend/              # Spring Boot backend
-│   └── ...
-├── ai-proctoring-engine/ # Python AI proctoring service
-│   └── ...
-└── README.md
+│   │   ├── components/        # Reusable UI components
+│   │   ├── pages/             # Role-based page components
+│   │   │   ├── Student/       # Student assessment, learning, practice
+│   │   │   ├── Instructor/    # Course, assessment, and review management
+│   │   │   └── Auth/          # Login, register, role-specific login
+│   │   ├── hooks/             # useSecureExam, useProctoring, useAuth
+│   │   ├── features/          # Role-based layouts and services
+│   │   └── routes/            # AppRoutes with ProtectedRoute guards
+│   └── public/
+├── backend/                   # Spring Boot (Java 21)
+│   └── src/main/java/com/miniprojects/learnandassessportal/
+│       ├── config/            # Security, JWT, WebSocket, CORS, migrations
+│       ├── controller/        # REST controllers (Auth, Assessment, Proctoring, Course...)
+│       ├── service/           # Business logic (Assessment, Proctoring, JDoodle...)
+│       ├── model/             # JPA entities (Assessment, User, ProctoringSession...)
+│       ├── repository/        # Spring Data JPA repositories
+│       ├── dto/               # Request/response DTOs
+│       └── utils/             # JWT utilities
+├── ai-proctoring-engine/      # Python Flask proctoring microservice
+├── document/                  # Project documentation and assets
+└── infra/                     # Proxy config, SFU, media infrastructure
 ```
 
 ## 🧪 Development
 
-If you want local non-Docker development, each service can still be run independently. For dependency-free setup, prefer the Docker workflow above.
+For local non-Docker development, each service can be run independently. Prefer the Docker workflow above for dependency-free setup.
+
+## 🔒 Security Features
+
+- **JWT authentication** with HttpOnly cookies and refresh-token rotation
+- **Role-based API authorization** at endpoint level (Spring Security)
+- **Ownership verification** at service layer for assessment/course mutations
+- **Session-token gating** for proctoring-sensitive operations
+- **Browser lockdown** during exams: fullscreen required, clipboard blocked, keyboard shortcuts restricted, tab-switch detection
+- **AI-powered violation detection**: face matching, head-pose estimation, object detection, audio analysis
+- **WebSocket authentication** with role-based topic subscription
+- **Real-time faculty intervention**: approve, warn, flag, terminate, mark invalid
 
 ## 🤝 Contributing
 
-Contributions are welcome! Please follow these steps:
-
 1. Fork the repository
 2. Create a feature branch (`git checkout -b feature/amazing-feature`)
-3. Commit your changes (`git commit -m 'Add some amazing feature'`)
-4. Push to the branch (`git push origin feature/amazing-feature`)
+3. Commit your changes
+4. Push to the branch
 5. Open a Pull Request
 
 ## 📝 License
 
-This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
+This project is licensed under the MIT License.
 
 ## 👤 Author
 
-**SHEIKABDULLAHPM**
-- GitHub: [@SHEIKABDULLAHPM](https://github.com/SHEIKABDULLAHPM)
+**SHEIKABDULLAHPM** — [GitHub](https://github.com/SHEIKABDULLAHPM)
 
 ## 🙏 Acknowledgments
 
-- React team for the amazing framework
-- Vite for the blazing-fast build tool
-- All open-source contributors whose libraries made this project possible
-
-## 📞 Support
-
-If you have any questions or need help, please open an issue in the repository.
-
----
-
-Made with ❤️ by SHEIKABDULLAHPM
+- React, Vite, Spring Boot, and all open-source contributors
+- JDoodle for code execution API
+- YOLO, DeepFace, MediaPipe for AI capabilities
