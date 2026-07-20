@@ -35,7 +35,7 @@ import ReviewSubmissionsPage from '../pages/Instructor/ReviewSubmissionsPage';
 
 // Proctoring pages
 import ProctoringSetupPage from '../pages/Student/ProctoringSetupPage';
-import FacultyMonitorDashboard from '../pages/Instructor/FacultyMonitorDashboard';
+import InstructorMonitorDashboard from '../pages/Instructor/InstructorMonitorDashboard';
 
 // Admin pages
 import AdminLayout from '../features/admin/AdminLayout';
@@ -106,8 +106,8 @@ export default function AppRoutes() {
           <Route path="assessments/:assessmentId/students" element={<StudentAllocationsPage />} />
           <Route path="assessments/:assessmentId/results" element={<AssessmentResultsPage />} />
           <Route path="assessments/reviews" element={<ReviewSubmissionsPage />} />
-          <Route path="monitoring" element={<FacultyMonitorDashboard />} />
-          <Route path="monitoring/:assessmentId" element={<FacultyMonitorDashboard />} />
+          <Route path="monitoring" element={<InstructorMonitorDashboard />} />
+          <Route path="monitoring/:assessmentId" element={<InstructorMonitorDashboard />} />
         </Route>
       </Route>
 

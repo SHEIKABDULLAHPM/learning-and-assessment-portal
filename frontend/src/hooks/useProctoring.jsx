@@ -878,7 +878,6 @@ export default function useProctoring({
       if (heartbeatRef.current) clearInterval(heartbeatRef.current);
 
       intervalRef.current = setInterval(async () => {
-        if (!aiProctoringEnabledRef.current) return;
         if (analysisInFlightRef.current) return;
         const frame = captureFrame();
         if (!frame) return;
@@ -894,6 +893,8 @@ export default function useProctoring({
             `frame-${frameCounterRef.current}`,
             clientTimestamp
           );
+
+          if (!aiProctoringEnabledRef.current) return;
 
           const violations = Array.isArray(result?.violations) ? result.violations : [];
           violations.forEach((violation) => {
@@ -1197,28 +1198,15 @@ export default function useProctoring({
         return startSession();
       }
 
-      if (!aiProctoringEnabled) {
-        if (sessionToken) {
-          return true;
+      if (aiProctoringEnabled) {
+        const camOk = webcamReady || (await initWebcam());
+        const screenOk = screenReady || (await initScreenShare());
+        if (!camOk || !screenOk) {
+          setStatus('MEDIA_SETUP_REQUIRED');
+          return false;
         }
-
-        const data = await startApprovedSession(targetSessionId);
-        setSession((prev) => prev || { sessionId: targetSessionId });
-        setSessionToken(data.sessionToken);
-        setStatus(data.status || 'IN_PROGRESS');
-        if (data.remainingMinutes) {
-          setRemainingMinutes(data.remainingMinutes);
-        }
-        return true;
+        startScreenMonitor();
       }
-
-      const camOk = webcamReady || (await initWebcam());
-      const screenOk = screenReady || (await initScreenShare());
-      if (!camOk || !screenOk) {
-        setStatus('MEDIA_SETUP_REQUIRED');
-        return false;
-      }
-      startScreenMonitor();
 
       if (sessionToken) {
         return true;
@@ -1228,6 +1216,9 @@ export default function useProctoring({
       setSession((prev) => prev || { sessionId: targetSessionId });
       setSessionToken(data.sessionToken);
       setStatus(data.status || 'IN_PROGRESS');
+      if (data.remainingMinutes) {
+        setRemainingMinutes(data.remainingMinutes);
+      }
       startAnalysisLoop(targetSessionId, data.sessionToken);
       return true;
     } catch (err) {

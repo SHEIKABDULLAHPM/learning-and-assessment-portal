@@ -217,7 +217,7 @@ function isBlockedRejoinSession(session) {
   return REJOIN_BLOCK_REASONS.has(reason);
 }
 
-export default function FacultyMonitorDashboard() {
+export default function InstructorMonitorDashboard() {
   const queryClient = useQueryClient();
   const [selectedAssessmentId, setSelectedAssessmentId] = useState("");
   const [tab, setTab] = useState("live"); // 'pending' | 'live' | 'logs' | 'analytics'

@@ -387,17 +387,22 @@ public class ProctoringService {
         boolean identityVerified = true;
 
         if (isAiMonitoringEnabled(session)) {
-            startAiSession(session);
-            Map<String, Object> aiFaceResult = registerFaceInAi(session.getSessionId(), request.getFrameBase64());
-            faceConfidence = toDouble(aiFaceResult.get("faceConfidence"));
-            aiThreshold = toDouble(aiFaceResult.get("confidenceThreshold"));
-            effectiveThreshold = aiThreshold != null
-                    ? validateConfidenceThreshold(aiThreshold)
-                    : validateConfidenceThreshold(identityConfidenceThreshold);
-            identityVerified = Boolean.TRUE.equals(aiFaceResult.get("identityVerified"));
+            try {
+                startAiSession(session);
+                Map<String, Object> aiFaceResult = registerFaceInAi(session.getSessionId(), request.getFrameBase64());
+                faceConfidence = toDouble(aiFaceResult.get("faceConfidence"));
+                aiThreshold = toDouble(aiFaceResult.get("confidenceThreshold"));
+                effectiveThreshold = aiThreshold != null
+                        ? validateConfidenceThreshold(aiThreshold)
+                        : validateConfidenceThreshold(identityConfidenceThreshold);
+                identityVerified = Boolean.TRUE.equals(aiFaceResult.get("identityVerified"));
 
-            if (faceConfidence != null) {
-                identityVerified = identityVerified && faceConfidence >= effectiveThreshold;
+                if (faceConfidence != null) {
+                    identityVerified = identityVerified && faceConfidence >= effectiveThreshold;
+                }
+            } catch (Exception e) {
+                log.warn("AI service unavailable during face registration for session {}: {}",
+                        session.getSessionId(), e.getMessage());
             }
         }
 
