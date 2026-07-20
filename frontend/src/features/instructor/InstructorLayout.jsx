@@ -1,15 +1,15 @@
 import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom';
-import { LayoutDashboard, PlusCircle, BookOpen, LogOut, Code2, ShieldCheck, MessageSquareText } from 'lucide-react';
+import { LayoutDashboard, BookOpen, LogOut, Code2, ShieldCheck, MessageSquareText, Monitor } from 'lucide-react';
 import { clsx } from 'clsx';
 import { useAuth } from '../../hooks/useAuth';
 
 const navItems = [
   { icon: LayoutDashboard, label: 'Dashboard', path: '/instructor/dashboard' },
   { icon: BookOpen, label: 'My Courses', path: '/instructor/courses' },
-  { icon: PlusCircle, label: 'Create Course', path: '/instructor/create-course' },
   { icon: Code2, label: 'Practice Problems', path: '/instructor/practice' },
   { icon: ShieldCheck, label: 'Assessments', path: '/instructor/assessments' },
   { icon: MessageSquareText, label: 'Code Reviews', path: '/instructor/assessments/reviews' },
+  { icon: Monitor, label: 'Live Monitoring', path: '/instructor/monitoring' },
 ];
 
 export default function InstructorLayout() {

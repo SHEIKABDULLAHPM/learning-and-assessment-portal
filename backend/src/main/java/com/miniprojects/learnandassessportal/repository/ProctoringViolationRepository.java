@@ -17,4 +17,5 @@ public interface ProctoringViolationRepository extends JpaRepository<ProctoringV
     long deleteByDetectedAtBefore(LocalDateTime cutoff);
 
     void deleteBySession_Assessment_Course_CourseId(Integer courseId);
+    void deleteBySession_Student_UserId(Integer userId);
 }

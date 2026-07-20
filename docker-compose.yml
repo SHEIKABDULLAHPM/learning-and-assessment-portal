@@ -7,7 +7,7 @@ services:
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-lap_dev_root}
       MYSQL_DATABASE: ${MYSQL_DATABASE:-learning_and_assessment_portal}
     ports:
-      - "0.0.0.0:${MYSQL_PORT:-3307}:3306"
+      - "127.0.0.1:${MYSQL_PORT:-3307}:3306"
     volumes:
       - mysql_data:/var/lib/mysql
     healthcheck:
@@ -41,7 +41,7 @@ services:
       AI_SERVICE_URL: ${AI_SERVICE_URL:-http://ai-proctoring-engine:5000}
       AI_SERVICE_API_KEY: ${AI_SERVICE_API_KEY:-change-me-ai-service-key}
       PROCTORING_AI_CALLBACK_SECRET: ${AI_CALLBACK_SECRET:-change-me-ai-callback-secret}
-      JWT_SECRET: ${JWT_SECRET:-dev-only-please-override-with-a-64-byte-secret-0123456789abcdef0123456789abcdef}
+      JWT_SECRET: ${JWT_SECRET}
       JWT_ACCESS_MINUTES: ${JWT_ACCESS_MINUTES:-15}
       JWT_REFRESH_DAYS: ${JWT_REFRESH_DAYS:-14}
       JWT_ISSUER: ${JWT_ISSUER:-lap-auth}
@@ -98,14 +98,15 @@ services:
       dockerfile: Dockerfile
     container_name: lap-ai-proctoring
     restart: unless-stopped
-    # CRITICAL: This block tells Docker to give the container access to the RTX 3060
-    deploy:
-      resources:
-        reservations:
-          devices:
-            - driver: nvidia
-              count: 1
-              capabilities: [gpu]
+    # GPU support: Uncomment the deploy block below if running on a machine with an NVIDIA GPU + nvidia-container-toolkit.
+    # The AI engine gracefully falls back to CPU when no GPU is detected.
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices:
+    #         - driver: nvidia
+    #           count: 1
+    #           capabilities: [gpu]
     environment:
       BACKEND_URL: http://backend:${SERVER_PORT:-8081}
       AI_SERVICE_API_KEY: ${AI_SERVICE_API_KEY:-change-me-ai-service-key}
@@ -113,7 +114,7 @@ services:
       # BACKEND_URL: http://10.173.112.15:8081
       YOLO_CONFIDENCE: ${YOLO_CONFIDENCE:-0.45}
       YOLO_MODEL: yolov8n.pt
-      YOLO_DEVICE: cuda:0
+      YOLO_DEVICE: ${YOLO_DEVICE:-cpu}
       YOLO_USE_FP16: ${YOLO_USE_FP16:-true}
       YOLO_IMGSZ: ${YOLO_IMGSZ:-640}
       FRAME_SKIP: ${FRAME_SKIP:-2}

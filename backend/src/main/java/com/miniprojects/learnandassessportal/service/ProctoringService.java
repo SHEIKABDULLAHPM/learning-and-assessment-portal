@@ -120,11 +120,11 @@ public class ProctoringService {
             "CLIENT_VIOLATION_REPORTED",
             "POLICY_MAX_VIOLATIONS_REACHED",
             "TAB_SWITCH_LIMIT_REACHED");
-    private static final String FACULTY_REJOIN_ALLOWED_REASON = "FACULTY_REJOIN_ALLOWED";
-    private static final Set<String> FACULTY_VISIBLE_TERMINATION_REASONS = REJOIN_BLOCK_TERMINATION_REASONS;
+    private static final String INSTRUCTOR_REJOIN_ALLOWED_REASON = "INSTRUCTOR_REJOIN_ALLOWED";
+    private static final Set<String> INSTRUCTOR_VISIBLE_TERMINATION_REASONS = REJOIN_BLOCK_TERMINATION_REASONS;
     private static final Set<String> AUTO_TERMINATION_EXCLUDED_VIOLATIONS = Set.of(
             "AI_SERVICE_UNAVAILABLE",
-            "WARNING_FACULTY_MESSAGE");
+            "WARNING_INSTRUCTOR_MESSAGE");
     private static final Set<String> AUTO_SUBMIT_TERMINATION_REASONS = Set.of(
             "INACTIVITY_TIMEOUT",
             "SESSION_LEFT",
@@ -577,15 +577,25 @@ public class ProctoringService {
     }
 
     @Transactional(readOnly = true)
-    public List<Map<String, Object>> getPendingSessions(Long assessmentId) {
+    public List<Map<String, Object>> getPendingSessions(Long assessmentId, String instructorEmail) {
         List<ProctoringSession> sessions;
-        if (assessmentId == null) {
-            sessions = sessionRepository.findByApprovalStatusOrderByStartedAtDesc(
-                    ProctoringSession.ApprovalStatus.PENDING);
+        if (instructorEmail != null) {
+            // Instructor-scoped: only sessions for assessments they own.
+            sessions = (assessmentId == null
+                    ? sessionRepository.findByAssessment_Instructor_EmailAndApprovalStatusOrderByStartedAtDesc(
+                            instructorEmail, ProctoringSession.ApprovalStatus.PENDING)
+                    : sessionRepository.findByAssessment_AssessmentIdAndApprovalStatusOrderByStartedAtDesc(
+                            assessmentId, ProctoringSession.ApprovalStatus.PENDING));
+            if (assessmentId != null) {
+                assertFacultyAccessToAssessment(assessmentId, instructorEmail);
+            }
         } else {
-            sessions = sessionRepository.findByAssessment_AssessmentIdAndApprovalStatusOrderByStartedAtDesc(
-                    assessmentId,
-                    ProctoringSession.ApprovalStatus.PENDING);
+            // Admin (no instructor scope): all pending sessions.
+            sessions = (assessmentId == null
+                    ? sessionRepository.findByApprovalStatusOrderByStartedAtDesc(
+                            ProctoringSession.ApprovalStatus.PENDING)
+                    : sessionRepository.findByAssessment_AssessmentIdAndApprovalStatusOrderByStartedAtDesc(
+                            assessmentId, ProctoringSession.ApprovalStatus.PENDING));
         }
 
         return sessions.stream()
@@ -633,18 +643,33 @@ public class ProctoringService {
     }
 
     @Transactional(readOnly = true)
-    public List<Map<String, Object>> getMonitorSessions(Long assessmentId) {
+    public List<Map<String, Object>> getMonitorSessions(Long assessmentId, String instructorEmail) {
         List<ProctoringSession.SessionStatus> monitorStatuses = List.of(
                 ProctoringSession.SessionStatus.APPROVED,
                 ProctoringSession.SessionStatus.IN_PROGRESS,
                 ProctoringSession.SessionStatus.RECONNECTED,
                 ProctoringSession.SessionStatus.TERMINATED);
 
-        List<ProctoringSession> sessions = (assessmentId == null
-                ? sessionRepository.findByStatusInOrderByStartedAtDesc(monitorStatuses)
-                : sessionRepository.findByAssessment_AssessmentIdAndStatusInOrderByStartedAtDesc(assessmentId,
-                        monitorStatuses))
-                .stream()
+        List<ProctoringSession> sessions;
+        if (instructorEmail != null) {
+            // Instructor-scoped: only sessions for assessments they own.
+            sessions = (assessmentId == null
+                    ? sessionRepository.findByAssessment_Instructor_EmailAndStatusInOrderByStartedAtDesc(
+                            instructorEmail, monitorStatuses)
+                    : sessionRepository.findByAssessment_AssessmentIdAndStatusInOrderByStartedAtDesc(
+                            assessmentId, monitorStatuses));
+            if (assessmentId != null) {
+                assertFacultyAccessToAssessment(assessmentId, instructorEmail);
+            }
+        } else {
+            // Admin (no instructor scope): all monitorable sessions.
+            sessions = (assessmentId == null
+                    ? sessionRepository.findByStatusInOrderByStartedAtDesc(monitorStatuses)
+                    : sessionRepository.findByAssessment_AssessmentIdAndStatusInOrderByStartedAtDesc(assessmentId,
+                            monitorStatuses));
+        }
+
+        sessions = sessions.stream()
                 .filter(s -> s.getStatus() != ProctoringSession.SessionStatus.TERMINATED
                         || isRejoinBlockedTermination(s))
                 .toList();
@@ -955,7 +980,7 @@ public class ProctoringService {
         session.setSessionTokenIssuedAt(null);
         sessionRepository.save(session);
         frameCacheService.removeSession(session.getSessionId());
-        publishSessionState(session, "TERMINATED_BY_FACULTY");
+        publishSessionState(session, "TERMINATED_BY_INSTRUCTOR");
 
         auditLogService.logEvent(
                 facultyEmail,
@@ -967,7 +992,7 @@ public class ProctoringService {
                 Map.of("status", session.getStatus().name()),
                 null,
                 null,
-                "Faculty termination");
+                "Instructor termination");
 
         return EndProctoringSessionResponse.builder()
                 .sessionId(session.getSessionId())
@@ -978,8 +1003,8 @@ public class ProctoringService {
     }
 
     @Transactional
-    public Map<String, Object> allowRejoinByFaculty(String sessionId, String facultyEmail) {
-        findFacultyByEmail(facultyEmail);
+    public Map<String, Object> allowRejoinByInstructor(String sessionId, String instructorEmail) {
+        findFacultyByEmail(instructorEmail);
 
         ProctoringSession referenceSession = sessionRepository.findBySessionId(sessionId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Session not found"));
@@ -1000,10 +1025,10 @@ public class ProctoringService {
 
         LocalDateTime now = LocalDateTime.now();
         for (ProctoringSession blockedSession : blockedSessions) {
-            blockedSession.setRejectionReason(FACULTY_REJOIN_ALLOWED_REASON);
+            blockedSession.setRejectionReason(INSTRUCTOR_REJOIN_ALLOWED_REASON);
             blockedSession.setEndedAt(blockedSession.getEndedAt() == null ? now : blockedSession.getEndedAt());
             sessionRepository.save(blockedSession);
-            publishSessionState(blockedSession, "REJOIN_UNBLOCKED_BY_FACULTY");
+            publishSessionState(blockedSession, "REJOIN_UNBLOCKED_BY_INSTRUCTOR");
         }
 
         Map<String, Object> payload = new HashMap<>();
@@ -1011,7 +1036,7 @@ public class ProctoringService {
         payload.put("assessmentId", assessmentId);
         payload.put("studentId", studentId);
         payload.put("clearedBlocks", blockedSessions.size());
-        payload.put("status", FACULTY_REJOIN_ALLOWED_REASON);
+        payload.put("status", INSTRUCTOR_REJOIN_ALLOWED_REASON);
         payload.put("message", "Rejoin has been allowed for this student");
         payload.put("timestamp", now.toString());
         return payload;
@@ -1492,15 +1517,15 @@ public class ProctoringService {
     }
 
     @Transactional
-    public Map<String, Object> warnStudent(String sessionId, String message, String facultyEmail) {
-        findFacultyByEmail(facultyEmail);
+    public Map<String, Object> warnStudent(String sessionId, String message, String instructorEmail) {
+        findFacultyByEmail(instructorEmail);
 
         ProctoringSession session = sessionRepository.findBySessionId(sessionId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Session not found"));
 
         ProctoringViolation warning = ProctoringViolation.builder()
                 .session(session)
-                .violationType("WARNING_FACULTY_MESSAGE")
+                .violationType("WARNING_INSTRUCTOR_MESSAGE")
                 .severity("LOW")
                 .confidence(1.0)
                 .details(message)
@@ -1900,7 +1925,7 @@ public class ProctoringService {
     }
 
     private void appendTerminationReasonViolation(ProctoringSession session, String normalizedReason) {
-        if (normalizedReason == null || !FACULTY_VISIBLE_TERMINATION_REASONS.contains(normalizedReason)) {
+        if (normalizedReason == null || !INSTRUCTOR_VISIBLE_TERMINATION_REASONS.contains(normalizedReason)) {
             return;
         }
 
@@ -1916,34 +1941,33 @@ public class ProctoringService {
         applyRiskAndCounters(session, normalizedReason, "HIGH");
     }
 
-    private User findFacultyByEmail(String facultyEmail) {
-        if (facultyEmail == null || facultyEmail.isBlank()) {
-            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Faculty identity is required");
+    private User findFacultyByEmail(String instructorEmail) {
+        if (instructorEmail == null || instructorEmail.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Instructor identity is required");
         }
 
-        User faculty = userRepository.findByEmail(facultyEmail)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Faculty user not found"));
+        User faculty = userRepository.findByEmail(instructorEmail)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Instructor user not found"));
 
-        if (faculty.getRole() != User.Role.FACULTY
-                && faculty.getRole() != User.Role.INSTRUCTOR
+        if (faculty.getRole() != User.Role.INSTRUCTOR
                 && faculty.getRole() != User.Role.ADMIN) {
             throw new ResponseStatusException(
                     HttpStatus.FORBIDDEN,
-                    "Only faculty, instructor, or admin can review session requests");
+                    "Only instructor or admin can review session requests");
         }
         return faculty;
     }
 
-    private void assertFacultyAccessToAssessment(Long assessmentId, String facultyEmail) {
-        User faculty = findFacultyByEmail(facultyEmail);
-        if (faculty.getRole() == User.Role.ADMIN || faculty.getRole() == User.Role.FACULTY) {
+    private void assertFacultyAccessToAssessment(Long assessmentId, String instructorEmail) {
+        User faculty = findFacultyByEmail(instructorEmail);
+        if (faculty.getRole() == User.Role.ADMIN) {
             return;
         }
         if (faculty.getRole() == User.Role.INSTRUCTOR) {
-            authorizationPolicyService.assertAssessmentOwner(assessmentId, facultyEmail);
+            authorizationPolicyService.assertAssessmentOwner(assessmentId, instructorEmail);
             return;
         }
-        throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Faculty access required");
+        throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Instructor access required");
     }
 
     private boolean ensureTwoPersonApproval(ProctoringSession session, String actionType, String requestedBy,

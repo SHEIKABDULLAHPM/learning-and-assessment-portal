@@ -20,4 +20,5 @@ public interface AssessmentSlotRepository extends JpaRepository<AssessmentSlot, 
     List<AssessmentSlot> findByBookedAtBefore(LocalDateTime cutoff);
     long countByAssessment_AssessmentIdAndSlotDateAndSlotIndex(Long assessmentId, LocalDate slotDate, Integer slotIndex);
     void deleteByAssessment_Course_CourseId(Integer courseId);
+    void deleteByStudent_UserId(Integer userId);
 }

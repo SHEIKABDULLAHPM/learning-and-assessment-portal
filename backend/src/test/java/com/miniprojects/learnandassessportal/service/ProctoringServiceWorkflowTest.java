@@ -226,8 +226,8 @@ class ProctoringServiceWorkflowTest {
         User user = new User();
         user.setUserId(id);
         user.setEmail(email);
-        user.setFullName("Faculty " + id);
-        user.setRole(User.Role.FACULTY);
+        user.setFullName("Instructor " + id);
+        user.setRole(User.Role.INSTRUCTOR);
         return user;
     }
 

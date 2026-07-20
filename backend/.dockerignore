@@ -1,5 +1,10 @@
 target/
+Dockerfile
+.dockerignore
 .git/
-*.md
 .gitignore
-.gitattributes
+*.md
+.idea/
+.vscode/
+*.iml
+node_modules/

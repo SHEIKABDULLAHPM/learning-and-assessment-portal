@@ -21,15 +21,16 @@ public class JwtUtils {
     private final String audience;
 
     public JwtUtils(
-            @Value("${jwt.secret:change-me-to-a-long-64-byte-secret-for-dev-only-please-0123456789}") String jwtSecret,
+            @Value("${jwt.secret:}") String jwtSecret,
             @Value("${jwt.access-minutes:15}") long accessMinutes,
             @Value("${jwt.issuer:lap-auth}") String issuer,
             @Value("${jwt.audience:lap-clients}") String audience) {
-        if (jwtSecret == null || jwtSecret.getBytes(StandardCharsets.UTF_8).length < 32) {
-            throw new IllegalStateException("JWT secret must be at least 32 bytes");
+        if (jwtSecret == null || jwtSecret.isBlank() || jwtSecret.getBytes(StandardCharsets.UTF_8).length < 32) {
+            throw new IllegalStateException(
+                    "JWT secret must be configured via jwt.secret and be at least 32 bytes long");
         }
-        if (jwtSecret.contains("change-me")) {
-            throw new IllegalStateException("JWT secret must be overridden in production");
+        if (jwtSecret.contains("change-me") || jwtSecret.contains("dev-only") || jwtSecret.contains("please-override")) {
+            throw new IllegalStateException("The default/placeholder JWT secret must not be used");
         }
         this.jwtSecretKey = Keys.hmacShaKeyFor(jwtSecret.getBytes(StandardCharsets.UTF_8));
         this.accessTokenExpiryMs = accessMinutes * 60_000L;

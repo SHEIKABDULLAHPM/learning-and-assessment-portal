@@ -1,6 +1,10 @@
 package com.miniprojects.learnandassessportal.controller;
 
 import com.miniprojects.learnandassessportal.model.Course;
+import com.miniprojects.learnandassessportal.model.CourseEnrollment;
+import com.miniprojects.learnandassessportal.model.User;
+import com.miniprojects.learnandassessportal.repository.CourseEnrollmentRepository;
+import com.miniprojects.learnandassessportal.repository.UserRepository;
 import com.miniprojects.learnandassessportal.service.BulkUploadService;
 import com.miniprojects.learnandassessportal.service.CourseService;
 import com.miniprojects.learnandassessportal.security.AuthorizationPolicyService;
@@ -25,6 +29,10 @@ public class CourseController {
     private BulkUploadService bulkUploadService;
     @Autowired
     private AuthorizationPolicyService authorizationPolicyService;
+    @Autowired
+    private CourseEnrollmentRepository courseEnrollmentRepository;
+    @Autowired
+    private UserRepository userRepository;
 
     @PostMapping("/{courseId}/bulk-upload")
     public ResponseEntity<?> bulkUploadContent(
@@ -89,5 +97,48 @@ public class CourseController {
         }
         courseService.deleteCourse(id, userDetails.getUsername());
         return ResponseEntity.ok("Course deleted successfully");
+    }
+
+    // ─── Student Self-Enrollment ─────────────────────────────────
+
+    @PostMapping("/{courseId}/enroll")
+    public ResponseEntity<?> enrollMe(
+            @PathVariable Integer courseId,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        User student = userRepository.findByEmail(userDetails.getUsername())
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "User not found"));
+        if (student.getRole() != User.Role.STUDENT) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Only students can enroll");
+        }
+        if (courseEnrollmentRepository.existsByCourse_CourseIdAndStudent_UserId(courseId, student.getUserId())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Already enrolled");
+        }
+        Course course = courseService.getCourseById(courseId);
+        CourseEnrollment enrollment = CourseEnrollment.builder()
+                .course(course)
+                .student(student)
+                .build();
+        return ResponseEntity.status(HttpStatus.CREATED).body(courseEnrollmentRepository.save(enrollment));
+    }
+
+    @DeleteMapping("/{courseId}/enroll")
+    public ResponseEntity<?> unenrollMe(
+            @PathVariable Integer courseId,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        User student = userRepository.findByEmail(userDetails.getUsername())
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "User not found"));
+        CourseEnrollment enrollment = courseEnrollmentRepository
+                .findByCourse_CourseIdAndStudent_UserId(courseId, student.getUserId())
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Not enrolled"));
+        courseEnrollmentRepository.delete(enrollment);
+        return ResponseEntity.ok("Unenrolled successfully");
+    }
+
+    @GetMapping("/my-enrollments")
+    public List<CourseEnrollment> getMyEnrollments(
+            @AuthenticationPrincipal UserDetails userDetails) {
+        User student = userRepository.findByEmail(userDetails.getUsername())
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "User not found"));
+        return courseEnrollmentRepository.findByStudent_UserId(student.getUserId());
     }
 }

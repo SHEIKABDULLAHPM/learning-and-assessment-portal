@@ -1,6 +1,10 @@
 node_modules/
 dist/
+Dockerfile
+.dockerignore
 .git/
-*.md
-.env
 .gitignore
+*.md
+.idea/
+.vscode/
+*.iml

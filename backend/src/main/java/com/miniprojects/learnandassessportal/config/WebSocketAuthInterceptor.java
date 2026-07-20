@@ -56,7 +56,7 @@ public class WebSocketAuthInterceptor implements ChannelInterceptor {
 
             if (destination.startsWith("/topic/proctoring/assessment/")) {
                 if (!hasFacultyAccess(role)) {
-                    throw new AccessDeniedException("Faculty access required");
+                    throw new AccessDeniedException("Instructor or admin access required");
                 }
             }
 
@@ -75,7 +75,7 @@ public class WebSocketAuthInterceptor implements ChannelInterceptor {
     }
 
     private boolean hasFacultyAccess(String role) {
-        return "FACULTY".equals(role) || "INSTRUCTOR".equals(role) || "ADMIN".equals(role);
+        return "INSTRUCTOR".equals(role) || "ADMIN".equals(role);
     }
 
     private String parseSessionId(String destination) {

@@ -46,7 +46,7 @@ import {
   getLatestFrame,
 } from "../../features/proctoring/proctoringService";
 import {
-  getAllAssessments,
+  getMyAssessments,
   getAssessmentProctoringPolicy,
   updateAssessmentProctoringPolicy,
 } from "../../features/assessment/assessmentService";
@@ -233,10 +233,10 @@ export default function FacultyMonitorDashboard() {
   const [liveSessionPatches, setLiveSessionPatches] = useState({});
   const [timelineSession, setTimelineSession] = useState(null);
 
-  // ── Fetch assessments for dropdown ──────────────────────────
+  // ── Fetch this instructor's assessments for dropdown ────────
   const { data: assessments = [] } = useQuery({
-    queryKey: ["all-assessments"],
-    queryFn: getAllAssessments,
+    queryKey: ["my-assessments"],
+    queryFn: getMyAssessments,
   });
 
   // ── Pending sessions ────────────────────────────────────────

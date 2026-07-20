@@ -37,9 +37,9 @@ COPY requirements.txt .
 RUN python3.11 -m pip install --no-cache-dir -r requirements.txt
 
 # 5. Application Setup
-RUN mkdir -p /app/face_embeddings /app/models
 COPY . .
 
 EXPOSE 5000
 # Note: Changed from gevent to gthread for better GPU stability
-CMD ["bash", "-lc", "gunicorn -k gthread -w ${GUNICORN_WORKERS:-1} --threads ${GUNICORN_THREADS:-6} --bind 0.0.0.0:5000 --timeout ${GUNICORN_TIMEOUT:-120} main:flask_app"]
+# mkdir at runtime in case volume mount shadows image dirs
+CMD ["bash", "-lc", "mkdir -p /app/face_embeddings /app/models && gunicorn -k gthread -w ${GUNICORN_WORKERS:-1} --threads ${GUNICORN_THREADS:-6} --bind 0.0.0.0:5000 --timeout ${GUNICORN_TIMEOUT:-120} main:flask_app"]

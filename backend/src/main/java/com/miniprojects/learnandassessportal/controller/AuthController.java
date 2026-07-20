@@ -16,6 +16,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.Map;
+import java.util.Objects;
 
 @RestController
 @RequestMapping("/api/auth")
@@ -42,7 +43,11 @@ public class AuthController {
     private boolean cookieSecure;
 
     @Value("${security.cookie.same-site:Lax}")
-    private String sameSite;
+    private String cookieSameSite;
+
+    private static String authIdValue(User user) {
+        return Objects.toString(user.getAuthId(), "");
+    }
 
     @Value("${security.cookie.domain:}")
     private String cookieDomain;
@@ -56,7 +61,7 @@ public class AuthController {
         if (cookieDomain != null && !cookieDomain.isBlank()) {
             cookie.setDomain(cookieDomain);
         }
-        cookie.setAttribute("SameSite", sameSite);
+        cookie.setAttribute("SameSite", cookieSameSite);
         return cookie;
     }
 
@@ -69,7 +74,7 @@ public class AuthController {
         if (cookieDomain != null && !cookieDomain.isBlank()) {
             cookie.setDomain(cookieDomain);
         }
-        cookie.setAttribute("SameSite", sameSite);
+        cookie.setAttribute("SameSite", cookieSameSite);
         return cookie;
     }
 
@@ -98,7 +103,7 @@ public class AuthController {
                 String.valueOf(user.getUserId()),
                 "LOGIN_REGISTER",
                 null,
-                Map.of("role", user.getRole().name(), "authId", user.getAuthId()),
+                Map.of("role", user.getRole().name(), "authId", authIdValue(user)),
                 httpRequest.getRemoteAddr(),
                 httpRequest.getHeader("User-Agent"),
                 null);
@@ -147,7 +152,7 @@ public class AuthController {
                 String.valueOf(user.getUserId()),
                 "LOGIN_SUCCESS",
                 null,
-                Map.of("role", user.getRole().name(), "authId", user.getAuthId()),
+                Map.of("role", user.getRole().name(), "authId", authIdValue(user)),
                 httpRequest.getRemoteAddr(),
                 httpRequest.getHeader("User-Agent"),
                 null);
@@ -165,13 +170,6 @@ public class AuthController {
                     "Concurrent login guard");
         }
         return ResponseEntity.ok(response);
-    }
-
-    @PostMapping("/login/faculty")
-    public ResponseEntity<AuthResponse> facultyLogin(@RequestBody RoleLoginRequest request,
-            HttpServletRequest httpRequest,
-            HttpServletResponse httpResponse) {
-        return roleLogin(request, User.Role.FACULTY, httpRequest, httpResponse);
     }
 
     @PostMapping("/login/instructor")
@@ -316,7 +314,7 @@ public class AuthController {
         if (cookieDomain != null && !cookieDomain.isBlank()) {
             cookie.setDomain(cookieDomain);
         }
-        cookie.setAttribute("SameSite", sameSite);
+        cookie.setAttribute("SameSite", cookieSameSite);
         response.addCookie(cookie);
     }
 
@@ -349,7 +347,7 @@ public class AuthController {
                 String.valueOf(user.getUserId()),
                 "LOGIN_SUCCESS",
                 null,
-                Map.of("role", user.getRole().name(), "authId", user.getAuthId()),
+                Map.of("role", user.getRole().name(), "authId", authIdValue(user)),
                 httpRequest.getRemoteAddr(),
                 httpRequest.getHeader("User-Agent"),
                 "Role login");

@@ -31,8 +31,6 @@ export default function LoginPage() {
       navigate('/instructor/dashboard');
     } else if (role === 'INSTRUCTOR') {
       navigate('/instructor/dashboard');
-    } else if (role === 'FACULTY') {
-      navigate('/faculty/dashboard');
     } else {
       navigate('/student/dashboard');
     }

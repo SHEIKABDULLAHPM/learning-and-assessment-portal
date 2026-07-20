@@ -180,6 +180,11 @@ export const getMyAssessmentQuestions = async (assessmentId, userId) => {
   return response.data;
 };
 
+export const getAssessmentUnlockStatus = async (assessmentId, userId) => {
+  const response = await api.get(`/assessments/${assessmentId}/unlock-status`, { params: { userId } });
+  return response.data;
+};
+
 // ─── Slot Booking ─────────────────────────────────────────────
 
 export const getSlotSchedule = async (assessmentId) => {

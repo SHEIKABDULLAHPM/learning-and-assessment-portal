@@ -45,6 +45,11 @@ public class SecurityConfig {
                 .authorizeHttpRequests(auth -> auth
                     .requestMatchers("/api/auth/**", "/error").permitAll()
                     .requestMatchers("/ws/**").permitAll()
+                    // Student enrollment — must come before generic /api/courses/** rules
+                    .requestMatchers(HttpMethod.POST, "/api/courses/*/enroll").hasRole("STUDENT")
+                    .requestMatchers(HttpMethod.DELETE, "/api/courses/*/enroll").hasRole("STUDENT")
+                    .requestMatchers(HttpMethod.GET, "/api/courses/my-enrollments").hasRole("STUDENT")
+                    .requestMatchers(HttpMethod.POST, "/api/courses").hasRole("ADMIN")
                     .requestMatchers(HttpMethod.POST, "/api/courses/**").hasAnyRole("INSTRUCTOR", "ADMIN")
                     .requestMatchers(HttpMethod.PUT, "/api/courses/**").hasAnyRole("INSTRUCTOR", "ADMIN")
                     .requestMatchers(HttpMethod.DELETE, "/api/courses/**").hasAnyRole("INSTRUCTOR", "ADMIN")
@@ -60,7 +65,7 @@ public class SecurityConfig {
                     .requestMatchers(HttpMethod.POST, "/api/practice-problems/**").hasAnyRole("INSTRUCTOR", "ADMIN")
                     .requestMatchers(HttpMethod.PUT, "/api/practice-problems/**").hasAnyRole("INSTRUCTOR", "ADMIN")
                     .requestMatchers(HttpMethod.DELETE, "/api/practice-problems/**").hasAnyRole("INSTRUCTOR", "ADMIN")
-                    .requestMatchers(HttpMethod.POST, "/api/assessments", "/api/assessments/ensure-for-course/**").hasAnyRole("INSTRUCTOR", "ADMIN")
+                    .requestMatchers(HttpMethod.POST, "/api/assessments", "/api/assessments/ensure-for-course/**").hasRole("ADMIN")
                     .requestMatchers(HttpMethod.PUT, "/api/assessments/*/settings", "/api/assessments/*/proctoring-policy", "/api/assessments/questions/**", "/api/assessments/slots/**").hasAnyRole("INSTRUCTOR", "ADMIN")
                     .requestMatchers(HttpMethod.DELETE, "/api/assessments/**").hasAnyRole("INSTRUCTOR", "ADMIN")
                         .requestMatchers(
@@ -73,6 +78,7 @@ public class SecurityConfig {
                     .requestMatchers(HttpMethod.POST, "/api/proctoring/violations/ingest").permitAll()
                     .requestMatchers(HttpMethod.POST, "/api/assessments/*/proctoring-policy/reset").hasAnyRole("INSTRUCTOR", "ADMIN")
                     .requestMatchers(HttpMethod.GET, "/api/assessments/*/proctoring-policy/state").hasAnyRole("INSTRUCTOR", "ADMIN")
+                    .requestMatchers(HttpMethod.GET, "/api/assessments/*/unlock-status").hasRole("STUDENT")
                     .requestMatchers(HttpMethod.GET, "/api/assessments/*/my-questions", "/api/assessments/my-slots", "/api/assessments/my-results").hasRole("STUDENT")
                         .requestMatchers(HttpMethod.GET, "/api/courses/mine", "/api/assessments/mine", "/api/assessments/review/submissions", "/api/assessments/*/results").hasAnyRole("INSTRUCTOR", "ADMIN")
                         .requestMatchers(HttpMethod.GET, "/api/assessments/*/slots").hasAnyRole("INSTRUCTOR", "ADMIN")
@@ -96,7 +102,7 @@ public class SecurityConfig {
                                      "/api/proctoring/sessions/*/latest-frame",
                                      "/api/proctoring/sessions/*/logs",
                                      "/api/proctoring/integration/health")
-                        .hasAnyRole("FACULTY", "INSTRUCTOR", "ADMIN")
+                        .hasAnyRole("INSTRUCTOR", "ADMIN")
                     .requestMatchers("/api/proctoring/sessions/pending",
                                      "/api/proctoring/sessions/monitor",
                                      "/api/proctoring/sessions/*/approve",
@@ -111,7 +117,8 @@ public class SecurityConfig {
                                      "/api/proctoring/session/override",
                                      "/api/proctoring/assessments/*/logs",
                                      "/api/proctoring/assessments/*/summary")
-                        .hasAnyRole("FACULTY", "INSTRUCTOR", "ADMIN")
+                        .hasAnyRole("INSTRUCTOR", "ADMIN")
+                    .requestMatchers("/api/admin/**").hasRole("ADMIN")
                     .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/courses/**", "/api/modules/**").authenticated()
                         .requestMatchers(HttpMethod.GET, "/api/code/languages").permitAll()

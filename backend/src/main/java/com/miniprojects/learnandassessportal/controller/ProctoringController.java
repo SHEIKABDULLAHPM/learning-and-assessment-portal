@@ -27,7 +27,7 @@ public class ProctoringController {
     private final RateLimiterService rateLimiterService;
     private final ObjectMapper objectMapper;
 
-    @Value("${proctoring.ai-callback-secret:change-me-ai-callback-secret}")
+    @Value("${proctoring.ai-callback-secret:}")
     private String aiCallbackSecret;
 
     @Value("${proctoring.rate-limit.frame-per-minute:120}")
@@ -101,7 +101,7 @@ public class ProctoringController {
     }
 
     @GetMapping("/integration/health")
-    @PreAuthorize("hasAnyRole('FACULTY','INSTRUCTOR','ADMIN')")
+    @PreAuthorize("hasAnyRole('INSTRUCTOR','ADMIN')")
     public ResponseEntity<Map<String, Object>> getIntegrationHealth() {
         return ResponseEntity.ok(proctoringService.getIntegrationHealth());
     }
@@ -143,9 +143,14 @@ public class ProctoringController {
     // ─── Faculty Approval ─────────────────────────────────────────
 
     @GetMapping("/sessions/pending")
+    @PreAuthorize("hasAnyRole('INSTRUCTOR','ADMIN')")
     public ResponseEntity<List<Map<String, Object>>> getPendingSessions(
-            @RequestParam(required = false) Long assessmentId) {
-        return ResponseEntity.ok(proctoringService.getPendingSessions(assessmentId));
+            @RequestParam(required = false) Long assessmentId,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        String instructorEmail = userDetails == null ? null
+                : (userDetails.getAuthorities().stream()
+                        .anyMatch(a -> a.getAuthority().equals("ROLE_ADMIN")) ? null : userDetails.getUsername());
+        return ResponseEntity.ok(proctoringService.getPendingSessions(assessmentId, instructorEmail));
     }
 
     @PostMapping("/sessions/{sessionId}/approve")
@@ -173,14 +178,19 @@ public class ProctoringController {
     // ─── Monitoring ───────────────────────────────────────────────
 
     @GetMapping("/sessions/monitor")
+    @PreAuthorize("hasAnyRole('INSTRUCTOR','ADMIN')")
     public ResponseEntity<List<Map<String, Object>>> getMonitorSessions(
-            @RequestParam(required = false) Long assessmentId) {
-        return ResponseEntity.ok(proctoringService.getMonitorSessions(assessmentId));
+            @RequestParam(required = false) Long assessmentId,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        String instructorEmail = userDetails == null ? null
+                : (userDetails.getAuthorities().stream()
+                        .anyMatch(a -> a.getAuthority().equals("ROLE_ADMIN")) ? null : userDetails.getUsername());
+        return ResponseEntity.ok(proctoringService.getMonitorSessions(assessmentId, instructorEmail));
     }
     // ── Live Frame Feeds (Faculty Dashboard) ──────────────────────
 
     @GetMapping("/sessions/{sessionId}/latest-frame")
-    @PreAuthorize("hasAnyRole('FACULTY','INSTRUCTOR','ADMIN')")
+    @PreAuthorize("hasAnyRole('INSTRUCTOR','ADMIN')")
     public ResponseEntity<Map<String, String>> getLatestWebcamFrame(
             @PathVariable String sessionId,
             @AuthenticationPrincipal UserDetails userDetails) {
@@ -297,7 +307,7 @@ public class ProctoringController {
     }
 
     @GetMapping("/sessions/{sessionId}/logs")
-    @PreAuthorize("hasAnyRole('FACULTY','INSTRUCTOR','ADMIN')")
+    @PreAuthorize("hasAnyRole('INSTRUCTOR','ADMIN')")
     public ResponseEntity<ProctoringSessionLogsResponse> getSessionLogs(
             @PathVariable String sessionId,
             @AuthenticationPrincipal UserDetails userDetails) {
@@ -393,7 +403,7 @@ public class ProctoringController {
         if (userDetails == null) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
         }
-        return ResponseEntity.ok(proctoringService.allowRejoinByFaculty(sessionId, userDetails.getUsername()));
+        return ResponseEntity.ok(proctoringService.allowRejoinByInstructor(sessionId, userDetails.getUsername()));
     }
 
     @PostMapping("/sessions/{sessionId}/override")

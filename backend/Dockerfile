@@ -6,7 +6,8 @@ WORKDIR /app
 COPY mvnw mvnw
 COPY .mvn .mvn
 COPY pom.xml .
-RUN chmod +x mvnw && ./mvnw dependency:go-offline -B
+# Fix CRLF line endings (common on Windows) and make executable
+RUN sed -i 's/\r$//' mvnw && chmod +x mvnw && ./mvnw dependency:go-offline -B
 
 # Copy source code and build
 COPY src ./src

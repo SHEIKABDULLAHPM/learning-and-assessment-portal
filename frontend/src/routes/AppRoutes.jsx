@@ -1,14 +1,12 @@
 import { Routes, Route, Navigate } from 'react-router-dom';
 import LoginPage from '../pages/Auth/LoginPage';
 import InstructorLoginPage from '../pages/Auth/InstructorLoginPage';
-import FacultyLoginPage from '../pages/Auth/FacultyLoginPage';
 import RegisterPage from '../pages/Auth/RegisterPage';
 import StudentLayout from '../features/student/StudentLayout';
 import StudentDashboard from '../pages/Student/StudentDashboard';
 import CourseListPage from '../pages/Student/CourseListPage';
 import CoursePlayerPage from '../pages/Student/CoursePlayerPage';
 import InstructorLayout from '../features/instructor/InstructorLayout';
-import FacultyLayout from '../features/faculty/FacultyLayout';
 import InstructorDashboard from '../pages/Instructor/InstructorDashboard';
 import MyCoursesPage from '../pages/Instructor/MyCoursesPage';
 import CreateCourseForm from '../pages/Instructor/CreateCourseForm';
@@ -39,18 +37,32 @@ import ReviewSubmissionsPage from '../pages/Instructor/ReviewSubmissionsPage';
 import ProctoringSetupPage from '../pages/Student/ProctoringSetupPage';
 import FacultyMonitorDashboard from '../pages/Instructor/FacultyMonitorDashboard';
 
+// Admin pages
+import AdminLayout from '../features/admin/AdminLayout';
+import AdminDashboard from '../pages/Admin/AdminDashboard';
+import UserManagementPage from '../pages/Admin/UserManagementPage';
+import CourseAndAssessmentPage from '../pages/Admin/CourseAndAssessmentPage';
+import EnrollmentManagementPage from '../pages/Admin/EnrollmentManagementPage';
+import SystemSettingsPage from '../pages/Admin/SystemSettingsPage';
+
 export default function AppRoutes() {
   return (
     <Routes>
       <Route path="/" element={<Navigate to="/login" replace />} />
       <Route path="/login" element={<LoginPage />} />
       <Route path="/instructor/login" element={<InstructorLoginPage />} />
-      <Route path="/faculty/login" element={<FacultyLoginPage />} />
       <Route path="/register" element={<RegisterPage />} />
 
-      {/* Admin users use instructor dashboard */}
+      {/* Admin routes – only ADMIN role */}
       <Route element={<ProtectedRoute allowedRoles="ADMIN" />}>
-        <Route path="/admin/dashboard" element={<Navigate to="/instructor/dashboard" replace />} />
+        <Route path="/admin" element={<AdminLayout />}>
+          <Route index element={<Navigate to="dashboard" replace />} />
+          <Route path="dashboard" element={<AdminDashboard />} />
+          <Route path="users" element={<UserManagementPage />} />
+          <Route path="courses-assessments" element={<CourseAndAssessmentPage />} />
+          <Route path="enrollments" element={<EnrollmentManagementPage />} />
+          <Route path="settings" element={<SystemSettingsPage />} />
+        </Route>
       </Route>
 
       {/* Student routes – only STUDENT role */}
@@ -76,8 +88,8 @@ export default function AppRoutes() {
         <Route path="/student/assessment/:assessmentId/proctoring" element={<ProctoringSetupPage />} />
       </Route>
 
-      {/* Instructor routes – INSTRUCTOR and ADMIN role */}
-      <Route element={<ProtectedRoute allowedRoles={["INSTRUCTOR", "ADMIN"]} />}>
+      {/* Instructor routes – INSTRUCTOR role */}
+      <Route element={<ProtectedRoute allowedRoles="INSTRUCTOR" />}>
         <Route path="/instructor" element={<InstructorLayout />}>
           <Route index element={<Navigate to="dashboard" replace />} />
           <Route path="dashboard" element={<InstructorDashboard />} />
@@ -94,15 +106,8 @@ export default function AppRoutes() {
           <Route path="assessments/:assessmentId/students" element={<StudentAllocationsPage />} />
           <Route path="assessments/:assessmentId/results" element={<AssessmentResultsPage />} />
           <Route path="assessments/reviews" element={<ReviewSubmissionsPage />} />
-        </Route>
-      </Route>
-
-      {/* Faculty routes – FACULTY role only */}
-      <Route element={<ProtectedRoute allowedRoles="FACULTY" />}>
-        <Route path="/faculty" element={<FacultyLayout />}>
-          <Route index element={<Navigate to="dashboard" replace />} />
-          <Route path="dashboard" element={<FacultyMonitorDashboard />} />
-          <Route path="proctoring" element={<FacultyMonitorDashboard />} />
+          <Route path="monitoring" element={<FacultyMonitorDashboard />} />
+          <Route path="monitoring/:assessmentId" element={<FacultyMonitorDashboard />} />
         </Route>
       </Route>
 

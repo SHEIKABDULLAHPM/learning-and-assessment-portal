@@ -56,6 +56,15 @@ public class AssessmentController {
         return ResponseEntity.ok(assessmentService.getAvailableAssessments());
     }
 
+    @GetMapping("/{assessmentId}/unlock-status")
+    public ResponseEntity<Map<String, Object>> getAssessmentUnlockStatus(
+            @PathVariable Long assessmentId,
+            @RequestParam(required = false) Integer userId,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        Integer resolvedUserId = resolveStudentId(userDetails, userId);
+        return ResponseEntity.ok(assessmentService.checkAssessmentUnlock(assessmentId, resolvedUserId));
+    }
+
     @GetMapping("/mine")
     public ResponseEntity<List<Assessment>> getMyAssessments(
             @AuthenticationPrincipal UserDetails userDetails) {

@@ -23,7 +23,7 @@ export default function FacultyLoginPage() {
 
   const onSubmit = async (data) => {
     try {
-      const response = await api.post('/auth/login/faculty', {
+      const response = await api.post('/auth/login/instructor', {
         authId: data.authId,
         password: data.password,
       });
@@ -31,7 +31,7 @@ export default function FacultyLoginPage() {
       const { role, userId, authId, message } = response.data || {};
       login({ role, userId, authId });
       toast.success(message || 'Faculty login successful');
-      navigate('/faculty/dashboard');
+      navigate('/instructor/dashboard');
     } catch (error) {
       const apiMessage = error.response?.data?.message || 'Faculty login failed';
       toast.error(apiMessage);
@@ -49,10 +49,10 @@ export default function FacultyLoginPage() {
     >
       <form className="space-y-6" onSubmit={handleSubmit(onSubmit)}>
         <Input
-          label="Faculty Authentication ID"
+          label="Instructor Authentication ID"
           type="text"
           icon={KeyRound}
-          placeholder="FAC-XXXXXXXX"
+          placeholder="INS-XXXXXXXX"
           error={errors.authId}
           {...register('authId', { required: 'Authentication ID is required' })}
         />

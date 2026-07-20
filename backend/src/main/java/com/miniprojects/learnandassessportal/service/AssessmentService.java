@@ -70,6 +70,10 @@ public class AssessmentService {
     private final SimpMessagingTemplate messagingTemplate;
     private final AuthorizationPolicyService authorizationPolicyService;
     private final AuditLogService auditLogService;
+    private final CourseEnrollmentRepository courseEnrollmentRepository;
+    private final QuizRepository quizRepository;
+    private final QuizAttemptRepository quizAttemptRepository;
+    private final ModuleRepository moduleRepository;
 
     private static final List<ProctoringSession.SessionStatus> POLICY_LOCK_STATUSES = List.of(
             ProctoringSession.SessionStatus.PENDING_APPROVAL,
@@ -404,6 +408,46 @@ public class AssessmentService {
         return safeQuestion;
     }
 
+    // ─── Assessment Unlock / Prerequisite Check ───────────────────
+
+    public Map<String, Object> checkAssessmentUnlock(Long assessmentId, Integer userId) {
+        Assessment assessment = getAssessmentById(assessmentId);
+
+        if (assessment.getStatus() != Assessment.AssessmentStatus.SCHEDULED) {
+            return Map.of("unlocked", false, "reason", "Assessment is not currently scheduled");
+        }
+
+        Course course = assessment.getCourse();
+        if (course == null) {
+            return Map.of("unlocked", false, "reason", "Assessment is not linked to a course");
+        }
+
+        boolean enrolled = courseEnrollmentRepository
+                .existsByCourse_CourseIdAndStudent_UserId(course.getCourseId(), userId);
+        if (!enrolled) {
+            return Map.of("unlocked", false, "reason", "You must enroll in the course first");
+        }
+
+        List<com.miniprojects.learnandassessportal.model.Module> modules =
+                moduleRepository.findByCourse_CourseIdOrderByModuleOrderAsc(course.getCourseId());
+        if (!modules.isEmpty()) {
+            for (var module : modules) {
+                List<Quiz> quizzes = quizRepository.findByModule_ModuleId(module.getModuleId());
+                if (!quizzes.isEmpty()) {
+                    boolean passed = quizAttemptRepository
+                            .existsByStudent_UserIdAndQuiz_Module_ModuleIdAndPercentageGreaterThanEqual(
+                                    userId, module.getModuleId(), 50.0);
+                    if (!passed) {
+                        return Map.of("unlocked", false, "reason",
+                                "You must pass the quiz for module: " + module.getTitle());
+                    }
+                }
+            }
+        }
+
+        return Map.of("unlocked", true, "reason", "All prerequisites met");
+    }
+
     // ─── Slot Booking ─────────────────────────────────────────────
 
     @Transactional
@@ -412,6 +456,12 @@ public class AssessmentService {
 
         if (request == null || request.getSlotDate() == null || request.getSlotIndex() == null) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "slotDate and slotIndex are required");
+        }
+
+        Map<String, Object> unlockStatus = checkAssessmentUnlock(assessmentId, userId);
+        if (!Boolean.TRUE.equals(unlockStatus.get("unlocked"))) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                    "Assessment is locked. " + unlockStatus.get("reason"));
         }
 
         Optional<AssessmentResult> latestResult = resultRepository

@@ -24,6 +24,14 @@ public interface ProctoringSessionRepository extends JpaRepository<ProctoringSes
     List<ProctoringSession> findByApprovalStatusOrderByStartedAtDesc(
             ProctoringSession.ApprovalStatus approvalStatus);
 
+    List<ProctoringSession> findByAssessment_Instructor_EmailOrderByStartedAtDesc(String email);
+
+    List<ProctoringSession> findByAssessment_Instructor_EmailAndApprovalStatusOrderByStartedAtDesc(
+            String email, ProctoringSession.ApprovalStatus approvalStatus);
+
+    List<ProctoringSession> findByAssessment_Instructor_EmailAndStatusInOrderByStartedAtDesc(
+            String email, List<ProctoringSession.SessionStatus> statuses);
+
     List<ProctoringSession> findByStudent_UserIdOrderByStartedAtDesc(Integer studentId);
 
     Optional<ProctoringSession> findByAssessment_AssessmentIdAndStudent_UserIdAndStatusIn(
@@ -36,4 +44,5 @@ public interface ProctoringSessionRepository extends JpaRepository<ProctoringSes
             Long assessmentId, List<ProctoringSession.SessionStatus> statuses);
 
         void deleteByAssessment_Course_CourseId(Integer courseId);
+        void deleteByStudent_UserId(Integer userId);
 }

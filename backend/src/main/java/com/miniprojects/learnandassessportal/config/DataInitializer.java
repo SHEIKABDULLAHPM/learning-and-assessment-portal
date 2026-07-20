@@ -18,7 +18,7 @@ public class DataInitializer {
     CommandLineRunner seedDefaultAccounts(UserRepository userRepository, PasswordEncoder passwordEncoder) {
         return args -> {
             seedIfAbsent(userRepository, passwordEncoder,
-                    "faculty@example.com", "Faculty User", "faculty123", "FACULTY001", User.Role.FACULTY);
+                    "admin@example.com", "Admin User", "admin123", "ADMIN001", User.Role.ADMIN);
             seedIfAbsent(userRepository, passwordEncoder,
                     "instructor@example.com", "Instructor User", "instructor123", "INSTRUCTOR001", User.Role.INSTRUCTOR);
         };
