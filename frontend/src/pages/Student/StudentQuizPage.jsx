@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { Loader2, AlertCircle, ArrowLeft } from 'lucide-react';
@@ -19,7 +19,7 @@ export default function StudentQuizPage() {
   const [result, setResult] = useState(null);
   const [quizStarted, setQuizStarted] = useState(false);
   const [timeElapsed, setTimeElapsed] = useState(0);
-  const [timerRef, setTimerRef] = useState(null);
+  const timerRef = useRef(null);
   const [currentQuestionIndex, setCurrentQuestionIndex] = useState(0);
 
   // Fetch previous attempts for this module
@@ -68,6 +68,8 @@ export default function StudentQuizPage() {
   const questions = quiz?.questions || [];
   const hasQuiz = questions.length > 0;
 
+  useEffect(() => () => clearInterval(timerRef.current), []);
+
   const startQuiz = () => {
     setQuizStarted(true);
     setSelectedAnswers({});
@@ -75,8 +77,7 @@ export default function StudentQuizPage() {
     setResult(null);
     setTimeElapsed(0);
     setCurrentQuestionIndex(0);
-    const interval = setInterval(() => setTimeElapsed((t) => t + 1), 1000);
-    setTimerRef(interval);
+    timerRef.current = setInterval(() => setTimeElapsed((t) => t + 1), 1000);
   };
 
   const handleSelect = (questionId, option) => {
@@ -90,7 +91,7 @@ export default function StudentQuizPage() {
       toast.error('Please answer at least one question before submitting.');
       return;
     }
-    if (timerRef) clearInterval(timerRef);
+    clearInterval(timerRef.current);
     setSubmitting(true);
 
     try {
@@ -137,8 +138,7 @@ export default function StudentQuizPage() {
     setResult(null);
     setTimeElapsed(0);
     setCurrentQuestionIndex(0);
-    const interval = setInterval(() => setTimeElapsed((t) => t + 1), 1000);
-    setTimerRef(interval);
+    timerRef.current = setInterval(() => setTimeElapsed((t) => t + 1), 1000);
     refetch();
   };
 

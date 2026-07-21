@@ -5,6 +5,7 @@ import com.miniprojects.learnandassessportal.model.User;
 import com.miniprojects.learnandassessportal.service.AuthService;
 import com.miniprojects.learnandassessportal.service.AuditLogService;
 import com.miniprojects.learnandassessportal.service.ProctoringService;
+import com.miniprojects.learnandassessportal.service.RateLimiterService;
 import com.miniprojects.learnandassessportal.service.RefreshTokenService;
 import com.miniprojects.learnandassessportal.utils.JwtUtils;
 import jakarta.servlet.http.Cookie;
@@ -32,6 +33,8 @@ public class AuthController {
     private JwtUtils jwtUtils;
     @Autowired
     private AuditLogService auditLogService;
+    @Autowired
+    private RateLimiterService rateLimiterService;
 
     @Value("${jwt.access-minutes:15}")
     private long accessMinutes;
@@ -82,6 +85,7 @@ public class AuthController {
     public ResponseEntity<AuthResponse> register(@RequestBody RegisterRequest request,
             HttpServletRequest httpRequest,
             HttpServletResponse httpResponse) {
+        rateLimiterService.assertAllowed("register:" + request.getEmail(), 3, 3600);
         User user = authService.register(request);
         String accessToken = authService.generateAccessTokenForUser(user);
         RefreshTokenService.IssueRefreshTokenResult refreshIssue = refreshTokenService
@@ -127,6 +131,7 @@ public class AuthController {
     public ResponseEntity<AuthResponse> login(@RequestBody LoginRequest request,
             HttpServletRequest httpRequest,
             HttpServletResponse httpResponse) {
+        rateLimiterService.assertAllowed("login:" + request.getEmail(), 5, 60);
         User user = authService.login(request);
         String accessToken = authService.generateAccessTokenForUser(user);
         RefreshTokenService.IssueRefreshTokenResult refreshIssue = refreshTokenService
@@ -176,6 +181,7 @@ public class AuthController {
     public ResponseEntity<AuthResponse> instructorLogin(@RequestBody RoleLoginRequest request,
             HttpServletRequest httpRequest,
             HttpServletResponse httpResponse) {
+        rateLimiterService.assertAllowed("login:instructor:" + request.getAuthId(), 5, 60);
         return roleLogin(request, User.Role.INSTRUCTOR, httpRequest, httpResponse);
     }
 
@@ -183,6 +189,7 @@ public class AuthController {
     public ResponseEntity<AuthResponse> adminLogin(@RequestBody RoleLoginRequest request,
             HttpServletRequest httpRequest,
             HttpServletResponse httpResponse) {
+        rateLimiterService.assertAllowed("login:admin:" + request.getAuthId(), 5, 60);
         return roleLogin(request, User.Role.ADMIN, httpRequest, httpResponse);
     }
 

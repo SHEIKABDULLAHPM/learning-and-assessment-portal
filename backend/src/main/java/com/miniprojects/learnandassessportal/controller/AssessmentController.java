@@ -172,9 +172,11 @@ public class AssessmentController {
     @PostMapping("/{assessmentId}/questions")
     public ResponseEntity<AssessmentQuestion> addQuestion(
             @PathVariable Long assessmentId,
-            @RequestBody AssessmentQuestionRequest request) {
+            @RequestBody AssessmentQuestionRequest request,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        if (userDetails == null) throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
         return ResponseEntity.status(HttpStatus.CREATED)
-                .body(assessmentService.addQuestion(assessmentId, request));
+                .body(assessmentService.addQuestion(assessmentId, request, userDetails.getUsername()));
     }
 
     @GetMapping("/{assessmentId}/questions")
@@ -183,16 +185,21 @@ public class AssessmentController {
     }
 
     @DeleteMapping("/questions/{questionId}")
-    public ResponseEntity<?> deleteQuestion(@PathVariable Long questionId) {
-        assessmentService.deleteQuestion(questionId);
+    public ResponseEntity<?> deleteQuestion(
+            @PathVariable Long questionId,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        if (userDetails == null) throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        assessmentService.deleteQuestion(questionId, userDetails.getUsername());
         return ResponseEntity.ok(Map.of("message", "Question deleted successfully"));
     }
 
     @PutMapping("/questions/{questionId}")
     public ResponseEntity<AssessmentQuestion> updateQuestion(
             @PathVariable Long questionId,
-            @RequestBody AssessmentQuestionRequest request) {
-        return ResponseEntity.ok(assessmentService.updateQuestion(questionId, request));
+            @RequestBody AssessmentQuestionRequest request,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        if (userDetails == null) throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        return ResponseEntity.ok(assessmentService.updateQuestion(questionId, request, userDetails.getUsername()));
     }
 
     @PostMapping("/{assessmentId}/questions/upload-csv")
@@ -268,21 +275,28 @@ public class AssessmentController {
     @PostMapping("/{assessmentId}/slots")
     public ResponseEntity<AssessmentSlot> createAssessmentSlot(
             @PathVariable Long assessmentId,
-            @RequestBody AssessmentSlotRequest request) {
+            @RequestBody AssessmentSlotRequest request,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        if (userDetails == null) throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
         return ResponseEntity.status(HttpStatus.CREATED)
-                .body(assessmentService.createSlotBookingByInstructor(assessmentId, request));
+                .body(assessmentService.createSlotBookingByInstructor(assessmentId, request, userDetails.getUsername()));
     }
 
     @PutMapping("/slots/{slotId}")
     public ResponseEntity<AssessmentSlot> updateAssessmentSlot(
             @PathVariable Long slotId,
-            @RequestBody AssessmentSlotRequest request) {
-        return ResponseEntity.ok(assessmentService.updateAssessmentSlot(slotId, request));
+            @RequestBody AssessmentSlotRequest request,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        if (userDetails == null) throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        return ResponseEntity.ok(assessmentService.updateAssessmentSlot(slotId, request, userDetails.getUsername()));
     }
 
     @DeleteMapping("/slots/{slotId}")
-    public ResponseEntity<?> deleteAssessmentSlot(@PathVariable Long slotId) {
-        assessmentService.deleteAssessmentSlot(slotId);
+    public ResponseEntity<?> deleteAssessmentSlot(
+            @PathVariable Long slotId,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        if (userDetails == null) throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        assessmentService.deleteAssessmentSlot(slotId, userDetails.getUsername());
         return ResponseEntity.ok(Map.of("message", "Slot booking deleted successfully"));
     }
 
@@ -290,13 +304,17 @@ public class AssessmentController {
 
     @PostMapping("/run")
     public ResponseEntity<AssessmentCodeRunResponse> runCode(
-            @RequestBody AssessmentCodeSubmitRequest request) {
+            @RequestBody AssessmentCodeSubmitRequest request,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        resolveStudentId(userDetails, request.getUserId());
         return ResponseEntity.ok(assessmentService.runCode(request));
     }
 
     @PostMapping("/submit")
     public ResponseEntity<AssessmentCodeRunResponse> submitCode(
-            @RequestBody AssessmentCodeSubmitRequest request) {
+            @RequestBody AssessmentCodeSubmitRequest request,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        request.setUserId(resolveStudentId(userDetails, request.getUserId()));
         return ResponseEntity.ok(assessmentService.submitCode(request));
     }
 

@@ -48,7 +48,6 @@ api.interceptors.response.use(
     }
 
     if (error.response?.status === 401 || error.response?.status === 403) {
-      console.error('Auth error:', error.response?.data);
       error.response.data = {
         message: error.response?.data?.message || error.response?.data?.error || 'Authentication failed. Please login again.',
       };

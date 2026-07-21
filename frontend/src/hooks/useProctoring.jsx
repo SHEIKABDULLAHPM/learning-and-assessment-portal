@@ -1328,8 +1328,10 @@ export default function useProctoring({
   useEffect(() => {
     return () => {
       stopAnalysisLoop();
+      stopWebcam();
+      stopScreenShare();
     };
-  }, [stopAnalysisLoop]);
+  }, [stopAnalysisLoop, stopWebcam, stopScreenShare]);
 
   useEffect(() => {
     const stream = streamRef.current;

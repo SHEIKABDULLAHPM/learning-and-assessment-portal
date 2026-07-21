@@ -26,6 +26,10 @@ public class HttpAiProctoringGateway implements AiProctoringGateway {
 
     public HttpAiProctoringGateway() {
         this.restTemplate = new RestTemplate();
+        restTemplate.setRequestFactory(new org.springframework.http.client.SimpleClientHttpRequestFactory() {{
+            setConnectTimeout(3000);
+            setReadTimeout(8000);
+        }});
     }
 
     @Override

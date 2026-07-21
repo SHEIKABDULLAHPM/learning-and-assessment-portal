@@ -14,7 +14,7 @@ import java.util.Arrays;
 @EnableWebSocketMessageBroker
 public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
 
-    @Value("${cors.allowed-origins:http://localhost:*,http://127.0.0.1:*}")
+    @Value("${cors.allowed-origins:http://localhost:3000,http://127.0.0.1:3000}")
     private String corsAllowedOrigins;
 
     private final WebSocketAuthInterceptor webSocketAuthInterceptor;

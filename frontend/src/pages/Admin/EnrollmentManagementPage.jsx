@@ -21,7 +21,7 @@ export default function EnrollmentManagementPage() {
         axios.get('/admin/users'),
       ]);
       setCourses(coursesRes.data);
-      setStudents(usersRes.data.filter(u => u.role === 'STUDENT'));
+      setStudents((usersRes.data.content || usersRes.data).filter(u => u.role === 'STUDENT'));
     } catch {
       toast.error('Failed to load data');
     } finally {

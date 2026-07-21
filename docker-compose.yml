@@ -37,7 +37,7 @@ services:
       APP_FILE_STORAGE_DIR: ${APP_FILE_STORAGE_DIR:-/app/uploads/}
       JDOODLE_CLIENT_ID: ${JDOODLE_CLIENT_ID:-}
       JDOODLE_CLIENT_SECRET: ${JDOODLE_CLIENT_SECRET:-}
-      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-*}
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
       AI_SERVICE_URL: ${AI_SERVICE_URL:-http://ai-proctoring-engine:5000}
       AI_SERVICE_API_KEY: ${AI_SERVICE_API_KEY:-change-me-ai-service-key}
       PROCTORING_AI_CALLBACK_SECRET: ${AI_CALLBACK_SECRET:-change-me-ai-callback-secret}

@@ -3,9 +3,12 @@ package com.miniprojects.learnandassessportal.controller;
 import com.miniprojects.learnandassessportal.model.*;
 import com.miniprojects.learnandassessportal.repository.*;
 import lombok.RequiredArgsConstructor;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
@@ -32,11 +35,38 @@ public class AdminController {
     private final ProctoringViolationRepository proctoringViolationRepository;
     private final PasswordEncoder passwordEncoder;
 
+    // ─── Dashboard ──────────────────────────────────────────────
+
+    @GetMapping("/dashboard/stats")
+    public Map<String, Long> getDashboardStats() {
+        return Map.of(
+            "totalUsers", userRepository.count(),
+            "totalCourses", courseRepository.count(),
+            "totalAssessments", assessmentRepository.count(),
+            "totalEnrollments", courseEnrollmentRepository.count()
+        );
+    }
+
+    @GetMapping("/instructor/dashboard/stats")
+    public Map<String, Object> getInstructorDashboardStats(
+            @AuthenticationPrincipal org.springframework.security.core.userdetails.UserDetails userDetails) {
+        String email = userDetails.getUsername();
+        List<Course> myCourses = courseRepository.findByInstructor_Email(email);
+        long totalStudents = 0;
+        for (Course c : myCourses) {
+            totalStudents += courseEnrollmentRepository.countByCourse_CourseId(c.getCourseId());
+        }
+        return Map.of(
+            "totalCourses", myCourses.size(),
+            "totalStudents", totalStudents
+        );
+    }
+
     // ─── User Management ─────────────────────────────────────────
 
     @GetMapping("/users")
-    public List<User> getAllUsers() {
-        return userRepository.findAll();
+    public Page<User> getAllUsers(Pageable pageable) {
+        return userRepository.findAll(pageable);
     }
 
     @GetMapping("/users/{userId}")
@@ -54,7 +84,9 @@ public class AdminController {
 
         if (fullName == null || fullName.isBlank()) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "fullName is required");
         if (email == null || email.isBlank()) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "email is required");
-        if (password == null || password.length() < 6) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "password must be at least 6 characters");
+        if (password == null || password.length() < 8 || !password.matches(".*[A-Z].*") || !password.matches(".*\\d.*"))
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Password must be at least 8 characters with at least one uppercase letter and one digit");
         if (roleStr == null || roleStr.isBlank()) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "role is required");
 
         if (userRepository.existsByEmail(email)) {
@@ -86,17 +118,17 @@ public class AdminController {
     }
 
     @PutMapping("/users/{userId}")
-    public User updateUser(@PathVariable Integer userId, @RequestBody User updatedUser) {
+    public User updateUser(@PathVariable Integer userId, @RequestBody Map<String, String> body) {
         User user = userRepository.findById(userId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found"));
-        if (updatedUser.getFullName() != null)
-            user.setFullName(updatedUser.getFullName());
-        if (updatedUser.getEmail() != null)
-            user.setEmail(updatedUser.getEmail());
-        if (updatedUser.getRole() != null)
-            user.setRole(updatedUser.getRole());
-        if (updatedUser.getAccountStatus() != null)
-            user.setAccountStatus(updatedUser.getAccountStatus());
+        if (body.containsKey("fullName"))
+            user.setFullName(body.get("fullName"));
+        if (body.containsKey("email"))
+            user.setEmail(body.get("email"));
+        if (body.containsKey("role"))
+            user.setRole(User.Role.valueOf(body.get("role").toUpperCase()));
+        if (body.containsKey("accountStatus"))
+            user.setAccountStatus(User.AccountStatus.valueOf(body.get("accountStatus").toUpperCase()));
         return userRepository.save(user);
     }
 

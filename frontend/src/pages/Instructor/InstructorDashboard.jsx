@@ -1,13 +1,28 @@
+import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { BookOpen, Users, TrendingUp, PlusCircle } from 'lucide-react';
 import StatCard from '../../components/common/StatCard';
+import api from '../../lib/axios';
 
 export default function InstructorDashboard() {
+  const { data: courses } = useQuery({
+    queryKey: ['my-courses'],
+    queryFn: () => api.get('/courses/mine').then(r => r.data),
+  });
+  const courseList = Array.isArray(courses) ? courses : [];
+  const published = courseList.filter(c => c.status === 'PUBLISHED').length;
+  const drafts = courseList.filter(c => c.status === 'DRAFT').length;
+
+  const { data: instructorStats } = useQuery({
+    queryKey: ['instructor-dashboard-stats'],
+    queryFn: () => api.get('/instructor/dashboard/stats').then(r => r.data),
+  });
+
   const stats = [
-    { label: 'Total Courses', value: '0', icon: BookOpen, color: 'bg-blue-500' },
-    { label: 'Total Students', value: '0', icon: Users, color: 'bg-green-500' },
-    { label: 'Published', value: '0', icon: TrendingUp, color: 'bg-purple-500' },
-    { label: 'Drafts', value: '0', icon: BookOpen, color: 'bg-yellow-500' },
+    { label: 'Total Courses', value: String(courseList.length), icon: BookOpen, color: 'bg-blue-500' },
+    { label: 'Total Students', value: String(instructorStats?.totalStudents ?? '—'), icon: Users, color: 'bg-green-500' },
+    { label: 'Published', value: String(published), icon: TrendingUp, color: 'bg-purple-500' },
+    { label: 'Drafts', value: String(drafts), icon: BookOpen, color: 'bg-yellow-500' },
   ];
 
   return (
@@ -56,16 +71,35 @@ export default function InstructorDashboard() {
           <h2 className="text-lg font-semibold text-gray-900">Recent Courses</h2>
         </div>
         <div className="p-6">
-          <div className="text-center py-8 text-gray-500">
-            <BookOpen className="h-12 w-12 mx-auto text-gray-400 mb-4" />
-            <p>You haven't created any courses yet.</p>
-            <Link
-              to="/instructor/create-course"
-              className="inline-block mt-4 text-blue-600 hover:text-blue-500 font-medium"
-            >
-              Create Your First Course →
-            </Link>
-          </div>
+          {courseList.length === 0 ? (
+            <div className="text-center py-8 text-gray-500">
+              <BookOpen className="h-12 w-12 mx-auto text-gray-400 mb-4" />
+              <p>You haven't created any courses yet.</p>
+              <Link
+                to="/instructor/create-course"
+                className="inline-block mt-4 text-blue-600 hover:text-blue-500 font-medium"
+              >
+                Create Your First Course →
+              </Link>
+            </div>
+          ) : (
+            <ul className="divide-y divide-gray-100">
+              {courseList.slice(0, 5).map(course => (
+                <li key={course.courseId} className="py-3 flex items-center justify-between">
+                  <div>
+                    <p className="font-medium text-gray-900">{course.title}</p>
+                    <p className="text-sm text-gray-500">{course.status}</p>
+                  </div>
+                  <Link
+                    to={`/instructor/courses/${course.courseId}`}
+                    className="text-sm text-blue-600 hover:text-blue-500"
+                  >
+                    Manage
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
       </div>
     </div>

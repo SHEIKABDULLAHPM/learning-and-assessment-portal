@@ -16,8 +16,8 @@ export default function UserManagementPage() {
   const fetchUsers = async () => {
     try {
       setLoading(true);
-      const res = await axios.get('/admin/users');
-      setUsers(res.data);
+      const res = await axios.get('/admin/users', { params: { size: 1000 } });
+      setUsers(res.data.content || res.data);
     } catch {
       toast.error('Failed to load users');
     } finally {
@@ -215,11 +215,7 @@ function UserFormModal({ mode, user, onSave, onClose }) {
     e.preventDefault();
     const data = { ...form };
     if (mode === 'edit' && !data.password) delete data.password;
-    if (mode === 'edit') {
-      onSave(data);
-    } else {
-      onSave(data);
-    }
+    onSave(data);
   };
 
   return (

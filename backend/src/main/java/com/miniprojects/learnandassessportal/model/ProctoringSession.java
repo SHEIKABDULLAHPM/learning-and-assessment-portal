@@ -7,7 +7,11 @@ import com.miniprojects.learnandassessportal.security.EncryptedStringConverter;
 import java.time.LocalDateTime;
 
 @Entity
-@Table(name = "proctoring_sessions")
+@Table(name = "proctoring_sessions", indexes = {
+    @Index(name = "idx_session_student", columnList = "student_id"),
+    @Index(name = "idx_session_assessment", columnList = "assessment_assessment_id"),
+    @Index(name = "idx_session_status", columnList = "status")
+})
 @Data
 @Builder
 @NoArgsConstructor

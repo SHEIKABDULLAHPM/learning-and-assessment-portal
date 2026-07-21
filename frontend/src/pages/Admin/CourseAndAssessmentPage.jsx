@@ -178,8 +178,6 @@ export default function CourseAndAssessmentPage() {
     return `inline-flex px-2 py-1 text-xs font-medium rounded-full ${colors[status] || 'bg-gray-100 text-gray-700'}`;
   };
 
-  const safeAssign = (instance, defaultVal) => defaultVal;
-
   if (loading) return <div className="text-center py-12 text-gray-500">Loading...</div>;
 
   return (

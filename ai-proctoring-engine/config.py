@@ -14,7 +14,7 @@ DEBUG = os.getenv("DEBUG", "false").lower() == "true"
 BACKEND_URL = os.getenv("BACKEND_URL", "http://backend:8081")
 BACKEND_VIOLATION_ENDPOINT = os.getenv(
     "BACKEND_VIOLATION_ENDPOINT",
-    f"{BACKEND_URL}/assessment/api/proctoring/violations/ingest",
+    f"{BACKEND_URL}/api/proctoring/violations/ingest",
 )
 AI_CALLBACK_SECRET = os.getenv("AI_CALLBACK_SECRET", "change-me-ai-callback-secret")
 AI_SERVICE_API_KEY = os.getenv("AI_SERVICE_API_KEY", "change-me-ai-service-key")

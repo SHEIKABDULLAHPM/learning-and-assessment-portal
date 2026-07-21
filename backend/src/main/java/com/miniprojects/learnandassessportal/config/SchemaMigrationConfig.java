@@ -39,6 +39,11 @@ public class SchemaMigrationConfig {
                 ensureColumn(jdbcTemplate, "refresh_tokens", "created_at", "DATETIME NULL");
                 ensureColumn(jdbcTemplate, "refresh_tokens", "revoked", "TINYINT(1) NOT NULL DEFAULT 0");
 
+                // Backfill any NULL auth_id before applying NOT NULL
+                jdbcTemplate.execute(
+                    "UPDATE users SET auth_id = CONCAT(role, user_id) WHERE auth_id IS NULL");
+                ensureColumnNotNull(jdbcTemplate, "users", "auth_id");
+
                 // FACULTY role has been removed; normalize legacy records.
                 jdbcTemplate.execute("UPDATE users SET role = 'INSTRUCTOR' WHERE role = 'FACULTY'");
 
@@ -128,6 +133,15 @@ public class SchemaMigrationConfig {
             return rs.next();
         } catch (Exception ex) {
             return false;
+        }
+    }
+
+    private void ensureColumnNotNull(JdbcTemplate jdbcTemplate, String table, String column) {
+        try {
+            jdbcTemplate.execute("ALTER TABLE " + table + " MODIFY COLUMN " + column + " VARCHAR(255) NOT NULL");
+            log.info("Set NOT NULL constraint on {}.{}", table, column);
+        } catch (Exception ex) {
+            log.warn("Could not set NOT NULL on {}.{}: {}", table, column, ex.getMessage());
         }
     }
 }

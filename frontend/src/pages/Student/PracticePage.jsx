@@ -1,4 +1,4 @@
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useEffect } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Code2, Menu } from 'lucide-react';
 import { getPracticeProblems } from '../../features/coding/practice';
@@ -27,17 +27,18 @@ export default function PracticePage() {
     queryFn: () => getPracticeProblems(),
   });
 
+  useEffect(() => {
+    if (problems.length > 0 && !activeProblem) {
+      setActiveProblem(problems[0]);
+    }
+  }, [problems, activeProblem]);
+
   // Update active on data load
   const handleSetActiveProblem = useCallback((problem) => {
     setActiveProblem(problem);
     reset(); // Clear previous results
     setStdin('');
   }, [reset]);
-
-  // Set first problem when data loads
-  if (problems.length > 0 && !activeProblem) {
-    setActiveProblem(problems[0]);
-  }
 
   const handleRunCode = useCallback(async (code, languageId) => {
     await runCode(code, languageId, stdin);

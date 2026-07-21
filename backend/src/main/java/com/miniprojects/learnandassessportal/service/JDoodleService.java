@@ -35,11 +35,16 @@ public class JDoodleService {
     @Value("${jdoodle.credit-url:https://api.jdoodle.com/v1/credit-spent}")
     private String creditUrl;
 
-    private final RestTemplate restTemplate = new RestTemplate();
+    private final RestTemplate restTemplate;
     private final CodeExecutionRepository codeExecutionRepository;
 
     public JDoodleService(CodeExecutionRepository codeExecutionRepository) {
         this.codeExecutionRepository = codeExecutionRepository;
+        this.restTemplate = new RestTemplate();
+        restTemplate.setRequestFactory(new org.springframework.http.client.SimpleClientHttpRequestFactory() {{
+            setConnectTimeout(10000);
+            setReadTimeout(15000);
+        }});
     }
 
     /**

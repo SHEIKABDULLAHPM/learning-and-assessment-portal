@@ -1,14 +1,32 @@
+import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { Users, BookOpen, ShieldCheck, Settings, TrendingUp, GraduationCap } from 'lucide-react';
 import StatCard from '../../components/common/StatCard';
+import api from '../../lib/axios';
 
 export default function AdminDashboard() {
-  const stats = [
+  const [stats, setStats] = useState([
     { label: 'Total Users', value: '—', icon: Users, color: 'bg-purple-500' },
     { label: 'Total Courses', value: '—', icon: BookOpen, color: 'bg-blue-500' },
     { label: 'Total Assessments', value: '—', icon: ShieldCheck, color: 'bg-green-500' },
     { label: 'Total Enrollments', value: '—', icon: GraduationCap, color: 'bg-orange-500' },
-  ];
+  ]);
+
+  useEffect(() => {
+    api.get('/admin/dashboard/stats')
+      .then(res => {
+        const d = res.data;
+        if (d) {
+          setStats([
+            { label: 'Total Users', value: String(d.totalUsers ?? '—'), icon: Users, color: 'bg-purple-500' },
+            { label: 'Total Courses', value: String(d.totalCourses ?? '—'), icon: BookOpen, color: 'bg-blue-500' },
+            { label: 'Total Assessments', value: String(d.totalAssessments ?? '—'), icon: ShieldCheck, color: 'bg-green-500' },
+            { label: 'Total Enrollments', value: String(d.totalEnrollments ?? '—'), icon: GraduationCap, color: 'bg-orange-500' },
+          ]);
+        }
+      })
+      .catch(() => {});
+  }, []);
 
   return (
     <div>

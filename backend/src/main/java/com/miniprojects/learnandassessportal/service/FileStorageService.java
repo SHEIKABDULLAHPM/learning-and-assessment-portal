@@ -23,8 +23,13 @@ public class FileStorageService {
 
     public String storeFile(MultipartFile file) {
         try {
-            // Generate unique filename to prevent overwrites
-            String fileName = UUID.randomUUID().toString() + "_" + file.getOriginalFilename();
+            String ext = "";
+            String origName = file.getOriginalFilename();
+            if (origName != null && origName.contains(".")) {
+                ext = origName.substring(origName.lastIndexOf("."));
+                ext = ext.replaceAll("[^a-zA-Z0-9.]", "");
+            }
+            String fileName = UUID.randomUUID() + "_" + UUID.randomUUID() + ext;
             Path targetLocation = this.fileStorageLocation.resolve(fileName);
 
             Files.copy(file.getInputStream(), targetLocation, StandardCopyOption.REPLACE_EXISTING);
@@ -36,6 +41,10 @@ public class FileStorageService {
     }
 
     public Path loadFile(String fileName) {
-        return this.fileStorageLocation.resolve(fileName).normalize();
+        Path file = this.fileStorageLocation.resolve(fileName).normalize();
+        if (!file.startsWith(this.fileStorageLocation)) {
+            throw new SecurityException("Invalid file path");
+        }
+        return file;
     }
 }

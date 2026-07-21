@@ -2,6 +2,7 @@ package com.miniprojects.learnandassessportal.security;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -62,7 +63,6 @@ public class AiIngestSecurityService {
         if (seenNonces.putIfAbsent(nonceKey, now) != null) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "AI ingest replay detected");
         }
-        cleanupOldNonces(now);
 
         String payload = timestampHeader + "." + nonceHeader + "." + rawBody;
         String expected = hmacSha256(payload, hmacKey);
@@ -71,12 +71,10 @@ public class AiIngestSecurityService {
         }
     }
 
-    private void cleanupOldNonces(long nowEpochSec) {
-        for (Map.Entry<String, Long> entry : seenNonces.entrySet()) {
-            if (nowEpochSec - entry.getValue() > replayTtlSeconds) {
-                seenNonces.remove(entry.getKey());
-            }
-        }
+    @Scheduled(fixedDelay = 60000)
+    public void cleanupOldNonces() {
+        long cutoff = Instant.now().getEpochSecond() - replayTtlSeconds;
+        seenNonces.values().removeIf(v -> v < cutoff);
     }
 
     private String hmacSha256(String data, String key) {

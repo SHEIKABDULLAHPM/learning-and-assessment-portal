@@ -157,7 +157,10 @@ public class QuizController {
     public ResponseEntity<QuizResultResponse> submitQuiz(
             @PathVariable Integer moduleId,
             @PathVariable Long quizId,
-            @RequestBody QuizSubmissionRequest submission) {
+            @RequestBody QuizSubmissionRequest submission,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        Integer resolvedUserId = resolveStudentId(userDetails, submission.getUserId());
+        submission.setUserId(resolvedUserId);
         QuizResultResponse result = quizService.evaluateAndSaveAttempt(moduleId, quizId, submission);
         return ResponseEntity.ok(result);
     }

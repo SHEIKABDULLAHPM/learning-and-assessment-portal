@@ -1,12 +1,28 @@
+import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { BookOpen, GraduationCap, Award, Clock } from 'lucide-react';
 import StatCard from '../../components/common/StatCard';
+import api from '../../lib/axios';
 
 export default function StudentDashboard() {
+  const { data: enrollments } = useQuery({
+    queryKey: ['my-enrollments'],
+    queryFn: () => api.get('/courses/my-enrollments').then(r => r.data),
+  });
+  const enrollmentList = Array.isArray(enrollments) ? enrollments : [];
+  const enrolledCourseIds = enrollmentList.map(e => e.course?.courseId || e.courseId).filter(Boolean);
+
+  const { data: slots } = useQuery({
+    queryKey: ['my-slots'],
+    queryFn: () => api.get('/assessments/my-slots').then(r => r.data),
+  });
+  const slotList = Array.isArray(slots) ? slots : [];
+  const completedAssessments = slotList.filter(s => s.status === 'COMPLETED').length;
+
   const stats = [
-    { label: 'Enrolled Courses', value: '0', icon: BookOpen, color: 'bg-blue-500' },
-    { label: 'Completed', value: '0', icon: GraduationCap, color: 'bg-green-500' },
-    { label: 'In Progress', value: '0', icon: Clock, color: 'bg-yellow-500' },
+    { label: 'Enrolled Courses', value: String(enrolledCourseIds.length), icon: BookOpen, color: 'bg-blue-500' },
+    { label: 'Completed', value: String(completedAssessments), icon: GraduationCap, color: 'bg-green-500' },
+    { label: 'Assessments Scheduled', value: String(slotList.length), icon: Clock, color: 'bg-yellow-500' },
     { label: 'Certificates', value: '0', icon: Award, color: 'bg-purple-500' },
   ];
 
@@ -46,19 +62,38 @@ export default function StudentDashboard() {
       {/* Continue Learning */}
       <div className="bg-white rounded-xl shadow-sm border border-gray-200">
         <div className="px-6 py-4 border-b border-gray-100">
-          <h2 className="text-lg font-semibold text-gray-900">Continue Learning</h2>
+          <h2 className="text-lg font-semibold text-gray-900">My Courses</h2>
         </div>
         <div className="p-6">
-          <div className="text-center py-8 text-gray-500">
-            <GraduationCap className="h-12 w-12 mx-auto text-gray-400 mb-4" />
-            <p>You haven't enrolled in any courses yet.</p>
-            <Link
-              to="/student/courses"
-              className="inline-block mt-4 text-green-600 hover:text-green-500 font-medium"
-            >
-              Explore Courses →
-            </Link>
-          </div>
+          {enrolledCourseIds.length === 0 ? (
+            <div className="text-center py-8 text-gray-500">
+              <GraduationCap className="h-12 w-12 mx-auto text-gray-400 mb-4" />
+              <p>You haven't enrolled in any courses yet.</p>
+              <Link
+                to="/student/courses"
+                className="inline-block mt-4 text-green-600 hover:text-green-500 font-medium"
+              >
+                Explore Courses →
+              </Link>
+            </div>
+          ) : (
+            <ul className="divide-y divide-gray-100">
+              {enrollmentList.slice(0, 5).map(enr => (
+                <li key={enr.enrollmentId || enr.course?.courseId} className="py-3 flex items-center justify-between">
+                  <div>
+                    <p className="font-medium text-gray-900">{enr.course?.title || `Course #${enr.courseId}`}</p>
+                    <p className="text-sm text-gray-500">Enrolled</p>
+                  </div>
+                  <Link
+                    to={`/student/courses/${enr.course?.courseId || enr.courseId}/learn`}
+                    className="text-sm text-green-600 hover:text-green-500"
+                  >
+                    Continue
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
       </div>
     </div>

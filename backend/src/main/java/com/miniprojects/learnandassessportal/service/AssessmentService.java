@@ -84,7 +84,7 @@ public class AssessmentService {
     // ─── Assessment CRUD ──────────────────────────────────────────
 
     @Transactional
-    @PreAuthorize("hasAuthority('COURSE_CREATE')")
+    @PreAuthorize("hasAnyAuthority('COURSE_CREATE','COURSE_EDIT')")
     public Assessment createAssessment(CreateAssessmentRequest request, String instructorEmail) {
         User instructor = authorizationPolicyService.requireUser(instructorEmail);
         authorizationPolicyService.assertInstructorOrAdmin(instructor);
@@ -146,7 +146,7 @@ public class AssessmentService {
     }
 
     @Transactional
-    @PreAuthorize("hasAuthority('COURSE_CREATE')")
+    @PreAuthorize("hasAnyAuthority('COURSE_CREATE','COURSE_EDIT')")
     public Assessment ensureAssessmentForCourse(Integer courseId, String instructorEmail) {
         // Return existing assessment if one exists for this course
         Assessment existing = getAssessmentByCourse(courseId);
@@ -275,7 +275,8 @@ public class AssessmentService {
     }
 
     @Transactional
-    public AssessmentQuestion addQuestion(Long assessmentId, AssessmentQuestionRequest qReq) {
+    public AssessmentQuestion addQuestion(Long assessmentId, AssessmentQuestionRequest qReq, String instructorEmail) {
+        authorizationPolicyService.assertAssessmentOwner(assessmentId, instructorEmail);
         Assessment assessment = getAssessmentById(assessmentId);
         return addQuestionToAssessment(assessment, qReq);
     }
@@ -285,17 +286,18 @@ public class AssessmentService {
     }
 
     @Transactional
-    public void deleteQuestion(Long questionId) {
-        if (!questionRepository.existsById(questionId)) {
-            throw new ResponseStatusException(HttpStatus.NOT_FOUND, QUESTION_NOT_FOUND);
-        }
+    public void deleteQuestion(Long questionId, String instructorEmail) {
+        AssessmentQuestion question = questionRepository.findById(questionId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, QUESTION_NOT_FOUND));
+        authorizationPolicyService.assertAssessmentOwner(question.getAssessment().getAssessmentId(), instructorEmail);
         questionRepository.deleteById(questionId);
     }
 
     @Transactional
-    public AssessmentQuestion updateQuestion(Long questionId, AssessmentQuestionRequest request) {
+    public AssessmentQuestion updateQuestion(Long questionId, AssessmentQuestionRequest request, String instructorEmail) {
         AssessmentQuestion question = questionRepository.findById(questionId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, QUESTION_NOT_FOUND));
+        authorizationPolicyService.assertAssessmentOwner(question.getAssessment().getAssessmentId(), instructorEmail);
 
         if (request.getTitle() != null)
             question.setTitle(request.getTitle());
@@ -450,12 +452,17 @@ public class AssessmentService {
 
     // ─── Slot Booking ─────────────────────────────────────────────
 
-    @Transactional
+    @Transactional(isolation = org.springframework.transaction.annotation.Isolation.SERIALIZABLE)
     public AssessmentSlot bookSlot(Long assessmentId, Integer userId, AssessmentSlotRequest request) {
         Assessment assessment = getAssessmentById(assessmentId);
 
         if (request == null || request.getSlotDate() == null || request.getSlotIndex() == null) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "slotDate and slotIndex are required");
+        }
+
+        int capacity = assessment.getTotalSlots() != null ? assessment.getTotalSlots() : Integer.MAX_VALUE;
+        if (slotRepository.countByAssessment_AssessmentId(assessmentId) >= capacity) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "All slots are full");
         }
 
         Map<String, Object> unlockStatus = checkAssessmentUnlock(assessmentId, userId);
@@ -484,11 +491,6 @@ public class AssessmentService {
 
         validateSlotSelection(assessment, request.getSlotDate(), request.getSlotIndex());
 
-        if (slotRepository.existsByAssessment_AssessmentIdAndSlotDateAndSlotIndex(
-                assessmentId, request.getSlotDate(), request.getSlotIndex())) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "Selected slot is already booked");
-        }
-
         User student = userRepository.findById(userId)
             .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, STUDENT_NOT_FOUND));
 
@@ -501,11 +503,12 @@ public class AssessmentService {
                 .slotTime(resolveSlotTime(assessment, request.getSlotIndex()))
                 .build();
 
-        assessment.setBookedSlots(
-                slotRepository.findByAssessment_AssessmentIdOrderByBookedAtDesc(assessmentId).size() + 1);
+        slot = slotRepository.save(slot);
+
+        assessment.setBookedSlots((int) slotRepository.countByAssessment_AssessmentId(assessmentId));
         assessmentRepository.save(assessment);
 
-        return slotRepository.save(slot);
+        return slot;
     }
 
     public List<AssessmentSlot> getStudentSlots(Integer userId) {
@@ -598,7 +601,8 @@ public class AssessmentService {
     }
 
     @Transactional
-    public AssessmentSlot createSlotBookingByInstructor(Long assessmentId, AssessmentSlotRequest request) {
+    public AssessmentSlot createSlotBookingByInstructor(Long assessmentId, AssessmentSlotRequest request, String instructorEmail) {
+        authorizationPolicyService.assertAssessmentOwner(assessmentId, instructorEmail);
         if (request == null || request.getSlotDate() == null || request.getSlotIndex() == null) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "slotDate and slotIndex are required");
         }
@@ -618,9 +622,10 @@ public class AssessmentService {
     }
 
     @Transactional
-    public AssessmentSlot updateAssessmentSlot(Long slotId, AssessmentSlotRequest request) {
+    public AssessmentSlot updateAssessmentSlot(Long slotId, AssessmentSlotRequest request, String instructorEmail) {
         AssessmentSlot slot = slotRepository.findById(slotId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Slot booking not found"));
+        authorizationPolicyService.assertAssessmentOwner(slot.getAssessment().getAssessmentId(), instructorEmail);
 
         Assessment assessment = slot.getAssessment();
 
@@ -650,9 +655,10 @@ public class AssessmentService {
     }
 
     @Transactional
-    public void deleteAssessmentSlot(Long slotId) {
+    public void deleteAssessmentSlot(Long slotId, String instructorEmail) {
         AssessmentSlot slot = slotRepository.findById(slotId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Slot booking not found"));
+        authorizationPolicyService.assertAssessmentOwner(slot.getAssessment().getAssessmentId(), instructorEmail);
 
         Long assessmentId = slot.getAssessment().getAssessmentId();
         slotRepository.delete(slot);
@@ -706,6 +712,13 @@ public class AssessmentService {
             .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, QUESTION_NOT_FOUND));
         User student = userRepository.findById(request.getUserId())
             .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, STUDENT_NOT_FOUND));
+
+        if (!courseEnrollmentRepository.existsByCourse_CourseIdAndStudent_UserId(
+                assessment.getCourse().getCourseId(), student.getUserId())) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Not enrolled in this course");
+        }
+
+        enforceSlotTimeOrProctoring(assessment, student.getUserId());
 
         ProctoringPolicy policy = ensureDefaultProctoringPolicy(assessment);
         boolean hiddenTestCasesEnabled = policy == null || Boolean.TRUE.equals(policy.getHiddenTestCasesEnabled());
@@ -778,14 +791,37 @@ public class AssessmentService {
         User student = userRepository.findById(userId)
             .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, STUDENT_NOT_FOUND));
 
+        enforceSlotTimeOrProctoring(assessment, userId);
+
+        // Idempotency: if a result already exists for an active/completed slot, return it
+        // (prevents duplicate results from repeated finish calls within the same slot)
+        boolean alreadyFinished = slotRepository
+                .findTopByAssessment_AssessmentIdAndStudent_UserIdOrderByBookedAtDesc(assessmentId, userId)
+                .filter(slot -> slot.getStatus() == AssessmentSlot.SlotStatus.COMPLETED)
+                .isPresent();
+        if (alreadyFinished) {
+            AssessmentResult existingResult = resultRepository
+                    .findTopByAssessment_AssessmentIdAndStudent_UserIdOrderByAttemptNumberDesc(assessmentId, userId)
+                    .orElse(null);
+            if (existingResult != null) {
+                return buildResultResponse(existingResult, assessment);
+            }
+        }
+
+        // Load all submissions and take only the latest per question (deduped)
         List<AssessmentSubmission> submissions = submissionRepository
                 .findByAssessment_AssessmentIdAndStudent_UserIdOrderBySubmittedAtDesc(assessmentId, userId);
 
+        Map<Long, AssessmentSubmission> latestPerQuestion = new LinkedHashMap<>();
+        for (AssessmentSubmission sub : submissions) {
+            latestPerQuestion.putIfAbsent(sub.getQuestion().getQuestionId(), sub);
+        }
+
         double totalScore = 0;
-        double maxScore = submissions.size() * 100.0;
+        double maxScore = latestPerQuestion.size() * 100.0;
         List<AssessmentResultResponse.QuestionSubmissionDetail> details = new ArrayList<>();
 
-        for (AssessmentSubmission sub : submissions) {
+        for (AssessmentSubmission sub : latestPerQuestion.values()) {
             totalScore += sub.getScore();
             details.add(AssessmentResultResponse.QuestionSubmissionDetail.builder()
                     .questionId(sub.getQuestion().getQuestionId())
@@ -803,7 +839,7 @@ public class AssessmentService {
         double percentage = maxScore > 0 ? (totalScore / maxScore) * 100 : 0;
         boolean codeReviewEligible = percentage >= 90;
 
-        // Update slot status
+        // Mark slot as completed
         slotRepository.findTopByAssessment_AssessmentIdAndStudent_UserIdOrderByBookedAtDesc(assessmentId, userId)
                 .ifPresent(slot -> {
                     slot.setStatus(AssessmentSlot.SlotStatus.COMPLETED);
@@ -837,6 +873,22 @@ public class AssessmentService {
                 .instructorFeedback(result.getInstructorFeedback())
                 .completedAt(result.getCompletedAt())
                 .questionDetails(details)
+                .build();
+    }
+
+    private AssessmentResultResponse buildResultResponse(AssessmentResult result, Assessment assessment) {
+        return AssessmentResultResponse.builder()
+                .resultId(result.getResultId())
+                .assessmentId(assessment.getAssessmentId())
+                .assessmentTitle(assessment.getTitle())
+                .totalScore(result.getTotalScore())
+                .maxScore(result.getMaxScore())
+                .percentage(result.getPercentage())
+                .codeReviewEligible(result.getCodeReviewEligible())
+                .reviewStatus(result.getReviewStatus().name())
+                .instructorFeedback(result.getInstructorFeedback())
+                .completedAt(result.getCompletedAt())
+                .questionDetails(List.of())
                 .build();
     }
 
@@ -1421,5 +1473,22 @@ public class AssessmentService {
     private LocalTime resolveSlotTime(Assessment assessment, Integer slotIndex) {
         int startHour = assessment.getSlotStartHour() != null ? assessment.getSlotStartHour() : 9;
         return LocalTime.of(startHour, 0).plusHours(slotIndex - 1L);
+    }
+
+    private void enforceSlotTimeOrProctoring(Assessment assessment, Integer userId) {
+        List<AssessmentSlot.SlotStatus> activeStatuses = List.of(
+                AssessmentSlot.SlotStatus.BOOKED,
+                AssessmentSlot.SlotStatus.CONFIRMED,
+                AssessmentSlot.SlotStatus.IN_PROGRESS);
+        slotRepository
+                .findTopByAssessment_AssessmentIdAndStudent_UserIdAndSlotDateAndStatusIn(
+                        assessment.getAssessmentId(), userId, LocalDate.now(), activeStatuses)
+                .ifPresent(slot -> {
+                    LocalTime slotEnd = slot.getSlotTime().plusHours(1);
+                    if (LocalTime.now().isAfter(slotEnd)) {
+                        slot.setStatus(AssessmentSlot.SlotStatus.COMPLETED);
+                        slotRepository.save(slot);
+                    }
+                });
     }
 }

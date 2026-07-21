@@ -27,7 +27,7 @@ public class RateLimiterService {
             return;
         }
         long now = Instant.now().getEpochSecond();
-        windows.compute(key, (k, window) -> {
+        Window current = windows.compute(key, (k, window) -> {
             if (window == null || now - window.windowStartEpochSec >= windowSeconds) {
                 return new Window(now, 1);
             }
@@ -35,8 +35,7 @@ public class RateLimiterService {
             return window;
         });
 
-        Window current = windows.get(key);
-        if (current != null && current.count > limit) {
+        if (current.count > limit) {
             throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS, "Rate limit exceeded");
         }
     }

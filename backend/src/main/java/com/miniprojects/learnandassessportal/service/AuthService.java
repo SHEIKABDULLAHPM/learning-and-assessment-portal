@@ -50,18 +50,31 @@ public class AuthService {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Email already in use");
         }
 
+        String password = request.getPassword();
+        if (password == null || password.length() < 8 || !password.matches(".*[A-Z].*") || !password.matches(".*\\d.*")) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Password must be at least 8 characters with at least one uppercase letter and one digit");
+        }
+
         User user = new User();
         user.setFullName(request.getFullName());
         user.setEmail(request.getEmail());
         user.setPasswordHash(passwordEncoder.encode(request.getPassword()));
         user.setRole(determineRoleForNewUser(request.getEmail()));
 
-        return userRepository.save(user);
+        User saved = userRepository.save(user);
+        if (saved.getAuthId() == null) {
+            saved.setAuthId(saved.getRole().name() + saved.getUserId());
+            saved = userRepository.save(saved);
+        }
+        return saved;
     }
 
     public User login(LoginRequest request) {
         User user = userRepository.findByEmail(request.getEmail())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, USER_NOT_FOUND));
+
+        assertActive(user);
 
         validatePassword(request.getPassword(), user.getPasswordHash());
 
@@ -77,6 +90,8 @@ public class AuthService {
     public User loginByAuthId(RoleLoginRequest request, User.Role requiredRole) {
         User user = userRepository.findByAuthId(request.getAuthId())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, USER_NOT_FOUND));
+
+        assertActive(user);
 
         validatePassword(request.getPassword(), user.getPasswordHash());
 
@@ -202,6 +217,12 @@ public class AuthService {
             }
         }
         return result;
+    }
+
+    private void assertActive(User user) {
+        if (user.getAccountStatus() != User.AccountStatus.ACTIVE) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Account is inactive or suspended");
+        }
     }
 
     private void validatePassword(String rawPassword, String encodedPassword) {

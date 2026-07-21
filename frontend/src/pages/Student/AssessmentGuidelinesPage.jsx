@@ -4,6 +4,7 @@ import { useQuery } from '@tanstack/react-query';
 import {
   Shield, AlertTriangle, CheckCircle2, ArrowRight, ArrowLeft, Loader2
 } from 'lucide-react';
+import toast from 'react-hot-toast';
 import {
   getAssessment,
   EXAM_GUIDELINES,
@@ -57,6 +58,8 @@ export default function AssessmentGuidelinesPage() {
       });
     } catch (err) {
       console.error('Failed to start session:', err);
+      const msg = err?.response?.data?.message || err?.message || 'Failed to start session';
+      toast.error(msg);
       setStarting(false);
     }
   };
