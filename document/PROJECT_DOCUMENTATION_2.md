@@ -752,16 +752,16 @@ sequenceDiagram
 
 ```mermaid
 flowchart TD
-    A[Instructor opens Monitoring Dashboard] --> B[GET /api/proctoring/assessments/{assessmentId}/summary]
+    A[Instructor opens Monitoring Dashboard] --> B["GET /api/proctoring/assessments/{assessmentId}/summary"]
     B --> C[Dashboard shows summary]
     C --> C1[Active sessions count]
     C --> C2[Pending approval sessions]
     C --> C3[Violation statistics by type]
     C --> C4[Session list with status, risk score, duration]
     C --> D[WebSocket connection established via STOMP]
-    D --> E1[Subscribe to /topic/proctoring/assessment/{assessmentId}/alerts]
-    D --> E2[Subscribe to /topic/proctoring/assessment/{assessmentId}/pending]
-    D --> E3[Subscribe to /topic/proctoring/assessment/{assessmentId}/live]
+    D --> E1["Subscribe to /topic/proctoring/assessment/{assessmentId}/alerts"]
+    D --> E2["Subscribe to /topic/proctoring/assessment/{assessmentId}/pending"]
+    D --> E3["Subscribe to /topic/proctoring/assessment/{assessmentId}/live"]
 
     subgraph EVENTS["Real-time Events Received"]
         V1[VIOLATION_ALERT - New violation card appears]
@@ -776,14 +776,14 @@ flowchart TD
     E3 --> EVENTS
 
     subgraph ACTIONS["Instructor Actions"]
-        A1[Approve session - POST /api/proctoring/sessions/{sessionId}/approve]
-        A2[Reject session - POST /api/proctoring/sessions/{sessionId}/reject]
-        A3[Send warning - POST /api/proctoring/sessions/{sessionId}/warn]
-        A4[Terminate session - POST /api/proctoring/sessions/{sessionId}/terminate]
-        A5[Flag session - POST /api/proctoring/sessions/{sessionId}/flag]
-        A6[Mark invalid - POST /api/proctoring/sessions/{sessionId}/mark-invalid]
-        A7[Override - POST /api/proctoring/session/override]
-        A8[Allow rejoin - POST /api/proctoring/sessions/{sessionId}/allow-rejoin]
+        A1["Approve session - POST /api/proctoring/sessions/{sessionId}/approve"]
+        A2["Reject session - POST /api/proctoring/sessions/{sessionId}/reject"]
+        A3["Send warning - POST /api/proctoring/sessions/{sessionId}/warn"]
+        A4["Terminate session - POST /api/proctoring/sessions/{sessionId}/terminate"]
+        A5["Flag session - POST /api/proctoring/sessions/{sessionId}/flag"]
+        A6["Mark invalid - POST /api/proctoring/sessions/{sessionId}/mark-invalid"]
+        A7["Override - POST /api/proctoring/session/override"]
+        A8["Allow rejoin - POST /api/proctoring/sessions/{sessionId}/allow-rejoin"]
     end
 
     EVENTS --> ACTIONS
@@ -967,7 +967,7 @@ flowchart TD
     INVAL -->|Invalid| CONT2[Continue - 401]
     INVAL -->|Valid| EXT[Extract email, role]
     EXT --> UD[Create UserDetails]
-    UD --> R1[ROLE_{role}]
+    UD --> R1["ROLE_{role}"]
     UD --> R2[COURSE_CREATE - if ADMIN only]
     UD --> R3[COURSE_EDIT]
     UD --> R4[COURSE_DELETE]
