@@ -85,7 +85,7 @@ The Learning and Assessment Portal provides an all-in-one solution:
 ```mermaid
 flowchart TB
     subgraph LAP["Learning and Assessment Portal"]
-        direction LR
+        direction TB
         CM["Course Management<br/>{Create/Edit · Modules · Lessons · Quizzes · Bulk Upload · Enrollments}"]
         AE["Assessment Engine<br/>{Create · Questions · Slots · Booking · Grading · Results}"]
         PE["Proctoring Engine<br/>{Face Verify · Object Det · Head Pose · Audio · Violations · Monitoring}"]
@@ -95,9 +95,8 @@ flowchart TB
     end
     subgraph AUTH["Authentication & Security (JWT + Google OAuth + Role-Based Access)"]
     end
-    CM --> AE --> PE --> AP
-    LAP --> AI
-    LAP --> AUTH
+    LAP --- AI
+    LAP --- AUTH
 ```
 
 ### 7.1 Course Management Module
@@ -290,6 +289,9 @@ erDiagram
     USERS ||--o{ ASSESSMENTS : "creates"
     USERS ||--o{ PROCTORING_SESSIONS : "attends"
     USERS ||--o{ QUIZ_ATTEMPTS : "takes"
+    USERS ||--o{ REFRESH_TOKENS : "has"
+    USERS ||--o{ AUDIT_EVENTS : "audits"
+    USERS ||--o{ CODE_EXECUTIONS : "executes"
     COURSES ||--o{ MODULES : "contains"
     COURSES ||--o{ COURSE_ENROLLMENTS : "has"
     COURSES ||--o{ ASSESSMENTS : "has"
@@ -306,6 +308,7 @@ erDiagram
     ASSESSMENT_QUESTIONS ||--o{ ASSESSMENT_SUBMISSIONS : "receives"
     ASSESSMENT_SLOTS ||--o{ ASSESSMENT_SUBMISSIONS : "books"
     PROCTORING_SESSIONS ||--o{ PROCTORING_VIOLATIONS : "logs"
+    PROCTORING_SESSIONS ||--o{ PROCTORING_ACTION_APPROVALS : "requires"
 
     USERS {
         int userId PK
@@ -362,6 +365,7 @@ erDiagram
         bigint quizId PK
         int module_id FK
         string title
+        text description
         int passingPercentage
     }
 
@@ -369,6 +373,7 @@ erDiagram
         bigint questionId PK
         bigint quiz_id FK
         text questionText
+        text code
         string optionA
         string optionB
         string optionC
@@ -381,9 +386,9 @@ erDiagram
         bigint quiz_id FK
         int student_id FK
         int score
-        int total
-        boolean passed
-        datetime attemptedAt
+        int totalMarks
+        double percentage
+        datetime attemptDate
     }
 
     ASSESSMENTS {
@@ -392,16 +397,16 @@ erDiagram
         int course_id FK
         string title
         text description
-        int duration
+        int durationMinutes
         datetime scheduledAt
-        enum status
-        string assessmentType
+        enum status "DRAFT | SCHEDULED | IN_PROGRESS | COMPLETED | CANCELLED"
         string venue
         int totalSlots
         date slotStartDate
         date slotEndDate
         int bookedSlots
         int slotStartHour
+        datetime createdAt
     }
 
     ASSESSMENT_QUESTIONS {
@@ -409,9 +414,13 @@ erDiagram
         bigint assessment_id FK
         string title
         text description
-        string difficulty
+        enum difficulty "EASY | MEDIUM | HARD"
+        text inputFormat
+        text outputFormat
+        text constraints
+        text sampleInput
+        text sampleOutput
         text starterCode
-        string language
     }
 
     ASSESSMENT_TEST_CASES {
@@ -427,18 +436,28 @@ erDiagram
         bigint slotId PK
         bigint assessment_id FK
         int student_id FK
-        datetime slotTime
-        enum status
+        date slotDate
+        time slotTime
+        int slotIndex
+        enum status "BOOKED | CONFIRMED | IN_PROGRESS | COMPLETED | CANCELLED"
+        datetime bookedAt
     }
 
     ASSESSMENT_SUBMISSIONS {
         bigint submissionId PK
+        bigint assessment_id FK
         bigint question_id FK
-        bigint slot_id FK
         int student_id FK
-        text submittedCode
-        enum status "PASS | FAIL | PARTIAL | ERROR"
-        int score
+        text sourceCode
+        string language
+        int visibleTestsPassed
+        int hiddenTestsPassed
+        int totalTestCases
+        int totalPassed
+        double score
+        text output
+        text error
+        enum status "PENDING | RUNNING | PASSED | PARTIAL | FAILED | ERROR"
         datetime submittedAt
     }
 
@@ -446,9 +465,14 @@ erDiagram
         bigint resultId PK
         bigint assessment_id FK
         int student_id FK
-        int totalScore
-        int totalQuestions
+        double totalScore
+        double maxScore
+        double percentage
         int attemptNumber
+        boolean codeReviewEligible
+        text studentComment
+        text instructorFeedback
+        enum reviewStatus "PENDING | REVIEW_REQUESTED | REVIEWED"
         datetime completedAt
     }
 
@@ -458,60 +482,154 @@ erDiagram
         int policyVersion
         boolean aiProctoring
         boolean tabSwitchDetectionEnabled
+        boolean multiTabDetectionEnabled
         boolean fullscreenRequired
         boolean audioMonitoring
         boolean faceDetectionEnabled
+        boolean multipleFaceDetection
         boolean copyPasteAllowed
+        boolean pasteInAnswersAllowed
+        boolean clipboardMonitoring
+        boolean rightClickDisabled
+        boolean keyboardBlockingEnabled
+        boolean textSelectionDisabled
         int tabSwitchLimit
         int warningThreshold
         int maxViolationLimit
         int heartbeatTimeoutSeconds
         boolean autoTerminate
+        boolean disconnectAutoSubmit
         boolean singleDeviceLogin
         boolean questionRandomizationEnabled
+        boolean oneQuestionAtATimeMode
+        boolean noBackNavigationEnabled
         boolean hiddenTestCasesEnabled
+        datetime createdAt
+        datetime updatedAt
     }
 
     PROCTORING_SESSIONS {
-        uuid sessionId PK
+        bigint id PK
+        string sessionId UK
         bigint assessment_id FK
         int student_id FK
-        enum status "PENDING_APPROVAL | APPROVED | IN_PROGRESS | COMPLETED | TERMINATED"
-        enum approvalStatus
-        float riskScore
-        boolean faceMatched
+        enum sessionStatus "PENDING_APPROVAL | APPROVED | IN_PROGRESS | COMPLETED | TERMINATED | ENDED | REJECTED | INVALIDATED | RECONNECTED"
+        enum approvalStatus "PENDING | APPROVED | REJECTED"
+        double riskScore
         boolean webcamReady
         boolean screenReady
         blob referenceEmbedding
-        string sessionToken
+        int totalViolations
+        int totalWarnings
+        int tabSwitchCount
+        boolean flagged
+        text flagReason
+        text policySnapshotJson
+        int policyVersion
+        string sessionTokenHash
+        datetime sessionTokenIssuedAt
+        datetime sessionTokenExpiresAt
         string deviceHash
+        string userAgent
+        string devicePlatform
+        string screenResolution
+        string timezone
+        string ipAddress
+        datetime startedAt
+        datetime endedAt
+        datetime lastFrameAt
+        datetime lastHeartbeatAt
+        datetime reconnectedAt
+        datetime approvedAt
+        datetime rejectedAt
+        string rejectionReason
+        datetime flaggedAt
     }
 
     PROCTORING_VIOLATIONS {
-        bigint violationId PK
-        uuid session_id FK
-        enum violationType
-        enum severity "LOW | MEDIUM | HIGH | CRITICAL"
-        float confidence
+        bigint id PK
+        bigint session_id FK
+        string violationType
+        string severity "LOW | MEDIUM | HIGH | CRITICAL"
+        double confidence
         text details
+        string frameId
         datetime detectedAt
+    }
+
+    PROCTORING_ACTION_APPROVALS {
+        bigint id PK
+        string sessionId
+        bigint assessmentId
+        string actionType
+        string requestedBy
+        string approvedBy
+        string status
+        text justification
+        datetime requestedAt
+        datetime approvedAt
     }
 
     PRACTICE_PROBLEMS {
         bigint problemId PK
         string title
         text description
-        string difficulty
-        string platform
-        string url
+        enum difficulty "EASY | MEDIUM | HARD"
+        enum platform "LEETCODE | HACKERRANK | NEETCODE | CUSTOM"
+        string platformUrl
+        text starterCode
+        text examples
+        text constraints
+        text sampleInput
+        text expectedOutput
+        string tags
+        int problemOrder
+        string category
+        datetime createdAt
     }
 
     REFRESH_TOKENS {
-        bigint tokenId PK
+        bigint id PK
         int user_id FK
-        string tokenHash
-        datetime expiresAt
+        string tokenHash UK
+        string legacyTokenHash
+        datetime issuedAt
         datetime createdAt
+        datetime expiresAt
+        datetime revokedAt
+        boolean revoked
+        string ipAddress
+        string userAgent
+    }
+
+    AUDIT_EVENTS {
+        bigint id PK
+        string actorEmail
+        string actorRole
+        string targetType
+        string targetId
+        string action
+        text beforeState
+        text afterState
+        datetime occurredAt
+        string ipAddress
+        string userAgent
+        text justification
+    }
+
+    CODE_EXECUTIONS {
+        bigint id PK
+        int userId
+        string language
+        text sourceCode
+        text stdin
+        text output
+        text error
+        int statusCode
+        string statusDescription
+        string memory
+        string cpuTime
+        datetime executedAt
     }
 ```
 
@@ -809,8 +927,8 @@ sequenceDiagram
     participant JD as JDoodle API
 
     S->>F: Click Run / Submit
-    F->>B: POST /api/assessments/{id}/run or /submit
-    Note over F,B: Sends code + language + test cases
+    F->>B: POST /api/assessments/run or /api/assessments/submit
+    Note over F,B: Sends code + language + test cases + assessmentId in body
     B->>JD: Compile + Execute request
     JD-->>B: stdout, stderr, exit code, execution time, memory
     B->>B: Evaluate output against expected test case output
@@ -824,34 +942,42 @@ sequenceDiagram
 
 ```mermaid
 flowchart TD
-    A[Instructor opens Monitoring Dashboard] --> B[GET /api/proctoring/assessments/{id}/summary]
+    A[Instructor opens Monitoring Dashboard] --> B[GET /api/proctoring/assessments/{assessmentId}/summary]
     B --> C[Dashboard shows summary]
     C --> C1[Active sessions count]
     C --> C2[Pending approval sessions]
     C --> C3[Violation statistics by type]
     C --> C4[Session list with status, risk score, duration]
     C --> D[WebSocket connection established via STOMP]
-    D --> E[Subscribe to /topic/proctoring/{assessmentId}]
+    D --> E1[Subscribe to /topic/proctoring/assessment/{assessmentId}/alerts]
+    D --> E2[Subscribe to /topic/proctoring/assessment/{assessmentId}/pending]
+    D --> E3[Subscribe to /topic/proctoring/assessment/{assessmentId}/live]
 
     subgraph EVENTS["Real-time Events Received"]
-        E1[violation.created - New violation card appears]
-        E2[session.status_changed - Session list updates]
-        E3[session.heartbeat - Last seen timer updates]
+        V1[VIOLATION_ALERT - New violation card appears]
+        V2[SESSION_STATUS_CHANGE - Session list updates]
+        V3[SESSION_WARNING - Warning sent to student]
+        V4[SESSION_TERMINATED - Session forcefully ended]
+        V5[RISK_SCORE_UPDATE - Risk score recalculated]
     end
 
-    E --> EVENTS
+    E1 --> EVENTS
+    E2 --> EVENTS
+    E3 --> EVENTS
 
     subgraph ACTIONS["Instructor Actions"]
-        A1[Approve session - POST /api/proctoring/sessions/{id}/approve]
-        A2[Reject session - POST /api/proctoring/sessions/{id}/reject]
-        A3[Send warning - POST /api/proctoring/sessions/{id}/warn]
-        A4[Terminate session - POST /api/proctoring/sessions/{id}/terminate]
-        A5[Flag session - POST /api/proctoring/sessions/{id}/flag]
-        A6[Override device - POST /api/proctoring/session/override]
+        A1[Approve session - POST /api/proctoring/sessions/{sessionId}/approve]
+        A2[Reject session - POST /api/proctoring/sessions/{sessionId}/reject]
+        A3[Send warning - POST /api/proctoring/sessions/{sessionId}/warn]
+        A4[Terminate session - POST /api/proctoring/sessions/{sessionId}/terminate]
+        A5[Flag session - POST /api/proctoring/sessions/{sessionId}/flag]
+        A6[Mark invalid - POST /api/proctoring/sessions/{sessionId}/mark-invalid]
+        A7[Override - POST /api/proctoring/session/override]
+        A8[Allow rejoin - POST /api/proctoring/sessions/{sessionId}/allow-rejoin]
     end
 
     EVENTS --> ACTIONS
-    ACTIONS --> F[Action logged in ProctoringActionApproval table]
+    ACTIONS --> F[Action persisted in database]
     F --> G[Student receives real-time notification via WebSocket]
 ```
 
@@ -1032,7 +1158,7 @@ flowchart TD
     INVAL -->|Valid| EXT[Extract email, role]
     EXT --> UD[Create UserDetails]
     UD --> R1[ROLE_{role}]
-    UD --> R2[COURSE_CREATE - if INSTRUCTOR/ADMIN]
+    UD --> R2[COURSE_CREATE - if ADMIN only]
     UD --> R3[COURSE_EDIT]
     UD --> R4[COURSE_DELETE]
     UD --> R5[MODULE_EDIT]
@@ -1069,20 +1195,21 @@ flowchart TD
 | `assessment_slots` | Exam time slots | Bookable date/time slots per assessment |
 | `assessment_submissions` | Student code submissions | Submitted code and test results per question |
 | `assessment_results` | Exam results | Aggregated scores per student per assessment |
-| `proctoring_policy` | Exam security settings | 30+ proctoring configuration flags |
+| `proctoring_policies` | Exam security settings | 30+ proctoring configuration flags |
 | `proctoring_sessions` | Active exam sessions | Session lifecycle and status tracking |
 | `proctoring_violations` | Detected violations | Type, severity, timestamp, confidence |
 | `proctoring_action_approvals` | Instructor actions | Approve/reject/warn/terminate logs |
 | `practice_problems` | Coding practice | Practice problem definitions |
 | `refresh_tokens` | Auth tokens | JWT refresh token storage and rotation |
 | `audit_events` | Audit log | Before/after snapshots for sensitive operations |
+| `code_executions` | Code compilation history | JDoodle execution results, stdout, stderr |
 
 ### Key Relationships
 
 - **Users → Courses**: One instructor has many courses (assigned by Admin)
 - **Users → Assessments**: One instructor has many assessments (assigned by Admin)
 - **Courses → Modules → Lessons/Quizzes**: Cascade delete when course is removed
-- **Courses → Assessments**: One course can have one assessment
+- **Courses → Assessments**: One course can have many assessments
 - **Users → CourseEnrollments**: Many-to-many through enrollment table
 - **Assessments → ProctoringPolicy**: One-to-one
 - **Assessments → ProctoringSessions**: One assessment has many sessions
@@ -1154,12 +1281,12 @@ sequenceDiagram
     B->>B: WebSocketAuthInterceptor validates JWT
     B->>B: Check role permissions
     B-->>F: Connection established
-    F->>B: Subscribe /topic/proctoring/{assessmentId}
+    F->>B: Subscribe /topic/proctoring/assessment/{assessmentId}/alerts
     AI->>B: POST /api/proctoring/violations/ingest
-    Note over AI,B: HMAC signed callback
+    Note over AI,B: HMAC signed callback with nonce replay protection
     B->>DB: Store violation record
     B-->>F: messagingTemplate.convertAndSend
-    Note over B,F: /topic/proctoring/{assessmentId}
+    Note over B,F: /topic/proctoring/assessment/{assessmentId}/alerts
     F-->>I: Update dashboard UI
     Note over I: New violation card, sound alert
 ```
