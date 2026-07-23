@@ -133,17 +133,47 @@ flowchart LR
 
 ## 6. Technology Stack
 
-**Frontend**
-React 19, Vite 7, React Router 7, TanStack React Query 5, Tailwind CSS 4, Axios, STOMP.js + SockJS, Monaco Editor, React Hook Form + Zod
+### 6.1 Frontend
 
-**Backend**
-Java 21, Spring Boot 3.5, Spring Security 6, Spring Data JPA, Spring WebSocket, MySQL 8, JWT (JJWT 0.12), Lombok, Apache POI, PDFBox, Commons CSV, Google API Client
+| Technology | Purpose |
+|---|---|
+| React 19, Vite 7, React Router 7 | UI framework, build tool, routing |
+| TanStack React Query 5 | Server state management |
+| Tailwind CSS 4 | Utility-first styling |
+| Axios, STOMP.js + SockJS | HTTP client, WebSocket client |
+| Monaco Editor | Code editor for assessments |
+| React Hook Form + Zod | Form validation |
 
-**AI Proctoring Engine**
-Python 3.11, Flask 3.1, Flask‑SocketIO, Gunicorn, Ultralytics YOLOv8, MediaPipe 0.10, DeepFace 0.93 (Facenet), TensorFlow 2.15, PyTorch 2.5, OpenCV, NumPy, CUDA 12.1 (optional)
+### 6.2 Backend
 
-**DevOps**
-Docker & Docker Compose, Nginx (reverse proxy), Gunicorn (WSGI)
+| Technology | Purpose |
+|---|---|
+| Java 21, Spring Boot 3.5 | Application framework |
+| Spring Security 6, Spring Data JPA, Spring WebSocket | Auth, data access, real-time messaging |
+| MySQL 8 | Relational database |
+| JWT (JJWT 0.12) | Token-based authentication |
+| Lombok, Apache POI, PDFBox, Commons CSV | Boilerplate reduction, document parsing |
+| Google API Client | Google OAuth verification |
+
+### 6.3 AI Proctoring Engine
+
+| Technology | Purpose |
+|---|---|
+| Python 3.11, Flask 3.1, Flask‑SocketIO, Gunicorn | Web framework and WebSocket server |
+| Ultralytics YOLOv8 | Object detection (phones, books, persons) |
+| MediaPipe 0.10 | Face mesh and head pose tracking |
+| DeepFace 0.93 (Facenet) | Face recognition and verification |
+| TensorFlow 2.15, PyTorch 2.5 | Deep learning backends |
+| OpenCV, NumPy | Image processing and computation |
+| CUDA 12.1 (optional) | GPU acceleration |
+
+### 6.4 DevOps
+
+| Technology | Purpose |
+|---|---|
+| Docker & Docker Compose | Containerization |
+| Nginx (reverse proxy) | Static file serving and routing |
+| Gunicorn (WSGI) | Python WSGI server |
 
 ---
 
@@ -178,9 +208,329 @@ erDiagram
     ASSESSMENT_SLOTS ||--o{ ASSESSMENT_SUBMISSIONS : "books"
     PROCTORING_SESSIONS ||--o{ PROCTORING_VIOLATIONS : "logs"
     PROCTORING_SESSIONS ||--o{ PROCTORING_ACTION_APPROVALS : "requires"
-```
 
-Core tables: `users`, `courses`, `modules`, `lessons`, `quizzes`, `questions`, `quiz_attempts`, `course_enrollments`, `assessments`, `assessment_questions`, `assessment_test_cases`, `assessment_slots`, `assessment_submissions`, `assessment_results`, `proctoring_policies`, `proctoring_sessions`, `proctoring_violations`, `proctoring_action_approvals`, `practice_problems`, `refresh_tokens`, `audit_events`, `code_executions`.
+    USERS {
+        int userId PK
+        string email UK
+        string authId UK
+        string passwordHash
+        string fullName
+        enum role "ADMIN | INSTRUCTOR | STUDENT"
+        enum accountStatus "ACTIVE | INACTIVE"
+        datetime createdAt
+    }
+
+    COURSES {
+        int courseId PK
+        int instructor_id FK
+        string title
+        text description
+        string category
+        string thumbnail
+        datetime createdAt
+    }
+
+    COURSE_ENROLLMENTS {
+        bigint enrollmentId PK
+        int course_id FK
+        int student_id FK
+        datetime enrolledAt
+        boolean completed
+        datetime completedAt
+    }
+
+    MODULES {
+        int moduleId PK
+        int course_id FK
+        string title
+        text description
+        int moduleOrder
+    }
+
+    LESSONS {
+        bigint lessonId PK
+        int module_id FK
+        string title
+        text description
+        enum contentType "VIDEO | PDF | TEXT"
+        string videoPath
+        string pdfPath
+        text textContent
+        int lessonOrder
+        int duration
+    }
+
+    QUIZZES {
+        bigint quizId PK
+        int module_id FK
+        string title
+        text description
+        int passingPercentage
+    }
+
+    QUESTIONS {
+        bigint questionId PK
+        bigint quiz_id FK
+        text questionText
+        text code
+        string optionA
+        string optionB
+        string optionC
+        string optionD
+        string correctOption
+    }
+
+    QUIZ_ATTEMPTS {
+        bigint attemptId PK
+        bigint quiz_id FK
+        int student_id FK
+        int score
+        int totalMarks
+        double percentage
+        datetime attemptDate
+    }
+
+    ASSESSMENTS {
+        bigint assessmentId PK
+        int instructor_id FK
+        int course_id FK
+        string title
+        text description
+        int durationMinutes
+        datetime scheduledAt
+        enum status "DRAFT | SCHEDULED | IN_PROGRESS | COMPLETED | CANCELLED"
+        string venue
+        int totalSlots
+        date slotStartDate
+        date slotEndDate
+        int bookedSlots
+        int slotStartHour
+        datetime createdAt
+    }
+
+    ASSESSMENT_QUESTIONS {
+        bigint questionId PK
+        bigint assessment_id FK
+        string title
+        text description
+        enum difficulty "EASY | MEDIUM | HARD"
+        text inputFormat
+        text outputFormat
+        text constraints
+        text sampleInput
+        text sampleOutput
+        text starterCode
+    }
+
+    ASSESSMENT_TEST_CASES {
+        bigint testCaseId PK
+        bigint question_id FK
+        text input
+        text expectedOutput
+        boolean isHidden
+        int testCaseOrder
+    }
+
+    ASSESSMENT_SLOTS {
+        bigint slotId PK
+        bigint assessment_id FK
+        int student_id FK
+        date slotDate
+        time slotTime
+        int slotIndex
+        enum status "BOOKED | CONFIRMED | IN_PROGRESS | COMPLETED | CANCELLED"
+        datetime bookedAt
+    }
+
+    ASSESSMENT_SUBMISSIONS {
+        bigint submissionId PK
+        bigint assessment_id FK
+        bigint question_id FK
+        int student_id FK
+        text sourceCode
+        string language
+        int visibleTestsPassed
+        int hiddenTestsPassed
+        int totalTestCases
+        int totalPassed
+        double score
+        text output
+        text error
+        enum status "PENDING | RUNNING | PASSED | PARTIAL | FAILED | ERROR"
+        datetime submittedAt
+    }
+
+    ASSESSMENT_RESULTS {
+        bigint resultId PK
+        bigint assessment_id FK
+        int student_id FK
+        double totalScore
+        double maxScore
+        double percentage
+        int attemptNumber
+        boolean codeReviewEligible
+        text studentComment
+        text instructorFeedback
+        enum reviewStatus "PENDING | REVIEW_REQUESTED | REVIEWED"
+        datetime completedAt
+    }
+
+    PROCTORING_POLICY {
+        bigint policyId PK
+        bigint assessment_id FK UK
+        int policyVersion
+        boolean aiProctoring
+        boolean tabSwitchDetectionEnabled
+        boolean multiTabDetectionEnabled
+        boolean fullscreenRequired
+        boolean audioMonitoring
+        boolean faceDetectionEnabled
+        boolean multipleFaceDetection
+        boolean copyPasteAllowed
+        boolean pasteInAnswersAllowed
+        boolean clipboardMonitoring
+        boolean rightClickDisabled
+        boolean keyboardBlockingEnabled
+        boolean textSelectionDisabled
+        int tabSwitchLimit
+        int warningThreshold
+        int maxViolationLimit
+        int heartbeatTimeoutSeconds
+        boolean autoTerminate
+        boolean disconnectAutoSubmit
+        boolean singleDeviceLogin
+        boolean questionRandomizationEnabled
+        boolean oneQuestionAtATimeMode
+        boolean noBackNavigationEnabled
+        boolean hiddenTestCasesEnabled
+        datetime createdAt
+        datetime updatedAt
+    }
+
+    PROCTORING_SESSIONS {
+        bigint id PK
+        string sessionId UK
+        bigint assessment_id FK
+        int student_id FK
+        enum sessionStatus "PENDING_APPROVAL | APPROVED | IN_PROGRESS | COMPLETED | TERMINATED | ENDED | REJECTED | INVALIDATED | RECONNECTED"
+        enum approvalStatus "PENDING | APPROVED | REJECTED"
+        double riskScore
+        boolean webcamReady
+        boolean screenReady
+        blob referenceEmbedding
+        int totalViolations
+        int totalWarnings
+        int tabSwitchCount
+        boolean flagged
+        text flagReason
+        text policySnapshotJson
+        int policyVersion
+        string sessionTokenHash
+        datetime sessionTokenIssuedAt
+        datetime sessionTokenExpiresAt
+        string deviceHash
+        string userAgent
+        string devicePlatform
+        string screenResolution
+        string timezone
+        string ipAddress
+        datetime startedAt
+        datetime endedAt
+        datetime lastFrameAt
+        datetime lastHeartbeatAt
+        datetime reconnectedAt
+        datetime approvedAt
+        datetime rejectedAt
+        string rejectionReason
+        datetime flaggedAt
+    }
+
+    PROCTORING_VIOLATIONS {
+        bigint id PK
+        bigint session_id FK
+        string violationType
+        string severity "LOW | MEDIUM | HIGH | CRITICAL"
+        double confidence
+        text details
+        string frameId
+        datetime detectedAt
+    }
+
+    PROCTORING_ACTION_APPROVALS {
+        bigint id PK
+        string sessionId
+        bigint assessmentId
+        string actionType
+        string requestedBy
+        string approvedBy
+        string status
+        text justification
+        datetime requestedAt
+        datetime approvedAt
+    }
+
+    PRACTICE_PROBLEMS {
+        bigint problemId PK
+        string title
+        text description
+        enum difficulty "EASY | MEDIUM | HARD"
+        enum platform "LEETCODE | HACKERRANK | NEETCODE | CUSTOM"
+        string platformUrl
+        text starterCode
+        text examples
+        text constraints
+        text sampleInput
+        text expectedOutput
+        string tags
+        int problemOrder
+        string category
+        datetime createdAt
+    }
+
+    REFRESH_TOKENS {
+        bigint id PK
+        int user_id FK
+        string tokenHash UK
+        string legacyTokenHash
+        datetime issuedAt
+        datetime createdAt
+        datetime expiresAt
+        datetime revokedAt
+        boolean revoked
+        string ipAddress
+        string userAgent
+    }
+
+    AUDIT_EVENTS {
+        bigint id PK
+        string actorEmail
+        string actorRole
+        string targetType
+        string targetId
+        string action
+        text beforeState
+        text afterState
+        datetime occurredAt
+        string ipAddress
+        string userAgent
+        text justification
+    }
+
+    CODE_EXECUTIONS {
+        bigint id PK
+        int userId
+        string language
+        text sourceCode
+        text stdin
+        text output
+        text error
+        int statusCode
+        string statusDescription
+        string memory
+        string cpuTime
+        datetime executedAt
+    }
+```
 
 ---
 
@@ -200,30 +550,15 @@ Core tables: `users`, `courses`, `modules`, `lessons`, `quizzes`, `questions`, `
 
 ```mermaid
 flowchart TD
-    subgraph AdminRole["Admin"]
-        A1[Create Courses & Assessments]
-        A2[Assign to Instructors]
-        A3[Manage Users & Enrollments]
-    end
-
-    subgraph InstructorRole["Instructor"]
-        I1[Manage Course Content]
-        I2[Configure Assessments & Slots]
-        I3[Monitor Live Proctoring]
-        I4[Review Submissions]
-    end
-
-    subgraph StudentRole["Student"]
-        S1[Enrol in Courses]
-        S2[Learn via Modules]
-        S3[Take Quizzes]
-        S4[Book & Attend Proctored Exams]
-        S5[View Results]
-    end
-
-    AdminRole -->|Assigns| InstructorRole
-    InstructorRole -->|Teaches| StudentRole
-    S5 -->|Feedback Loop| I4
+    User((User)) --> Login[Login Page]
+    Login --> SelectRole[Select Role]
+    SelectRole --> EnterCredentials[Enter Credentials]
+    EnterCredentials --> Validate{Credentials Valid?}
+    Validate -->|No| Login
+    Validate -->|Yes| Dashboard{Dashboard}
+    Dashboard -->|Admin| AdminPortal[Admin Portal]
+    Dashboard -->|Instructor| InstructorPortal[Instructor Portal]
+    Dashboard -->|Student| StudentPortal[Student Portal]
 ```
 
 ### 9.2 Course Creation and Learning
@@ -500,16 +835,16 @@ flowchart TD
 | **Authentication** | JWT with HMAC-SHA512 | Access (15 min) + Refresh (14 days) |
 | | Cookie-based | HttpOnly, SameSite |
 | | Google OAuth | Server-side verification |
-| | Role-specific login | `/login/admin`, `/login/instructor` |
+| | Role-specific login | /login/admin, /login/instructor |
 | | Password hashing | BCrypt |
-| **Authorization** | URL-based | `requestMatchers` |
-| | Method-level | `@PreAuthorize` with granular permissions |
-| | Ownership | `AuthorizationPolicyService` |
+| **Authorization** | URL-based | requestMatchers |
+| | Method-level | @PreAuthorize with granular permissions |
+| | Ownership | AuthorizationPolicyService |
 | **Data Security** | Encrypted storage | AES/GCM via AttributeConverter |
 | | HMAC signing | AI callbacks with nonce |
 | | Rate limiting | Sliding window |
 | | CORS | Pattern-based allowed origins |
-| | Input validation | `@Valid` DTOs |
+| | Input validation | @Valid DTOs |
 | **Exam Security** | Fullscreen | Fullscreen API |
 | | Tab switch | Page Visibility API |
 | | Keyboard blocking | Ctrl+S, Ctrl+P, F12, right-click |
@@ -583,8 +918,8 @@ docker compose down -v
 | GPU not available on non-NVIDIA machines | CPU fallback with configurable YOLO_DEVICE; commented GPU deploy block |
 | Frame processing performance on CPU | Async thread pool, frame skip, resize before processing |
 | FaceNet weights download failures | Pre-download weights in Docker image with file size validation |
-| Hibernate proxy serialization errors | `@JsonIgnoreProperties` on entity classes |
-| FACULTY-to-INSTRUCTOR role migration | SchemaMigrationConfig startup runner |
+| Hibernate proxy serialization errors | @JsonIgnoreProperties on entity classes |
+| FACULTY→INSTRUCTOR role migration | SchemaMigrationConfig startup runner |
 | Concurrent login management | Token revocation on new login with notification |
 | Large file upload handling | 50MB multipart config with dedicated upload services |
 | WebSocket authentication | Cookie extraction + JWT validation during handshake |
@@ -613,7 +948,7 @@ The Learning and Assessment Portal successfully delivers:
 >
 > The frontend is React 19, backend is Spring Boot 3.5, and the AI proctoring engine uses YOLOv8, MediaPipe, DeepFace, and custom audio analysis to detect violations in real time. All violations are streamed to the instructor dashboard via WebSocket.
 >
-> The entire platform runs in Docker containers with a single `docker compose` command. I implemented JWT authentication with refresh tokens, role‑based access, encrypted biometric storage, and automated grading via the JDoodle API."
+> The entire platform runs in Docker containers with a single docker-compose command. I implemented JWT authentication with refresh tokens, role‑based access, encrypted biometric storage, and automated grading via the JDoodle API."
 
 ---
 
