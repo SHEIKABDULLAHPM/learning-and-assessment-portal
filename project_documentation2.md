@@ -92,43 +92,6 @@ flowchart TB
     Backend -->|WebSocket Topics| Browser
 ```
 
-### 5.2 Communication Flow
-
-```mermaid
-flowchart LR
-    subgraph Frontend["Frontend (React SPA)"]
-        UI["User Interface"]
-        WS["WebSocket Client"]
-    end
-
-    subgraph Backend["Backend (Spring Boot)"]
-        REST["REST Controllers"]
-        WSS["WebSocket Server"]
-        Services["Services"]
-        Repositories["Repositories"]
-    end
-
-    subgraph AI["AI Proctoring Engine (Python)"]
-        Flask["Flask API"]
-        Models["ML Models<br/>(YOLOv8, MediaPipe, DeepFace)"]
-    end
-
-    subgraph DB["Database"]
-        MySQL["MySQL 8"]
-    end
-
-    UI -->|"HTTP Requests"| REST
-    WS -->|"STOMP/WebSocket"| WSS
-    REST --> Services
-    WSS --> Services
-    Services --> Repositories
-    Repositories --> MySQL
-    Services -->|"HTTP /api/ai/*"| Flask
-    Flask --> Models
-    Flask -->|"Violation Ingestion"| Services
-    WSS -->|"Violation Alerts"| WS
-```
-
 ---
 
 ## 6. Technology Stack
@@ -546,34 +509,7 @@ erDiagram
 
 ## 9. User Workflows
 
-### 9.1 Overall User Interaction Flow
-
-```mermaid
-flowchart TD
-    User((User)) --> Login[Login Page]
-    Login --> SelectRole[Select Role]
-    SelectRole --> EnterCredentials[Enter Credentials]
-    EnterCredentials --> Validate{Credentials Valid?}
-    Validate -->|No| Login
-    Validate -->|Yes| Dashboard{Dashboard}
-    Dashboard -->|Admin| AdminPortal[Admin Portal]
-    Dashboard -->|Instructor| InstructorPortal[Instructor Portal]
-    Dashboard -->|Student| StudentPortal[Student Portal]
-```
-
-### 9.2 Course Creation and Learning
-
-```mermaid
-flowchart LR
-    A[Admin creates course] --> B[Admin assigns instructor]
-    B --> C[Instructor adds modules, lessons, quizzes]
-    C --> D[Student enrols]
-    D --> E[Student learns via video/PDF/text]
-    E --> F[Student takes module quiz]
-    F --> G[Quiz auto‑graded, results shown]
-```
-
-### 9.3 Assessment Workflow
+### 9.1 Assessment Workflow
 
 ```mermaid
 flowchart TD
@@ -589,7 +525,7 @@ flowchart TD
     I -->|No| K[Process complete]
 ```
 
-### 9.4 Authentication Flow
+### 9.2 Authentication Flow
 
 ```mermaid
 flowchart TD
@@ -701,45 +637,7 @@ flowchart TD
 
 ## 11. Code Assessment & Execution
 
-### 11.1 Assessment Flow
-
-```mermaid
-flowchart TD
-    A[Admin creates Assessment] --> B[Admin assigns to Instructor]
-    B --> C[Instructor adds questions - manual or CSV]
-    C --> D[Instructor adds test cases - public + hidden]
-    D --> E[Instructor creates exam slots]
-    E --> F[Instructor configures proctoring policy]
-    F --> G[Student books a slot - date + time]
-    G --> H[Student attends exam]
-
-    subgraph ExamSession["Exam Session"]
-        H1[Guidelines page - Read instructions]
-        H2[Proctoring setup - Camera/mic check, face register]
-        H3[Full-screen exam starts - Proctoring begins]
-        H3a[Read question description]
-        H3b[Write code in Monaco Editor]
-        H3c[Compile and Run via JDoodle API]
-        H3d[View output and test case results]
-        H3e[Submit answer]
-        H1 --> H2 --> H3
-        H3 --> H3a --> H3b --> H3c --> H3d --> H3e
-        H3e --> H4[Finish exam - Exam submitted]
-    end
-
-    H --> ExamSession
-    H4 --> I[Backend evaluates submission]
-    I --> I1[Each test case runs against submitted code]
-    I --> I2[Score = passed test cases / total test cases x 100]
-    I --> I3[Hidden test cases not shown during exam]
-    I --> I4[Result stored with attempt number]
-    I2 --> J[Student views result]
-    J --> K[Instructor reviews code - optional]
-    K --> L[Instructor provides feedback]
-    L --> M[Reattempt granted - optional]
-```
-
-### 11.2 Code Execution (JDoodle)
+### 11.1 Code Execution (JDoodle)
 
 ```mermaid
 sequenceDiagram
