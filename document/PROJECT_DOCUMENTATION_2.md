@@ -181,7 +181,7 @@ flowchart TB
 | Spring Data JPA / Hibernate | Database access |
 | Spring WebSocket | Real-time messaging (STOMP) |
 | MySQL 8 | Relational database |
-| JWT (jjwt 0.12) | Token-based authentication |
+| JWT (JJWT 0.12) | Token-based authentication |
 | Lombok | Boilerplate reduction |
 | Apache POI | DOCX/PPTX text extraction |
 | Apache PDFBox | PDF text extraction |
@@ -703,9 +703,9 @@ flowchart TD
 
     subgraph FRAME["Every N Frames"]
         F1[Capture webcam frame - base64] --> F2[POST /api/ai/analyze_frame]
-        F2 --> F3{YOLOv8}
-        F2 --> F4{MediaPipe}
-        F2 --> F5{DeepFace}
+        F2 --> F3[YOLOv8]
+        F2 --> F4[MediaPipe]
+        F2 --> F5[DeepFace]
         F3 --> F6[Detect phones, books, persons]
         F4 --> F7[Head pose tracking - looking away, eyes]
         F5 --> F8[Face verification against registered face]
@@ -719,9 +719,9 @@ flowchart TD
 
     subgraph AUDIO["Every N Seconds"]
         A1[Capture audio chunk - base64] --> A2[POST /api/ai/analyze_audio]
-        A2 --> A3{Noise detection}
-        A2 --> A4{Speech detection}
-        A2 --> A5{Multi-speaker detection}
+        A2 --> A3[Noise detection]
+        A2 --> A4[Speech detection]
+        A2 --> A5[Multi-speaker detection]
         A3 --> A6{Any violation?}
         A4 --> A6
         A5 --> A6
@@ -790,7 +790,7 @@ flowchart TD
     H --> EXAM
     H4 --> I[Backend evaluates]
     I --> I1[Each test case runs against submitted code]
-    I --> I2[Score = passed test cases / total test cases x 100]
+    I --> I2[Score = passed test cases / total test cases × 100]
     I --> I3[Hidden test cases not shown during exam]
     I --> I4[Result stored with attempt number]
     I2 --> J[Student views result]
@@ -1725,4 +1725,4 @@ The platform is well-positioned for future enhancements like video streaming, pl
 
 ---
 
-*Document generated on July 2026*
+*Document generated in July 2026*
