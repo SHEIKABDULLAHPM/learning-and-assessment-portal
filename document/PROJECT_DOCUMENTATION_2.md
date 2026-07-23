@@ -82,28 +82,22 @@ The Learning and Assessment Portal provides an all-in-one solution:
 
 ## 7. System Modules
 
-```
-┌─────────────────────────────────────────────────────────────────────┐
-│                    LEARNING AND ASSESSMENT PORTAL                    │
-├─────────────────┬─────────────────┬────────────────┬────────────────┤
-│   Course        │   Assessment    │   Proctoring   │   Admin        │
-│   Management    │   Engine        │   Engine       │   Panel        │
-├─────────────────┼─────────────────┼────────────────┼────────────────┤
-│ • Create/Edit   │ • Create        │ • Face Verify  │ • User Mgmt    │
-│ • Modules       │ • Questions     │ • Object Det   │ • Course       │
-│ • Lessons       │ • Slots         │ • Head Pose    │   Assignment   │
-│ • Quizzes       │ • Booking       │ • Audio        │ • Assessment   │
-│ • Bulk Upload   │ • Grading       │ • Violations   │   Assignment   │
-│ • Enrollments   │ • Results       │ • Monitoring   │ • Enrollments  │
-└─────────────────┴─────────────────┴────────────────┴────────────────┘
-┌─────────────────────────────────────────────────────────────────────┐
-│                         AI Proctoring Engine                         │
-│          (YOLOv8 + MediaPipe + DeepFace + Audio Analysis)            │
-└─────────────────────────────────────────────────────────────────────┘
-┌─────────────────────────────────────────────────────────────────────┐
-│                         Authentication & Security                    │
-│               (JWT + Google OAuth + Role-Based Access)               │
-└─────────────────────────────────────────────────────────────────────┘
+```mermaid
+flowchart TB
+    subgraph LAP["Learning and Assessment Portal"]
+        direction LR
+        CM["Course Management<br/>{Create/Edit · Modules · Lessons · Quizzes · Bulk Upload · Enrollments}"]
+        AE["Assessment Engine<br/>{Create · Questions · Slots · Booking · Grading · Results}"]
+        PE["Proctoring Engine<br/>{Face Verify · Object Det · Head Pose · Audio · Violations · Monitoring}"]
+        AP["Admin Panel<br/>{User Mgmt · Course Assignment · Assessment Assignment · Enrollments}"]
+    end
+    subgraph AI["AI Proctoring Engine (YOLOv8 + MediaPipe + DeepFace + Audio Analysis)"]
+    end
+    subgraph AUTH["Authentication & Security (JWT + Google OAuth + Role-Based Access)"]
+    end
+    CM --> AE --> PE --> AP
+    LAP --> AI
+    LAP --> AUTH
 ```
 
 ### 7.1 Course Management Module
@@ -221,192 +215,304 @@ The Learning and Assessment Portal provides an all-in-one solution:
 
 ## 10. System Architecture Diagram
 
-```
-┌─────────────────────────────────────────────────────────────────────────┐
-│                         CLIENT (Browser)                                │
-│  ┌───────────────────────────────────────────────────────────────────┐  │
-│  │             React SPA (Port 3000 → Nginx :80)                    │  │
-│  │  ┌──────────┐ ┌──────────┐ ┌──────────┐ ┌──────────────────┐    │  │
-│  │  │ Student  │ │Instructor│ │  Admin   │ │  Auth Pages     │    │  │
-│  │  │  Pages   │ │  Pages   │ │  Pages   │ │  (Login/Register│    │  │
-│  │  └──────────┘ └──────────┘ └──────────┘ │   Google OAuth)  │    │  │
-│  │                                        └──────────────────┘    │  │
-│  └───────────────────────────────────────────────────────────────────┘  │
-└──────────────────────────┬──────────────────────────────────────────────┘
-                           │
-              ┌────────────┴────────────┐
-              │  Nginx Reverse Proxy    │
-              │  /assessment/api/* →    │
-              │  http://backend:8081/api/│
-              │  /assessment/ws/* →     │
-              │  http://backend:8081/ws/ │
-              │  /* → SPA index.html    │
-              └────────────┬────────────┘
-                           │
-              ┌────────────┴──────────────────────────────────────┐
-              │              DOCKER NETWORK (lap-network)          │
-              │                                                    │
-    ┌─────────┴──────────┐    ┌─────────────────┐    ┌───────────┴───┐
-    │   BACKEND (Java)   │    │ AI Proctoring   │    │   MySQL 8     │
-    │   Spring Boot      │◄──►│ Engine (Python)  │    │   Database    │
-    │   Port 8081        │    │ Port 5000        │    │   Port 3307   │
-    │                    │    │                  │    │               │
-    │ ┌──────────────┐   │    │ ┌──────────────┐ │    │               │
-    │ │ REST Controllers│  │    │ │ YOLOv8       │ │    │               │
-    │ │ Services      │   │    │ │ MediaPipe    │ │    │               │
-    │ │ JPA Repos    │   │    │ │ DeepFace     │ │    │               │
-    │ │ WebSocket    │   │    │ │ Noise Detector│ │    │               │
-    │ │ JWT Auth     │   │    │ └──────────────┘ │    │               │
-    │ └──────────────┘   │    └─────────────────┘    └───────────────┘
-    └────────────────────┘
+```mermaid
+flowchart LR
+    subgraph CLIENT["Client Browser"]
+        SPA["React SPA (Port 3000 → Nginx :80)"]
+        SP[Student Pages]
+        IP[Instructor Pages]
+        AP[Admin Pages]
+        AUP[Auth Pages]
+        SPA --- SP
+        SPA --- IP
+        SPA --- AP
+        SPA --- AUP
+    end
+    subgraph PROXY["Nginx Reverse Proxy"]
+        R1["/assessment/api/* → backend:8081/api/*"]
+        R2["/assessment/ws/* → backend:8081/ws/*"]
+        R3["/* → SPA index.html"]
+    end
+    subgraph DOCKER["Docker Network (lap-network)"]
+        BE[("Backend (Java)<br/>Spring Boot<br/>Port 8081")]
+        AIE["AI Proctoring<br/>Engine (Python)<br/>Port 5000"]
+        DB[("MySQL 8<br/>Database<br/>Port 3307")]
+    end
+    subgraph BC["Backend Components"]
+        RC[REST Controllers]
+        SV[Services]
+        JP[JPA Repositories]
+        WS[WebSocket]
+        JT[JWT Auth]
+    end
+    subgraph AIC["AI Components"]
+        YO[YOLOv8]
+        MP[MediaPipe]
+        DF[DeepFace]
+        ND[Noise Detector]
+    end
+    CLIENT -->|HTTP / STOMP| PROXY
+    PROXY -->|proxy_pass| DOCKER
+    BE -->|JPA| DB
+    BE <-->|HTTP /api/ai/*| AIE
+    AIE -->|Violation callbacks| BE
+    BE -->|WebSocket topics| CLIENT
+    BE --- RC
+    BE --- SV
+    BE --- JP
+    BE --- WS
+    BE --- JT
+    AIE --- YO
+    AIE --- MP
+    AIE --- DF
+    AIE --- ND
 ```
 
 ### Communication Flow
 
-```
-React SPA ───HTTP/HTTPS──→ Nginx ───proxy_pass──→ Spring Boot Backend
-React SPA ───STOMP/WS────→ Nginx ───proxy_pass──→ Spring Boot Backend (WebSocket)
-Spring Boot ───HTTP──────→ AI Engine (/api/ai/*)
-AI Engine  ───HTTP POST──→ Spring Boot (/api/proctoring/violations/ingest)
-React SPA (Proctoring) ──WebSocket──→ AI Engine (SocketIO)
+```mermaid
+flowchart LR
+    RS[React SPA] -->|HTTP/HTTPS| N1[Nginx] -->|proxy_pass| BB[Spring Boot Backend]
+    RS -->|STOMP/WS| N2[Nginx] -->|proxy_pass| BB
+    BB -->|HTTP /api/ai/*| AE[AI Engine]
+    AE -->|HTTP POST /api/proctoring/violations/ingest| BB
+    RS -->|WebSocket SocketIO| AE
 ```
 
 ---
 
 ## 11. Database (ER) Diagram
 
-```
-┌─────────────────────────────────────────────────────────────────────┐
-│                         DATABASE SCHEMA                              │
-│                    learning_and_assessment_portal                    │
-├─────────────────────────────────────────────────────────────────────┤
+```mermaid
+erDiagram
+    USERS ||--o{ COURSES : "instructs"
+    USERS ||--o{ COURSE_ENROLLMENTS : "enrolls"
+    USERS ||--o{ ASSESSMENTS : "creates"
+    USERS ||--o{ PROCTORING_SESSIONS : "attends"
+    USERS ||--o{ QUIZ_ATTEMPTS : "takes"
+    COURSES ||--o{ MODULES : "contains"
+    COURSES ||--o{ COURSE_ENROLLMENTS : "has"
+    COURSES ||--o{ ASSESSMENTS : "has"
+    MODULES ||--o{ LESSONS : "contains"
+    MODULES ||--o{ QUIZZES : "has"
+    QUIZZES ||--o{ QUESTIONS : "contains"
+    QUIZZES ||--o{ QUIZ_ATTEMPTS : "records"
+    ASSESSMENTS ||--o{ ASSESSMENT_QUESTIONS : "contains"
+    ASSESSMENTS ||--|| PROCTORING_POLICY : "configures"
+    ASSESSMENTS ||--o{ PROCTORING_SESSIONS : "monitors"
+    ASSESSMENTS ||--o{ ASSESSMENT_SLOTS : "schedules"
+    ASSESSMENTS ||--o{ ASSESSMENT_RESULTS : "produces"
+    ASSESSMENT_QUESTIONS ||--o{ ASSESSMENT_TEST_CASES : "evaluates"
+    ASSESSMENT_QUESTIONS ||--o{ ASSESSMENT_SUBMISSIONS : "receives"
+    ASSESSMENT_SLOTS ||--o{ ASSESSMENT_SUBMISSIONS : "books"
+    PROCTORING_SESSIONS ||--o{ PROCTORING_VIOLATIONS : "logs"
 
-  ┌──────────────────────────┐       ┌──────────────────────────────┐
-  │         USERS            │       │         COURSES              │
-  ├──────────────────────────┤       ├──────────────────────────────┤
-  │ userId (PK, INT)         │       │ courseId (PK, INT)           │
-  │ email (UNIQUE)           │◄──────│ instructor_id (FK → Users)  │
-  │ authId (UNIQUE)          │       │ title, description           │
-  │ passwordHash             │       │ category, thumbnail          │
-  │ fullName                 │       │ createdAt                    │
-  │ role (ADMIN/INSTRUCTOR/  │       └──────────────┬───────────────┘
-  │        STUDENT)          │                      │
-  │ accountStatus            │                      │
-  │ createdAt                │                      │
-  └──────────────────────────┘                      │
-        │       │       │                            │
-        │       │       │         ┌──────────────────┘
-        │       │       │         │
-        │       │       │  ┌──────┴──────────────────┐
-        │       │       │  │   COURSE_ENROLLMENTS    │
-        │       │       │  ├─────────────────────────┤
-        │       │       │  │ enrollmentId (PK, BIGINT)│
-        │       │       │  │ course_id (FK → Courses) │
-        │       │       │  │ student_id (FK → Users)  │
-        │       │       │  │ enrolledAt               │
-        │       │       │  │ completed                │
-        │       │       │  │ completedAt              │
-        │       │       │  └─────────────────────────┘
-        │       │       │
-        │       │       │         ┌──────────────────────────────┐
-        │       │       │         │          MODULES              │
-        │       │       │         ├──────────────────────────────┤
-        │       │       └─────────│ course_id (FK → Courses)     │
-        │       │                 │ moduleId (PK, INT)           │
-        │       │                 │ title, description            │
-        │       │                 │ moduleOrder                   │
-        │       │                 └──────────────┬───────────────┘
-        │       │                                │
-        │       │         ┌──────────────────────┴──────────────┐
-        │       │         │         LESSONS                     │
-        │       │         ├─────────────────────────────────────┤
-        │       │         │ lessonId (PK, BIGINT)               │
-        │       │         │ module_id (FK → Modules)            │
-        │       │         │ title, description                   │
-        │       │         │ contentType (VIDEO/PDF/TEXT)        │
-        │       │         │ videoPath/pdfPath/textContent       │
-        │       │         │ lessonOrder, duration               │
-        │       │         └─────────────────────────────────────┘
-        │       │
-        │       │         ┌──────────────────────────────┐
-        │       │         │          QUIZZES              │
-        │       │         ├──────────────────────────────┤
-        │       │         │ quizId (PK, BIGINT)           │
-        │       │         │ module_id (FK → Modules)      │
-        │       │         │ title, passingPercentage      │
-        │       │         └──────────────┬───────────────┘
-        │       │                        │
-        │       │         ┌──────────────┴───────────────┐
-        │       │         │          QUESTIONS            │
-        │       │         ├──────────────────────────────┤
-        │       │         │ questionId (PK, BIGINT)       │
-        │       │         │ quiz_id (FK → Quizzes)        │
-        │       │         │ questionText, options A-D    │
-        │       │         │ correctOption                 │
-        │       │         └──────────────────────────────┘
-        │       │
-        │       │         ┌──────────────────────────────┐
-        │       │         │      ASSESSMENTS              │
-        │       │         ├──────────────────────────────┤
-        │       └─────────│ instructor_id (FK → Users)   │
-        │                 │ course_id (FK → Courses)      │
-        │                 │ assessmentId (PK, BIGINT)     │
-        │                 │ title, description, duration  │
-        │                 │ scheduledAt, status           │
-        │                 │ assessmentType, venue         │
-        │                 │ totalSlots, slotStart/EndDate │
-        │                 │ bookedSlots, slotStartHour   │
-        │                 └───────────┬──────────────────┘
-        │                             │
-        │         ┌───────────────────┴───────────────────┐
-        │         │         ASSESSMENT_QUESTIONS          │
-        │         ├───────────────────────────────────────┤
-        │         │ questionId (PK, BIGINT)               │
-        │         │ assessment_id (FK → Assessments)      │
-        │         │ title, description, difficulty        │
-        │         │ starterCode, language                 │
-        │         └───────────┬───────────────────────────┘
-        │                     │
-        │         ┌───────────┴───────────────────────────┐
-        │         │     ASSESSMENT_TEST_CASES              │
-        │         ├───────────────────────────────────────┤
-        │         │ testCaseId (PK, BIGINT)               │
-        │         │ question_id (FK → AssessmentQuestions)│
-        │         │ input, expectedOutput, isHidden       │
-        │         │ testCaseOrder                         │
-        │         └───────────────────────────────────────┘
-        │
-        │         ┌──────────────────────────────┐
-        │         │   PROCTORING_POLICY           │
-        │         ├──────────────────────────────┤
-        │         │ policyId (PK, BIGINT)         │
-        │         │ assessment_id (FK, UNIQUE)    │
-        │         │ 30+ boolean flags per feature │
-        │         │ policyVersion                 │
-        │         └───────────┬──────────────────┘
-        │                     │
-        │         ┌───────────┴──────────────────┐
-        │         │   PROCTORING_SESSIONS         │
-        │         ├──────────────────────────────┤
-        │         │ sessionId (PK, UUID)          │
-        │         │ assessment_id (FK)            │
-        │         │ student_id (FK → Users)       │
-        │         │ status, approvalStatus        │
-        │         │ riskScore, faceMatched        │
-        │         │ webcamReady, screenReady      │
-        │         │ referenceEmbedding (encrypted)│
-        │         │ sessionToken, deviceHash      │
-        │         └───────────┬──────────────────┘
-        │                     │
-        │         ┌───────────┴──────────────────┐
-        │         │  PROCTORING_VIOLATIONS        │
-        │         ├──────────────────────────────┤
-        │         │ violationId (PK, BIGINT)      │
-        │         │ session_id (FK)              │
-        │         │ violationType, severity       │
-        │         │ confidence, details           │
-        │         │ detectedAt                    │
-        │         └──────────────────────────────┘
+    USERS {
+        int userId PK
+        string email UK
+        string authId UK
+        string passwordHash
+        string fullName
+        enum role "ADMIN | INSTRUCTOR | STUDENT"
+        enum accountStatus "ACTIVE | INACTIVE"
+        datetime createdAt
+    }
+
+    COURSES {
+        int courseId PK
+        int instructor_id FK
+        string title
+        text description
+        string category
+        string thumbnail
+        datetime createdAt
+    }
+
+    COURSE_ENROLLMENTS {
+        bigint enrollmentId PK
+        int course_id FK
+        int student_id FK
+        datetime enrolledAt
+        boolean completed
+        datetime completedAt
+    }
+
+    MODULES {
+        int moduleId PK
+        int course_id FK
+        string title
+        text description
+        int moduleOrder
+    }
+
+    LESSONS {
+        bigint lessonId PK
+        int module_id FK
+        string title
+        text description
+        enum contentType "VIDEO | PDF | TEXT"
+        string videoPath
+        string pdfPath
+        text textContent
+        int lessonOrder
+        int duration
+    }
+
+    QUIZZES {
+        bigint quizId PK
+        int module_id FK
+        string title
+        int passingPercentage
+    }
+
+    QUESTIONS {
+        bigint questionId PK
+        bigint quiz_id FK
+        text questionText
+        string optionA
+        string optionB
+        string optionC
+        string optionD
+        string correctOption
+    }
+
+    QUIZ_ATTEMPTS {
+        bigint attemptId PK
+        bigint quiz_id FK
+        int student_id FK
+        int score
+        int total
+        boolean passed
+        datetime attemptedAt
+    }
+
+    ASSESSMENTS {
+        bigint assessmentId PK
+        int instructor_id FK
+        int course_id FK
+        string title
+        text description
+        int duration
+        datetime scheduledAt
+        enum status
+        string assessmentType
+        string venue
+        int totalSlots
+        date slotStartDate
+        date slotEndDate
+        int bookedSlots
+        int slotStartHour
+    }
+
+    ASSESSMENT_QUESTIONS {
+        bigint questionId PK
+        bigint assessment_id FK
+        string title
+        text description
+        string difficulty
+        text starterCode
+        string language
+    }
+
+    ASSESSMENT_TEST_CASES {
+        bigint testCaseId PK
+        bigint question_id FK
+        text input
+        text expectedOutput
+        boolean isHidden
+        int testCaseOrder
+    }
+
+    ASSESSMENT_SLOTS {
+        bigint slotId PK
+        bigint assessment_id FK
+        int student_id FK
+        datetime slotTime
+        enum status
+    }
+
+    ASSESSMENT_SUBMISSIONS {
+        bigint submissionId PK
+        bigint question_id FK
+        bigint slot_id FK
+        int student_id FK
+        text submittedCode
+        enum status "PASS | FAIL | PARTIAL | ERROR"
+        int score
+        datetime submittedAt
+    }
+
+    ASSESSMENT_RESULTS {
+        bigint resultId PK
+        bigint assessment_id FK
+        int student_id FK
+        int totalScore
+        int totalQuestions
+        int attemptNumber
+        datetime completedAt
+    }
+
+    PROCTORING_POLICY {
+        bigint policyId PK
+        bigint assessment_id FK UK
+        int policyVersion
+        boolean aiProctoring
+        boolean tabSwitchDetectionEnabled
+        boolean fullscreenRequired
+        boolean audioMonitoring
+        boolean faceDetectionEnabled
+        boolean copyPasteAllowed
+        int tabSwitchLimit
+        int warningThreshold
+        int maxViolationLimit
+        int heartbeatTimeoutSeconds
+        boolean autoTerminate
+        boolean singleDeviceLogin
+        boolean questionRandomizationEnabled
+        boolean hiddenTestCasesEnabled
+    }
+
+    PROCTORING_SESSIONS {
+        uuid sessionId PK
+        bigint assessment_id FK
+        int student_id FK
+        enum status "PENDING_APPROVAL | APPROVED | IN_PROGRESS | COMPLETED | TERMINATED"
+        enum approvalStatus
+        float riskScore
+        boolean faceMatched
+        boolean webcamReady
+        boolean screenReady
+        blob referenceEmbedding
+        string sessionToken
+        string deviceHash
+    }
+
+    PROCTORING_VIOLATIONS {
+        bigint violationId PK
+        uuid session_id FK
+        enum violationType
+        enum severity "LOW | MEDIUM | HIGH | CRITICAL"
+        float confidence
+        text details
+        datetime detectedAt
+    }
+
+    PRACTICE_PROBLEMS {
+        bigint problemId PK
+        string title
+        text description
+        string difficulty
+        string platform
+        string url
+    }
+
+    REFRESH_TOKENS {
+        bigint tokenId PK
+        int user_id FK
+        string tokenHash
+        datetime expiresAt
+        datetime createdAt
+    }
 ```
 
 ---
@@ -415,54 +521,45 @@ React SPA (Proctoring) ──WebSocket──→ AI Engine (SocketIO)
 
 ### User Login and Authentication
 
-```
-User opens app ──→ /login ──→ Select role ──→ Enter credentials
-       │                                              │
-       │                                              ▼
-       │                                      JWT issued (access_token
-       │                                       + refresh_token cookies)
-       │                                              │
-       │                                              ▼
-       └────────────────────────── Role-based redirect
-               │               │               │
-               ▼               ▼               ▼
-          /student/*      /instructor/*      /admin/*
+```mermaid
+flowchart TD
+    A[User opens app] --> B[/login]
+    B --> C[Select role]
+    C --> D[Enter credentials]
+    D --> E{JWT issued}
+    E --> F[access_token + refresh_token cookies]
+    F --> G{Role-based redirect}
+    G --> H[/student/*]
+    G --> I[/instructor/*]
+    G --> J[/admin/*]
 ```
 
 ### Course Creation and Learning Flow
 
-```
-Admin creates course ──→ Admin assigns course to Instructor
-                              │
-                              ▼
-Instructor adds modules, lessons, quizzes
-                              │
-                              ▼
-Student enrolls in course ──→ Learns via video/PDF/text
-                              │
-                              ▼
-Student takes module quiz ──→ Auto-graded, results shown
+```mermaid
+flowchart LR
+    A[Admin creates course] --> B[Admin assigns course to Instructor]
+    B --> C[Instructor adds modules, lessons, quizzes]
+    C --> D[Student enrolls in course]
+    D --> E[Learns via video/PDF/text]
+    E --> F[Student takes module quiz]
+    F --> G[Auto-graded, results shown]
 ```
 
 ### Assessment Flow
 
-```
-Admin creates assessment ──→ Admin assigns to Instructor
-                                  │
-                                  ▼
-         Instructor manages questions, slots, proctoring policy
-                                  │
-                                  ▼
-         Student books a slot ──→ Attends proctored exam
-                                  │
-                                  ▼
-         Code compiled via JDoodle ──→ Test cases evaluated
-                                  │
-                                  ▼
-         Result generated ──→ Code review (if eligible)
-                                  │
-                                  ▼
-         Instructor reviews results and provides feedback
+```mermaid
+flowchart TD
+    A[Admin creates assessment] --> B[Admin assigns to Instructor]
+    B --> C[Instructor manages questions, slots, proctoring policy]
+    C --> D[Student books a slot]
+    D --> E[Attends proctored exam]
+    E --> F[Code compiled via JDoodle]
+    F --> G[Test cases evaluated]
+    G --> H[Result generated]
+    H --> I{Code review eligible?}
+    I -->|Yes| J[Instructor reviews results and provides feedback]
+    I -->|No| K[Process complete]
 ```
 
 ---
@@ -471,87 +568,77 @@ Admin creates assessment ──→ Admin assigns to Instructor
 
 ### Admin Workflow
 
-```
-Login as ADMIN ──→ Admin Dashboard
-     │
-     ├── User Management ──→ View/Edit/Create/Delete users
-     │                           │
-     │                           └── Activate/Deactivate accounts
-     │
-     ├── Course Assignment ──→ View all courses
-     │                           │
-     │                           └── Assign each course to an Instructor
-     │
-     ├── Assessment Assignment ──→ View all assessments
-     │                              │
-     │                              └── Assign each assessment to an Instructor
-     │
-     ├── Enrollment Management ──→ View courses
-     │                              │
-     │                              └── Enroll/Unenroll students
-     │
-     └── System Settings
+```mermaid
+flowchart TD
+    A[Login as ADMIN] --> B[Admin Dashboard]
+    B --> C[User Management]
+    C --> C1[View/Edit/Create/Delete users]
+    C --> C2[Activate/Deactivate accounts]
+    B --> D[Course Assignment]
+    D --> D1[View all courses]
+    D1 --> D2[Assign each course to an Instructor]
+    B --> E[Assessment Assignment]
+    E --> E1[View all assessments]
+    E1 --> E2[Assign each assessment to an Instructor]
+    B --> F[Enrollment Management]
+    F --> F1[View courses]
+    F1 --> F2[Enroll/Unenroll students]
+    B --> G[System Settings]
 ```
 
 ### Instructor Workflow
 
-```
-Login as INSTRUCTOR ──→ Instructor Dashboard
-     │
-     ├── My Courses ──→ View assigned courses
-     │                     │
-     │                     ├── Manage modules (add/edit/reorder)
-     │                     ├── Manage lessons (add/edit video/PDF/text)
-     │                     ├── Manage quizzes (add questions, CSV upload)
-     │                     └── Edit course details
-     │
-     ├── My Assessments ──→ View assigned assessments
-     │                        │
-     │                        ├── Manage questions (add/edit/CSV upload)
-     │                        ├── Manage exam slots/create bookings
-     │                        ├── Configure proctoring policy (30+ settings)
-     │                        ├── View student allocations
-     │                        ├── View results and submissions
-     │                        └── Code review (provide feedback)
-     │
-     ├── Live Monitoring ──→ View active proctoring sessions
-     │                         │
-     │                         ├── See violations in real-time via WebSocket
-     │                         ├── Approve/Reject session requests
-     │                         ├── Send warnings to students
-     │                         ├── Terminate sessions
-     │                         └── Override proctoring decisions
-     │
-     └── Practice Problems ──→ Manage coding practice questions
+```mermaid
+flowchart TD
+    A[Login as INSTRUCTOR] --> B[Instructor Dashboard]
+    B --> C[My Courses]
+    C --> C1[Manage modules - add/edit/reorder]
+    C --> C2[Manage lessons - video/PDF/text]
+    C --> C3[Manage quizzes - CSV upload]
+    C --> C4[Edit course details]
+    B --> D[My Assessments]
+    D --> D1[Manage questions - CSV upload]
+    D --> D2[Manage exam slots / bookings]
+    D --> D3[Configure proctoring policy - 30+ settings]
+    D --> D4[View student allocations]
+    D --> D5[View results and submissions]
+    D --> D6[Code review - provide feedback]
+    B --> E[Live Monitoring]
+    E --> E1[See violations in real-time via WebSocket]
+    E --> E2[Approve / Reject session requests]
+    E --> E3[Send warnings to students]
+    E --> E4[Terminate sessions]
+    E --> E5[Override proctoring decisions]
+    B --> F[Practice Problems]
+    F --> F1[Manage coding practice questions]
 ```
 
 ### Student Workflow
 
-```
-Login as STUDENT ──→ Student Dashboard
-     │
-     ├── My Courses ──→ Enrolled courses list
-     │                    │
-     │                    └── Open course player
-     │                          ├── Watch videos (YouTube embedded)
-     │                          ├── Read PDF/text lessons
-     │                          ├── Take module quizzes
-     │                          └── Track progress
-     │
-     ├── My Assessments ──→ Available assessments
-     │                        │
-     │                        ├── Book a slot (date/time)
-     │                        ├── View guidelines
-     │                        ├── Proctoring setup (camera/mic check)
-     │                        └── Take exam (full-screen, proctored)
-     │                              ├── Code in Monaco editor
-     │                              ├── Compile and run code
-     │                              ├── Submit answers
-     │                              └── View results
-     │
-     ├── Practice ──→ Coding practice problems
-     │
-     └── Results ──→ Assessment results and feedback
+```mermaid
+flowchart TD
+    A[Login as STUDENT] --> B[Student Dashboard]
+    B --> C[My Courses]
+    C --> C1[Enrolled courses list]
+    C1 --> C2[Open course player]
+    C2 --> C2a[Watch videos - YouTube embedded]
+    C2 --> C2b[Read PDF/text lessons]
+    C2 --> C2c[Take module quizzes]
+    C2 --> C2d[Track progress]
+    B --> D[My Assessments]
+    D --> D1[Available assessments]
+    D1 --> D2[Book a slot - date/time]
+    D1 --> D3[View guidelines]
+    D1 --> D4[Proctoring setup - camera/mic check]
+    D1 --> D5[Take exam - full-screen proctored]
+    D5 --> D5a[Code in Monaco editor]
+    D5 --> D5b[Compile and run code]
+    D5 --> D5c[Submit answers]
+    D5 --> D5d[View results]
+    B --> E[Practice]
+    E --> E1[Coding practice problems]
+    B --> F[Results]
+    F --> F1[Assessment results and feedback]
 ```
 
 ---
@@ -605,55 +692,62 @@ Coding practice problems:
 
 ## 15. AI Proctoring Workflow
 
-```
-┌─────────────────────────────────────────────────────────────────────────┐
-│                     AI PROCTORING WORKFLOW                               │
-├─────────────────────────────────────────────────────────────────────────┤
+```mermaid
+flowchart TD
+    A[Student clicks Start Exam] --> B[ProctoringSetup Page]
+    B --> C[Camera and Microphone access granted]
+    C --> D[StartProctoringSession]
+    D --> E[Backend creates session - PENDING_APPROVAL]
+    E --> F[Instructor approves session]
+    F --> G[AI Engine starts analysis loop]
 
-   Student clicks "Start Exam"
-          │
-          ▼
-   ProctoringSetup Page ──→ Camera & Microphone access granted
-          │
-          ▼
-   StartProctoringSession ──→ Backend creates session (PENDING_APPROVAL)
-          │
-          ▼
-   Instructor approves session (or auto if policy allows)
-          │
-          ▼
-   AI Engine starts analysis loop:
-   ┌─────────────────────────────────────────────────────────────────┐
-   │  Every N frames:                                                │
-   │  1. Capture webcam frame (base64)                                │
-   │  2. POST /api/ai/analyze_frame ──→ AI Engine                    │
-   │       ├── YOLOv8: Detect phones, books, persons                 │
-   │       ├── MediaPipe: Head pose tracking (looking away, eyes)    │
-   │       └── DeepFace: Face verification against registered face   │
-   │  3. Any violation? ──→ POST /api/proctoring/violations/ingest   │
-   │                          ──→ Backend stores violation           │
-   │                          ──→ WebSocket notification to monitor  │
-   │                                                                 │
-   │  Every N seconds:                                               │
-   │  1. Capture audio chunk (base64)                                 │
-   │  2. POST /api/ai/analyze_audio ──→ AI Engine                    │
-   │       └── Noise detection, speech detection, multi-speaker      │
-   │  3. Any violation? ──→ Same violation pipeline as above         │
-   │                                                                 │
-   │  Continuous:                                                    │
-   │  - STOMP heartbeat every 10 seconds to backend                  │
-   │  - Tab switch detection (browser API)                            │
-   │  - Fullscreen enforcement                                        │
-   │  - Keyboard shortcut blocking (Ctrl+S, Ctrl+P, etc.)            │
-   │  - Copy-paste prevention                                         │
-   └─────────────────────────────────────────────────────────────────┘
-          │
-          ▼
-   Student submits exam OR Instructor terminates session
-          │
-          ▼
-   Session marked COMPLETED/TERMINATED
-   Violations summary saved
+    subgraph FRAME["Every N Frames"]
+        F1[Capture webcam frame - base64] --> F2[POST /api/ai/analyze_frame]
+        F2 --> F3{YOLOv8}
+        F2 --> F4{MediaPipe}
+        F2 --> F5{DeepFace}
+        F3 --> F6[Detect phones, books, persons]
+        F4 --> F7[Head pose tracking - looking away, eyes]
+        F5 --> F8[Face verification against registered face]
+        F6 --> F9{Any violation?}
+        F7 --> F9
+        F8 --> F9
+        F9 -->|Yes| F10[POST /api/proctoring/violations/ingest]
+        F10 --> F11[Backend stores violation]
+        F11 --> F12[WebSocket notification to monitor]
+    end
+
+    subgraph AUDIO["Every N Seconds"]
+        A1[Capture audio chunk - base64] --> A2[POST /api/ai/analyze_audio]
+        A2 --> A3{Noise detection}
+        A2 --> A4{Speech detection}
+        A2 --> A5{Multi-speaker detection}
+        A3 --> A6{Any violation?}
+        A4 --> A6
+        A5 --> A6
+        A6 -->|Yes| A7[Same violation pipeline as above]
+    end
+
+    subgraph CONT["Continuous Monitoring"]
+        C1[STOMP heartbeat every 10s to backend]
+        C2[Tab switch detection - browser API]
+        C3[Fullscreen enforcement]
+        C4[Keyboard shortcut blocking - Ctrl+S, Ctrl+P, etc.]
+        C5[Copy-paste prevention]
+    end
+
+    G --> FRAME
+    G --> AUDIO
+    G --> CONT
+    FRAME --> H{Student submits exam?}
+    AUDIO --> H
+    CONT --> H
+    H -->|No, violation threshold| I[Instructor terminates session]
+    H -->|Yes| J[Student submits exam]
+    I --> K[Session marked TERMINATED]
+    J --> L[Session marked COMPLETED]
+    K --> M[Violations summary saved]
+    L --> M
 ```
 
 ### AI Models Used in the Pipeline
@@ -669,116 +763,96 @@ Coding practice problems:
 
 ## 16. Assessment Workflow
 
-```
-┌─────────────────────────────────────────────────────────────────────────┐
-│                     CODING ASSESSMENT WORKFLOW                           │
-├─────────────────────────────────────────────────────────────────────────┤
+```mermaid
+flowchart TD
+    A[Admin creates Assessment] --> B[Admin assigns to Instructor]
+    B --> C[Instructor adds questions - manual or CSV]
+    C --> D[Instructor adds test cases - public + hidden]
+    D --> E[Instructor creates exam slots]
+    E --> F[Instructor configures proctoring policy]
+    F --> G[Student books a slot - date + time]
+    G --> H[Student attends exam]
 
-   Admin creates Assessment ──→ Admin assigns to Instructor
-                                        │
-                                        ▼
-                     Instructor adds questions (manual or CSV)
-                     Instructor adds test cases (public + hidden)
-                     Instructor creates exam slots
-                     Instructor configures proctoring policy
-                                        │
-                                        ▼
-                     Student books a slot (date + time)
-                                        │
-                                        ▼
-   ┌──────────────── Student attends exam ────────────────────┐
-   │  1. Guidelines page ──→ Read instructions                │
-   │  2. Proctoring setup ──→ Camera/mic check, face register │
-   │  3. Full-screen exam starts ──→ Proctoring begins        │
-   │     ├── Read question description                        │
-   │     ├── Write code in Monaco Editor                      │
-   │     ├── Compile & Run (via JDoodle API)                  │
-   │     ├── View output and test case results                │
-   │     └── Submit answer                                    │
-   │  4. Finish exam ──→ Exam submitted                       │
-   └──────────────────────────────────────────────────────────┘
-                                        │
-                                        ▼
-   Backend evaluates:
-   ├── Each test case runs against submitted code
-   ├── Score = (passed test cases / total test cases) × 100
-   ├── Hidden test cases not shown to student during exam
-   └── Result stored with attempt number
-                                        │
-                                        ▼
-   Student views result ──→ Instructor reviews code (optional)
-                                        │
-                                        ▼
-   Instructor provides feedback ──→ Reattempt granted (optional)
+    subgraph EXAM["Exam Session"]
+        H1[Guidelines page - Read instructions]
+        H2[Proctoring setup - Camera/mic check, face register]
+        H3[Full-screen exam starts - Proctoring begins]
+        H3a[Read question description]
+        H3b[Write code in Monaco Editor]
+        H3c[Compile and Run via JDoodle API]
+        H3d[View output and test case results]
+        H3e[Submit answer]
+        H1 --> H2 --> H3
+        H3 --> H3a --> H3b --> H3c --> H3d --> H3e
+        H3e --> H4[Finish exam - Exam submitted]
+    end
+
+    H --> EXAM
+    H4 --> I[Backend evaluates]
+    I --> I1[Each test case runs against submitted code]
+    I --> I2[Score = passed test cases / total test cases x 100]
+    I --> I3[Hidden test cases not shown during exam]
+    I --> I4[Result stored with attempt number]
+    I2 --> J[Student views result]
+    J --> K[Instructor reviews code - optional]
+    K --> L[Instructor provides feedback]
+    L --> M[Reattempt granted - optional]
 ```
 
 ### Code Execution Flow
 
-```
-Student clicks "Run" or "Submit"
-        │
-        ▼
-Frontend sends code + language + test cases
-        │
-        ▼
-Backend receives POST /api/assessments/{id}/run or /submit
-        │
-        ▼
-Backend sends to JDoodle API (compile + execute)
-        │
-        ▼
-JDoodle returns output (stdout, stderr, exit code, execution time, memory)
-        │
-        ▼
-Backend evaluates output against expected test case output
-        │
-        ▼
-Results returned to frontend
+```mermaid
+sequenceDiagram
+    participant S as Student
+    participant F as Frontend
+    participant B as Backend
+    participant JD as JDoodle API
+
+    S->>F: Click Run / Submit
+    F->>B: POST /api/assessments/{id}/run or /submit
+    Note over F,B: Sends code + language + test cases
+    B->>JD: Compile + Execute request
+    JD-->>B: stdout, stderr, exit code, execution time, memory
+    B->>B: Evaluate output against expected test case output
+    B-->>F: Return results
+    F-->>S: Display output and test results
 ```
 
 ---
 
 ## 17. Monitoring Workflow
 
-```
-┌─────────────────────────────────────────────────────────────────────────┐
-│                     LIVE MONITORING WORKFLOW                             │
-├─────────────────────────────────────────────────────────────────────────┤
+```mermaid
+flowchart TD
+    A[Instructor opens Monitoring Dashboard] --> B[GET /api/proctoring/assessments/{id}/summary]
+    B --> C[Dashboard shows summary]
+    C --> C1[Active sessions count]
+    C --> C2[Pending approval sessions]
+    C --> C3[Violation statistics by type]
+    C --> C4[Session list with status, risk score, duration]
+    C --> D[WebSocket connection established via STOMP]
+    D --> E[Subscribe to /topic/proctoring/{assessmentId}]
 
-   Instructor opens Monitoring Dashboard
-        │
-        ▼
-   HTTP GET /api/proctoring/assessments/{id}/summary
-        │
-        ▼
-   Dashboard shows:
-   ├── Active sessions count
-   ├── Pending approval sessions
-   ├── Violation statistics by type
-   └── Session list with status, risk score, duration
-        │
-        ▼
-   WebSocket connection established via STOMP
-   Subscribe to /topic/proctoring/{assessmentId}
-        │
-        ▼
-   Real-time events received:
-   ├── violation.created ──→ New violation card appears
-   ├── session.status_changed ──→ Session list updates
-   └── session.heartbeat ──→ "Last seen" timer updates
-        │
-        ▼
-   Instructor actions (click buttons):
-   ├── Approve session ──→ POST /api/proctoring/sessions/{id}/approve
-   ├── Reject session ──→ POST /api/proctoring/sessions/{id}/reject
-   ├── Send warning ──→ POST /api/proctoring/sessions/{id}/warn
-   ├── Terminate session ──→ POST /api/proctoring/sessions/{id}/terminate
-   ├── Flag session ──→ POST /api/proctoring/sessions/{id}/flag
-   └── Override device ──→ POST /api/proctoring/session/override
-        │
-        ▼
-   Action logged in ProctoringActionApproval table
-   Student receives real-time notification via WebSocket
+    subgraph EVENTS["Real-time Events Received"]
+        E1[violation.created - New violation card appears]
+        E2[session.status_changed - Session list updates]
+        E3[session.heartbeat - Last seen timer updates]
+    end
+
+    E --> EVENTS
+
+    subgraph ACTIONS["Instructor Actions"]
+        A1[Approve session - POST /api/proctoring/sessions/{id}/approve]
+        A2[Reject session - POST /api/proctoring/sessions/{id}/reject]
+        A3[Send warning - POST /api/proctoring/sessions/{id}/warn]
+        A4[Terminate session - POST /api/proctoring/sessions/{id}/terminate]
+        A5[Flag session - POST /api/proctoring/sessions/{id}/flag]
+        A6[Override device - POST /api/proctoring/session/override]
+    end
+
+    EVENTS --> ACTIONS
+    ACTIONS --> F[Action logged in ProctoringActionApproval table]
+    F --> G[Student receives real-time notification via WebSocket]
 ```
 
 ---
@@ -787,60 +861,64 @@ Results returned to frontend
 
 ### Component Tree
 
-```
-App.jsx
- └── AuthProvider (user context, login/logout/refresh)
-      └── QueryClientProvider (TanStack Query)
-           └── AppRoutes.jsx
-                ├── /login → LoginPage (role selection + credentials)
-                ├── /register → RegisterPage
-                ├── Admin routes (ProtectedRoute: ADMIN)
-                │    └── AdminLayout (sidebar + header)
-                │         ├── AdminDashboard (stats, charts)
-                │         ├── UserManagementPage (CRUD table)
-                │         ├── CourseAssignmentPage (assign instructors)
-                │         ├── AssessmentAssignmentPage
-                │         ├── EnrollmentManagementPage
-                │         └── SystemSettingsPage
-                ├── Instructor routes (ProtectedRoute: INSTRUCTOR)
-                │    └── InstructorLayout (sidebar + header)
-                │         ├── InstructorDashboard
-                │         ├── MyCoursesPage → CourseManagerPage
-                │         │    ├── ModuleAccordion → LessonSection
-                │         │    ├── AddModuleModal / EditModuleModal
-                │         │    ├── AddLessonModal / EditLessonModal
-                │         │    └── QuizModal
-                │         ├── ManageAssessmentsPage
-                │         │    └── CreateAssessmentPage
-                │         │    └── AssessmentSettingsPage
-                │         │    └── ManageAssessmentQuestionsPage
-                │         │    └── ExamSecuritySettingsPage
-                │         │    └── StudentAllocationsPage
-                │         │    └── AssessmentResultsPage
-                │         ├── ReviewSubmissionsPage
-                │         └── FacultyMonitorDashboard (live monitoring)
-                └── Student routes (ProtectedRoute: STUDENT)
-                     └── StudentLayout (sidebar + header)
-                          ├── StudentDashboard
-                          ├── CourseListPage → CoursePlayerPage
-                          │    ├── ContentRenderer
-                          │    ├── CourseSidebar
-                          │    └── QuizInProgress / QuizResults
-                          ├── PracticePage
-                          │    ├── ProblemSidebar
-                          │    ├── ProblemDescription
-                          │    ├── PracticeEditor (Monaco)
-                          │    └── OutputPanel
-                          ├── AssessmentSlotsPage (SlotCalendar)
-                          ├── AssessmentGuidelinesPage
-                          ├── ProctoringSetupPage (WebcamPreview)
-                          ├── SecureAssessmentPage
-                          │    ├── ExamTimer
-                          │    ├── AssessmentQuestionPanel
-                          │    ├── CodeEditor (Monaco)
-                          │    ├── ViolationAlert
-                          │    └── Output panel
-                          └── AssessmentResultPage
+```mermaid
+flowchart TD
+    APP["App.jsx"] --> AP["AuthProvider<br/>{user context, login/logout/refresh}"]
+    AP --> QP["QueryClientProvider<br/>{TanStack Query}"]
+    QP --> AR["AppRoutes.jsx"]
+
+    AR --> LOG["/login → LoginPage<br/>{role selection + credentials}"]
+    AR --> REG["/register → RegisterPage"]
+    AR --> ADM["Admin routes - ProtectedRoute: ADMIN"]
+    AR --> INS["Instructor routes - ProtectedRoute: INSTRUCTOR"]
+    AR --> STD["Student routes - ProtectedRoute: STUDENT"]
+
+    ADM --> AL["AdminLayout<br/>{sidebar + header}"]
+    AL --> AD["AdminDashboard stats, charts"]
+    AL --> UM["UserManagementPage CRUD table"]
+    AL --> CA["CourseAssignmentPage assign instructors"]
+    AL --> AA["AssessmentAssignmentPage"]
+    AL --> EM["EnrollmentManagementPage"]
+    AL --> SS["SystemSettingsPage"]
+
+    INS --> IL["InstructorLayout<br/>{sidebar + header}"]
+    IL --> ID["InstructorDashboard"]
+    IL --> MC["MyCoursesPage → CourseManagerPage"]
+    MC --> MA["ModuleAccordion → LessonSection"]
+    MC --> MM["AddModuleModal / EditModuleModal"]
+    MC --> LM["AddLessonModal / EditLessonModal"]
+    MC --> QM["QuizModal"]
+    IL --> MAP["ManageAssessmentsPage"]
+    MAP --> CAP["CreateAssessmentPage"]
+    MAP --> ASP["AssessmentSettingsPage"]
+    MAP --> MAQP["ManageAssessmentQuestionsPage"]
+    MAP --> ESP["ExamSecuritySettingsPage"]
+    MAP --> SAP["StudentAllocationsPage"]
+    MAP --> ARP["AssessmentResultsPage"]
+    IL --> RSP["ReviewSubmissionsPage"]
+    IL --> FMD["FacultyMonitorDashboard live monitoring"]
+
+    STD --> SL["StudentLayout<br/>{sidebar + header}"]
+    SL --> SD["StudentDashboard"]
+    SL --> CL["CourseListPage → CoursePlayerPage"]
+    CL --> CR["ContentRenderer"]
+    CL --> CS["CourseSidebar"]
+    CL --> QIP["QuizInProgress / QuizResults"]
+    SL --> PP["PracticePage"]
+    PP --> PS["ProblemSidebar"]
+    PP --> PD["ProblemDescription"]
+    PP --> PE["PracticeEditor Monaco"]
+    PP --> OP["OutputPanel"]
+    SL --> ASL["AssessmentSlotsPage SlotCalendar"]
+    SL --> AGL["AssessmentGuidelinesPage"]
+    SL --> PSP["ProctoringSetupPage WebcamPreview"]
+    SL --> SAPG["SecureAssessmentPage"]
+    SAPG --> ET["ExamTimer"]
+    SAPG --> AQP["AssessmentQuestionPanel"]
+    SAPG --> CE["CodeEditor Monaco"]
+    SAPG --> VA["ViolationAlert"]
+    SAPG --> OP2["Output panel"]
+    SL --> ARPG["AssessmentResultPage"]
 ```
 
 ### State Management
@@ -867,39 +945,63 @@ React Router 7 with nested layouts:
 
 ### Package Structure
 
-```
-com.miniprojects.learnandassessportal
-├── LearnandassessportalApplication.java   (entry point)
-├── config/
-│   ├── SecurityConfig.java                 (Spring Security filter chain)
-│   ├── JwtAuthenticationFilter.java        (JWT extraction from cookie/header)
-│   ├── WebConfig.java                      (CORS configuration)
-│   ├── WebSocketConfig.java                (STOMP broker configuration)
-│   ├── WebSocketAuthInterceptor.java       (WebSocket JWT validation)
-│   ├── WebSocketHandshakeInterceptor.java  (Cookie extraction for WS)
-│   ├── SchemaMigrationConfig.java          (DB schema migration on startup)
-│   └── DataInitializer.java                (Seed admin/instructor accounts)
-├── controller/                             (REST endpoints)
-├── dto/                                    (Request/Response objects)
-├── model/                                  (JPA entities)
-├── repository/                             (Spring Data JPA interfaces)
-├── security/
-│   ├── AuthorizationPolicyService.java     (Ownership checks)
-│   ├── Permission.java                     (Enum of granular permissions)
-│   ├── PermissionService.java              (Role→Permission mapping)
-│   ├── AiIngestSecurityService.java        (HMAC validation for AI callbacks)
-│   ├── EvidenceEncryptionKeyProvider.java  (AES key for encrypted storage)
-│   └── EncryptedStringConverter.java       (JPA AES/GCM attribute converter)
-├── service/
-│   ├── ai/
-│   │   ├── AiProctoringGateway.java        (Interface)
-│   │   └── HttpAiProctoringGateway.java    (HTTP implementation)
-│   ├── *(22+ service classes)
-│   └── utils/
-│       └── JwtUtils.java                   (JWT generation/validation)
-└── exception/
-    ├── GlobalExceptionHandler.java         (@ControllerAdvice)
-    └── ApiErrorResponse.java, ForbiddenException.java, UnauthorizedException.java
+```mermaid
+flowchart LR
+    subgraph ROOT["com.miniprojects.learnandassessportal"]
+        direction TB
+        EP["LearnandassessportalApplication.java<br/>{entry point}"]
+
+        subgraph CFG["config/"]
+            SC["SecurityConfig.java<br/>{Spring Security filter chain}"]
+            JF["JwtAuthenticationFilter.java<br/>{JWT extraction from cookie/header}"]
+            WC["WebConfig.java<br/>{CORS configuration}"]
+            WSC["WebSocketConfig.java<br/>{STOMP broker configuration}"]
+            WAI["WebSocketAuthInterceptor.java<br/>{WebSocket JWT validation}"]
+            WHI["WebSocketHandshakeInterceptor.java<br/>{Cookie extraction for WS}"]
+            SMC["SchemaMigrationConfig.java<br/>{DB schema migration on startup}"]
+            DI["DataInitializer.java<br/>{Seed admin/instructor accounts}"]
+        end
+
+        CTRL["controller/<br/>{REST endpoints}"]
+        DTO["dto/<br/>{Request/Response objects}"]
+        MODEL["model/<br/>{JPA entities}"]
+        REPO["repository/<br/>{Spring Data JPA interfaces}"]
+
+        subgraph SEC["security/"]
+            APS["AuthorizationPolicyService.java<br/>{Ownership checks}"]
+            PERM["Permission.java<br/>{Enum of granular permissions}"]
+            PS["PermissionService.java<br/>{Role→Permission mapping}"]
+            AISS["AiIngestSecurityService.java<br/>{HMAC validation for AI callbacks}"]
+            EEKP["EvidenceEncryptionKeyProvider.java<br/>{AES key for encrypted storage}"]
+            ESC["EncryptedStringConverter.java<br/>{JPA AES/GCM attribute converter}"]
+        end
+
+        subgraph SVC["service/"]
+            AI["ai/"]
+            AIG["AiProctoringGateway.java<br/>{Interface}"]
+            HAI["HttpAiProctoringGateway.java<br/>{HTTP implementation}"]
+            SVC_CLASSES["* 22+ service classes"]
+            UTILS["utils/"]
+            JWTU["JwtUtils.java<br/>{JWT generation/validation}"]
+            AI --> AIG
+            AI --> HAI
+            UTILS --> JWTU
+        end
+
+        subgraph EXC["exception/"]
+            GEH["GlobalExceptionHandler.java<br/>{@ControllerAdvice}"]
+            ERR["ApiErrorResponse.java, ForbiddenException.java, UnauthorizedException.java"]
+        end
+    end
+
+    EP --> CFG
+    EP --> CTRL
+    EP --> DTO
+    EP --> MODEL
+    EP --> REPO
+    EP --> SEC
+    EP --> SVC
+    EP --> EXC
 ```
 
 ### Design Patterns Used
@@ -919,35 +1021,28 @@ com.miniprojects.learnandassessportal
 
 ### Security Architecture
 
-```
-Request ──→ JwtAuthenticationFilter
-               │
-               ├── No token? ──→ Continue (permitAll or 401)
-               │
-               ├── Has token? ──→ jwtUtils.validateToken(token)
-               │                       │
-               │                       ├── Invalid ──→ Continue (401)
-               │                       │
-               │                       └── Valid ──→ Extract email, role
-               │                                      │
-               │                                      ▼
-               │                              Create UserDetails with:
-               │                              ├── ROLE_{role}
-               │                              ├── COURSE_CREATE (if INSTRUCTOR/ADMIN)
-               │                              ├── COURSE_EDIT
-               │                              ├── COURSE_DELETE
-               │                              ├── MODULE_EDIT
-               │                              ├── ASSESSMENT_REVIEW
-               │                              └── PROCTOR_OVERRIDE, PROCTOR_TERMINATE
-               │                                      │
-               │                                      ▼
-               │                              Set SecurityContext
-               │
-               ▼
-         SecurityConfig filter chain checks:
-         ├── URL patterns (e.g., /api/admin/** → ADMIN only)
-         ├── @PreAuthorize annotations on service methods
-         └── AuthorizationPolicyService ownership checks
+```mermaid
+flowchart TD
+    REQ[Request] --> JAF[JwtAuthenticationFilter]
+    JAF --> DEC{Token present?}
+    DEC -->|No| CONT[Continue - permitAll or 401]
+    DEC -->|Yes| VAL[jwtUtils.validateToken token]
+    VAL --> INVAL{Valid?}
+    INVAL -->|Invalid| CONT2[Continue - 401]
+    INVAL -->|Valid| EXT[Extract email, role]
+    EXT --> UD[Create UserDetails]
+    UD --> R1[ROLE_{role}]
+    UD --> R2[COURSE_CREATE - if INSTRUCTOR/ADMIN]
+    UD --> R3[COURSE_EDIT]
+    UD --> R4[COURSE_DELETE]
+    UD --> R5[MODULE_EDIT]
+    UD --> R6[ASSESSMENT_REVIEW]
+    UD --> R7[PROCTOR_OVERRIDE, PROCTOR_TERMINATE]
+    R7 --> SCTX[Set SecurityContext]
+    SCTX --> SCF[SecurityConfig filter chain checks]
+    SCF --> CHK1[URL patterns - /api/admin/** → ADMIN only]
+    SCF --> CHK2[@PreAuthorize annotations on service methods]
+    SCF --> CHK3[AuthorizationPolicyService ownership checks]
 ```
 
 ---
@@ -1005,80 +1100,68 @@ Request ──→ JwtAuthenticationFilter
 
 ### Request Flow (Example: Instructor fetches their courses)
 
-```
-1. Browser: GET /instructor/courses
-        │
-        ▼
-2. React Router: renders MyCoursesPage
-        │
-        ▼
-3. MyCoursesPage: calls api.get('/courses/mine')
-        │
-        ▼
-4. Axios instance (baseURL=/assessment/api):
-   GET /assessment/api/courses/mine
-   Cookie: access_token=eyJ...
-        │
-        ▼
-5. Nginx (frontend:80):
-   location /assessment/api/ { proxy_pass http://backend:8081/api/; }
-   → Forwarded to: http://backend:8081/api/courses/mine
-        │
-        ▼
-6. JwtAuthenticationFilter:
-   - Extracts access_token from Cookie
-   - Validates JWT signature
-   - Creates SecurityContext with ROLE_INSTRUCTOR + permissions
-        │
-        ▼
-7. SecurityConfig:
-   - Matches GET /api/courses/mine → hasAnyRole("INSTRUCTOR", "ADMIN") ✅
-        │
-        ▼
-8. CourseController.getMyCourses():
-   - Calls courseService.getCoursesByInstructor(email)
-        │
-        ▼
-9. CourseService:
-   - courseRepository.findByInstructor_Email(email)
-        │
-        ▼
-10. Response: JSON array of courses
-    → Nginx → Browser → React renders the course list
+```mermaid
+sequenceDiagram
+    participant B as Browser
+    participant R as React Router
+    participant A as Axios Instance
+    participant N as Nginx
+    participant J as JwtAuthFilter
+    participant S as SecurityConfig
+    participant C as CourseController
+    participant SV as CourseService
+    participant DB as Database
+
+    B->>R: GET /instructor/courses
+    R->>R: Renders MyCoursesPage
+    R->>A: api.get('/courses/mine')
+    A->>N: GET /assessment/api/courses/mine
+    Note over A,N: Cookie: access_token=eyJ...
+    N->>N: proxy_pass http://backend:8081/api/courses/mine
+    N->>J: Forwarded request
+    J->>J: Extract access_token from Cookie
+    J->>J: Validate JWT signature
+    J->>J: Create SecurityContext ROLE_INSTRUCTOR
+    J->>S: Check authorization
+    S->>S: hasAnyRole INSTRUCTOR, ADMIN
+    S->>C: GET /api/courses/mine
+    C->>SV: getCoursesByInstructor(email)
+    SV->>DB: findByInstructor_Email(email)
+    DB-->>SV: Course entities
+    SV-->>C: Course list
+    C-->>J: JSON response
+    J-->>N: Response
+    N-->>A: JSON array
+    A-->>R: Course data
+    R-->>B: Render course list
 ```
 
 ### WebSocket Flow (Real-time violation notification)
 
-```
-1. Instructor opens Monitoring Dashboard
-        │
-        ▼
-2. Frontend: STOMP client connects to /assessment/ws
-   Cookie: access_token=eyJ...
-        │
-        ▼
-3. Nginx: proxy_pass to http://backend:8081/ws/
-        │
-        ▼
-4. WebSocketAuthInterceptor: validates JWT, checks role
-        │
-        ▼
-5. Frontend subscribes: /topic/proctoring/{assessmentId}
-        │
-        ▼
-6. AI Engine detects a violation:
-   POST /api/proctoring/violations/ingest (with HMAC auth)
-        │
-        ▼
-7. Backend stores violation in DB
-        │
-        ▼
-8. Backend: messagingTemplate.convertAndSend(
-     "/topic/proctoring/" + assessmentId, violationEvent)
-        │
-        ▼
-9. Frontend receives violation event via STOMP
-   → Updates dashboard UI (new violation card, sound alert)
+```mermaid
+sequenceDiagram
+    participant I as Instructor UI
+    participant F as Frontend STOMP
+    participant N as Nginx
+    participant B as Backend
+    participant AI as AI Engine
+    participant DB as Database
+
+    I->>F: Open Monitoring Dashboard
+    F->>N: STOMP connect to /assessment/ws
+    Note over F,N: Cookie: access_token=eyJ...
+    N->>B: proxy_pass to http://backend:8081/ws/
+    B->>B: WebSocketAuthInterceptor validates JWT
+    B->>B: Check role permissions
+    B-->>F: Connection established
+    F->>B: Subscribe /topic/proctoring/{assessmentId}
+    AI->>B: POST /api/proctoring/violations/ingest
+    Note over AI,B: HMAC signed callback
+    B->>DB: Store violation record
+    B-->>F: messagingTemplate.convertAndSend
+    Note over B,F: /topic/proctoring/{assessmentId}
+    F-->>I: Update dashboard UI
+    Note over I: New violation card, sound alert
 ```
 
 ---
@@ -1257,34 +1340,24 @@ learning-and-assessment-portal/
 
 ### Service Topology
 
-```
-┌─────────────────────────────────────────────────────────────┐
-│                   DOCKER COMPOSE                             │
-├─────────────────────────────────────────────────────────────┤
-│                                                              │
-│  ┌──────────┐    ┌──────────┐    ┌──────────────────┐       │
-│  │  mysql   │◄───│ backend  │◄───│  ai-proctoring   │       │
-│  │  :3307   │    │  :8081   │    │  :5000 (no host) │       │
-│  └──────────┘    └────┬─────┘    └──────────────────┘       │
-│                       │                                      │
-│                       ▼                                      │
-│                ┌──────────┐                                   │
-│                │ frontend │                                   │
-│                │  :3000   │                                   │
-│                │ (nginx)  │                                   │
-│                └──────────┘                                   │
-│                                                              │
-│  ┌──────────┐ (optional, profile: prod)                     │
-│  │  caddy   │                                                │
-│  │  :80/443 │                                                │
-│  └──────────┘                                                │
-│                                                              │
-│  ┌──────────┐ (optional, profile: https)                    │
-│  │ nginx    │                                                │
-│  │ :80/443  │                                                │
-│  └──────────┘                                                │
-│                                                              │
-└─────────────────────────────────────────────────────────────┘
+```mermaid
+flowchart TB
+    subgraph DC["Docker Compose"]
+        direction TB
+        DB[("mysql<br/>:3307")]
+        BE["backend<br/>:8081"]
+        AI["ai-proctoring<br/>:5000 (internal)"]
+        FE["frontend<br/>:3000 (nginx)"]
+
+        DB <--> BE
+        BE <--> AI
+        BE --> FE
+
+        subgraph OPT["Optional Profiles"]
+            CD["caddy<br/>:80/443<br/>{profile: prod}"]
+            NX["nginx<br/>:80/443<br/>{profile: https}"]
+        end
+    end
 ```
 
 ### Docker Compose Commands
