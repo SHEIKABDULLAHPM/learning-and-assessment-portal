@@ -290,14 +290,14 @@ flowchart TB
         A2 --> A3[Assign Course to Instructor]
         A3 --> A4[Create Assessment]
         A4 --> A5[Assign Assessment to Instructor]
-        A5 --> A6[Manage Users<br/>(Create/Edit/Activate/Deactivate)]
+        A5 --> A6["Manage Users<br/>(Create/Edit/Activate/Deactivate)"]
         A6 --> A7[Enroll Students in Courses]
         A7 --> A8[Monitor System Overview]
     end
 
     subgraph InstructorFlow["Instructor Flow"]
         I1[Instructor Logs In] --> I2[View Assigned Courses]
-        I2 --> I3[Add Modules & Lessons<br/>(Video/PDF/Text)]
+        I2 --> I3["Add Modules & Lessons<br/>(Video/PDF/Text)"]
         I3 --> I4[Create Quizzes with MCQs]
         I4 --> I5[View Assigned Assessments]
         I5 --> I6[Add Coding Questions & Test Cases]
@@ -433,7 +433,7 @@ flowchart TD
     Phase5 --> Phase6[Phase 6: Evaluation]
     Phase6 --> P6A[Student: Writes Code in Monaco Editor]
     P6A --> P6B[Code Compiled via JDoodle]
-    P6B --> P6C[Test Cases Evaluated (Visible + Hidden)]
+    P6B --> P6C["Test Cases Evaluated (Visible + Hidden)"]
     P6C --> P6D[Score Calculated & Stored]
 
     Phase6 --> Phase7[Phase 7: Review]
@@ -451,15 +451,15 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-    A[User opens app] --> B[/login]
+    A["User opens app"] --> B["/login"]
     B --> C[Select role]
     C --> D[Enter credentials]
     D --> E{JWT issued}
     E --> F[access_token + refresh_token cookies]
     F --> G{Role-based redirect}
-    G --> H[/student/*]
-    G --> I[/instructor/*]
-    G --> J[/admin/*]
+    G --> H["/student/*"]
+    G --> I["/instructor/*"]
+    G --> J["/admin/*"]
 ```
 
 ### Course Creation and Learning Flow
