@@ -359,48 +359,6 @@ flowchart TB
     StudentFlow --> R1
 ```
 
-### Simplified Version (For Presentation Slides)
-
-```mermaid
-flowchart LR
-    subgraph Admin["Admin"]
-        AD1["Create Course"]
-        AD2["Assign to Instructor"]
-        AD3["Create Assessment"]
-        AD4["Manage Users & Enrollments"]
-    end
-
-    subgraph Instructor["Instructor"]
-        INS1["Manage Course Content<br/>(Modules, Lessons, Quizzes)"]
-        INS2["Manage Assessment<br/>(Questions, Slots, Policy)"]
-        INS3["Live Monitor Proctoring"]
-        INS4["Review & Grade Submissions"]
-    end
-
-    subgraph Student["Student"]
-        ST1["Enroll & Learn"]
-        ST2["Take Quizzes"]
-        ST3["Book Exam Slot"]
-        ST4["Attend Proctored Exam"]
-        ST5["View Results & Feedback"]
-    end
-
-    subgraph AI["AI Proctoring"]
-        AI1["YOLOv8\nObject Detection"]
-        AI2["MediaPipe\nHead Pose Tracking"]
-        AI3["DeepFace\nFace Verification"]
-        AI4["Audio Analyzer\nNoise/Speech"]
-    end
-
-    Admin -->|"Assigns"| Instructor
-    Admin -->|"Enrolls"| Student
-    Instructor -->|"Provides Content"| Student
-    Instructor -->|"Monitors"| Student
-    Student -->|"Submits"| Instructor
-    Student -->|"Streams"| AI
-    AI -->|"Violations"| Instructor
-```
-
 ### Detailed User Journey Timeline
 
 ```mermaid
@@ -445,55 +403,8 @@ flowchart TD
     Phase7 --> End[Project End]
 ```
 
-## 12. Application Workflow
 
-### User Login and Authentication
-
-```mermaid
-flowchart TD
-    A["User opens app"] --> B["/login"]
-    B --> C[Select role]
-    C --> D[Enter credentials]
-    D --> E{JWT issued}
-    E --> F[access_token + refresh_token cookies]
-    F --> G{Role-based redirect}
-    G --> H["/student/*"]
-    G --> I["/instructor/*"]
-    G --> J["/admin/*"]
-```
-
-### Course Creation and Learning Flow
-
-```mermaid
-flowchart LR
-    A[Admin creates course] --> B[Admin assigns course to Instructor]
-    B --> C[Instructor adds modules, lessons, quizzes]
-    C --> D[Student enrolls in course]
-    D --> E[Learns via video/PDF/text]
-    E --> F[Student takes module quiz]
-    F --> G[Auto-graded, results shown]
-```
-
-### Assessment Flow
-
-```mermaid
-flowchart TD
-    A[Admin creates assessment] --> B[Admin assigns to Instructor]
-    B --> C[Instructor manages questions, slots, proctoring policy]
-    C --> D[Student books a slot]
-    D --> E[Attends proctored exam]
-    E --> F[Code compiled via JDoodle]
-    F --> G[Test cases evaluated]
-    G --> H[Result generated]
-    H --> I{Code review eligible?}
-    I -->|Yes| J[Instructor reviews results and provides feedback]
-    I -->|No| K[Process complete]
-```
-
----
-
-## 13. Role-Based Workflow
-
+## 12. Role-Based Workflow
 ### Admin Workflow
 
 ```mermaid
@@ -571,12 +482,12 @@ flowchart TD
 
 ---
 
-## 14. Module Explanation
+## 13. Module Explanation
 
-### 14.1 User Module
+### 13.1 User Module
 The User entity stores all authentication and profile data. It supports three roles (`ADMIN`, `INSTRUCTOR`, `STUDENT`) and two account statuses (`ACTIVE`, `INACTIVE`). Registration can be done via email/password or Google OAuth. The `authId` field is a unique short identifier used for role-specific login (e.g., ADMIN001, INSTRUCTOR001).
 
-### 14.2 Course Module
+### 13.2 Course Module
 Courses are the top-level content container. Each course has:
 - An **Instructor** assigned by Admin
 - **Modules** (ordered sections)
@@ -586,7 +497,7 @@ Courses are the top-level content container. Each course has:
 
 Course content can be uploaded via CSV for bulk module/lesson creation.
 
-### 14.3 Assessment Module
+### 13.3 Assessment Module
 Assessments are coding exams tied to a course. Key components:
 - **Questions**: Coding problems with descriptions, starter code, difficulty level, and test cases (public + hidden)
 - **Slots**: Date/time slots that students can book
@@ -594,7 +505,7 @@ Assessments are coding exams tied to a course. Key components:
 - **Results**: Aggregated scores, percentages, attempt tracking
 - **Code Review**: Instructors can review and provide feedback on submissions
 
-### 14.4 Proctoring Module
+### 13.4 Proctoring Module
 The proctoring system ensures exam integrity:
 - **Sessions**: Each exam attempt creates a proctoring session with status tracking
 - **Policy**: Configurable per-assessment settings (30+ flags for face detection, tab switch, audio monitoring, etc.)
@@ -602,7 +513,7 @@ The proctoring system ensures exam integrity:
 - **Action Approvals**: Instructors can approve, reject, warn, terminate, or override sessions
 - **WebSocket**: Real-time streaming of violation events to the monitoring dashboard
 
-### 14.5 Quiz Module
+### 13.5 Quiz Module
 Quizzes are within course modules:
 - Multiple choice questions with 4 options
 - Randomized question order
@@ -610,7 +521,7 @@ Quizzes are within course modules:
 - Passing percentage threshold
 - Attempt tracking per student
 
-### 14.6 Practice Module
+### 13.6 Practice Module
 Coding practice problems:
 - Supports multiple difficulty levels (Easy, Medium, Hard)
 - Can link to external platforms (LeetCode, HackerRank) or custom problems
@@ -618,7 +529,7 @@ Coding practice problems:
 
 ---
 
-## 15. AI Proctoring Workflow
+## 14. AI Proctoring Workflow
 
 ```mermaid
 flowchart TD
@@ -689,7 +600,7 @@ flowchart TD
 
 ---
 
-## 16. Assessment Workflow
+## 15. Assessment Workflow
 
 ```mermaid
 flowchart TD
@@ -748,7 +659,7 @@ sequenceDiagram
 
 ---
 
-## 17. Monitoring Workflow
+## 16. Monitoring Workflow
 
 ```mermaid
 flowchart TD
@@ -793,7 +704,7 @@ flowchart TD
 
 ---
 
-## 18. Frontend Architecture
+## 17. Frontend Architecture
 
 ### Component Tree
 
@@ -877,7 +788,7 @@ React Router 7 with nested layouts:
 
 ---
 
-## 19. Backend Architecture
+## 18. Backend Architecture
 
 ### Package Structure
 
@@ -983,7 +894,7 @@ flowchart TD
 
 ---
 
-## 20. Database Design
+## 19. Database Design
 
 ### Database: MySQL 8.0
 
@@ -1033,7 +944,7 @@ flowchart TD
 
 ---
 
-## 21. API Communication Flow
+## 20. API Communication Flow
 
 ### Request Flow (Example: Instructor fetches their courses)
 
@@ -1103,7 +1014,7 @@ sequenceDiagram
 
 ---
 
-## 22. Project Folder Structure
+## 21. Project Folder Structure
 
 ```
 learning-and-assessment-portal/
@@ -1159,7 +1070,7 @@ learning-and-assessment-portal/
 
 ---
 
-## 23. Security Features
+## 22. Security Features
 
 ### Authentication
 
@@ -1205,9 +1116,9 @@ learning-and-assessment-portal/
 
 ---
 
-## 24. AI Models and Algorithms Used
+## 23. AI Models and Algorithms Used
 
-### 24.1 YOLOv8n — Object Detection
+### 23.1 YOLOv8n — Object Detection
 
 - **Model**: Ultralytics YOLOv8 nano (5.2M parameters)
 - **Purpose**: Detect unauthorized objects and count persons in the webcam frame
@@ -1221,7 +1132,7 @@ learning-and-assessment-portal/
   - `NO_PERSON_DETECTED` — Person disappears for N frames (HIGH)
 - **Configurable**: Confidence threshold, frame size, device (CPU/GPU), FP16 inference
 
-### 24.2 MediaPipe FaceMesh — Head Pose Tracking
+### 23.2 MediaPipe FaceMesh — Head Pose Tracking
 
 - **Model**: MediaPipe FaceMesh (478 landmarks, 3D)
 - **Purpose**: Track head orientation and eye openness
@@ -1235,7 +1146,7 @@ learning-and-assessment-portal/
   - `EYES_CLOSED` — EAR below threshold for N consecutive frames
 - **Configurable**: Pose threshold (default 20°), eye threshold, consecutive frame limits
 
-### 24.3 DeepFace (Facenet) — Face Verification
+### 23.3 DeepFace (Facenet) — Face Verification
 
 - **Model**: Google FaceNet with Inception ResNet v1 (88MB weights)
 - **Purpose**: Verify student identity throughout the exam
@@ -1247,7 +1158,7 @@ learning-and-assessment-portal/
   - `NO_FACE_DETECTED` — Face not visible (MEDIUM)
 - **Configurable**: Match threshold (default 0.55), verification interval
 
-### 24.4 Noise Detector — Audio Analysis
+### 23.4 Noise Detector — Audio Analysis
 
 - **Algorithm**: Custom spectral analysis (not a pre-trained model)
 - **Purpose**: Detect suspicious audio activity in the exam environment
@@ -1262,7 +1173,7 @@ learning-and-assessment-portal/
   - `MULTIPLE_SPEAKERS_DETECTED` — Overlapping voices (HIGH)
 - **Adaptive**: Background noise floor adapts to room conditions
 
-### 24.5 Behavior Pattern Analysis
+### 23.5 Behavior Pattern Analysis
 
 - **Algorithm**: Custom state-machine in `ProctoringAnalyzer.analyze_frame()`
 - **Tracks**:
@@ -1273,7 +1184,7 @@ learning-and-assessment-portal/
 
 ---
 
-## 25. Docker Deployment Architecture
+## 24. Docker Deployment Architecture
 
 ### Service Topology
 
@@ -1340,9 +1251,9 @@ docker compose down -v
 
 ---
 
-## 26. Challenges Faced
+## 25. Challenges Faced
 
-### 26.1 AI Model GPU Compatibility
+### 25.1 AI Model GPU Compatibility
 **Challenge**: The AI Proctoring Engine uses TensorFlow (for FaceNet), PyTorch (for YOLOv8), and OpenCV simultaneously. On systems without NVIDIA GPU, TensorFlow would error or PyTorch would fail to initialize CUDA. The Docker image was based on `nvidia/cuda` image, which is 3GB+ and requires GPU drivers.
 
 **Impact**: Container wouldn't start on laptops without NVIDIA GPU. The `docker-compose.yml` GPU `deploy` block blocked startup on non-GPU machines.
@@ -1353,7 +1264,7 @@ docker compose down -v
 - Added `CUDA_MODULE_LOADING=LAZY` to prevent TensorFlow from crashing if CUDA is absent
 - Configured the engine to gracefully fall back to CPU for all models
 
-### 26.2 FaceNet Weight Download Failures
+### 25.2 FaceNet Weight Download Failures
 **Challenge**: DeepFace downloads `facenet_weights.h5` (~88MB) on first run. The download often fails (especially from within Docker build) or results in a truncated/corrupt file. A corrupted weight file causes silent model loading failure later.
 
 **Solution**:
@@ -1361,7 +1272,7 @@ docker compose down -v
 - Added `DEEPFACE_MIN_WEIGHT_BYTES` check to validate file size (minimum 10MB)
 - Set `DEEPFACE_HOME` to `/app/models` in the container so it uses the pre-downloaded weights
 
-### 26.3 Real-Time Frame Processing Performance
+### 25.3 Real-Time Frame Processing Performance
 **Challenge**: Analyzing every webcam frame with YOLOv8 + MediaPipe + DeepFace is computationally expensive. On CPU, this would cause significant lag between frame capture and violation detection.
 
 **Solution**:
@@ -1372,21 +1283,21 @@ docker compose down -v
 - GPU batch processing with FP16 inference when available
 - In-flight frame deduplication to prevent queue buildup
 
-### 26.4 JPA Serialization with Hibernate Proxies
+### 25.4 JPA Serialization with Hibernate Proxies
 **Challenge**: When fetching `CourseEnrollment`, the lazy-loaded `course` and `student` fields are Hibernate proxies. Jackson failed to serialize these proxies with `InvalidDefinitionException: No serializer found for class ByteBuddyInterceptor`.
 
 **Solution**:
 - Added `@JsonIgnoreProperties({"hibernateLazyInitializer", "handler"})` to `Course` and `User` entities
 - This tells Jackson to ignore the Hibernate-specific proxy fields
 
-### 26.5 Role Transition (FACULTY → INSTRUCTOR)
+### 25.5 Role Transition (FACULTY → INSTRUCTOR)
 **Challenge**: The application originally had a `FACULTY` role, which was removed during development. Existing database rows had `FACULTY` values, and the schema migration had to handle this transition.
 
 **Solution**:
 - Created `SchemaMigrationConfig` to convert `FACULTY` → `INSTRUCTOR` in the database on startup
 - Updated all constants, method names, and frontend routes that referenced FACULTY
 
-### 26.6 Concurrent Session Management
+### 25.6 Concurrent Session Management
 **Challenge**: Students could log in from multiple devices, creating security and fairness concerns. Proctoring sessions needed to be unique per student per assessment.
 
 **Solution**:
@@ -1395,7 +1306,7 @@ docker compose down -v
 - Proctoring sessions enforce one active session per student per assessment
 - Session token hashing and validation for secure session identification
 
-### 26.7 Large File Upload Handling
+### 25.7 Large File Upload Handling
 **Challenge**: Bulk CSV uploads for course content, assessment questions, and practice problems could be large (50MB maximum). The system needed to handle file parsing efficiently.
 
 **Solution**:
@@ -1403,7 +1314,7 @@ docker compose down -v
 - Dedicated upload services (`BulkUploadService`, `AssessmentQuestionUploadService`, `QuizUploadService`) with CSV parsing using `commons-csv`
 - Validation of each row before processing to provide detailed error messages
 
-### 26.8 WebSocket Authentication
+### 25.8 WebSocket Authentication
 **Challenge**: STOMP WebSocket connections need authentication, but WebSocket handshake doesn't support custom headers. The JWT token needed to be extracted from cookies during the handshake.
 
 **Solution**:
@@ -1411,7 +1322,7 @@ docker compose down -v
 - Created `WebSocketAuthInterceptor` (ChannelInterceptor) to validate JWT on CONNECT messages and check session ownership for subscribed topics
 - Added role-based topic access control
 
-### 26.9 Cross-Origin and HTTPS Requirements
+### 25.9 Cross-Origin and HTTPS Requirements
 **Challenge**: Browser camera and microphone APIs require a secure context (HTTPS or localhost). When accessing from LAN IP addresses, the browser blocked media access. CORS configuration also needed careful handling.
 
 **Solution**:
@@ -1421,26 +1332,9 @@ docker compose down -v
 - Added Windows firewall script for LAN access
 - Configurable `SameSite=None; Secure` cookie settings for cross-origin auth
 
----
 
-## 27. Solutions Implemented
 
-| Challenge | Solution | File(s) |
-|---|---|---|
-| GPU not available | CPU fallback, commented GPU block | `docker-compose.yml`, `config.py` |
-| Frame processing speed | Async thread pool, frame skip, resize | `analysis.py`, `analyzer.py` |
-| FaceNet weights missing | Pre-downloaded in Docker image | `Dockerfile` (AI engine) |
-| Hibernate proxy serialization | `@JsonIgnoreProperties` annotation | `Course.java`, `User.java` |
-| FACULTY→INSTRUCTOR migration | `SchemaMigrationConfig` startup runner | `SchemaMigrationConfig.java` |
-| Concurrent login | Token revocation on new login | `RefreshTokenService.java` |
-| Large uploads | 50MB multipart config | `application.properties` |
-| WebSocket auth | Cookie extraction + JWT validation | `WebSocketHandshakeInterceptor.java` |
-| HTTPS requirement | Nginx/Caddy + Let's Encrypt | `infra/proxy/` |
-| LAN access | Firewall script, CORS patterns | README.md |
-
----
-
-## 28. Project Novelty
+## 26. Project Novelty
 
 1. **Multi-modal AI Proctoring**: Combines YOLOv8 (object detection), DeepFace (face verification), MediaPipe (head pose), and audio analysis (speech detection) in a single pipeline — most proctoring systems use only one or two modalities.
 
@@ -1458,7 +1352,7 @@ docker compose down -v
 
 ---
 
-## 29. Advantages
+## 27. Advantages
 
 | Advantage | Description |
 |---|---|
@@ -1475,7 +1369,7 @@ docker compose down -v
 
 ---
 
-## 30. Limitations
+## 28. Limitations
 
 | Limitation | Description | Potential Fix |
 |---|---|---|
@@ -1492,7 +1386,7 @@ docker compose down -v
 
 ---
 
-## 31. Future Enhancements
+## 29. Future Enhancements
 
 1. **Video Streaming for Monitoring**: Add WebRTC-based live video feed from student webcam to instructor dashboard using LiveKit/SFU infrastructure (already present in `infra/media/`)
 
@@ -1520,7 +1414,7 @@ docker compose down -v
 
 ---
 
-## 32. Project Outcome
+## 30. Project Outcome
 
 The Learning and Assessment Portal successfully delivers:
 
@@ -1535,130 +1429,7 @@ The Learning and Assessment Portal successfully delivers:
 
 The platform serves as a production-ready solution for educational institutions transitioning to online assessment with academic integrity guarantees.
 
----
 
-## 33. 2–3 Minute Interview Explanation
-
-### Version 1 — Technical Focus (For Developer Role)
-
-> "I built the Learning and Assessment Portal as part of my full-stack development portfolio. It's a web-based platform where educational institutions can deliver online courses and conduct coding exams with AI proctoring.
->
-> The system has three user roles: Admin creates courses and assessments and assigns them to instructors. Instructors manage their assigned content and can monitor exams in real-time. Students learn through structured modules and take coding assessments in a secure, proctored environment.
->
-> The frontend is React 19 with Tailwind CSS, and the backend is Spring Boot 3.5 with MySQL. What makes this project unique is the AI proctoring engine — it uses YOLOv8 to detect phones and multiple people in the camera frame, MediaPipe to track head movement and eye closure, DeepFace to verify the student's identity throughout the exam, and a custom audio analyzer to detect suspicious sounds.
->
-> All violations are streamed to the instructor's dashboard in real-time via WebSocket, so they can immediately warn or terminate a student's exam.
->
-> The entire project runs in Docker containers — frontend, backend, database, and AI engine start with a single docker-compose command. I also implemented JWT authentication with automatic token refresh, role-based access control at both the URL and method level, encrypted storage for sensitive biometric data, and automated grading of coding assessments using the JDoodle API."
-
-### Version 2 — Problem-Solution Focus (For Product/Manager Role)
-
-> "The Learning and Assessment Portal solves a critical problem in online education — how to conduct exams fairly when you can't physically invigilate students.
->
-> The core idea is simple: Admin creates courses and assessments, then assigns them to instructors. Instructors are responsible only for what's assigned to them. Students learn the material and then take coding exams that are automatically graded.
->
-> The key innovation is the AI proctoring system. During an exam, the student's webcam is continuously analyzed by multiple AI models — one detects if they pick up a phone or if another person enters the room, another tracks whether they're looking away from the screen, and a third verifies their identity against a registered face. If any violation is detected, the instructor sees it instantly on their monitoring dashboard and can take action.
->
-> We also made exam security very tight — the browser goes full-screen, keyboard shortcuts are blocked, tab switching is monitored, and copy-paste is disabled.
->
-> The entire platform runs in Docker, making deployment as simple as running one command. It's been designed to be production-ready with proper authentication, authorization, audit logging, and encrypted data storage."
-
----
-
-## 34. Common Interview Questions and Answers
-
-### Q1: What is the architecture of your project?
-**A**: It's a microservices-style architecture with four main services:
-1. **Frontend** — React SPA served by Nginx
-2. **Backend** — Spring Boot REST API with WebSocket
-3. **AI Proctoring Engine** — Python Flask service with ML models
-4. **MySQL** — Database
-
-All services communicate over HTTP/REST and WebSocket, running in Docker containers on a shared network.
-
-### Q2: How does the AI proctoring work?
-**A**: The AI proctoring uses four detection systems running in parallel:
-1. **YOLOv8** detects unauthorized objects (phones, books) and counts people
-2. **MediaPipe FaceMesh** tracks head pose — detects if the student looks away or closes their eyes for too long
-3. **DeepFace (FaceNet)** verifies the student's identity by comparing their registered face with the live webcam feed
-4. **Audio analyzer** detects loud noises, speech, and multiple voices
-
-Each detection runs asynchronously in a thread pool, processing every Nth frame to maintain performance. Violations are reported back to the backend via HTTP and broadcast to the monitoring dashboard via WebSocket.
-
-### Q3: How do you ensure exam security?
-**A**: We implement multiple layers:
-- **Browser-level**: Fullscreen API enforcement, keyboard shortcut blocking (Ctrl+S, Ctrl+P, F12), tab switch detection via Page Visibility API, copy-paste prevention
-- **AI-level**: Face verification ensures the same person throughout the exam, object detection prevents phone/book use, head pose tracking catches looking away
-- **Session-level**: Single active session per student, session token hashing, heartbeat monitoring with timeout
-- **Instructor-level**: Real-time monitoring dashboard with intervention capabilities (warn, terminate)
-
-### Q4: How did you handle role-based access control?
-**A**: We implemented it at three levels:
-1. **URL level**: Spring Security `requestMatchers` define which roles can access which API endpoints
-2. **Method level**: `@PreAuthorize` annotations on service methods with granular permissions like `COURSE_CREATE`, `COURSE_EDIT`
-3. **Ownership level**: `AuthorizationPolicyService` validates that a user can only modify resources they own (e.g., instructor can only edit courses assigned to them)
-
-The permissions are resolved from the user's role in `PermissionService` and injected into the JWT during authentication.
-
-### Q5: How did you handle real-time communication?
-**A**: We use WebSocket with STOMP protocol. The backend has a WebSocket broker configured for two types of channels:
-- **`/topic/proctoring/{assessmentId}`** — Broadcast channel for all instructors monitoring a specific assessment
-- **`/queue/proctoring/{sessionId}`** — Private channel for individual session events
-
-The frontend connects via SockJS with STOMP over WebSocket. The JWT token is extracted from cookies during the WebSocket handshake, and the `WebSocketAuthInterceptor` validates the token and checks authorizations on every CONNECT and SUBSCRIBE message.
-
-### Q6: What is the assessment workflow?
-**A**: Admin creates an assessment and assigns it to an instructor. The instructor adds coding questions with test cases, creates exam slots, and configures proctoring policies. Students book a slot, go through a proctoring setup (camera check, face registration), and then take the exam full-screen. They write code in the Monaco editor, compile and run against test cases via JDoodle API, and submit. The backend evaluates all test cases (including hidden ones) and generates a score. Instructors can review submissions and provide feedback.
-
-### Q7: How do you handle concurrent logins and session management?
-**A**: When a user logs in, we check for existing active refresh tokens. If found, they are revoked, and the user receives a `concurrentLoginDetected: true` notification with the count of revoked sessions. The refresh token is stored as a SHA-256 hash (with legacy MD5 support for migration). The access token is short-lived (15 min) and stored in an HttpOnly cookie, while the refresh token lasts 14 days and is used for silent token refresh via an Axios interceptor.
-
-### Q8: How did you structure the frontend?
-**A**: The frontend follows a feature-based folder structure:
-- `pages/` — Route-level page components
-- `components/` — Reusable UI components like modals, cards, and editor
-- `features/` — Feature modules with layouts and services
-- `hooks/` — Custom React hooks for auth, proctoring, and WebSocket
-- `lib/` — Axios configuration and utilities
-
-We use TanStack React Query for server state management, which handles caching, background refetching, and optimistic updates. The routing is done with React Router 7 with nested layouts for each role.
-
-### Q9: What databases are you using and why?
-**A**: We use MySQL 8.0 as the primary database. It was chosen because:
-- The project requires ACID compliance for financial-grade data (exam results, user data)
-- JPA/Hibernate integration is mature with MySQL
-- Relational model fits the structured data (courses → modules → lessons → quizzes)
-- MySQL is widely available and Docker-friendly
-
-We avoided NoSQL because the data is highly relational with many foreign key relationships.
-
-### Q10: How would you scale this application?
-**A**: Several strategies:
-1. **Backend**: Stateless Spring Boot instances behind a load balancer (JWT handles distributed auth)
-2. **Database**: MySQL read replicas for queries, write master for transactions
-3. **AI Engine**: Multiple instances behind a queue (each handles a subset of sessions)
-4. **Frontend**: CDN caching for static assets, lazy loading for route-based code splitting
-5. **WebSocket**: Use a message broker like RabbitMQ or Redis for distributed WebSocket communication
-6. **Monitoring**: The Docker Compose includes optional PostgreSQL and Redis for production scaling
-
----
-
-## 35. Conclusion
-
-The Learning and Assessment Portal is a comprehensive, production-ready online education platform that successfully addresses the challenges of remote learning and examination integrity. By combining structured course delivery with AI-powered proctoring, real-time monitoring, and automated coding assessments, it provides a unified solution that traditional fragmented tools cannot match.
-
-The system's three-tier role architecture (Admin → Instructor → Student) with granular permissions and ownership checks ensures clear separation of responsibilities. The multi-modal AI proctoring pipeline (YOLOv8, MediaPipe, DeepFace, audio analysis) detects 12+ types of violations in real-time, while the Docker-based deployment makes setup trivial.
-
-Key achievements include:
-- Seamless integration of four independent services (frontend, backend, database, AI engine)
-- Real-time violation detection and streaming via WebSocket
-- Automated coding assessment with hidden test cases and code review workflow
-- Comprehensive exam security (fullscreen, keyboard blocking, tab-switch detection)
-- JWT-based authentication with automatic token refresh and concurrent session management
-- Role-based access at URL, method, and ownership levels
-- Encrypted storage for sensitive biometric data
-
-The platform is well-positioned for future enhancements like video streaming, plagiarism detection, and learning analytics. It stands as a testament to modern full-stack development practices — combining React's rich UI capabilities, Spring Boot's robust backend architecture, Python's ML ecosystem, and Docker's deployment simplicity into a cohesive, functional product.
 
 ---
 
