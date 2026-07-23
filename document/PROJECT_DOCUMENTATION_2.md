@@ -976,9 +976,9 @@ flowchart TD
     UD --> R7[PROCTOR_OVERRIDE, PROCTOR_TERMINATE]
     R7 --> SCTX[Set SecurityContext]
     SCTX --> SCF[SecurityConfig filter chain checks]
-    SCF --> CHK1[URL patterns - /api/admin/** → ADMIN only]
-    SCF --> CHK2[@PreAuthorize annotations on service methods]
-    SCF --> CHK3[AuthorizationPolicyService ownership checks]
+    SCF --> CHK1["URL patterns - /api/admin/** → ADMIN only"]
+    SCF --> CHK2["@PreAuthorize annotations on service methods"]
+    SCF --> CHK3["AuthorizationPolicyService ownership checks"]
 ```
 
 ---
