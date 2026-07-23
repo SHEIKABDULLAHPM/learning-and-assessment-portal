@@ -277,363 +277,173 @@ flowchart LR
     AE -->|HTTP POST /api/proctoring/violations/ingest| BB
     RS -->|WebSocket SocketIO| AE
 ```
-
 ---
 
-## 11. Database (ER) Diagram
+## 11. Overall Project Flow
+
+### User Interaction Diagram
 
 ```mermaid
-erDiagram
-    USERS ||--o{ COURSES : "instructs"
-    USERS ||--o{ COURSE_ENROLLMENTS : "enrolls"
-    USERS ||--o{ ASSESSMENTS : "creates"
-    USERS ||--o{ PROCTORING_SESSIONS : "attends"
-    USERS ||--o{ QUIZ_ATTEMPTS : "takes"
-    USERS ||--o{ REFRESH_TOKENS : "has"
-    USERS ||--o{ AUDIT_EVENTS : "audits"
-    USERS ||--o{ CODE_EXECUTIONS : "executes"
-    COURSES ||--o{ MODULES : "contains"
-    COURSES ||--o{ COURSE_ENROLLMENTS : "has"
-    COURSES ||--o{ ASSESSMENTS : "has"
-    MODULES ||--o{ LESSONS : "contains"
-    MODULES ||--o{ QUIZZES : "has"
-    QUIZZES ||--o{ QUESTIONS : "contains"
-    QUIZZES ||--o{ QUIZ_ATTEMPTS : "records"
-    ASSESSMENTS ||--o{ ASSESSMENT_QUESTIONS : "contains"
-    ASSESSMENTS ||--|| PROCTORING_POLICY : "configures"
-    ASSESSMENTS ||--o{ PROCTORING_SESSIONS : "monitors"
-    ASSESSMENTS ||--o{ ASSESSMENT_SLOTS : "schedules"
-    ASSESSMENTS ||--o{ ASSESSMENT_RESULTS : "produces"
-    ASSESSMENT_QUESTIONS ||--o{ ASSESSMENT_TEST_CASES : "evaluates"
-    ASSESSMENT_QUESTIONS ||--o{ ASSESSMENT_SUBMISSIONS : "receives"
-    ASSESSMENT_SLOTS ||--o{ ASSESSMENT_SUBMISSIONS : "books"
-    PROCTORING_SESSIONS ||--o{ PROCTORING_VIOLATIONS : "logs"
-    PROCTORING_SESSIONS ||--o{ PROCTORING_ACTION_APPROVALS : "requires"
+flowchart TB
+    subgraph AdminFlow["Admin Flow"]
+        A1[Admin Logs In] --> A2[Create Course]
+        A2 --> A3[Assign Course to Instructor]
+        A3 --> A4[Create Assessment]
+        A4 --> A5[Assign Assessment to Instructor]
+        A5 --> A6[Manage Users<br/>(Create/Edit/Activate/Deactivate)]
+        A6 --> A7[Enroll Students in Courses]
+        A7 --> A8[Monitor System Overview]
+    end
 
-    USERS {
-        int userId PK
-        string email UK
-        string authId UK
-        string passwordHash
-        string fullName
-        enum role "ADMIN | INSTRUCTOR | STUDENT"
-        enum accountStatus "ACTIVE | INACTIVE"
-        datetime createdAt
-    }
+    subgraph InstructorFlow["Instructor Flow"]
+        I1[Instructor Logs In] --> I2[View Assigned Courses]
+        I2 --> I3[Add Modules & Lessons<br/>(Video/PDF/Text)]
+        I3 --> I4[Create Quizzes with MCQs]
+        I4 --> I5[View Assigned Assessments]
+        I5 --> I6[Add Coding Questions & Test Cases]
+        I6 --> I7[Create Exam Slots]
+        I7 --> I8[Configure Proctoring Policy]
+        I8 --> I9[Live Monitor Exam Sessions]
+        I9 --> I10[View & Review Student Submissions]
+        I10 --> I11[Provide Feedback / Grant Reattempts]
+    end
 
-    COURSES {
-        int courseId PK
-        int instructor_id FK
-        string title
-        text description
-        string category
-        string thumbnail
-        datetime createdAt
-    }
+    subgraph StudentFlow["Student Flow"]
+        S1[Student Logs In] --> S2[Browse & Enroll in Courses]
+        S2 --> S3[View Course Content]
+        S3 --> S4[Watch Videos / Read PDF/Text]
+        S4 --> S5[Take Module Quizzes]
+        S5 --> S6[View Quiz Results]
+        S6 --> S7[View Available Assessments]
+        S7 --> S8[Book Exam Slot]
+        S8 --> S9[Attend Proctored Exam]
+        S9 --> S10[Write Code in Monaco Editor]
+        S10 --> S11[Compile & Run via JDoodle]
+        S11 --> S12[Submit Answers]
+        S12 --> S13[View Assessment Results]
+        S13 --> S14[Request Code Review if Eligible]
+    end
 
-    COURSE_ENROLLMENTS {
-        bigint enrollmentId PK
-        int course_id FK
-        int student_id FK
-        datetime enrolledAt
-        boolean completed
-        datetime completedAt
-    }
+    subgraph Interactions["Cross-Role Interactions"]
+        AdminFlow -->|"Assigns"| InstructorFlow
+        AdminFlow -->|"Enrolls"| StudentFlow
+        InstructorFlow -->|"Provides Content & Exams"| StudentFlow
+        StudentFlow -->|"Submits Work"| InstructorFlow
+        InstructorFlow -->|"Monitors & Intervenes"| StudentFlow
+    end
 
-    MODULES {
-        int moduleId PK
-        int course_id FK
-        string title
-        text description
-        int moduleOrder
-    }
+    subgraph AIEngine["AI Proctoring Engine (Background)"]
+        AI1[Analyzes Webcam Frames]
+        AI2[Detects: Phones, Multiple Persons, Face Mismatch, Looking Away]
+        AI3[Analyzes Audio: Noise, Speech, Multiple Speakers]
+        AI4[Sends Violations to Backend]
+        AI1 --> AI2
+        AI1 --> AI3
+        AI2 --> AI4
+        AI3 --> AI4
+    end
 
-    LESSONS {
-        bigint lessonId PK
-        int module_id FK
-        string title
-        text description
-        enum contentType "VIDEO | PDF | TEXT"
-        string videoPath
-        string pdfPath
-        text textContent
-        int lessonOrder
-        int duration
-    }
+    StudentFlow -->|"Camera + Audio Stream"| AIEngine
+    AIEngine -->|"Violation Alerts"| InstructorFlow
 
-    QUIZZES {
-        bigint quizId PK
-        int module_id FK
-        string title
-        text description
-        int passingPercentage
-    }
+    subgraph RealTime["Real-Time Monitoring"]
+        R1[WebSocket Connection]
+        R2[Live Violation Dashboard]
+        R3[Instructor Actions: Warn, Terminate, Approve]
+        R1 --> R2
+        R2 --> R3
+        R3 -->|"Actions"| StudentFlow
+    end
 
-    QUESTIONS {
-        bigint questionId PK
-        bigint quiz_id FK
-        text questionText
-        text code
-        string optionA
-        string optionB
-        string optionC
-        string optionD
-        string correctOption
-    }
-
-    QUIZ_ATTEMPTS {
-        bigint attemptId PK
-        bigint quiz_id FK
-        int student_id FK
-        int score
-        int totalMarks
-        double percentage
-        datetime attemptDate
-    }
-
-    ASSESSMENTS {
-        bigint assessmentId PK
-        int instructor_id FK
-        int course_id FK
-        string title
-        text description
-        int durationMinutes
-        datetime scheduledAt
-        enum status "DRAFT | SCHEDULED | IN_PROGRESS | COMPLETED | CANCELLED"
-        string venue
-        int totalSlots
-        date slotStartDate
-        date slotEndDate
-        int bookedSlots
-        int slotStartHour
-        datetime createdAt
-    }
-
-    ASSESSMENT_QUESTIONS {
-        bigint questionId PK
-        bigint assessment_id FK
-        string title
-        text description
-        enum difficulty "EASY | MEDIUM | HARD"
-        text inputFormat
-        text outputFormat
-        text constraints
-        text sampleInput
-        text sampleOutput
-        text starterCode
-    }
-
-    ASSESSMENT_TEST_CASES {
-        bigint testCaseId PK
-        bigint question_id FK
-        text input
-        text expectedOutput
-        boolean isHidden
-        int testCaseOrder
-    }
-
-    ASSESSMENT_SLOTS {
-        bigint slotId PK
-        bigint assessment_id FK
-        int student_id FK
-        date slotDate
-        time slotTime
-        int slotIndex
-        enum status "BOOKED | CONFIRMED | IN_PROGRESS | COMPLETED | CANCELLED"
-        datetime bookedAt
-    }
-
-    ASSESSMENT_SUBMISSIONS {
-        bigint submissionId PK
-        bigint assessment_id FK
-        bigint question_id FK
-        int student_id FK
-        text sourceCode
-        string language
-        int visibleTestsPassed
-        int hiddenTestsPassed
-        int totalTestCases
-        int totalPassed
-        double score
-        text output
-        text error
-        enum status "PENDING | RUNNING | PASSED | PARTIAL | FAILED | ERROR"
-        datetime submittedAt
-    }
-
-    ASSESSMENT_RESULTS {
-        bigint resultId PK
-        bigint assessment_id FK
-        int student_id FK
-        double totalScore
-        double maxScore
-        double percentage
-        int attemptNumber
-        boolean codeReviewEligible
-        text studentComment
-        text instructorFeedback
-        enum reviewStatus "PENDING | REVIEW_REQUESTED | REVIEWED"
-        datetime completedAt
-    }
-
-    PROCTORING_POLICY {
-        bigint policyId PK
-        bigint assessment_id FK UK
-        int policyVersion
-        boolean aiProctoring
-        boolean tabSwitchDetectionEnabled
-        boolean multiTabDetectionEnabled
-        boolean fullscreenRequired
-        boolean audioMonitoring
-        boolean faceDetectionEnabled
-        boolean multipleFaceDetection
-        boolean copyPasteAllowed
-        boolean pasteInAnswersAllowed
-        boolean clipboardMonitoring
-        boolean rightClickDisabled
-        boolean keyboardBlockingEnabled
-        boolean textSelectionDisabled
-        int tabSwitchLimit
-        int warningThreshold
-        int maxViolationLimit
-        int heartbeatTimeoutSeconds
-        boolean autoTerminate
-        boolean disconnectAutoSubmit
-        boolean singleDeviceLogin
-        boolean questionRandomizationEnabled
-        boolean oneQuestionAtATimeMode
-        boolean noBackNavigationEnabled
-        boolean hiddenTestCasesEnabled
-        datetime createdAt
-        datetime updatedAt
-    }
-
-    PROCTORING_SESSIONS {
-        bigint id PK
-        string sessionId UK
-        bigint assessment_id FK
-        int student_id FK
-        enum sessionStatus "PENDING_APPROVAL | APPROVED | IN_PROGRESS | COMPLETED | TERMINATED | ENDED | REJECTED | INVALIDATED | RECONNECTED"
-        enum approvalStatus "PENDING | APPROVED | REJECTED"
-        double riskScore
-        boolean webcamReady
-        boolean screenReady
-        blob referenceEmbedding
-        int totalViolations
-        int totalWarnings
-        int tabSwitchCount
-        boolean flagged
-        text flagReason
-        text policySnapshotJson
-        int policyVersion
-        string sessionTokenHash
-        datetime sessionTokenIssuedAt
-        datetime sessionTokenExpiresAt
-        string deviceHash
-        string userAgent
-        string devicePlatform
-        string screenResolution
-        string timezone
-        string ipAddress
-        datetime startedAt
-        datetime endedAt
-        datetime lastFrameAt
-        datetime lastHeartbeatAt
-        datetime reconnectedAt
-        datetime approvedAt
-        datetime rejectedAt
-        string rejectionReason
-        datetime flaggedAt
-    }
-
-    PROCTORING_VIOLATIONS {
-        bigint id PK
-        bigint session_id FK
-        string violationType
-        string severity "LOW | MEDIUM | HIGH | CRITICAL"
-        double confidence
-        text details
-        string frameId
-        datetime detectedAt
-    }
-
-    PROCTORING_ACTION_APPROVALS {
-        bigint id PK
-        string sessionId
-        bigint assessmentId
-        string actionType
-        string requestedBy
-        string approvedBy
-        string status
-        text justification
-        datetime requestedAt
-        datetime approvedAt
-    }
-
-    PRACTICE_PROBLEMS {
-        bigint problemId PK
-        string title
-        text description
-        enum difficulty "EASY | MEDIUM | HARD"
-        enum platform "LEETCODE | HACKERRANK | NEETCODE | CUSTOM"
-        string platformUrl
-        text starterCode
-        text examples
-        text constraints
-        text sampleInput
-        text expectedOutput
-        string tags
-        int problemOrder
-        string category
-        datetime createdAt
-    }
-
-    REFRESH_TOKENS {
-        bigint id PK
-        int user_id FK
-        string tokenHash UK
-        string legacyTokenHash
-        datetime issuedAt
-        datetime createdAt
-        datetime expiresAt
-        datetime revokedAt
-        boolean revoked
-        string ipAddress
-        string userAgent
-    }
-
-    AUDIT_EVENTS {
-        bigint id PK
-        string actorEmail
-        string actorRole
-        string targetType
-        string targetId
-        string action
-        text beforeState
-        text afterState
-        datetime occurredAt
-        string ipAddress
-        string userAgent
-        text justification
-    }
-
-    CODE_EXECUTIONS {
-        bigint id PK
-        int userId
-        string language
-        text sourceCode
-        text stdin
-        text output
-        text error
-        int statusCode
-        string statusDescription
-        string memory
-        string cpuTime
-        datetime executedAt
-    }
+    InstructorFlow --> R1
+    StudentFlow --> R1
 ```
 
----
+### Simplified Version (For Presentation Slides)
+
+```mermaid
+flowchart LR
+    subgraph Admin["Admin"]
+        AD1["Create Course"]
+        AD2["Assign to Instructor"]
+        AD3["Create Assessment"]
+        AD4["Manage Users & Enrollments"]
+    end
+
+    subgraph Instructor["Instructor"]
+        INS1["Manage Course Content<br/>(Modules, Lessons, Quizzes)"]
+        INS2["Manage Assessment<br/>(Questions, Slots, Policy)"]
+        INS3["Live Monitor Proctoring"]
+        INS4["Review & Grade Submissions"]
+    end
+
+    subgraph Student["Student"]
+        ST1["Enroll & Learn"]
+        ST2["Take Quizzes"]
+        ST3["Book Exam Slot"]
+        ST4["Attend Proctored Exam"]
+        ST5["View Results & Feedback"]
+    end
+
+    subgraph AI["AI Proctoring"]
+        AI1["YOLOv8\nObject Detection"]
+        AI2["MediaPipe\nHead Pose Tracking"]
+        AI3["DeepFace\nFace Verification"]
+        AI4["Audio Analyzer\nNoise/Speech"]
+    end
+
+    Admin -->|"Assigns"| Instructor
+    Admin -->|"Enrolls"| Student
+    Instructor -->|"Provides Content"| Student
+    Instructor -->|"Monitors"| Student
+    Student -->|"Submits"| Instructor
+    Student -->|"Streams"| AI
+    AI -->|"Violations"| Instructor
+```
+
+### Detailed User Journey Timeline
+
+```mermaid
+flowchart TD
+    Start[Project Start] --> Phase1[Phase 1: Setup]
+    Phase1 --> P1A[Admin: Creates Course & Assessment]
+    P1A --> P1B[Admin: Assigns to Instructor]
+    P1B --> P1C[Admin: Enrolls Students]
+
+    Phase1 --> Phase2[Phase 2: Content Creation]
+    Phase2 --> P2A[Instructor: Adds Modules/Lessons/Quizzes]
+    P2A --> P2B[Instructor: Adds Coding Questions & Test Cases]
+    P2B --> P2C[Instructor: Creates Exam Slots & Sets Proctoring Policy]
+
+    Phase2 --> Phase3[Phase 3: Student Learning]
+    Phase3 --> P3A[Student: Enrolls in Course]
+    P3A --> P3B[Student: Learns via Videos/PDFs/Text]
+    P3B --> P3C[Student: Takes Quizzes & Gets Auto-Graded]
+
+    Phase3 --> Phase4[Phase 4: Exam Booking]
+    Phase4 --> P4A[Student: Views Available Assessments]
+    P4A --> P4B[Student: Books a Slot]
+
+    Phase4 --> Phase5[Phase 5: Exam & Proctoring]
+    Phase5 --> P5A[Student: Starts Exam with Camera/Mic]
+    P5A --> P5B[AI Engine: Analyzes Frames & Audio]
+    P5B --> P5C[Instructor: Live Monitoring Dashboard]
+    P5C --> P5D[Instructor: Takes Actions if Needed]
+
+    Phase5 --> Phase6[Phase 6: Evaluation]
+    Phase6 --> P6A[Student: Writes Code in Monaco Editor]
+    P6A --> P6B[Code Compiled via JDoodle]
+    P6B --> P6C[Test Cases Evaluated (Visible + Hidden)]
+    P6C --> P6D[Score Calculated & Stored]
+
+    Phase6 --> Phase7[Phase 7: Review]
+    Phase7 --> P7A[Student: Views Results]
+    P7A --> P7B[Student: Requests Code Review]
+    P7B --> P7C[Instructor: Reviews & Provides Feedback]
+    P7C --> P7D[Instructor: Grants Reattempt if Eligible]
+
+    Phase7 --> End[Project End]
+```
 
 ## 12. Application Workflow
 
