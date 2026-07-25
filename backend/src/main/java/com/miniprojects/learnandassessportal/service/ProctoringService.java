@@ -88,6 +88,15 @@ public class ProctoringService {
     @Value("${ai.service.model-version:}")
     private String aiModelVersion;
 
+    @Value("${ai.service.health-check-timeout-seconds:5}")
+    private long healthCheckTimeoutSeconds;
+
+    @Value("${ai.service.circuit-breaker.reset-seconds:30}")
+    private long circuitBreakerResetSeconds;
+
+    @Value("${ai.service.circuit-breaker.failure-threshold:5}")
+    private int circuitBreakerFailureThreshold;
+
     private static final SecureRandom SECURE_RANDOM = new SecureRandom();
     private static final int AI_ANALYZE_MAX_RETRIES = 3;
     private static final long AI_RETRY_BACKOFF_MS = 250;
@@ -138,11 +147,81 @@ public class ProctoringService {
     private static final int DEFAULT_HEARTBEAT_TIMEOUT_SECONDS = 30;
     private final Map<String, Long> aiUnavailableWarningAt = new ConcurrentHashMap<>();
     private final Map<String, Boolean> warningThresholdNotified = new ConcurrentHashMap<>();
+    private final Map<String, AiCircuitBreakerState> aiCircuitBreakers = new ConcurrentHashMap<>();
+
+    private static class AiCircuitBreakerState {
+        volatile boolean open;
+        volatile int consecutiveFailures;
+        volatile long openedAt;
+        volatile long lastFailureAt;
+    }
 
     private static Set<String> mergeTerminationReasons(Set<String> baseReasons, String... additionalReasons) {
         Set<String> merged = new LinkedHashSet<>(baseReasons);
         merged.addAll(Arrays.asList(additionalReasons));
         return Set.copyOf(merged);
+    }
+
+    /**
+     * Checks whether the AI service circuit breaker is open for the given
+     * session. If open and the reset interval has elapsed, transitions to
+     * half-open (returns false so a probe call can be made).
+     */
+    private boolean isAiCircuitOpen(String sessionId) {
+        AiCircuitBreakerState state = aiCircuitBreakers.get(sessionId);
+        if (state == null || !state.open) {
+            return false;
+        }
+        if (System.currentTimeMillis() - state.openedAt > circuitBreakerResetSeconds * 1000L) {
+            state.open = false;
+            state.consecutiveFailures = 0;
+            return false;
+        }
+        return true;
+    }
+
+    /**
+     * Records an AI service failure for the session-level circuit breaker.
+     * Opens the breaker once the consecutive failure threshold is reached.
+     */
+    private void recordAiFailure(String sessionId) {
+        AiCircuitBreakerState state = aiCircuitBreakers.computeIfAbsent(sessionId, k -> new AiCircuitBreakerState());
+        state.consecutiveFailures++;
+        state.lastFailureAt = System.currentTimeMillis();
+        if (state.consecutiveFailures >= circuitBreakerFailureThreshold) {
+            state.open = true;
+            state.openedAt = System.currentTimeMillis();
+            log.warn("AI circuit breaker opened for session {} after {} consecutive failures",
+                    sessionId, state.consecutiveFailures);
+        }
+    }
+
+    /**
+     * Records an AI service success for the session-level circuit breaker,
+     * resetting the failure count.
+     */
+    private void recordAiSuccess(String sessionId) {
+        AiCircuitBreakerState state = aiCircuitBreakers.get(sessionId);
+        if (state != null) {
+            state.consecutiveFailures = 0;
+            state.open = false;
+        }
+    }
+
+    /**
+     * Verifies the AI service is reachable before starting an AI-proctored session.
+     * Throws if the service is unavailable, preventing the session from starting
+     * without AI monitoring.
+     */
+    private void enforceAiServiceHealth() {
+        try {
+            aiProctoringGateway.health();
+        } catch (Exception ex) {
+            log.error("AI service health check failed: {}", ex.getMessage());
+            throw new ResponseStatusException(
+                    HttpStatus.SERVICE_UNAVAILABLE,
+                    "AI proctoring service is currently unavailable. Please try again later or contact support.");
+        }
     }
 
     @Scheduled(fixedDelay = 10000)
@@ -277,6 +356,10 @@ public class ProctoringService {
         boolean aiEnabled = policyFlag(assessmentPolicy, "aiProctoring", true);
         boolean singleDeviceLogin = policyFlag(assessmentPolicy, "singleDeviceLogin", true);
 
+        if (aiEnabled) {
+            enforceAiServiceHealth();
+        }
+
         enforceNoRejoinAfterViolationTermination(assessment.getAssessmentId(), student.getUserId());
 
         if (singleDeviceLogin) {
@@ -384,26 +467,23 @@ public class ProctoringService {
         Double faceConfidence = null;
         Double aiThreshold = null;
         double effectiveThreshold = validateConfidenceThreshold(identityConfidenceThreshold);
-        boolean identityVerified = true;
+        boolean identityVerified = false;
 
         if (isAiMonitoringEnabled(session)) {
-            try {
-                startAiSession(session);
-                Map<String, Object> aiFaceResult = registerFaceInAi(session.getSessionId(), request.getFrameBase64());
-                faceConfidence = toDouble(aiFaceResult.get("faceConfidence"));
-                aiThreshold = toDouble(aiFaceResult.get("confidenceThreshold"));
-                effectiveThreshold = aiThreshold != null
-                        ? validateConfidenceThreshold(aiThreshold)
-                        : validateConfidenceThreshold(identityConfidenceThreshold);
-                identityVerified = Boolean.TRUE.equals(aiFaceResult.get("identityVerified"));
+            startAiSession(session, request.getFrameBase64());
+            Map<String, Object> aiFaceResult = registerFaceInAi(session.getSessionId(), request.getFrameBase64());
+            faceConfidence = toDouble(aiFaceResult.get("faceConfidence"));
+            aiThreshold = toDouble(aiFaceResult.get("confidenceThreshold"));
+            effectiveThreshold = aiThreshold != null
+                    ? validateConfidenceThreshold(aiThreshold)
+                    : validateConfidenceThreshold(identityConfidenceThreshold);
+            identityVerified = Boolean.TRUE.equals(aiFaceResult.get("identityVerified"));
 
-                if (faceConfidence != null) {
-                    identityVerified = identityVerified && faceConfidence >= effectiveThreshold;
-                }
-            } catch (Exception e) {
-                log.warn("AI service unavailable during face registration for session {}: {}",
-                        session.getSessionId(), e.getMessage());
+            if (faceConfidence != null) {
+                identityVerified = identityVerified && faceConfidence >= effectiveThreshold;
             }
+        } else {
+            identityVerified = true;
         }
 
         publishSessionState(session, "FACE_REGISTERED");
@@ -737,6 +817,16 @@ public class ProctoringService {
                     .build();
         }
 
+        if (isAiCircuitOpen(session.getSessionId())) {
+            recordAiFailure(session.getSessionId());
+            return AnalyzeFrameResponse.builder()
+                    .sessionId(session.getSessionId())
+                    .processingMs(0L)
+                    .totalViolations(session.getTotalViolations())
+                    .violations(List.of())
+                    .build();
+        }
+
         Map<String, Object> aiResponse = callAiService(session, request);
         validateAiResponseIntegrity(session.getSessionId(), aiResponse);
         if (Boolean.TRUE.equals(aiResponse.get("aiUnavailable"))) {
@@ -836,6 +926,16 @@ public class ProctoringService {
 
         if (!isAiMonitoringEnabled(session) || !isAudioMonitoringEnabled(session)) {
             publishSessionState(session, "AI_MONITORING_DISABLED");
+            return AnalyzeFrameResponse.builder()
+                    .sessionId(session.getSessionId())
+                    .processingMs(0L)
+                    .totalViolations(session.getTotalViolations())
+                    .violations(List.of())
+                    .build();
+        }
+
+        if (isAiCircuitOpen(session.getSessionId())) {
+            recordAiFailure(session.getSessionId());
             return AnalyzeFrameResponse.builder()
                     .sessionId(session.getSessionId())
                     .processingMs(0L)
@@ -2136,6 +2236,7 @@ public class ProctoringService {
                 if (response == null || response.isEmpty()) {
                     return Map.of("processing_ms", 0, "violations", List.of());
                 }
+                recordAiSuccess(session.getSessionId());
                 return response;
             } catch (HttpStatusCodeException ex) {
                 lastError = ex;
@@ -2178,6 +2279,7 @@ public class ProctoringService {
             }
         }
 
+        recordAiFailure(session.getSessionId());
         String message = lastError == null ? "AI service unavailable" : lastError.getMessage();
         return Map.of(
                 "processing_ms", 0,
@@ -2193,19 +2295,64 @@ public class ProctoringService {
         payload.put("chunkId", request.getChunkId());
         payload.put("clientTimestamp", request.getClientTimestamp());
 
-        try {
-            Map<String, Object> response = aiProctoringGateway.analyzeAudio(payload);
-            if (response == null || response.isEmpty()) {
-                return Map.of("processing_ms", 0, "violations", List.of());
+        Exception lastError = null;
+        boolean aiReseeded = false;
+
+        for (int attempt = 1; attempt <= AI_ANALYZE_MAX_RETRIES; attempt++) {
+            try {
+                Map<String, Object> response = aiProctoringGateway.analyzeAudio(payload);
+                if (response == null || response.isEmpty()) {
+                    return Map.of("processing_ms", 0, "violations", List.of());
+                }
+                recordAiSuccess(session.getSessionId());
+                return response;
+            } catch (HttpStatusCodeException ex) {
+                lastError = ex;
+                String body = ex.getResponseBodyAsString();
+
+                boolean aiSessionMissing = ex.getStatusCode() == HttpStatus.NOT_FOUND
+                        && body != null
+                        && (body.contains("Session is not active")
+                                || body.contains("Session not found")
+                                || body.contains("SESSION_NOT_ACTIVE"));
+
+                boolean transientError = ex.getStatusCode().is5xxServerError()
+                        || ex.getStatusCode() == HttpStatus.TOO_MANY_REQUESTS
+                        || aiSessionMissing;
+
+                if (aiSessionMissing && !aiReseeded) {
+                    try {
+                        startAiSession(session);
+                        aiReseeded = true;
+                    } catch (Exception ignored) {
+                    }
+                }
+
+                if (!transientError || attempt == AI_ANALYZE_MAX_RETRIES) {
+                    break;
+                }
+            } catch (Exception ex) {
+                lastError = ex;
+                if (attempt == AI_ANALYZE_MAX_RETRIES) {
+                    break;
+                }
             }
-            return response;
-        } catch (Exception ex) {
-            return Map.of(
-                    "processing_ms", 0,
-                    "violations", List.of(),
-                    "aiUnavailable", true,
-                    "aiErrorDetail", "AI audio service unavailable: " + ex.getMessage());
+
+            try {
+                Thread.sleep(AI_RETRY_BACKOFF_MS * attempt);
+            } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
+                break;
+            }
         }
+
+        recordAiFailure(session.getSessionId());
+        String message = lastError == null ? "AI service unavailable" : lastError.getMessage();
+        return Map.of(
+                "processing_ms", 0,
+                "violations", List.of(),
+                "aiUnavailable", true,
+                "aiErrorDetail", "AI audio service unavailable: " + message);
     }
 
     private void publishAiServiceWarning(ProctoringSession session, String detail) {
@@ -2706,14 +2853,71 @@ public class ProctoringService {
     }
 
     private void startAiSession(ProctoringSession session) {
-        aiProctoringGateway.startProctoringSession(
-                session.getSessionId(),
-                session.getStudent().getUserId(),
-                session.getAssessment().getAssessmentId());
+        startAiSession(session, null);
+    }
+
+    private void startAiSession(ProctoringSession session, String referenceEmbedding) {
+        Exception lastError = null;
+        for (int attempt = 1; attempt <= AI_ANALYZE_MAX_RETRIES; attempt++) {
+            try {
+                if (referenceEmbedding != null && !referenceEmbedding.isBlank()) {
+                    aiProctoringGateway.startProctoringSessionWithFace(
+                            session.getSessionId(),
+                            session.getStudent().getUserId(),
+                            session.getAssessment().getAssessmentId(),
+                            referenceEmbedding);
+                } else {
+                    aiProctoringGateway.startProctoringSession(
+                            session.getSessionId(),
+                            session.getStudent().getUserId(),
+                            session.getAssessment().getAssessmentId());
+                }
+                return;
+            } catch (Exception ex) {
+                lastError = ex;
+                log.warn("AI session start attempt {}/{} failed for session {}: {}",
+                        attempt, AI_ANALYZE_MAX_RETRIES, session.getSessionId(), ex.getMessage());
+                if (attempt < AI_ANALYZE_MAX_RETRIES) {
+                    try {
+                        Thread.sleep(AI_RETRY_BACKOFF_MS * attempt);
+                    } catch (InterruptedException ie) {
+                        Thread.currentThread().interrupt();
+                        break;
+                    }
+                }
+            }
+        }
+        if (lastError != null) {
+            log.error("AI session start failed after {} retries for session {}: {}",
+                    AI_ANALYZE_MAX_RETRIES, session.getSessionId(), lastError.getMessage());
+        }
     }
 
     private Map<String, Object> registerFaceInAi(String sessionId, String frameBase64) {
-        return aiProctoringGateway.registerFace(sessionId, frameBase64);
+        Exception lastError = null;
+        for (int attempt = 1; attempt <= AI_ANALYZE_MAX_RETRIES; attempt++) {
+            try {
+                return aiProctoringGateway.registerFace(sessionId, frameBase64);
+            } catch (Exception ex) {
+                lastError = ex;
+                log.warn("AI face registration attempt {}/{} failed for session {}: {}",
+                        attempt, AI_ANALYZE_MAX_RETRIES, sessionId, ex.getMessage());
+                if (attempt < AI_ANALYZE_MAX_RETRIES) {
+                    try {
+                        Thread.sleep(AI_RETRY_BACKOFF_MS * attempt);
+                    } catch (InterruptedException ie) {
+                        Thread.currentThread().interrupt();
+                        break;
+                    }
+                }
+            }
+        }
+        Map<String, Object> fallback = new HashMap<>();
+        fallback.put("identityVerified", false);
+        fallback.put("faceConfidence", 0.0);
+        fallback.put("confidenceThreshold", identityConfidenceThreshold);
+        log.warn("AI face registration failed after {} retries for session {}", AI_ANALYZE_MAX_RETRIES, sessionId);
+        return fallback;
     }
 
     private ProctoringSession validateSessionOwnership(String sessionId, String studentEmail) {
