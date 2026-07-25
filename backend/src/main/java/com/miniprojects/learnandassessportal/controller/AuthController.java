@@ -231,7 +231,8 @@ public class AuthController {
         String email = jwtUtils.getEmailFromToken(token);
         String role = jwtUtils.getRoleFromToken(token);
         Integer userId = jwtUtils.getUserIdFromToken(token);
-        return ResponseEntity.ok(Map.of("email", email, "role", role, "userId", userId));
+        String fullName = jwtUtils.getFullNameFromToken(token);
+        return ResponseEntity.ok(Map.of("email", email, "role", role, "userId", userId, "fullName", fullName != null ? fullName : ""));
     }
 
     @PostMapping("/refresh")

@@ -1,0 +1,505 @@
+package com.miniprojects.learnandassessportal.controller;
+
+import com.miniprojects.learnandassessportal.dto.ChangePasswordRequest;
+import com.miniprojects.learnandassessportal.dto.ProfileResponse;
+import com.miniprojects.learnandassessportal.dto.ProfileUpdateRequest;
+import com.miniprojects.learnandassessportal.model.*;
+import com.miniprojects.learnandassessportal.repository.*;
+import com.miniprojects.learnandassessportal.service.CodingProfileService;
+import com.miniprojects.learnandassessportal.utils.JwtUtils;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.web.bind.annotation.*;
+import org.springframework.web.multipart.MultipartFile;
+import org.springframework.web.server.ResponseStatusException;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.util.*;
+import java.util.stream.Collectors;
+
+@RestController
+@RequestMapping("/api/profile")
+public class ProfileController {
+
+    @Autowired
+    private UserRepository userRepository;
+    @Autowired
+    private CourseRepository courseRepository;
+    @Autowired
+    private CourseEnrollmentRepository enrollmentRepository;
+    @Autowired
+    private AssessmentRepository assessmentRepository;
+    @Autowired
+    private AssessmentResultRepository assessmentResultRepository;
+    @Autowired
+    private QuizAttemptRepository quizAttemptRepository;
+    @Autowired
+    private JwtUtils jwtUtils;
+    @Autowired
+    private PasswordEncoder passwordEncoder;
+    @Autowired
+    private CodingProfileService codingProfileService;
+    @Autowired
+    private CodingProfileRepository codingProfileRepository;
+    @Autowired
+    private AssessmentSlotRepository assessmentSlotRepository;
+    @Autowired
+    private ProctoringSessionRepository proctoringSessionRepository;
+    @Autowired
+    private ProctoringViolationRepository proctoringViolationRepository;
+
+    @Value("${app.upload-dir:uploads}")
+    private String uploadDir;
+
+    private User authenticate(HttpServletRequest request) {
+        String token = extractTokenFromCookies(request);
+        if (token == null || !jwtUtils.validateToken(token)) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Not authenticated");
+        }
+        Integer userId = jwtUtils.getUserIdFromToken(token);
+        return userRepository.findById(userId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found"));
+    }
+
+    @GetMapping("/me")
+    public ResponseEntity<ProfileResponse> getProfile(HttpServletRequest request) {
+        User user = authenticate(request);
+        ProfileResponse response = ProfileResponse.fromUser(user);
+
+        switch (user.getRole()) {
+            case STUDENT:
+                response.setEnrolledCoursesCount((long) enrollmentRepository.findByStudent_UserId(user.getUserId()).size());
+                response.setCompletedAssessmentsCount((long) assessmentResultRepository.findByStudent_UserIdOrderByCompletedAtDesc(user.getUserId()).size());
+                response.setQuizAttemptsCount((long) quizAttemptRepository.findByStudent_UserIdOrderByAttemptDateDesc(user.getUserId()).size());
+                break;
+            case INSTRUCTOR:
+                response.setCoursesTaughtCount((long) courseRepository.findByInstructor_Email(user.getEmail()).size());
+                response.setAssessmentsCreatedCount((long) assessmentRepository.findByInstructor_EmailOrderByScheduledAtDesc(user.getEmail()).size());
+                break;
+            case ADMIN:
+                response.setTotalUsersCount(userRepository.count());
+                response.setTotalCoursesCount(courseRepository.count());
+                response.setTotalAssessmentsCount(assessmentRepository.count());
+                break;
+        }
+
+        return ResponseEntity.ok(response);
+    }
+
+    @PutMapping("/me")
+    public ResponseEntity<ProfileResponse> updateProfile(@RequestBody ProfileUpdateRequest request,
+                                                          HttpServletRequest httpRequest) {
+        User user = authenticate(httpRequest);
+
+        if (request.getFullName() != null && !request.getFullName().isBlank()) {
+            user.setFullName(request.getFullName().trim());
+        }
+        if (request.getPhone() != null) {
+            user.setPhone(request.getPhone().trim());
+        }
+        if (request.getBio() != null) {
+            user.setBio(request.getBio().trim());
+        }
+        if (request.getDepartment() != null) {
+            user.setDepartment(request.getDepartment().trim());
+        }
+        if (request.getAvatarUrl() != null) {
+            user.setAvatarUrl(request.getAvatarUrl().trim());
+        }
+        if (request.getRollNumber() != null) {
+            user.setRollNumber(request.getRollNumber().trim());
+        }
+        if (request.getEmployeeId() != null) {
+            user.setEmployeeId(request.getEmployeeId().trim());
+        }
+        if (request.getProgram() != null) {
+            user.setProgram(request.getProgram().trim());
+        }
+        if (request.getYear() != null) {
+            user.setYear(request.getYear().trim());
+        }
+        if (request.getSemester() != null) {
+            user.setSemester(request.getSemester().trim());
+        }
+        if (request.getDesignation() != null) {
+            user.setDesignation(request.getDesignation().trim());
+        }
+
+        user = userRepository.save(user);
+        ProfileResponse response = ProfileResponse.fromUser(user);
+        return ResponseEntity.ok(response);
+    }
+
+    @PutMapping("/me/password")
+    public ResponseEntity<?> changePassword(@RequestBody ChangePasswordRequest request,
+                                             HttpServletRequest httpRequest) {
+        if (request.getCurrentPassword() == null || request.getCurrentPassword().isBlank()) {
+            return ResponseEntity.badRequest().body(Map.of("message", "Current password is required"));
+        }
+        if (request.getNewPassword() == null || request.getNewPassword().length() < 8 ||
+                !request.getNewPassword().matches(".*[A-Z].*") || !request.getNewPassword().matches(".*\\d.*")) {
+            return ResponseEntity.badRequest().body(Map.of("message",
+                    "New password must be at least 8 characters with at least one uppercase letter and one digit"));
+        }
+
+        User user = authenticate(httpRequest);
+
+        if (!passwordEncoder.matches(request.getCurrentPassword(), user.getPasswordHash())) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of("message", "Current password is incorrect"));
+        }
+
+        user.setPasswordHash(passwordEncoder.encode(request.getNewPassword()));
+        userRepository.save(user);
+
+        return ResponseEntity.ok(Map.of("message", "Password changed successfully"));
+    }
+
+    @GetMapping("/stats")
+    public ResponseEntity<?> getStats(HttpServletRequest request) {
+        User user = authenticate(request);
+
+        switch (user.getRole()) {
+            case STUDENT:
+                return ResponseEntity.ok(Map.of(
+                        "enrolledCourses", enrollmentRepository.findByStudent_UserId(user.getUserId()).size(),
+                        "completedAssessments", assessmentResultRepository.findByStudent_UserIdOrderByCompletedAtDesc(user.getUserId()).size(),
+                        "quizAttempts", quizAttemptRepository.findByStudent_UserIdOrderByAttemptDateDesc(user.getUserId()).size()
+                ));
+            case INSTRUCTOR:
+                return ResponseEntity.ok(Map.of(
+                        "coursesTaught", courseRepository.findByInstructor_Email(user.getEmail()).size(),
+                        "assessmentsCreated", assessmentRepository.findByInstructor_EmailOrderByScheduledAtDesc(user.getEmail()).size()
+                ));
+            case ADMIN:
+                return ResponseEntity.ok(Map.of(
+                        "totalUsers", userRepository.count(),
+                        "totalCourses", courseRepository.count(),
+                        "totalAssessments", assessmentRepository.count()
+                ));
+            default:
+                return ResponseEntity.ok(Map.of());
+        }
+    }
+
+    @PostMapping("/me/avatar")
+    public ResponseEntity<?> uploadAvatar(@RequestParam("file") MultipartFile file,
+                                           HttpServletRequest request) {
+        if (file.isEmpty()) {
+            return ResponseEntity.badRequest().body(Map.of("message", "File is required"));
+        }
+
+        String contentType = file.getContentType();
+        if (contentType == null || !contentType.startsWith("image/")) {
+            return ResponseEntity.badRequest().body(Map.of("message", "Only image files are allowed"));
+        }
+
+        try {
+            User user = authenticate(request);
+            Path uploadPath = Paths.get(uploadDir, "avatars");
+            if (!Files.exists(uploadPath)) {
+                Files.createDirectories(uploadPath);
+            }
+
+            String extension = "";
+            String originalName = file.getOriginalFilename();
+            if (originalName != null && originalName.contains(".")) {
+                extension = originalName.substring(originalName.lastIndexOf("."));
+            }
+            String filename = "avatar_" + user.getUserId() + "_" + UUID.randomUUID() + extension;
+            Path filePath = uploadPath.resolve(filename);
+            Files.copy(file.getInputStream(), filePath);
+
+            String avatarUrl = "/uploads/avatars/" + filename;
+            user.setAvatarUrl(avatarUrl);
+            userRepository.save(user);
+
+            return ResponseEntity.ok(Map.of("avatarUrl", avatarUrl));
+        } catch (IOException e) {
+            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
+                    .body(Map.of("message", "Failed to upload avatar"));
+        }
+    }
+
+    @DeleteMapping("/me/avatar")
+    public ResponseEntity<?> removeAvatar(HttpServletRequest request) {
+        User user = authenticate(request);
+        String currentUrl = user.getAvatarUrl();
+        if (currentUrl == null || currentUrl.isBlank()) {
+            return ResponseEntity.ok(Map.of("message", "No avatar to remove"));
+        }
+        try {
+            String filename = currentUrl.substring(currentUrl.lastIndexOf("/") + 1);
+            Path filePath = Paths.get(uploadDir, "avatars", filename);
+            Files.deleteIfExists(filePath);
+        } catch (IOException ignored) {}
+        user.setAvatarUrl(null);
+        userRepository.save(user);
+        return ResponseEntity.ok(Map.of("message", "Avatar removed"));
+    }
+
+    // ─── Coding Profiles ─────────────────────────────────────────
+
+    @GetMapping("/coding")
+    public ResponseEntity<?> getCodingProfile(HttpServletRequest request) {
+        User user = authenticate(request);
+        CodingProfile cp = codingProfileService.getOrCreate(user);
+        Map<String, Object> resp = new HashMap<>();
+        resp.put("leetcodeUsername", cp.getLeetcodeUsername());
+        resp.put("leetcodeRating", cp.getLeetcodeRating());
+        resp.put("leetcodeGlobalRank", cp.getLeetcodeGlobalRank());
+        resp.put("leetcodeProblemsSolved", cp.getLeetcodeProblemsSolved());
+        resp.put("leetcodeEasySolved", cp.getLeetcodeEasySolved());
+        resp.put("leetcodeMediumSolved", cp.getLeetcodeMediumSolved());
+        resp.put("leetcodeHardSolved", cp.getLeetcodeHardSolved());
+        resp.put("leetcodeContestRating", cp.getLeetcodeContestRating());
+        resp.put("leetcodeLastFetched", cp.getLeetcodeLastFetched());
+        resp.put("githubUsername", cp.getGithubUsername());
+        resp.put("githubPublicRepos", cp.getGithubPublicRepos());
+        resp.put("githubFollowers", cp.getGithubFollowers());
+        resp.put("githubFollowing", cp.getGithubFollowing());
+        resp.put("githubContributions", cp.getGithubContributions());
+        resp.put("githubTotalStars", cp.getGithubTotalStars());
+        resp.put("githubTotalForks", cp.getGithubTotalForks());
+        resp.put("githubPinnedRepos", cp.getGithubPinnedRepos());
+        resp.put("githubLastFetched", cp.getGithubLastFetched());
+        resp.put("linkedinUrl", cp.getLinkedinUrl());
+        resp.put("leetcodeTotalSubmissions", cp.getLeetcodeTotalSubmissions());
+        resp.put("leetcodeAcceptedSubmissions", cp.getLeetcodeAcceptedSubmissions());
+        resp.put("leetcodeContestHistory", cp.getLeetcodeContestHistory());
+        resp.put("leetcodeSubmissionCalendar", cp.getLeetcodeSubmissionCalendar());
+        resp.put("githubLanguages", cp.getGithubLanguages());
+        resp.put("githubRecentActivity", cp.getGithubRecentActivity());
+        return ResponseEntity.ok(resp);
+    }
+
+    @PutMapping("/coding")
+    public ResponseEntity<?> updateCodingProfile(@RequestBody Map<String, String> body,
+                                                  HttpServletRequest request) {
+        User user = authenticate(request);
+        String leetcode = body.get("leetcodeUsername");
+        String github = body.get("githubUsername");
+        String linkedin = body.get("linkedinUrl");
+        CodingProfile cp = codingProfileService.updateUsernames(user, leetcode, github, linkedin);
+        return ResponseEntity.ok(Map.of("message", "Coding profiles updated"));
+    }
+
+    @PostMapping("/coding/leetcode/refresh")
+    public ResponseEntity<?> refreshLeetCode(HttpServletRequest request) {
+        User user = authenticate(request);
+        try {
+            CodingProfile cp = codingProfileService.refreshLeetCode(user);
+            return ResponseEntity.ok(Map.of("message", "LeetCode data refreshed"));
+        } catch (IllegalStateException e) {
+            return ResponseEntity.badRequest().body(Map.of("message", e.getMessage()));
+        } catch (Exception e) {
+            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
+                    .body(Map.of("message", "Failed to refresh LeetCode data: " + e.getMessage()));
+        }
+    }
+
+    @PostMapping("/coding/github/refresh")
+    public ResponseEntity<?> refreshGitHub(HttpServletRequest request) {
+        User user = authenticate(request);
+        try {
+            CodingProfile cp = codingProfileService.refreshGitHub(user);
+            return ResponseEntity.ok(Map.of("message", "GitHub data refreshed"));
+        } catch (IllegalStateException e) {
+            return ResponseEntity.badRequest().body(Map.of("message", e.getMessage()));
+        } catch (Exception e) {
+            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
+                    .body(Map.of("message", "Failed to refresh GitHub data: " + e.getMessage()));
+        }
+    }
+
+    // ─── Learning Dashboard (Student) ────────────────────────────
+
+    @GetMapping("/dashboard/learning")
+    public ResponseEntity<?> getLearningDashboard(HttpServletRequest request) {
+        User user = authenticate(request);
+        if (user.getRole() != User.Role.STUDENT) {
+            return ResponseEntity.ok(Map.of("message", "Not available for this role"));
+        }
+
+        List<CourseEnrollment> enrollments = enrollmentRepository.findByStudent_UserId(user.getUserId());
+        long enrolled = enrollments.size();
+        long completed = enrollments.stream().filter(CourseEnrollment::getCompleted).count();
+        double progress = enrolled > 0 ? (completed * 100.0 / enrolled) : 0;
+
+        List<QuizAttempt> quizAttempts = quizAttemptRepository.findByStudent_UserIdOrderByAttemptDateDesc(user.getUserId());
+        int practiceSessions = (int) quizAttempts.stream()
+                .map(QuizAttempt::getAttemptDate)
+                .distinct()
+                .count();
+
+        return ResponseEntity.ok(Map.of(
+                "coursesEnrolled", enrolled,
+                "coursesCompleted", completed,
+                "learningProgress", Math.round(progress * 10.0) / 10.0,
+                "practiceSessions", practiceSessions,
+                "certificatesEarned", 0L
+        ));
+    }
+
+    // ─── Assessment Dashboard (Student) ──────────────────────────
+
+    @GetMapping("/dashboard/assessment")
+    public ResponseEntity<?> getAssessmentDashboard(HttpServletRequest request) {
+        User user = authenticate(request);
+        if (user.getRole() != User.Role.STUDENT) {
+            return ResponseEntity.ok(Map.of("message", "Not available for this role"));
+        }
+
+        List<AssessmentResult> results = assessmentResultRepository.findByStudent_UserIdOrderByCompletedAtDesc(user.getUserId());
+        long totalTaken = results.size();
+        double avgScore = results.stream().mapToDouble(AssessmentResult::getPercentage).average().orElse(0);
+        double highestScore = results.stream().mapToDouble(AssessmentResult::getPercentage).max().orElse(0);
+        long passed = results.stream().filter(r -> r.getPercentage() >= 40).count();
+        double passRate = totalTaken > 0 ? (passed * 100.0 / totalTaken) : 0;
+        int totalAttempts = results.stream().mapToInt(AssessmentResult::getAttemptNumber).sum();
+
+        List<AssessmentSlot> upcomingSlots = assessmentSlotRepository.findByStudent_UserIdOrderByBookedAtDesc(user.getUserId())
+                .stream()
+                .filter(s -> s.getSlotDate() != null && s.getSlotDate().isAfter(LocalDate.now()))
+                .collect(Collectors.toList());
+
+        return ResponseEntity.ok(Map.of(
+                "assessmentsTaken", totalTaken,
+                "upcomingAssessments", (long) upcomingSlots.size(),
+                "averageScore", Math.round(avgScore * 10.0) / 10.0,
+                "highestScore", Math.round(highestScore * 10.0) / 10.0,
+                "passRate", Math.round(passRate * 10.0) / 10.0,
+                "totalAttempts", totalAttempts
+        ));
+    }
+
+    // ─── AI Proctoring Dashboard (Student) ───────────────────────
+
+    @GetMapping("/dashboard/proctoring")
+    public ResponseEntity<?> getProctoringDashboard(HttpServletRequest request) {
+        User user = authenticate(request);
+        if (user.getRole() != User.Role.STUDENT) {
+            return ResponseEntity.ok(Map.of("message", "Not available for this role"));
+        }
+
+        List<ProctoringSession> sessions = proctoringSessionRepository.findByStudent_UserIdOrderByStartedAtDesc(user.getUserId());
+        long totalProctored = sessions.size();
+
+        if (totalProctored == 0) {
+            return ResponseEntity.ok(Map.of(
+                    "totalProctored", 0L,
+                    "cleanAssessments", 0L,
+                    "violationsDetected", 0L,
+                    "suspiciousAssessments", 0L,
+                    "lastProctored", null,
+                    "complianceScore", 100.0
+            ));
+        }
+
+        long cleanSessions = sessions.stream().filter(s -> s.getTotalViolations() == null || s.getTotalViolations() == 0).count();
+        long suspiciousSessions = sessions.stream().filter(ProctoringSession::getFlagged).count();
+        int totalViolations = sessions.stream().mapToInt(s -> s.getTotalViolations() != null ? s.getTotalViolations() : 0).sum();
+
+        double totalRisk = sessions.stream().mapToDouble(s -> s.getRiskScore() != null ? s.getRiskScore() : 0).sum();
+        double complianceScore = totalProctored > 0 ? Math.max(0, 100 - (totalRisk / totalProctored)) : 100;
+
+        String lastProctored = sessions.stream()
+                .filter(s -> s.getEndedAt() != null)
+                .max(Comparator.comparing(ProctoringSession::getEndedAt))
+                .map(s -> s.getEndedAt().toString())
+                .orElse(null);
+
+        return ResponseEntity.ok(Map.of(
+                "totalProctored", totalProctored,
+                "cleanAssessments", cleanSessions,
+                "violationsDetected", (long) totalViolations,
+                "suspiciousAssessments", suspiciousSessions,
+                "lastProctored", lastProctored,
+                "complianceScore", Math.round(complianceScore * 10.0) / 10.0
+        ));
+    }
+
+    // ─── Achievements (Student) ──────────────────────────────────
+
+    @GetMapping("/dashboard/achievements")
+    public ResponseEntity<?> getAchievements(HttpServletRequest request) {
+        User user = authenticate(request);
+        if (user.getRole() != User.Role.STUDENT) {
+            return ResponseEntity.ok(Map.of("message", "Not available for this role"));
+        }
+
+        List<CourseEnrollment> enrollments = enrollmentRepository.findByStudent_UserId(user.getUserId());
+        long completedCourses = enrollments.stream().filter(CourseEnrollment::getCompleted).count();
+
+        List<QuizAttempt> quizAttempts = quizAttemptRepository.findByStudent_UserIdOrderByAttemptDateDesc(user.getUserId());
+        long passingQuizAttempts = quizAttempts.stream().filter(a -> a.getPercentage() != null && a.getPercentage() >= 40).count();
+
+        Set<String> completedDates = quizAttempts.stream()
+                .filter(a -> a.getAttemptDate() != null)
+                .map(a -> a.getAttemptDate().toLocalDate().toString())
+                .collect(Collectors.toSet());
+
+        int streak = 0;
+        LocalDate check = LocalDate.now();
+        while (completedDates.contains(check.toString())) {
+            streak++;
+            check = check.minusDays(1);
+        }
+
+        List<Map<String, Object>> badges = new ArrayList<>();
+
+        if (completedCourses >= 1) {
+            badges.add(Map.of("name", "First Course Completed", "icon", "graduation", "earned", true));
+        }
+        if (completedCourses >= 3) {
+            badges.add(Map.of("name", "Course Champion", "icon", "trophy", "earned", true));
+        }
+        if (completedCourses >= 5) {
+            badges.add(Map.of("name", "Academic Excellence", "icon", "star", "earned", true));
+        }
+        if (passingQuizAttempts >= 5) {
+            badges.add(Map.of("name", "Quiz Master", "icon", "brain", "earned", true));
+        }
+        if (passingQuizAttempts >= 10) {
+            badges.add(Map.of("name", "Knowledge Seeker", "icon", "book", "earned", true));
+        }
+        if (streak >= 7) {
+            badges.add(Map.of("name", "7-Day Streak", "icon", "flame", "earned", true));
+        }
+        if (streak >= 30) {
+            badges.add(Map.of("name", "Monthly Warrior", "icon", "zap", "earned", true));
+        }
+
+        badges.add(Map.of("name", "First Assessment", "icon", "shield", "earned", !quizAttempts.isEmpty()));
+        badges.add(Map.of("name", "Perfect Score", "icon", "award", "earned",
+                quizAttempts.stream().anyMatch(a -> a.getPercentage() != null && a.getPercentage() >= 100)));
+
+        return ResponseEntity.ok(Map.of(
+                "badges", badges,
+                "learningStreak", streak,
+                "completedCourses", completedCourses,
+                "totalQuizzes", (long) quizAttempts.size()
+        ));
+    }
+
+    private String extractTokenFromCookies(HttpServletRequest request) {
+        if (request.getCookies() == null) return null;
+        for (jakarta.servlet.http.Cookie c : request.getCookies()) {
+            if ("access_token".equals(c.getName())) return c.getValue();
+        }
+        for (jakarta.servlet.http.Cookie c : request.getCookies()) {
+            if ("jwt".equals(c.getName())) return c.getValue();
+        }
+        return null;
+    }
+}

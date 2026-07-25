@@ -46,6 +46,7 @@ public class JwtUtils {
                 .subject(user.getEmail())
                 .claim("role", user.getRole().toString())
                 .claim("userId", user.getUserId())
+                .claim("fullName", user.getFullName())
                 .issuedAt(new Date())
                 .expiration(new Date(System.currentTimeMillis() + accessTokenExpiryMs))
                 .signWith(jwtSecretKey)
@@ -60,6 +61,11 @@ public class JwtUtils {
     public String getRoleFromToken(String token) {
         Claims claims = parseClaims(token);
         return (String) claims.get("role");
+    }
+
+    public String getFullNameFromToken(String token) {
+        Claims claims = parseClaims(token);
+        return (String) claims.get("fullName");
     }
 
     public Integer getUserIdFromToken(String token) {

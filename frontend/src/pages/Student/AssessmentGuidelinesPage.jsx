@@ -53,6 +53,7 @@ export default function AssessmentGuidelinesPage() {
         webcamReady: false,
         screenReady: false,
       });
+      toast.success('Assessment session started successfully');
       navigate(`/student/assessment/${assessmentId}/exam`, {
         state: { sessionId: session.sessionId, remainingMinutes: session.remainingMinutes },
       });

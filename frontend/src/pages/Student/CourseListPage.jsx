@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { BookOpen, Users, PlayCircle, UserPlus, UserMinus, CheckCircle } from 'lucide-react';
@@ -6,8 +7,10 @@ import { toast } from 'react-hot-toast';
 import EmptyState from '../../components/ui/EmptyState';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
 import CourseCard from '../../components/common/CourseCard';
+import ConfirmDialog from '../../components/common/ConfirmDialog';
 
 export default function CourseListPage() {
+  const [confirmUnenrollId, setConfirmUnenrollId] = useState(null);
   const queryClient = useQueryClient();
 
   const { data: courses, isLoading, isError } = useQuery({
@@ -92,7 +95,7 @@ export default function CourseListPage() {
                             Start Learning
                           </Link>
                           <button
-                            onClick={() => unenrollMutation.mutate(course.courseId)}
+                            onClick={() => setConfirmUnenrollId(course.courseId)}
                             className="inline-flex items-center px-3 py-2.5 border border-gray-300 text-gray-600 rounded-lg hover:bg-gray-50 transition-colors text-sm"
                           >
                             <UserMinus className="h-4 w-4" />
@@ -115,6 +118,20 @@ export default function CourseListPage() {
           </div>
         )}
       </main>
+
+      <ConfirmDialog
+        isOpen={!!confirmUnenrollId}
+        onClose={() => setConfirmUnenrollId(null)}
+        onConfirm={async () => {
+          const id = confirmUnenrollId;
+          setConfirmUnenrollId(null);
+          unenrollMutation.mutate(id);
+        }}
+        title="Unenroll from Course"
+        message="Are you sure you want to unenroll from this course? You can re-enroll later."
+        confirmLabel="Unenroll"
+        variant="danger"
+      />
     </div>
   );
 }

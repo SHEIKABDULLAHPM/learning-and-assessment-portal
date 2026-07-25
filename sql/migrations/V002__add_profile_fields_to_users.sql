@@ -1,0 +1,6 @@
+-- Add profile fields to Users table
+ALTER TABLE Users
+  ADD COLUMN phone VARCHAR(20) DEFAULT NULL AFTER createdAt,
+  ADD COLUMN bio VARCHAR(500) DEFAULT NULL AFTER phone,
+  ADD COLUMN department VARCHAR(100) DEFAULT NULL AFTER bio,
+  ADD COLUMN avatar_url VARCHAR(500) DEFAULT NULL AFTER department;

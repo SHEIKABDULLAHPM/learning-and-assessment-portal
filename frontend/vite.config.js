@@ -43,6 +43,10 @@ export default defineConfig({
         ws: true,
         rewrite: (path) => path.replace(/^\/assessment\/ws/, '/ws'),
       },
+      '/uploads': {
+        target: 'http://localhost:8081',
+        changeOrigin: true,
+      },
     },
   },
 })

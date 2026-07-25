@@ -20,6 +20,7 @@ import { POPULAR_LANGUAGES } from '../../features/coding/codeService';
 import { DEFAULT_STARTER_CODE } from '../../features/coding/practice';
 import { isAiProctoringEnabled } from '../../features/proctoring/proctoringPolicy';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
+import ConfirmDialog from '../../components/common/ConfirmDialog';
 import ExamTimer from '../../components/assessment/ExamTimer';
     import AssessmentQuestionPanel from '../../components/assessment/AssessmentQuestionPanel';
 import toast from 'react-hot-toast';
@@ -100,6 +101,7 @@ export default function SecureAssessmentPage() {
   const [securityWarningCount, setSecurityWarningCount] = useState(0);
   const [securityViolationCount, setSecurityViolationCount] = useState(0);
   const [securityGuidance, setSecurityGuidance] = useState('');
+  const [showFinishConfirm, setShowFinishConfirm] = useState(false);
   const violationToastAtRef = useRef({});
   const forcedExitHandledRef = useRef(false);
   const backNavBlockedToastAtRef = useRef(0);
@@ -424,6 +426,7 @@ export default function SecureAssessmentPage() {
     mutationFn: (data) => runAssessmentCode(data),
     onSuccess: (result) => {
       setTestResults((prev) => ({ ...prev, [currentQuestionId]: result }));
+      toast.success('Code executed successfully');
     },
     onError: (err) => {
       toast.error(err.response?.data?.message || 'Code execution failed');
@@ -489,10 +492,7 @@ export default function SecureAssessmentPage() {
       toast.error('You must submit at least one question before finishing');
       return;
     }
-    if (!window.confirm('Are you sure you want to finish the assessment? This action cannot be undone.')) {
-      return;
-    }
-    finishMutation.mutate();
+    setShowFinishConfirm(true);
   };
 
   const handleTimeUp = () => {
@@ -890,6 +890,18 @@ export default function SecureAssessmentPage() {
         </div>
       </div>
 
+      <ConfirmDialog
+        isOpen={showFinishConfirm}
+        onClose={() => setShowFinishConfirm(false)}
+        onConfirm={async () => {
+          setShowFinishConfirm(false);
+          finishMutation.mutate();
+        }}
+        title="Finish Assessment"
+        message="Are you sure you want to finish the assessment? This action cannot be undone."
+        confirmLabel="Finish"
+        variant="primary"
+      />
     </div>
   );
 }

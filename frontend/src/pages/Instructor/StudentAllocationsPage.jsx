@@ -11,6 +11,7 @@ import {
 } from '../../features/assessment/assessmentService';
 import api from '../../lib/axios';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
+import ConfirmDialog from '../../components/common/ConfirmDialog';
 import toast from 'react-hot-toast';
 
 export default function StudentAllocationsPage() {
@@ -19,6 +20,7 @@ export default function StudentAllocationsPage() {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [dateFilter, setDateFilter] = useState('');
+  const [confirmDeleteSlotId, setConfirmDeleteSlotId] = useState(null);
   const [newBooking, setNewBooking] = useState({
     studentEmail: '',
     slotDate: '',
@@ -289,9 +291,7 @@ export default function StudentAllocationsPage() {
                   </td>
                   <td className="px-5 py-3 text-right">
                     <button
-                      onClick={() => {
-                        if (confirm('Delete this booking?')) deleteMutation.mutate(slot.slotId);
-                      }}
+                      onClick={() => setConfirmDeleteSlotId(slot.slotId)}
                       className="inline-flex items-center gap-1 px-2 py-1 text-xs text-red-600 hover:bg-red-50 rounded"
                     >
                       <Trash2 className="h-3.5 w-3.5" /> Delete
@@ -303,6 +303,20 @@ export default function StudentAllocationsPage() {
           </table>
         </div>
       )}
+
+      <ConfirmDialog
+        isOpen={!!confirmDeleteSlotId}
+        onClose={() => setConfirmDeleteSlotId(null)}
+        onConfirm={async () => {
+          const id = confirmDeleteSlotId;
+          setConfirmDeleteSlotId(null);
+          deleteMutation.mutate(id);
+        }}
+        title="Delete Booking"
+        message="Are you sure you want to delete this booking? This action cannot be undone."
+        confirmLabel="Delete"
+        variant="danger"
+      />
     </div>
   );
 }

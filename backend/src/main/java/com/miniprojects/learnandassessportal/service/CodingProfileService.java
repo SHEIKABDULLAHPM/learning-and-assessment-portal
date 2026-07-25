@@ -1,0 +1,339 @@
+package com.miniprojects.learnandassessportal.service;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.miniprojects.learnandassessportal.model.CodingProfile;
+import com.miniprojects.learnandassessportal.model.User;
+import com.miniprojects.learnandassessportal.repository.CodingProfileRepository;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.*;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.client.RestTemplate;
+
+import java.time.LocalDateTime;
+import java.util.*;
+
+@Service
+public class CodingProfileService {
+
+    @Autowired
+    private CodingProfileRepository codingProfileRepository;
+
+    private final RestTemplate restTemplate = new RestTemplate();
+    private final ObjectMapper objectMapper = new ObjectMapper();
+
+    public CodingProfile getOrCreate(User user) {
+        return codingProfileRepository.findByUser_UserId(user.getUserId())
+                .orElseGet(() -> {
+                    CodingProfile cp = CodingProfile.builder().user(user).build();
+                    return codingProfileRepository.save(cp);
+                });
+    }
+
+    @Transactional
+    public CodingProfile updateUsernames(User user, String leetcodeUsername, String githubUsername, String linkedinUrl) {
+        CodingProfile cp = getOrCreate(user);
+        if (leetcodeUsername != null) cp.setLeetcodeUsername(leetcodeUsername);
+        if (githubUsername != null) cp.setGithubUsername(githubUsername);
+        if (linkedinUrl != null) cp.setLinkedinUrl(linkedinUrl);
+        return codingProfileRepository.save(cp);
+    }
+
+    public CodingProfile refreshLeetCode(User user) {
+        CodingProfile cp = getOrCreate(user);
+        if (cp.getLeetcodeUsername() == null || cp.getLeetcodeUsername().isBlank()) {
+            throw new IllegalStateException("LeetCode username not set");
+        }
+
+        try {
+            String username = cp.getLeetcodeUsername();
+
+            String query = "{\"query\":\"query userProfile($username: String!) { " +
+                    "matchedUser(username: $username) { " +
+                    "username profile { ranking } " +
+                    "submitStats { acSubmissionNum { difficulty count } totalSubmissionNum { difficulty count } } " +
+                    "submissionCalendar " +
+                    "} " +
+                    "userContestRanking(username: $username) { rating attendedContestsCount } " +
+                    "userContestRankingHistory(username: $username) { attended trendDirection problemsSolved totalProblems rating finishTimeInSeconds } " +
+                    "}\",\"variables\":{\"username\":\"" + username + "\"}}";
+
+            HttpHeaders headers = new HttpHeaders();
+            headers.setContentType(MediaType.APPLICATION_JSON);
+            headers.set("User-Agent", "Mozilla/5.0");
+            headers.set("Referer", "https://leetcode.com/" + username);
+
+            HttpEntity<String> entity = new HttpEntity<>(query, headers);
+
+            ResponseEntity<String> response = restTemplate.exchange(
+                    "https://leetcode.com/graphql",
+                    HttpMethod.POST,
+                    entity,
+                    String.class
+            );
+
+            if (response.getStatusCode() == HttpStatus.OK && response.getBody() != null) {
+                JsonNode root = objectMapper.readTree(response.getBody());
+                JsonNode data = root.get("data");
+                cp.setLeetcodeRawJson(response.getBody());
+
+                if (data != null && data.has("matchedUser") && !data.get("matchedUser").isNull()) {
+                    JsonNode matchedUser = data.get("matchedUser");
+
+                    JsonNode profileNode = matchedUser.get("profile");
+                    if (profileNode != null) {
+                        if (profileNode.has("ranking")) cp.setLeetcodeGlobalRank(profileNode.get("ranking").asText());
+                    }
+
+                    JsonNode submitStats = matchedUser.get("submitStats");
+                    if (submitStats != null) {
+                        if (submitStats.has("acSubmissionNum")) {
+                            int easy = 0, medium = 0, hard = 0;
+                            int acceptedSubmissions = 0;
+                            for (JsonNode node : submitStats.get("acSubmissionNum")) {
+                                String difficulty = node.get("difficulty").asText();
+                                int count = node.get("count").asInt();
+                                switch (difficulty.toLowerCase()) {
+                                    case "easy" -> easy = count;
+                                    case "medium" -> medium = count;
+                                    case "hard" -> hard = count;
+                                }
+                                if (node.has("submissions")) {
+                                    acceptedSubmissions += node.get("submissions").asInt();
+                                }
+                            }
+                            int totalSolved = easy + medium + hard;
+                            cp.setLeetcodeProblemsSolved(totalSolved);
+                            cp.setLeetcodeEasySolved(easy);
+                            cp.setLeetcodeMediumSolved(medium);
+                            cp.setLeetcodeHardSolved(hard);
+                            cp.setLeetcodeAcceptedSubmissions(acceptedSubmissions);
+                        }
+                        if (submitStats.has("totalSubmissionNum")) {
+                            int totalSubs = 0;
+                            for (JsonNode node : submitStats.get("totalSubmissionNum")) {
+                                String diff = node.get("difficulty").asText();
+                                if (!"All".equalsIgnoreCase(diff)) {
+                                    totalSubs += node.get("count").asInt();
+                                }
+                            }
+                            cp.setLeetcodeTotalSubmissions(totalSubs);
+                        }
+                    }
+
+                    if (matchedUser.has("submissionCalendar") && !matchedUser.get("submissionCalendar").isNull()) {
+                        cp.setLeetcodeSubmissionCalendar(matchedUser.get("submissionCalendar").asText());
+                    }
+                }
+
+                if (data != null && data.has("userContestRanking") && !data.get("userContestRanking").isNull()) {
+                    JsonNode contest = data.get("userContestRanking");
+                    if (contest.has("rating")) {
+                        double rating = contest.get("rating").asDouble();
+                        cp.setLeetcodeContestRating(String.format("%.0f", rating));
+                    }
+                }
+
+                if (data != null && data.has("userContestRankingHistory") && !data.get("userContestRankingHistory").isNull()) {
+                    JsonNode history = data.get("userContestRankingHistory");
+                    List<Map<String, Object>> contestHistory = new ArrayList<>();
+                    if (history.isArray()) {
+                        for (JsonNode h : history) {
+                            if (h.has("attended") && h.get("attended").asBoolean()) {
+                                Map<String, Object> entry = new HashMap<>();
+                                entry.put("rating", h.has("rating") ? h.get("rating").asDouble() : 0);
+                                entry.put("problemsSolved", h.has("problemsSolved") ? h.get("problemsSolved").asInt() : 0);
+                                entry.put("totalProblems", h.has("totalProblems") ? h.get("totalProblems").asInt() : 0);
+                                entry.put("score", h.has("score") ? h.get("score").asDouble() : 0);
+                                contestHistory.add(entry);
+                            }
+                        }
+                    }
+                    cp.setLeetcodeContestHistory(objectMapper.writeValueAsString(contestHistory));
+                }
+
+                cp.setLeetcodeLastFetched(LocalDateTime.now());
+                cp.setLeetcodeRating(null);
+                codingProfileRepository.save(cp);
+            }
+        } catch (Exception e) {
+            throw new RuntimeException("Failed to fetch LeetCode data: " + e.getMessage());
+        }
+
+        return cp;
+    }
+
+    public CodingProfile refreshGitHub(User user) {
+        CodingProfile cp = getOrCreate(user);
+        if (cp.getGithubUsername() == null || cp.getGithubUsername().isBlank()) {
+            throw new IllegalStateException("GitHub username not set");
+        }
+
+        try {
+            String username = cp.getGithubUsername();
+
+            HttpHeaders headers = new HttpHeaders();
+            headers.set("User-Agent", "Mozilla/5.0");
+            headers.set("Accept", "application/vnd.github.v3+json");
+
+            HttpEntity<String> entity = new HttpEntity<>(headers);
+
+            ResponseEntity<String> userResp = restTemplate.exchange(
+                    "https://api.github.com/users/" + username,
+                    HttpMethod.GET,
+                    entity,
+                    String.class
+            );
+
+            if (userResp.getStatusCode() == HttpStatus.OK && userResp.getBody() != null) {
+                JsonNode userData = objectMapper.readTree(userResp.getBody());
+                cp.setGithubRawJson(userResp.getBody());
+                cp.setGithubPublicRepos(userData.has("public_repos") ? userData.get("public_repos").asInt() : 0);
+                cp.setGithubFollowers(userData.has("followers") ? userData.get("followers").asInt() : 0);
+                cp.setGithubFollowing(userData.has("following") ? userData.get("following").asInt() : 0);
+
+                Calendar cal = Calendar.getInstance();
+                int currentYear = cal.get(Calendar.YEAR);
+                String since = currentYear + "-01-01T00:00:00Z";
+
+                try {
+                    ResponseEntity<String> eventsResp = restTemplate.exchange(
+                            "https://api.github.com/users/" + username + "/events?per_page=100",
+                            HttpMethod.GET,
+                            entity,
+                            String.class
+                    );
+
+                    if (eventsResp.getStatusCode() == HttpStatus.OK && eventsResp.getBody() != null) {
+                        JsonNode events = objectMapper.readTree(eventsResp.getBody());
+                        int contributions = 0;
+                        if (events.isArray()) {
+                            for (JsonNode event : events) {
+                                String createdAt = event.has("created_at") ? event.get("created_at").asText() : "";
+                                if (createdAt.startsWith(String.valueOf(currentYear))) {
+                                    contributions++;
+                                }
+                            }
+                        }
+                        cp.setGithubContributions(contributions);
+                    }
+                } catch (Exception ignored) {
+                    cp.setGithubContributions(0);
+                }
+
+                try {
+                    ResponseEntity<String> reposResp = restTemplate.exchange(
+                            "https://api.github.com/users/" + username + "/repos?sort=updated&per_page=30",
+                            HttpMethod.GET,
+                            entity,
+                            String.class
+                    );
+
+                    if (reposResp.getStatusCode() == HttpStatus.OK && reposResp.getBody() != null) {
+                        JsonNode repos = objectMapper.readTree(reposResp.getBody());
+                        List<Map<String, Object>> pinned = new ArrayList<>();
+
+                        if (repos.isArray()) {
+                            int totalStars = 0, totalForks = 0;
+                            List<JsonNode> repoList = new ArrayList<>();
+                            repos.forEach(repoList::add);
+                            repoList.sort((a, b) -> {
+                                int aStars = a.has("stargazers_count") ? a.get("stargazers_count").asInt() : 0;
+                                int bStars = b.has("stargazers_count") ? b.get("stargazers_count").asInt() : 0;
+                                return Integer.compare(bStars, aStars);
+                            });
+
+                            for (JsonNode repo : repoList) {
+                                totalStars += repo.has("stargazers_count") ? repo.get("stargazers_count").asInt() : 0;
+                                totalForks += repo.has("forks_count") ? repo.get("forks_count").asInt() : 0;
+                            }
+                            cp.setGithubTotalStars(totalStars);
+                            cp.setGithubTotalForks(totalForks);
+
+                            for (int i = 0; i < Math.min(6, repoList.size()); i++) {
+                                JsonNode repo = repoList.get(i);
+                                Map<String, Object> pin = new HashMap<>();
+                                pin.put("name", repo.has("name") ? repo.get("name").asText() : "");
+                                pin.put("description", repo.has("description") && !repo.get("description").isNull() ? repo.get("description").asText() : "");
+                                pin.put("stars", repo.has("stargazers_count") ? repo.get("stargazers_count").asInt() : 0);
+                                pin.put("forks", repo.has("forks_count") ? repo.get("forks_count").asInt() : 0);
+                                pin.put("language", repo.has("language") && !repo.get("language").isNull() ? repo.get("language").asText() : "");
+                                pin.put("url", repo.has("html_url") ? repo.get("html_url").asText() : "");
+                                pinned.add(pin);
+                            }
+                        }
+
+                        cp.setGithubPinnedRepos(objectMapper.writeValueAsString(pinned));
+                    }
+                } catch (Exception ignored) {
+                }
+
+                // Fetch language stats
+                try {
+                    ResponseEntity<String> langResp = restTemplate.exchange(
+                            "https://api.github.com/users/" + username + "/repos?per_page=100",
+                            HttpMethod.GET,
+                            entity,
+                            String.class
+                    );
+
+                    if (langResp.getStatusCode() == HttpStatus.OK && langResp.getBody() != null) {
+                        JsonNode repos = objectMapper.readTree(langResp.getBody());
+                        Map<String, Integer> langCounts = new HashMap<>();
+                        if (repos.isArray()) {
+                            for (JsonNode repo : repos) {
+                                String lang = repo.has("language") && !repo.get("language").isNull()
+                                        ? repo.get("language").asText() : "Unknown";
+                                langCounts.merge(lang, 1, Integer::sum);
+                            }
+                        }
+                        List<Map<String, Object>> languages = new ArrayList<>();
+                        langCounts.entrySet().stream()
+                                .sorted(Map.Entry.<String, Integer>comparingByValue().reversed())
+                                .forEach(e -> {
+                                    Map<String, Object> entry = new HashMap<>();
+                                    entry.put("name", e.getKey());
+                                    entry.put("count", e.getValue());
+                                    languages.add(entry);
+                                });
+                        cp.setGithubLanguages(objectMapper.writeValueAsString(languages));
+                    }
+                } catch (Exception ignored) {}
+
+                // Fetch recent activity
+                try {
+                    ResponseEntity<String> eventsResp = restTemplate.exchange(
+                            "https://api.github.com/users/" + username + "/events?per_page=10",
+                            HttpMethod.GET,
+                            entity,
+                            String.class
+                    );
+
+                    if (eventsResp.getStatusCode() == HttpStatus.OK && eventsResp.getBody() != null) {
+                        JsonNode events = objectMapper.readTree(eventsResp.getBody());
+                        List<Map<String, Object>> activity = new ArrayList<>();
+                        if (events.isArray()) {
+                            for (JsonNode event : events) {
+                                Map<String, Object> entry = new HashMap<>();
+                                entry.put("type", event.has("type") ? event.get("type").asText() : "");
+                                entry.put("createdAt", event.has("created_at") ? event.get("created_at").asText() : "");
+                                JsonNode repo = event.has("repo") ? event.get("repo") : null;
+                                entry.put("repo", repo != null && repo.has("name") ? repo.get("name").asText() : "");
+                                activity.add(entry);
+                            }
+                        }
+                        cp.setGithubRecentActivity(objectMapper.writeValueAsString(activity));
+                    }
+                } catch (Exception ignored) {}
+
+                cp.setGithubLastFetched(LocalDateTime.now());
+                codingProfileRepository.save(cp);
+            }
+        } catch (Exception e) {
+            throw new RuntimeException("Failed to fetch GitHub data: " + e.getMessage());
+        }
+
+        return cp;
+    }
+}

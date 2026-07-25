@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
+import ConfirmDialog from '../../components/common/ConfirmDialog';
 import {
   getAssessment,
   getAssessmentProctoringPolicy,
@@ -79,6 +80,7 @@ export default function ExamSecuritySettingsPage() {
   const [form, setForm] = useState(defaultPolicy);
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
   const [lastSyncAt, setLastSyncAt] = useState(null);
+  const [showResetConfirm, setShowResetConfirm] = useState(false);
   const syncKeyRef = useRef('');
   const hydratedFromServerRef = useRef(false);
 
@@ -511,7 +513,7 @@ export default function ExamSecuritySettingsPage() {
               disabled={!isEditable || resetMutation.isPending}
               onClick={() => {
                 if (!ensureEditable()) return;
-                resetMutation.mutate();
+                setShowResetConfirm(true);
               }}
               className="inline-flex items-center gap-2 rounded-lg border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-60"
             >
@@ -533,6 +535,19 @@ export default function ExamSecuritySettingsPage() {
           )}
         </section>
       </form>
+
+      <ConfirmDialog
+        isOpen={showResetConfirm}
+        onClose={() => setShowResetConfirm(false)}
+        onConfirm={async () => {
+          setShowResetConfirm(false);
+          resetMutation.mutate();
+        }}
+        title="Reset Policy"
+        message="Are you sure you want to reset the proctoring policy to default values? This will discard all current settings."
+        confirmLabel="Reset"
+        variant="danger"
+      />
     </div>
   );
 }

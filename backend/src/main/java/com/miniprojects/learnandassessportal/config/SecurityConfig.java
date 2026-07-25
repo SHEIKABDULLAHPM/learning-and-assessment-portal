@@ -3,11 +3,13 @@ package com.miniprojects.learnandassessportal.config;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
+import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
+import org.springframework.security.core.AuthenticationException;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
@@ -42,9 +44,17 @@ public class SecurityConfig {
                 .sessionManagement(session -> session
                         .sessionCreationPolicy(SessionCreationPolicy.STATELESS)
                 )
+                .exceptionHandling(ex -> ex
+                    .authenticationEntryPoint((request, response, authException) -> {
+                        response.setContentType("application/json");
+                        response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
+                        response.getWriter().write("{\"message\":\"Authentication required\"}");
+                    })
+                )
                 .authorizeHttpRequests(auth -> auth
                     .requestMatchers("/api/auth/**", "/error").permitAll()
                     .requestMatchers("/ws/**").permitAll()
+                    .requestMatchers(HttpMethod.GET, "/uploads/**").permitAll()
                     // Student enrollment — must come before generic /api/courses/** rules
                     .requestMatchers(HttpMethod.POST, "/api/courses/*/enroll").hasRole("STUDENT")
                     .requestMatchers(HttpMethod.DELETE, "/api/courses/*/enroll").hasRole("STUDENT")
@@ -119,6 +129,7 @@ public class SecurityConfig {
                                      "/api/proctoring/assessments/*/summary")
                         .hasAnyRole("INSTRUCTOR", "ADMIN")
                     .requestMatchers("/api/admin/**").hasRole("ADMIN")
+                    .requestMatchers("/api/profile/**").authenticated()
                     .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/courses/**", "/api/modules/**").authenticated()
                         .requestMatchers(HttpMethod.GET, "/api/code/languages").permitAll()

@@ -5,6 +5,7 @@ import { getAssessmentQuestions, deleteAssessmentQuestion } from '../../features
 import AssessmentCSVUpload from '../../components/instructor/AssessmentCSVUpload';
 import AssessmentQuestionModal from '../../components/instructor/AssessmentQuestionModal';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
+import ConfirmDialog from '../../components/common/ConfirmDialog';
 import toast from 'react-hot-toast';
 import { useState } from 'react';
 
@@ -13,6 +14,7 @@ export default function ManageAssessmentQuestionsPage() {
   const queryClient = useQueryClient();
   const [showQuestionModal, setShowQuestionModal] = useState(false);
   const [editingQuestion, setEditingQuestion] = useState(null);
+  const [confirmDeleteQuestionId, setConfirmDeleteQuestionId] = useState(null);
 
   const { data: questions = [], isLoading } = useQuery({
     queryKey: ['assessment-questions', assessmentId],
@@ -116,11 +118,7 @@ export default function ManageAssessmentQuestionsPage() {
                       <Edit2 className="h-4 w-4" />
                     </button>
                     <button
-                      onClick={() => {
-                        if (confirm('Delete this question?')) {
-                          deleteMutation.mutate(q.questionId);
-                        }
-                      }}
+                      onClick={() => setConfirmDeleteQuestionId(q.questionId)}
                       className="p-1.5 text-red-400 hover:text-red-600 hover:bg-red-50 rounded-lg"
                     >
                       <Trash2 className="h-4 w-4" />
@@ -225,6 +223,20 @@ export default function ManageAssessmentQuestionsPage() {
           }}
         />
       )}
+
+      <ConfirmDialog
+        isOpen={!!confirmDeleteQuestionId}
+        onClose={() => setConfirmDeleteQuestionId(null)}
+        onConfirm={async () => {
+          const id = confirmDeleteQuestionId;
+          setConfirmDeleteQuestionId(null);
+          deleteMutation.mutate(id);
+        }}
+        title="Delete Question"
+        message="Are you sure you want to delete this question?"
+        confirmLabel="Delete"
+        variant="danger"
+      />
     </div>
   );
 }

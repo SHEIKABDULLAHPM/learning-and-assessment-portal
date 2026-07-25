@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import axios from '../../lib/axios';
 import { toast } from 'react-hot-toast';
 import { Plus, Pencil, Trash2, RefreshCw, UserCheck, BookOpen, ShieldCheck } from 'lucide-react';
+import ConfirmDialog from '../../components/common/ConfirmDialog';
 
 export default function CourseAndAssessmentPage() {
   const [courses, setCourses] = useState([]);
@@ -13,6 +14,7 @@ export default function CourseAndAssessmentPage() {
   const [showModal, setShowModal] = useState(false);
   const [modalType, setModalType] = useState('course'); // 'course' | 'assessment'
   const [editing, setEditing] = useState(null);
+  const [confirmDialog, setConfirmDialog] = useState(null); // { action, title, message, id }
 
   // Course form
   const [courseForm, setCourseForm] = useState({ title: '', description: '', category: '' });
@@ -76,7 +78,6 @@ export default function CourseAndAssessmentPage() {
   };
 
   const handleCourseDelete = async (courseId) => {
-    if (!confirm('Delete this course and all its content?')) return;
     try {
       await axios.delete(`/courses/${courseId}`);
       toast.success('Course deleted');
@@ -146,7 +147,6 @@ export default function CourseAndAssessmentPage() {
   };
 
   const handleAssessDelete = async (assessmentId) => {
-    if (!confirm('Delete this assessment and all its data?')) return;
     try {
       await axios.delete(`/assessments/${assessmentId}`);
       toast.success('Assessment deleted');
@@ -256,7 +256,7 @@ export default function CourseAndAssessmentPage() {
                   <button onClick={() => openCourseEdit(c)} className="text-blue-500 hover:text-blue-700 p-2" title="Edit">
                     <Pencil className="h-4 w-4" />
                   </button>
-                  <button onClick={() => handleCourseDelete(c.courseId)} className="text-red-500 hover:text-red-700 p-2" title="Delete">
+                  <button onClick={() => setConfirmDialog({ action: 'deleteCourse', title: 'Delete Course', message: 'Delete this course and all its content?', id: c.courseId })} className="text-red-500 hover:text-red-700 p-2" title="Delete">
                     <Trash2 className="h-4 w-4" />
                   </button>
                 </td>
@@ -327,7 +327,7 @@ export default function CourseAndAssessmentPage() {
                   <button onClick={() => openAssessEdit(a)} className="text-blue-500 hover:text-blue-700 p-2" title="Edit">
                     <Pencil className="h-4 w-4" />
                   </button>
-                  <button onClick={() => handleAssessDelete(a.assessmentId)} className="text-red-500 hover:text-red-700 p-2" title="Delete">
+                  <button onClick={() => setConfirmDialog({ action: 'deleteAssessment', title: 'Delete Assessment', message: 'Delete this assessment and all its data?', id: a.assessmentId })} className="text-red-500 hover:text-red-700 p-2" title="Delete">
                     <Trash2 className="h-4 w-4" />
                   </button>
                 </td>
@@ -445,6 +445,22 @@ export default function CourseAndAssessmentPage() {
           </div>
         </div>
       )}
+
+      {/* ─── Confirmation Dialog ──────────────────────────── */}
+      <ConfirmDialog
+        isOpen={!!confirmDialog}
+        onClose={() => setConfirmDialog(null)}
+        onConfirm={async () => {
+          const cd = confirmDialog;
+          setConfirmDialog(null);
+          if (cd.action === 'deleteCourse') await handleCourseDelete(cd.id);
+          else if (cd.action === 'deleteAssessment') await handleAssessDelete(cd.id);
+        }}
+        title={confirmDialog?.title || 'Confirm'}
+        message={confirmDialog?.message}
+        confirmLabel="Delete"
+        variant="danger"
+      />
     </div>
   );
 }

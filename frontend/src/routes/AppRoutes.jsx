@@ -44,6 +44,7 @@ import UserManagementPage from '../pages/Admin/UserManagementPage';
 import CourseAndAssessmentPage from '../pages/Admin/CourseAndAssessmentPage';
 import EnrollmentManagementPage from '../pages/Admin/EnrollmentManagementPage';
 import SystemSettingsPage from '../pages/Admin/SystemSettingsPage';
+import ProfilePage from '../pages/ProfilePage';
 
 export default function AppRoutes() {
   return (
@@ -62,6 +63,7 @@ export default function AppRoutes() {
           <Route path="courses-assessments" element={<CourseAndAssessmentPage />} />
           <Route path="enrollments" element={<EnrollmentManagementPage />} />
           <Route path="settings" element={<SystemSettingsPage />} />
+          <Route path="profile" element={<ProfilePage />} />
         </Route>
       </Route>
 
@@ -73,6 +75,7 @@ export default function AppRoutes() {
           <Route path="courses" element={<CourseListPage />} />
           <Route path="assessments" element={<AssessmentSlotsPage />} />
           <Route path="assessment/:assessmentId/result" element={<AssessmentResultPage />} />
+          <Route path="profile" element={<ProfilePage />} />
         </Route>
         {/* CoursePlayerPage uses its own full-screen layout */}
         <Route path="/student/courses/:courseId/learn" element={<CoursePlayerPage />} />
@@ -108,6 +111,7 @@ export default function AppRoutes() {
           <Route path="assessments/reviews" element={<ReviewSubmissionsPage />} />
           <Route path="monitoring" element={<InstructorMonitorDashboard />} />
           <Route path="monitoring/:assessmentId" element={<InstructorMonitorDashboard />} />
+          <Route path="profile" element={<ProfilePage />} />
         </Route>
       </Route>
 

@@ -46,6 +46,36 @@ public class User {
     @Builder.Default
     private LocalDateTime createdAt = LocalDateTime.now();
 
+    @Column
+    private String phone;
+
+    @Column(length = 500)
+    private String bio;
+
+    @Column
+    private String department;
+
+    @Column
+    private String avatarUrl;
+
+    @Column
+    private String rollNumber;
+
+    @Column
+    private String employeeId;
+
+    @Column
+    private String program;
+
+    @Column
+    private String year;
+
+    @Column
+    private String semester;
+
+    @Column
+    private String designation;
+
     public enum Role {
         ADMIN, INSTRUCTOR, STUDENT
     }

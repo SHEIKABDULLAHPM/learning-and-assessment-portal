@@ -12,6 +12,7 @@ import {
 } from '../../features/assessment/assessmentService';
 import SlotCalendar from '../../components/student/SlotCalendar';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
+import ConfirmDialog from '../../components/common/ConfirmDialog';
 import toast from 'react-hot-toast';
 
 export default function AssessmentSlotsPage() {
@@ -19,6 +20,7 @@ export default function AssessmentSlotsPage() {
   const queryClient = useQueryClient();
   const [activeTab, setActiveTab] = useState('available');
   const [selectedSlots, setSelectedSlots] = useState({});
+  const [confirmBooking, setConfirmBooking] = useState(null);
 
   const { data: availableAssessments = [], isLoading: loadingAvailable } = useQuery({
     queryKey: ['available-assessments'],
@@ -272,7 +274,7 @@ export default function AssessmentSlotsPage() {
                         </span>
                       ) : isUnlocked ? (
                         <button
-                          onClick={() => bookMutation.mutate({
+                          onClick={() => setConfirmBooking({
                             assessmentId: assessment.assessmentId,
                             payload: {
                               slotDate: selected.slotDate,
@@ -361,6 +363,20 @@ export default function AssessmentSlotsPage() {
           )}
         </div>
       )}
+
+      <ConfirmDialog
+        isOpen={!!confirmBooking}
+        onClose={() => setConfirmBooking(null)}
+        onConfirm={async () => {
+          const cb = confirmBooking;
+          setConfirmBooking(null);
+          bookMutation.mutate(cb);
+        }}
+        title="Book Slot"
+        message="Are you sure you want to book this assessment slot?"
+        confirmLabel="Book"
+        variant="primary"
+      />
     </div>
   );
 }

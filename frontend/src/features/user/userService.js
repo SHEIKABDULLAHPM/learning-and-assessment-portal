@@ -1,0 +1,70 @@
+import api from '../../lib/axios';
+
+export async function getProfile() {
+  const res = await api.get('/profile/me');
+  return res.data;
+}
+
+export async function updateProfile(data) {
+  const res = await api.put('/profile/me', data);
+  return res.data;
+}
+
+export async function changePassword(currentPassword, newPassword) {
+  const res = await api.put('/profile/me/password', { currentPassword, newPassword });
+  return res.data;
+}
+
+export async function removeAvatar() {
+  const res = await api.delete('/profile/me/avatar');
+  return res.data;
+}
+
+export async function getProfileStats() {
+  const res = await api.get('/profile/stats');
+  return res.data;
+}
+
+// ─── Coding Profiles ────────────────────────────────────────
+
+export async function getCodingProfile() {
+  const res = await api.get('/profile/coding');
+  return res.data;
+}
+
+export async function updateCodingProfile(data) {
+  const res = await api.put('/profile/coding', data);
+  return res.data;
+}
+
+export async function refreshLeetCode() {
+  const res = await api.post('/profile/coding/leetcode/refresh');
+  return res.data;
+}
+
+export async function refreshGitHub() {
+  const res = await api.post('/profile/coding/github/refresh');
+  return res.data;
+}
+
+// ─── Dashboards ─────────────────────────────────────────────
+
+export async function getLearningDashboard() {
+  const res = await api.get('/profile/dashboard/learning');
+  return res.data;
+}
+
+export async function getAssessmentDashboard() {
+  const res = await api.get('/profile/dashboard/assessment');
+  return res.data;
+}
+
+export async function getProctoringDashboard() {
+  const res = await api.get('/profile/dashboard/proctoring');
+  return res.data;
+}
+
+export async function getAchievements() {
+  const res = await api.get('/profile/dashboard/achievements');
+  return res.data;
+}

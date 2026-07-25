@@ -15,6 +15,8 @@ public class ProctoringPolicyRequest {
     private Boolean rightClickDisabled;
     private Boolean keyboardBlockingEnabled;
     private Boolean textSelectionDisabled;
+    private Boolean webcamMonitoring;
+    private Boolean screenMonitoring;
     private Boolean faceDetectionEnabled;
     private Boolean multipleFaceDetection;
     private Boolean audioMonitoring;

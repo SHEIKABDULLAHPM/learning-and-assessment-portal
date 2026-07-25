@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import axios from '../../lib/axios';
 import { toast } from 'react-hot-toast';
 import { Users, Mail, Shield, RefreshCw, Plus, Eye, Pencil, Trash2, ToggleRight, ToggleLeft, X } from 'lucide-react';
+import ConfirmDialog from '../../components/common/ConfirmDialog';
 
 const ROLES = ['STUDENT', 'INSTRUCTOR', 'ADMIN'];
 const STATUSES = ['ACTIVE', 'INACTIVE'];
@@ -10,6 +11,7 @@ export default function UserManagementPage() {
   const [users, setUsers] = useState([]);
   const [loading, setLoading] = useState(true);
   const [modal, setModal] = useState(null); // null | { mode: 'create'|'view'|'edit', user? }
+  const [confirmDialog, setConfirmDialog] = useState(null); // { action, title, message, userId?, role? }
 
   useEffect(() => { fetchUsers(); }, []);
 
@@ -54,7 +56,6 @@ export default function UserManagementPage() {
   // ─── Delete ──────────────────────────────────────────────
 
   const handleDelete = async (userId) => {
-    if (!confirm('Are you sure you want to delete this user? This cannot be undone.')) return;
     try {
       await axios.delete(`/admin/users/${userId}`);
       toast.success('User deleted');
@@ -140,7 +141,13 @@ export default function UserManagementPage() {
                   <td className="px-6 py-4">
                     <select
                       value={user.role}
-                      onChange={(e) => assignRole(user.userId, e.target.value)}
+                      onChange={(e) => setConfirmDialog({
+                        action: 'assignRole',
+                        title: 'Change User Role',
+                        message: `Are you sure you want to change ${user.fullName}'s role to ${e.target.value}?`,
+                        userId: user.userId,
+                        role: e.target.value,
+                      })}
                       className="text-sm border border-gray-300 rounded-lg px-3 py-1.5 bg-white"
                     >
                       {ROLES.map((r) => <option key={r} value={r}>{r}</option>)}
@@ -162,13 +169,23 @@ export default function UserManagementPage() {
                     <button onClick={() => setModal({ mode: 'edit', user })} className="text-blue-500 hover:text-blue-700 p-2" title="Edit">
                       <Pencil className="h-4 w-4" />
                     </button>
-                    <button onClick={() => toggleStatus(user)} className="p-2" title={user.accountStatus === 'ACTIVE' ? 'Deactivate' : 'Activate'}>
+                    <button onClick={() => setConfirmDialog({
+                      action: 'toggleStatus',
+                      title: `${user.accountStatus === 'ACTIVE' ? 'Deactivate' : 'Activate'} User`,
+                      message: `Are you sure you want to ${user.accountStatus === 'ACTIVE' ? 'deactivate' : 'activate'} ${user.fullName}?`,
+                      user,
+                    })} className="p-2" title={user.accountStatus === 'ACTIVE' ? 'Deactivate' : 'Activate'}>
                       {user.accountStatus === 'ACTIVE'
                         ? <ToggleRight className="h-4 w-4 text-green-500 hover:text-green-700" />
                         : <ToggleLeft className="h-4 w-4 text-red-400 hover:text-red-600" />
                       }
                     </button>
-                    <button onClick={() => handleDelete(user.userId)} className="text-red-500 hover:text-red-700 p-2" title="Delete">
+                    <button onClick={() => setConfirmDialog({
+                      action: 'delete',
+                      title: 'Delete User',
+                      message: `Are you sure you want to delete ${user.fullName}? This cannot be undone.`,
+                      userId: user.userId,
+                    })} className="text-red-500 hover:text-red-700 p-2" title="Delete">
                       <Trash2 className="h-4 w-4" />
                     </button>
                   </td>
@@ -196,6 +213,23 @@ export default function UserManagementPage() {
       {modal?.mode === 'view' && (
         <UserViewModal user={modal.user} onClose={() => setModal(null)} />
       )}
+
+      {/* ─── Confirmation Dialog ──────────────────────────── */}
+      <ConfirmDialog
+        isOpen={!!confirmDialog}
+        onClose={() => setConfirmDialog(null)}
+        onConfirm={async () => {
+          const cd = confirmDialog;
+          setConfirmDialog(null);
+          if (cd.action === 'delete') await handleDelete(cd.userId);
+          else if (cd.action === 'toggleStatus') await toggleStatus(cd.user);
+          else if (cd.action === 'assignRole') await assignRole(cd.userId, cd.role);
+        }}
+        title={confirmDialog?.title || 'Confirm'}
+        message={confirmDialog?.message}
+        confirmLabel={confirmDialog?.action === 'delete' ? 'Delete' : 'Confirm'}
+        variant={confirmDialog?.action === 'delete' ? 'danger' : 'primary'}
+      />
     </div>
   );
 }

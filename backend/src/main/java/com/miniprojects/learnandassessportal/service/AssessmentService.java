@@ -1026,6 +1026,10 @@ public class AssessmentService {
         if (request.getTextSelectionDisabled() != null) {
             policy.setTextSelectionDisabled(request.getTextSelectionDisabled());
         }
+        if (request.getWebcamMonitoring() != null)
+            policy.setWebcamMonitoring(request.getWebcamMonitoring());
+        if (request.getScreenMonitoring() != null)
+            policy.setScreenMonitoring(request.getScreenMonitoring());
         if (request.getFaceDetectionEnabled() != null)
             policy.setFaceDetectionEnabled(request.getFaceDetectionEnabled());
         if (request.getMultipleFaceDetection() != null) {
@@ -1103,6 +1107,8 @@ public class AssessmentService {
         policy.setRightClickDisabled(true);
         policy.setKeyboardBlockingEnabled(true);
         policy.setTextSelectionDisabled(true);
+        policy.setWebcamMonitoring(true);
+        policy.setScreenMonitoring(true);
         policy.setFaceDetectionEnabled(true);
         policy.setMultipleFaceDetection(true);
         policy.setAudioMonitoring(true);
@@ -1200,6 +1206,8 @@ public class AssessmentService {
                             .rightClickDisabled(true)
                             .keyboardBlockingEnabled(true)
                             .textSelectionDisabled(true)
+                            .webcamMonitoring(true)
+                            .screenMonitoring(true)
                             .faceDetectionEnabled(true)
                             .multipleFaceDetection(true)
                             .audioMonitoring(true)

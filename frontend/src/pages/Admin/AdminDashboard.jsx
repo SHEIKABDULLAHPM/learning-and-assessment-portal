@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { Users, BookOpen, ShieldCheck, Settings, TrendingUp, GraduationCap } from 'lucide-react';
 import StatCard from '../../components/common/StatCard';
 import api from '../../lib/axios';
+import { toast } from 'react-hot-toast';
 
 export default function AdminDashboard() {
   const [stats, setStats] = useState([
@@ -25,7 +26,7 @@ export default function AdminDashboard() {
           ]);
         }
       })
-      .catch(() => {});
+      .catch(() => toast.error('Failed to load dashboard stats'));
   }, []);
 
   return (

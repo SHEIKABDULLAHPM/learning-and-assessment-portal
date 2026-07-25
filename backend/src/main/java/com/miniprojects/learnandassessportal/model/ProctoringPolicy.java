@@ -69,6 +69,14 @@ public class ProctoringPolicy {
 
     @Builder.Default
     @Column(nullable = false)
+    private Boolean webcamMonitoring = true;
+
+    @Builder.Default
+    @Column(nullable = false)
+    private Boolean screenMonitoring = true;
+
+    @Builder.Default
+    @Column(nullable = false)
     private Boolean faceDetectionEnabled = true;
 
     @Builder.Default

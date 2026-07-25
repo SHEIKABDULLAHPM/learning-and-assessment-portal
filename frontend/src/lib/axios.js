@@ -14,7 +14,7 @@ let refreshInFlight = null;
 
 const shouldAttemptRefresh = (error) => {
   const status = error?.response?.status;
-  if (status !== 401) return false;
+  if (status !== 401 && status !== 403) return false;
 
   const requestUrl = String(error?.config?.url || '');
   // Never recurse on auth endpoints themselves.

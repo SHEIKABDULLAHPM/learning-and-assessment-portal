@@ -6,6 +6,7 @@ import {
 import api from '../../lib/axios';
 import toast from 'react-hot-toast';
 import Modal from '../../components/ui/Modal';
+import ConfirmDialog from '../common/ConfirmDialog';
 
 const MAX_UPLOAD_SIZE_MB = 50;
 
@@ -63,6 +64,7 @@ export default function QuizModal({ moduleId, moduleTitle, onClose }) {
   const [errorMessage, setErrorMessage] = useState('');
   const [existingQuizzes, setExistingQuizzes] = useState([]);
   const [showExisting, setShowExisting] = useState(false);
+  const [confirmDeleteQuizId, setConfirmDeleteQuizId] = useState(null);
   const fileInputRef = useRef(null);
 
   const isOverSizeLimit = uploadedFile && (uploadedFile.size / (1024 * 1024)) > MAX_UPLOAD_SIZE_MB;
@@ -443,7 +445,7 @@ export default function QuizModal({ moduleId, moduleTitle, onClose }) {
                             </span>
                           </div>
                           <button
-                            onClick={() => deleteQuiz(q.quizId)}
+                            onClick={() => setConfirmDeleteQuizId(q.quizId)}
                             className="text-gray-400 hover:text-red-500"
                             title="Delete quiz"
                           >
@@ -590,6 +592,20 @@ export default function QuizModal({ moduleId, moduleTitle, onClose }) {
             )}
           </div>
         )}
+
+        <ConfirmDialog
+          isOpen={!!confirmDeleteQuizId}
+          onClose={() => setConfirmDeleteQuizId(null)}
+          onConfirm={async () => {
+            const id = confirmDeleteQuizId;
+            setConfirmDeleteQuizId(null);
+            await deleteQuiz(id);
+          }}
+          title="Delete Quiz"
+          message="Are you sure you want to delete this quiz and all its questions? This cannot be undone."
+          confirmLabel="Delete"
+          variant="danger"
+        />
       </div>
     </Modal>
   );

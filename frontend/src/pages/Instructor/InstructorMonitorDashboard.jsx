@@ -4,6 +4,7 @@ import {
   useCallback,
   useMemo,
   useEffect,
+  useRef,
 } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import {
@@ -53,6 +54,7 @@ import {
 import useWebSocket from "../../hooks/useWebSocket";
 import PageHeader from "../../components/common/PageHeader";
 import LoadingSpinner from "../../components/common/LoadingSpinner";
+import ConfirmDialog from "../../components/common/ConfirmDialog";
 
 const FRAME_POLL_INTERVAL = 1800; // poll frames every 1.8 seconds
 const ACTIVE_MONITOR_STATUSES = new Set([
@@ -232,6 +234,7 @@ export default function InstructorMonitorDashboard() {
   const [candidateSearch, setCandidateSearch] = useState("");
   const [liveSessionPatches, setLiveSessionPatches] = useState({});
   const [timelineSession, setTimelineSession] = useState(null);
+  const [confirmDialog, setConfirmDialog] = useState(null);
 
   // ── Fetch this instructor's assessments for dropdown ────────
   const { data: assessments = [] } = useQuery({
@@ -270,6 +273,10 @@ export default function InstructorMonitorDashboard() {
     enabled: !!selectedAssessmentId,
     refetchInterval: 4000,
   });
+
+  const isAiProctored = proctoringPolicy?.aiProctoring !== false;
+  const isAiProctoredRef = useRef(isAiProctored);
+  isAiProctoredRef.current = isAiProctored;
 
   const { data: assessmentSummary } = useQuery({
     queryKey: ["assessment-summary", selectedAssessmentId],
@@ -328,8 +335,9 @@ export default function InstructorMonitorDashboard() {
   // ── WebSocket real-time updates + alerts ────────────────────
   const handleAlert = useCallback((data) => {
     const event = String(data?.event || data?.eventType || "").toUpperCase();
+    const isAi = isAiProctoredRef.current;
 
-    if ((event === "ALERT" || event === "VIOLATION_DETECTED") && data.violations?.length > 0) {
+    if (isAi && (event === "ALERT" || event === "VIOLATION_DETECTED") && data.violations?.length > 0) {
       mergeLiveSessionPatch({
         sessionId: data.sessionId,
         studentId: data.studentId,
@@ -868,7 +876,7 @@ export default function InstructorMonitorDashboard() {
           </div>
 
           {/* Summary Stats */}
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+          <div className={`grid gap-4 ${isAiProctored ? 'grid-cols-2 md:grid-cols-5' : 'grid-cols-2 md:grid-cols-2'}`}>
             <StatCard
               icon={Users}
               label="Active Sessions"
@@ -881,28 +889,34 @@ export default function InstructorMonitorDashboard() {
               value={inProgress}
               color="blue"
             />
-            <StatCard
-              icon={AlertTriangle}
-              label="High Risk"
-              value={highRisk}
-              color="red"
-            />
-            <StatCard
-              icon={Eye}
-              label="Total Violations"
-              value={totalViolations}
-              color="yellow"
-            />
-            <StatCard
-              icon={AlertTriangle}
-              label="Total Warnings"
-              value={totalWarnings}
-              color="green"
-            />
+            {isAiProctored && (
+              <StatCard
+                icon={AlertTriangle}
+                label="High Risk"
+                value={highRisk}
+                color="red"
+              />
+            )}
+            {isAiProctored && (
+              <StatCard
+                icon={Eye}
+                label="Total Violations"
+                value={totalViolations}
+                color="yellow"
+              />
+            )}
+            {isAiProctored && (
+              <StatCard
+                icon={AlertTriangle}
+                label="Total Warnings"
+                value={totalWarnings}
+                color="green"
+              />
+            )}
           </div>
 
-          {/* Real-time Alert Banner */}
-          {realtimeAlerts.length > 0 && (
+          {/* Real-time Alert Banner — AI only */}
+          {isAiProctored && realtimeAlerts.length > 0 && (
             <AlertBanner
               alerts={realtimeAlerts}
               onClear={() => setRealtimeAlerts([])}
@@ -932,7 +946,7 @@ export default function InstructorMonitorDashboard() {
                   count: blockedCandidates.length,
                 },
                 { key: "logs", label: "Violation Logs", icon: AlertTriangle },
-                { key: "analytics", label: "Analytics", icon: BarChart3 },
+                ...(isAiProctored ? [{ key: "analytics", label: "Analytics", icon: BarChart3 }] : []),
               ].map(({ key, label, icon, count }) => (
                 <button
                   key={key}
@@ -980,25 +994,29 @@ export default function InstructorMonitorDashboard() {
                     <option value="TERMINATED">Terminated</option>
                   </select>
 
-                  <select
-                    value={riskFilter}
-                    onChange={(e) => setRiskFilter(e.target.value)}
-                    className="rounded-lg border border-gray-300 px-3 py-2 text-sm"
-                  >
-                    <option value="all">All risk</option>
-                    <option value="high">High risk (&gt;70%)</option>
-                    <option value="medium">Medium risk (41-70%)</option>
-                    <option value="low">Low risk (0-40%)</option>
-                  </select>
+                  {isAiProctored && (
+                    <select
+                      value={riskFilter}
+                      onChange={(e) => setRiskFilter(e.target.value)}
+                      className="rounded-lg border border-gray-300 px-3 py-2 text-sm"
+                    >
+                      <option value="all">All risk</option>
+                      <option value="high">High risk (&gt;70%)</option>
+                      <option value="medium">Medium risk (41-70%)</option>
+                      <option value="low">Low risk (0-40%)</option>
+                    </select>
+                  )}
 
-                  <label className="inline-flex items-center gap-2 rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-700">
-                    <input
-                      type="checkbox"
-                      checked={suspiciousOnly}
-                      onChange={(e) => setSuspiciousOnly(e.target.checked)}
-                    />
-                    Suspicious only
-                  </label>
+                  {isAiProctored && (
+                    <label className="inline-flex items-center gap-2 rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-700">
+                      <input
+                        type="checkbox"
+                        checked={suspiciousOnly}
+                        onChange={(e) => setSuspiciousOnly(e.target.checked)}
+                      />
+                      Suspicious only
+                    </label>
+                  )}
                 </div>
                 <p className="mt-2 text-xs text-gray-500">
                   Showing {filteredLiveSessions.length} of{" "}
@@ -1009,48 +1027,33 @@ export default function InstructorMonitorDashboard() {
               <LiveMonitorTab
                 sessions={filteredLiveSessions}
                 loading={loadingLive}
+                proctoringPolicy={proctoringPolicy}
                 onWarn={(id) => setWarnModalSession(id)}
-                onReject={(id) => {
-                  if (
-                    globalThis.confirm(
-                      "Reject this candidate attempt immediately?",
-                    )
-                  ) {
-                    rejectMut.mutate({
-                      sessionId: id,
-                      reason:
-                        "Rejected during live monitoring due to suspicious behaviour.",
-                    });
-                  }
-                }}
-                onTerminate={(id) => {
-                  if (
-                    globalThis.confirm(
-                      "Are you sure you want to terminate this session?",
-                    )
-                  ) {
-                    terminateMut.mutate(id);
-                  }
-                }}
+                onReject={(id) => setConfirmDialog({
+                  action: 'reject',
+                  sessionId: id,
+                  title: 'Reject Candidate',
+                  message: 'Reject this candidate attempt immediately?',
+                })}
+                onTerminate={(id) => setConfirmDialog({
+                  action: 'terminate',
+                  sessionId: id,
+                  title: 'Terminate Session',
+                  message: 'Are you sure you want to terminate this session?',
+                })}
                 onFlag={(id) => setFlagModalSession(id)}
-                onMarkInvalid={(id) => {
-                  if (
-                    globalThis.confirm(
-                      "Are you sure you want to mark this attempt as INVALID? This cannot be undone.",
-                    )
-                  ) {
-                    markInvalidMut.mutate(id);
-                  }
-                }}
-                onAllowRejoin={(id) => {
-                  if (
-                    globalThis.confirm(
-                      "Allow this student to rejoin this assessment?",
-                    )
-                  ) {
-                    allowRejoinMut.mutate(id);
-                  }
-                }}
+                onMarkInvalid={(id) => setConfirmDialog({
+                  action: 'markInvalid',
+                  sessionId: id,
+                  title: 'Mark Attempt Invalid',
+                  message: 'Are you sure you want to mark this attempt as INVALID? This cannot be undone.',
+                })}
+                onAllowRejoin={(id) => setConfirmDialog({
+                  action: 'allowRejoin',
+                  sessionId: id,
+                  title: 'Allow Rejoin',
+                  message: 'Allow this student to rejoin this assessment?',
+                })}
                 terminating={terminateMut.isPending}
                 rejoining={allowRejoinMut.isPending}
               />
@@ -1108,7 +1111,7 @@ export default function InstructorMonitorDashboard() {
             <LogsTab logs={assessmentLogs} loading={loadingLogs} />
           )}
 
-          {tab === "analytics" && (
+          {isAiProctored && tab === "analytics" && (
             <AnalyticsTab
               analytics={analytics}
               loading={loadingLogs}
@@ -1197,6 +1200,28 @@ export default function InstructorMonitorDashboard() {
           onClose={() => setTimelineSession(null)}
         />
       )}
+
+      <ConfirmDialog
+        isOpen={!!confirmDialog}
+        onClose={() => setConfirmDialog(null)}
+        onConfirm={async () => {
+          const cd = confirmDialog;
+          setConfirmDialog(null);
+          if (cd.action === 'reject') {
+            rejectMut.mutate({ sessionId: cd.sessionId, reason: "Rejected during live monitoring due to suspicious behaviour." });
+          } else if (cd.action === 'terminate') {
+            terminateMut.mutate(cd.sessionId);
+          } else if (cd.action === 'markInvalid') {
+            markInvalidMut.mutate(cd.sessionId);
+          } else if (cd.action === 'allowRejoin') {
+            allowRejoinMut.mutate(cd.sessionId);
+          }
+        }}
+        title={confirmDialog?.title || 'Confirm'}
+        message={confirmDialog?.message}
+        confirmLabel="Confirm"
+        variant={confirmDialog?.action === 'allowRejoin' ? 'primary' : 'danger'}
+      />
     </div>
   );
 }
@@ -1206,6 +1231,7 @@ export default function InstructorMonitorDashboard() {
 function LiveMonitorTab({
   sessions,
   loading,
+  proctoringPolicy,
   onWarn,
   onReject,
   onTerminate,
@@ -1225,6 +1251,7 @@ function LiveMonitorTab({
         <StudentMonitorPanel
           key={s.sessionId}
           session={s}
+          proctoringPolicy={proctoringPolicy}
           onWarn={onWarn}
           onReject={onReject}
           onTerminate={onTerminate}
@@ -1243,6 +1270,7 @@ function LiveMonitorTab({
 
 function StudentMonitorPanel({
   session,
+  proctoringPolicy,
   onWarn,
   onReject,
   onTerminate,
@@ -1260,6 +1288,10 @@ function StudentMonitorPanel({
   const [playbackIndex, setPlaybackIndex] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
   const [frameHistory, setFrameHistory] = useState([]);
+
+  const isAiProctored = proctoringPolicy?.aiProctoring !== false;
+  const showWebcam = proctoringPolicy?.webcamMonitoring !== false;
+  const showScreen = proctoringPolicy?.screenMonitoring !== false;
 
   // Poll webcam frame
   const { data: webcamData } = useQuery({
@@ -1310,9 +1342,16 @@ function StudentMonitorPanel({
     return () => window.clearInterval(interval);
   }, [showPlayback, isPlaying, frameHistory.length]);
 
-  const riskColor = getRiskBorderColor(s.riskScore);
+  const riskColor = getRiskBorderColor(isAiProctored ? s.riskScore : 0);
   const playbackFrame = frameHistory[playbackIndex];
   const hasPlayback = frameHistory.length > 1;
+
+  const feedCount = [showWebcam, showScreen].filter(Boolean).length;
+  const feedGridClass = feedCount === 2
+    ? "grid-cols-1 md:grid-cols-2"
+    : feedCount === 1
+      ? "grid-cols-1 max-w-2xl mx-auto"
+      : "hidden";
 
   return (
     <div
@@ -1335,8 +1374,8 @@ function StudentMonitorPanel({
         </div>
         <div className="flex items-center gap-2">
           <StatusBadge status={s.status} />
-          <CandidateStatusBadge status={candidateStatus} />
-          <RiskBadge score={s.riskScore} />
+          {isAiProctored && <CandidateStatusBadge status={candidateStatus} />}
+          {isAiProctored && <RiskBadge score={s.riskScore} />}
           {s.flagged && (
             <span className="inline-flex items-center gap-1 rounded-full bg-orange-100 px-2 py-0.5 text-[10px] font-semibold text-orange-700">
               <Flag className="h-2.5 w-2.5" /> Flagged
@@ -1345,113 +1384,119 @@ function StudentMonitorPanel({
         </div>
       </div>
 
-      {/* Live Feed: Webcam */}
-      <div className="p-3 grid grid-cols-1 md:grid-cols-2 gap-3">
-        <div className="space-y-1">
-          <div className="flex items-center gap-1 text-xs font-medium text-gray-600">
-            <Camera className="h-3 w-3" />
-            <span>Webcam Feed</span>
-            {isActive && <LiveDot />}
+      {/* Live Feeds */}
+      <div className={`p-3 grid ${feedGridClass} gap-3`}>
+        {showWebcam && (
+          <div className="space-y-1">
+            <div className="flex items-center gap-1 text-xs font-medium text-gray-600">
+              <Camera className="h-3 w-3" />
+              <span>Webcam Feed</span>
+              {isActive && <LiveDot />}
+            </div>
+            <div className="relative aspect-video bg-gray-900 rounded-lg overflow-hidden">
+              {webcamData?.frame ? (
+                <img
+                  src={`data:image/jpeg;base64,${webcamData.frame}`}
+                  alt="Webcam"
+                  className="w-full h-full object-cover"
+                />
+              ) : (
+                <FeedPlaceholder label="Waiting for webcam..." icon={Camera} />
+              )}
+            </div>
           </div>
-          <div className="relative aspect-video bg-gray-900 rounded-lg overflow-hidden">
-            {webcamData?.frame ? (
-              <img
-                src={`data:image/jpeg;base64,${webcamData.frame}`}
-                alt="Webcam"
-                className="w-full h-full object-cover"
-              />
-            ) : (
-              <FeedPlaceholder label="Waiting for webcam..." icon={Camera} />
-            )}
-          </div>
-        </div>
+        )}
 
-        <div className="space-y-1">
-          <div className="flex items-center gap-1 text-xs font-medium text-gray-600">
-            <Monitor className="h-3 w-3" />
-            <span>Screen View</span>
-            {isActive && <LiveDot />}
-          </div>
-          <div className="relative aspect-video bg-gray-900 rounded-lg overflow-hidden">
-            {webcamData?.screenFrame ? (
-              <img
-                src={`data:image/jpeg;base64,${webcamData.screenFrame}`}
-                alt="Candidate screen"
-                className="w-full h-full object-cover"
-              />
-            ) : (
-              <FeedPlaceholder
-                label="Waiting for screen share..."
-                icon={Monitor}
-              />
-            )}
-          </div>
-        </div>
-      </div>
-
-      {/* Violations Info */}
-      <div className="px-4 py-2 border-t border-gray-100">
-        <div className="flex items-center justify-between text-xs mb-1">
-          <div className="flex items-center gap-4">
-            <span className="text-gray-500">
-              Violations:{" "}
-              <strong className="text-gray-800">
-                {s.totalViolations || 0}
-              </strong>
-            </span>
-            <span className="text-gray-500">
-              Warnings:{" "}
-              <strong className="text-gray-800">{s.totalWarnings || 0}</strong>
-            </span>
-            <span className="text-gray-500">
-              Risk:{" "}
-              <strong className={getRiskTextColor(s.riskScore)}>
-                {Math.round(s.riskScore || 0)}%
-              </strong>
-            </span>
-          </div>
-          <div className="flex items-center gap-2">
-            {s.webcamReady && (
-              <span className="text-green-600 flex items-center gap-0.5">
-                <Wifi className="h-3 w-3" /> Cam
-              </span>
-            )}
-            {!s.webcamReady && (
-              <span className="text-red-400 flex items-center gap-0.5">
-                <WifiOff className="h-3 w-3" /> Cam
-              </span>
-            )}
-            {s.screenReady && (
-              <span className="text-green-600 flex items-center gap-0.5">
-                <Wifi className="h-3 w-3" /> Screen
-              </span>
-            )}
-            {!s.screenReady && (
-              <span className="text-red-400 flex items-center gap-0.5">
-                <WifiOff className="h-3 w-3" /> Screen
-              </span>
-            )}
-          </div>
-        </div>
-
-        {/* Latest Violation Alert */}
-        {s.latestViolationType && (
-          <div className="mt-1 rounded-md bg-red-50 border border-red-200 px-3 py-1.5 flex items-center gap-2 text-xs">
-            <SeverityDot severity={s.latestViolationSeverity} />
-            <span className="font-mono font-medium text-red-700">
-              {s.latestViolationType}
-            </span>
-            <span className="text-red-500 truncate flex-1">
-              {s.latestViolationDetails}
-            </span>
-            {s.latestViolationAt && (
-              <span className="text-red-400 whitespace-nowrap">
-                {new Date(s.latestViolationAt).toLocaleTimeString()}
-              </span>
-            )}
+        {showScreen && (
+          <div className="space-y-1">
+            <div className="flex items-center gap-1 text-xs font-medium text-gray-600">
+              <Monitor className="h-3 w-3" />
+              <span>Screen View</span>
+              {isActive && <LiveDot />}
+            </div>
+            <div className="relative aspect-video bg-gray-900 rounded-lg overflow-hidden">
+              {webcamData?.screenFrame ? (
+                <img
+                  src={`data:image/jpeg;base64,${webcamData.screenFrame}`}
+                  alt="Candidate screen"
+                  className="w-full h-full object-cover"
+                />
+              ) : (
+                <FeedPlaceholder
+                  label="Waiting for screen share..."
+                  icon={Monitor}
+                />
+              )}
+            </div>
           </div>
         )}
       </div>
+
+      {/* Violations Info — AI only */}
+      {isAiProctored && (
+        <div className="px-4 py-2 border-t border-gray-100">
+          <div className="flex items-center justify-between text-xs mb-1">
+            <div className="flex items-center gap-4">
+              <span className="text-gray-500">
+                Violations:{" "}
+                <strong className="text-gray-800">
+                  {s.totalViolations || 0}
+                </strong>
+              </span>
+              <span className="text-gray-500">
+                Warnings:{" "}
+                <strong className="text-gray-800">{s.totalWarnings || 0}</strong>
+              </span>
+              <span className="text-gray-500">
+                Risk:{" "}
+                <strong className={getRiskTextColor(s.riskScore)}>
+                  {Math.round(s.riskScore || 0)}%
+                </strong>
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              {s.webcamReady && (
+                <span className="text-green-600 flex items-center gap-0.5">
+                  <Wifi className="h-3 w-3" /> Cam
+                </span>
+              )}
+              {!s.webcamReady && (
+                <span className="text-red-400 flex items-center gap-0.5">
+                  <WifiOff className="h-3 w-3" /> Cam
+                </span>
+              )}
+              {s.screenReady && (
+                <span className="text-green-600 flex items-center gap-0.5">
+                  <Wifi className="h-3 w-3" /> Screen
+                </span>
+              )}
+              {!s.screenReady && (
+                <span className="text-red-400 flex items-center gap-0.5">
+                  <WifiOff className="h-3 w-3" /> Screen
+                </span>
+              )}
+            </div>
+          </div>
+
+          {/* Latest Violation Alert */}
+          {s.latestViolationType && (
+            <div className="mt-1 rounded-md bg-red-50 border border-red-200 px-3 py-1.5 flex items-center gap-2 text-xs">
+              <SeverityDot severity={s.latestViolationSeverity} />
+              <span className="font-mono font-medium text-red-700">
+                {s.latestViolationType}
+              </span>
+              <span className="text-red-500 truncate flex-1">
+                {s.latestViolationDetails}
+              </span>
+              {s.latestViolationAt && (
+                <span className="text-red-400 whitespace-nowrap">
+                  {new Date(s.latestViolationAt).toLocaleTimeString()}
+                </span>
+              )}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Action Buttons */}
       <div className="flex flex-wrap gap-2 px-4 py-3 bg-gray-50 border-t border-gray-100">

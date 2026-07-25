@@ -11,12 +11,14 @@ import {
 } from '../../features/assessment/assessmentService';
 import api from '../../lib/axios';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
+import ConfirmDialog from '../../components/common/ConfirmDialog';
 import toast from 'react-hot-toast';
 
 export default function ManageAssessmentsPage() {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const [search, setSearch] = useState('');
+  const [confirmDeleteId, setConfirmDeleteId] = useState(null);
 
   // Fetch instructor's courses — the primary entities
   const { data: courses = [], isLoading: loadingCourses } = useQuery({
@@ -217,11 +219,7 @@ export default function ManageAssessmentsPage() {
                           <FileText className="h-3.5 w-3.5" /> Results
                         </button>
                         <button
-                          onClick={() => {
-                            if (confirm('Delete this assessment? All questions, submissions, and results will be removed.')) {
-                              deleteMutation.mutate(assessment.assessmentId);
-                            }
-                          }}
+                          onClick={() => setConfirmDeleteId(assessment.assessmentId)}
                           className="p-1.5 text-red-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors ml-auto"
                         >
                           <Trash2 className="h-4 w-4" />
@@ -235,6 +233,20 @@ export default function ManageAssessmentsPage() {
           })}
         </div>
       )}
+
+      <ConfirmDialog
+        isOpen={!!confirmDeleteId}
+        onClose={() => setConfirmDeleteId(null)}
+        onConfirm={async () => {
+          const id = confirmDeleteId;
+          setConfirmDeleteId(null);
+          deleteMutation.mutate(id);
+        }}
+        title="Delete Assessment"
+        message="Delete this assessment? All questions, submissions, and results will be removed."
+        confirmLabel="Delete"
+        variant="danger"
+      />
     </div>
   );
 }
