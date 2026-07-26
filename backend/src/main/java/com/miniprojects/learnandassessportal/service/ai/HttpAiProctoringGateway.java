@@ -1,5 +1,6 @@
 package com.miniprojects.learnandassessportal.service.ai;
 
+import jakarta.annotation.PostConstruct;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.http.HttpEntity;
@@ -20,7 +21,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 @Component
 public class HttpAiProctoringGateway implements AiProctoringGateway {
 
-    private final RestTemplate restTemplate;
+    private RestTemplate restTemplate = new RestTemplate();
 
     @Value("${ai.service.url:http://localhost:5000}")
     private String aiServiceUrl;
@@ -39,12 +40,20 @@ public class HttpAiProctoringGateway implements AiProctoringGateway {
 
     private volatile int currentUrlIndex = 0;
     private List<String> serviceUrls;
+    private RestTemplate healthRestTemplate;
 
-    public HttpAiProctoringGateway() {
+    @PostConstruct
+    private void initRestTemplates() {
         this.restTemplate = new RestTemplate();
         restTemplate.setRequestFactory(new org.springframework.http.client.SimpleClientHttpRequestFactory() {{
             setConnectTimeout((int) requestTimeoutSeconds * 1000);
             setReadTimeout((int) requestTimeoutSeconds * 1000);
+        }});
+
+        this.healthRestTemplate = new RestTemplate();
+        healthRestTemplate.setRequestFactory(new org.springframework.http.client.SimpleClientHttpRequestFactory() {{
+            setConnectTimeout((int) healthCheckTimeoutSeconds * 1000);
+            setReadTimeout((int) healthCheckTimeoutSeconds * 1000);
         }});
     }
 
@@ -130,15 +139,9 @@ public class HttpAiProctoringGateway implements AiProctoringGateway {
             try {
                 HttpHeaders headers = new HttpHeaders();
                 headers.set("X-AI-Service-Key", aiServiceApiKey);
-                
-                if ("/health".equals(path)) {
-                    restTemplate.setRequestFactory(new org.springframework.http.client.SimpleClientHttpRequestFactory() {{
-                        setConnectTimeout((int) healthCheckTimeoutSeconds * 1000);
-                        setReadTimeout((int) healthCheckTimeoutSeconds * 1000);
-                    }});
-                }
-                
-                ResponseEntity<Map<String, Object>> response = restTemplate.exchange(
+
+                RestTemplate rt = "/health".equals(path) ? healthRestTemplate : restTemplate;
+                ResponseEntity<Map<String, Object>> response = rt.exchange(
                         baseUrl + path,
                         HttpMethod.GET,
                         new HttpEntity<>(headers),

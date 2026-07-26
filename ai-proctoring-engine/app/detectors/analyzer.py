@@ -57,6 +57,8 @@ class ProctoringAnalyzer:
         try:
             self.yolo.ensure_loaded()
             self.face_verifier.ensure_ready()
+            dummy = np.zeros((480, 640, 3), dtype=np.uint8)
+            self.face_verifier.get_embedding_with_confidence(dummy)
             self._warmup_complete = True
         except Exception as exc:
             logger.warning("Model warmup failed: %s", exc)

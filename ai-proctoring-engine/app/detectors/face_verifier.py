@@ -1,4 +1,5 @@
 import logging
+import os
 import threading
 from typing import Optional, Tuple
 
@@ -9,6 +10,12 @@ import config
 from app.detectors.models import DetectionResult
 
 logger = logging.getLogger(__name__)
+
+# Minimum face detection confidence for a valid registration / verification frame.
+# Frames below this confidence are treated as "no face detected".
+_MIN_FACE_CONFIDENCE = float(
+    os.environ.get("MIN_FACE_CONFIDENCE", "0.35")
+)
 
 
 class FaceVerifier:
@@ -76,7 +83,7 @@ class FaceVerifier:
     def verify(self, frame: np.ndarray, reference_embedding: np.ndarray) -> DetectionResult:
         current_embedding, face_conf = self.get_embedding_with_confidence(frame)
 
-        if current_embedding is None or (face_conf or 0.0) < 0.2:
+        if current_embedding is None or (face_conf or 0.0) < _MIN_FACE_CONFIDENCE:
             return DetectionResult(
                 violation_type="NO_FACE_DETECTED",
                 confidence=0.0,

@@ -37,11 +37,11 @@ services:
       APP_FILE_STORAGE_DIR: ${APP_FILE_STORAGE_DIR:-/app/uploads/}
       JDOODLE_CLIENT_ID: ${JDOODLE_CLIENT_ID:-}
       JDOODLE_CLIENT_SECRET: ${JDOODLE_CLIENT_SECRET:-}
-      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000,http://192.168.*.*:3000,http://10.*.*.*:3000,http://172.*.*.*:3000}
       AI_SERVICE_URL: ${AI_SERVICE_URL:-http://ai-proctoring-engine:5000}
       AI_SERVICE_API_KEY: ${AI_SERVICE_API_KEY:-change-me-ai-service-key}
       PROCTORING_AI_CALLBACK_SECRET: ${AI_CALLBACK_SECRET:-change-me-ai-callback-secret}
-      JWT_SECRET: ${JWT_SECRET}
+      JWT_SECRET: ${JWT_SECRET:-a1b2c3d4e5f6g7h8i9j0k1l2m3n4o5p6q7r8s9t0u1v2w3x4y5z6a7b8c9d0e1f2}
       JWT_ACCESS_MINUTES: ${JWT_ACCESS_MINUTES:-15}
       JWT_REFRESH_DAYS: ${JWT_REFRESH_DAYS:-14}
       JWT_ISSUER: ${JWT_ISSUER:-lap-auth}
@@ -57,11 +57,11 @@ services:
     volumes:
       - uploads_data:/app/uploads
     healthcheck:
-      test: ["CMD-SHELL", "nc -z localhost ${SERVER_PORT:-8081} || exit 1"]
-      interval: 10s
-      timeout: 5s
-      retries: 20
-      start_period: 40s
+      test: ["CMD-SHELL", "curl -f http://localhost:${SERVER_PORT:-8081}/actuator/health || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 30
+      start_period: 60s
     depends_on:
       mysql:
         condition: service_healthy
@@ -109,20 +109,21 @@ services:
     #           capabilities: [gpu]
     environment:
       BACKEND_URL: http://backend:${SERVER_PORT:-8081}
+      SECRET_KEY: ${SECRET_KEY:-change-me-secret-key}
       AI_SERVICE_API_KEY: ${AI_SERVICE_API_KEY:-change-me-ai-service-key}
       AI_CALLBACK_SECRET: ${AI_CALLBACK_SECRET:-change-me-ai-callback-secret}
       # BACKEND_URL: http://10.173.112.15:8081
-      YOLO_CONFIDENCE: ${YOLO_CONFIDENCE:-0.45}
+      YOLO_CONFIDENCE: ${YOLO_CONFIDENCE:-0.35}
       YOLO_MODEL: yolov8n.pt
-      YOLO_DEVICE: ${YOLO_DEVICE:-cpu}
+      YOLO_DEVICE: ${YOLO_DEVICE:-auto}
       YOLO_USE_FP16: ${YOLO_USE_FP16:-true}
       YOLO_IMGSZ: ${YOLO_IMGSZ:-640}
-      FRAME_SKIP: ${FRAME_SKIP:-2}
+      FRAME_SKIP: ${FRAME_SKIP:-3}
       HEAD_POSE_INTERVAL: ${HEAD_POSE_INTERVAL:-2}
-      FACE_VERIFY_INTERVAL: ${FACE_VERIFY_INTERVAL:-20}
+      FACE_VERIFY_INTERVAL: ${FACE_VERIFY_INTERVAL:-10}
       MAX_PROCESSING_WIDTH: ${MAX_PROCESSING_WIDTH:-640}
       REST_ANALYSIS_WORKERS: ${REST_ANALYSIS_WORKERS:-4}
-      FACE_MATCH_THRESHOLD: ${FACE_MATCH_THRESHOLD:-0.6}
+      FACE_MATCH_THRESHOLD: ${FACE_MATCH_THRESHOLD:-0.55}
       MAX_SESSIONS: ${MAX_SESSIONS:-50}
       DEEPFACE_HOME: /app/models
       GPU_DIAGNOSTICS: "true"
@@ -137,8 +138,8 @@ services:
       GUNICORN_TIMEOUT: ${GUNICORN_TIMEOUT:-120}
       NVIDIA_VISIBLE_DEVICES: ${NVIDIA_VISIBLE_DEVICES:-all}
       NVIDIA_DRIVER_CAPABILITIES: ${NVIDIA_DRIVER_CAPABILITIES:-compute,utility}
-      CORS_ALLOWED_ORIGINS: ${AI_CORS_ALLOWED_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
-      SOCKET_ALLOWED_ORIGINS: ${AI_SOCKET_ALLOWED_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
+      CORS_ALLOWED_ORIGINS: ${AI_CORS_ALLOWED_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000,http://localhost:8081,http://backend:8081}
+      SOCKET_ALLOWED_ORIGINS: ${AI_SOCKET_ALLOWED_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000,http://localhost:8081,http://backend:8081}
       # Helps prevent fragmentation on your 12GB VRAM
       PYTORCH_CUDA_ALLOC_CONF: "max_split_size_mb:128" 
 

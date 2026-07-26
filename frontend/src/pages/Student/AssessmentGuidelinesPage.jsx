@@ -2,25 +2,18 @@ import { useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import {
-  Shield, AlertTriangle, CheckCircle2, ArrowRight, ArrowLeft, Loader2
+  Shield, AlertTriangle, CheckCircle2, ArrowRight, ArrowLeft
 } from 'lucide-react';
-import toast from 'react-hot-toast';
 import {
   getAssessment,
   EXAM_GUIDELINES,
-  getAssessmentProctoringPolicy,
 } from '../../features/assessment/assessmentService';
-import { startProctoringSession } from '../../features/proctoring/proctoringService';
-import { isAiProctoringEnabled } from '../../features/proctoring/proctoringPolicy';
-import { useAuth } from '../../hooks/useAuth';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
 
 export default function AssessmentGuidelinesPage() {
   const { assessmentId } = useParams();
   const navigate = useNavigate();
-  const { user } = useAuth();
   const [accepted, setAccepted] = useState(false);
-  const [starting, setStarting] = useState(false);
 
   const { data: assessment, isLoading } = useQuery({
     queryKey: ['assessment', assessmentId],
@@ -28,41 +21,13 @@ export default function AssessmentGuidelinesPage() {
     enabled: !!assessmentId,
   });
 
-  const { data: proctoringPolicy, isLoading: loadingPolicy } = useQuery({
-    queryKey: ['assessment-proctoring-policy', assessmentId],
-    queryFn: () => getAssessmentProctoringPolicy(assessmentId),
-    enabled: !!assessmentId,
-  });
-
-  const aiProctoringEnabled = isAiProctoringEnabled(proctoringPolicy);
-
-  if (isLoading || loadingPolicy) {
+  if (isLoading) {
     return <LoadingSpinner message="Loading assessment details..." className="h-screen" />;
   }
 
-  const handleStart = async () => {
-    if (!accepted || starting) return;
-    if (aiProctoringEnabled) {
-      navigate(`/student/assessment/${assessmentId}/proctoring`);
-      return;
-    }
-    setStarting(true);
-    try {
-      const session = await startProctoringSession(assessmentId, {
-        studentId: user?.userId,
-        webcamReady: false,
-        screenReady: false,
-      });
-      toast.success('Assessment session started successfully');
-      navigate(`/student/assessment/${assessmentId}/exam`, {
-        state: { sessionId: session.sessionId, remainingMinutes: session.remainingMinutes },
-      });
-    } catch (err) {
-      console.error('Failed to start session:', err);
-      const msg = err?.response?.data?.message || err?.message || 'Failed to start session';
-      toast.error(msg);
-      setStarting(false);
-    }
+  const handleStart = () => {
+    if (!accepted) return;
+    navigate(`/student/assessment/${assessmentId}/proctoring`);
   };
 
   return (
@@ -151,20 +116,16 @@ export default function AssessmentGuidelinesPage() {
             </button>
             <button
               onClick={handleStart}
-              disabled={!accepted || starting}
+              disabled={!accepted}
               className={`inline-flex items-center gap-2 px-6 py-2.5 text-sm font-medium rounded-lg transition-all ${
-                accepted && !starting
+                accepted
                   ? 'bg-amber-500 hover:bg-amber-600 text-black shadow-lg shadow-amber-500/25'
                   : 'bg-gray-700 text-gray-500 cursor-not-allowed'
               }`}
             >
-              {starting ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : (
-                <CheckCircle2 className="h-4 w-4" />
-              )}
-              {starting ? 'Starting...' : 'Start Assessment'}
-              {!starting && <ArrowRight className="h-4 w-4" />}
+              <CheckCircle2 className="h-4 w-4" />
+              Begin Setup
+              <ArrowRight className="h-4 w-4" />
             </button>
           </div>
         </div>

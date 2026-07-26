@@ -1,6 +1,7 @@
 import { Routes, Route, Navigate } from 'react-router-dom';
 import LoginPage from '../pages/Auth/LoginPage';
 import InstructorLoginPage from '../pages/Auth/InstructorLoginPage';
+import FacultyLoginPage from '../pages/Auth/FacultyLoginPage';
 import RegisterPage from '../pages/Auth/RegisterPage';
 import StudentLayout from '../features/student/StudentLayout';
 import StudentDashboard from '../pages/Student/StudentDashboard';
@@ -52,6 +53,7 @@ export default function AppRoutes() {
       <Route path="/" element={<Navigate to="/login" replace />} />
       <Route path="/login" element={<LoginPage />} />
       <Route path="/instructor/login" element={<InstructorLoginPage />} />
+      <Route path="/faculty/login" element={<FacultyLoginPage />} />
       <Route path="/register" element={<RegisterPage />} />
 
       {/* Admin routes – only ADMIN role */}

@@ -313,7 +313,7 @@ export default function useSecureExam({
   useKeyboardControl({
     enabled,
     keyboardBlockingEnabled: effectivePolicy.keyboardBlockingEnabled,
-    clipboardBlockingEnabled: !effectivePolicy.copyPasteAllowed || effectivePolicy.pasteInAnswersAllowed,
+    clipboardBlockingEnabled: !effectivePolicy.copyPasteAllowed && !effectivePolicy.pasteInAnswersAllowed,
     copyPasteAllowed: effectivePolicy.copyPasteAllowed,
     pasteInAnswersAllowed: effectivePolicy.pasteInAnswersAllowed,
     onSecurityEvent: handleKeyboardSecurityEvent,
@@ -592,9 +592,29 @@ export default function useSecureExam({
     };
   }, [effectivePolicy.fullscreenRequired, effectivePolicy.multiTabDetectionEnabled, effectivePolicy.rightClickDisabled, effectivePolicy.tabSwitchDetectionEnabled, effectivePolicy.textSelectionDisabled, enabled, registerSecurityEvent, requestFullscreen, exitFullscreen, tabLockStorageKey]);
 
+  // ── Restore helpers for media interruptions ────────────────
+  const restoreFullscreen = useCallback(() => {
+    const el = document.documentElement;
+    const rfs =
+      el.requestFullscreen ||
+      el.webkitRequestFullscreen ||
+      el.msRequestFullscreen;
+
+    if (!rfs) {
+      return false;
+    }
+
+    const maybePromise = rfs.call(el);
+    if (maybePromise && typeof maybePromise.catch === 'function') {
+      maybePromise.catch(() => {});
+    }
+    return true;
+  }, []);
+
   return {
     requestFullscreen,
     exitFullscreen,
+    restoreFullscreen,
     violations,
     riskScore,
     warningCount,

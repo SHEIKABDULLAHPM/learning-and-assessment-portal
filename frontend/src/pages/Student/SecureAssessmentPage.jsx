@@ -2,7 +2,8 @@ import { useState, useCallback, useEffect, useRef } from 'react';
 import { useParams, useNavigate, useLocation } from 'react-router-dom';
 import { useQuery, useMutation } from '@tanstack/react-query';
 import {
-  Play, Send, LogOut, ChevronLeft, ChevronRight, Shield, Code2, AlertTriangle
+  Play, Send, LogOut, ChevronLeft, ChevronRight, Shield, Code2, AlertTriangle,
+  Maximize2, RefreshCw
 } from 'lucide-react';
 import Editor from '@monaco-editor/react';
 import { useAuth } from '../../hooks/useAuth';
@@ -19,10 +20,15 @@ import {
 import { POPULAR_LANGUAGES } from '../../features/coding/codeService';
 import { DEFAULT_STARTER_CODE } from '../../features/coding/practice';
 import { isAiProctoringEnabled } from '../../features/proctoring/proctoringPolicy';
+import {
+  releaseAllMediaStreams,
+  ensureCameraPermission,
+  ensureScreenPermission,
+} from '../../features/proctoring/mediaSessionManager';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
 import ConfirmDialog from '../../components/common/ConfirmDialog';
 import ExamTimer from '../../components/assessment/ExamTimer';
-    import AssessmentQuestionPanel from '../../components/assessment/AssessmentQuestionPanel';
+import AssessmentQuestionPanel from '../../components/assessment/AssessmentQuestionPanel';
 import toast from 'react-hot-toast';
 
 const TRACKED_WARNING_TYPES = new Set([
@@ -94,6 +100,7 @@ export default function SecureAssessmentPage() {
 
   // Get sessionId passed from ProctoringSetupPage
   const sessionId = location.state?.sessionId;
+  const sessionTokenFromState = location.state?.sessionToken;
   const remainingMinutesFromState = location.state?.remainingMinutes;
 
   // Security state
@@ -102,9 +109,17 @@ export default function SecureAssessmentPage() {
   const [securityViolationCount, setSecurityViolationCount] = useState(0);
   const [securityGuidance, setSecurityGuidance] = useState('');
   const [showFinishConfirm, setShowFinishConfirm] = useState(false);
+  const [mediaWarning, setMediaWarning] = useState(null); // { type: 'camera'|'screen'|'fullscreen', message }
   const violationToastAtRef = useRef({});
   const forcedExitHandledRef = useRef(false);
   const backNavBlockedToastAtRef = useRef(0);
+  const sessionStartedRef = useRef(false);
+
+  useEffect(() => {
+    return () => {
+      releaseAllMediaStreams();
+    };
+  }, []);
 
   const { data: proctoringPolicy, isLoading: loadingProctoringPolicy } = useQuery({
     queryKey: ['assessment-proctoring-policy', assessmentId],
@@ -137,7 +152,6 @@ export default function SecureAssessmentPage() {
     const violationTypeUpper = String(normalized.rawType || normalized.key || '').toUpperCase();
 
     if (violationTypeUpper === 'AI_SERVICE_UNAVAILABLE') {
-      // Keep exam resilient if AI service is restarting; do not surface this to students.
       return;
     }
 
@@ -182,7 +196,44 @@ export default function SecureAssessmentPage() {
     }
   }, []);
 
-  // Resume proctoring session — continues webcam/screen capture and AI analysis
+  // Restore functions for media interruptions
+  const restoreCamera = useCallback(async () => {
+    try {
+      const result = await ensureCameraPermission();
+      if (result.ok) {
+        setMediaWarning((prev) => prev?.type === 'camera' ? null : prev);
+        toast.success('Camera reconnected');
+      }
+    } catch {
+      toast.error('Failed to reconnect camera');
+    }
+  }, []);
+
+  const restoreScreenShare = useCallback(async () => {
+    try {
+      const result = await ensureScreenPermission();
+      if (result.ok) {
+        setMediaWarning((prev) => prev?.type === 'screen' ? null : prev);
+        toast.success('Screen sharing reconnected');
+      }
+    } catch {
+      toast.error('Failed to re-share screen');
+    }
+  }, []);
+
+  const handleRestoreFullscreen = useCallback(() => {
+    const el = document.documentElement;
+    const rfs = el.requestFullscreen || el.webkitRequestFullscreen || el.msRequestFullscreen;
+    if (rfs) {
+      const maybePromise = rfs.call(el);
+      if (maybePromise && typeof maybePromise.catch === 'function') {
+        maybePromise.catch(() => {});
+      }
+    }
+    setMediaWarning((prev) => prev?.type === 'fullscreen' ? null : prev);
+  }, []);
+
+  // Resume proctoring session
   const {
     status: proctoringStatus,
     sessionToken,
@@ -202,6 +253,7 @@ export default function SecureAssessmentPage() {
     assessmentId,
     enabled: !!sessionId,
     existingSessionId: sessionId,
+    existingSessionToken: sessionTokenFromState,
     policy: proctoringPolicy,
     onViolation: handleViolation,
     onWarning: handleSecurityWarning,
@@ -241,6 +293,39 @@ export default function SecureAssessmentPage() {
     },
   });
 
+  // Track media loss and show inline warnings (not full-page overlays)
+  useEffect(() => {
+    if (!sessionStartedRef.current) return;
+    if (!webcamReady) {
+      setMediaWarning({ type: 'camera', message: 'Camera disconnected. Your face must remain visible during the assessment.' });
+    } else {
+      setMediaWarning((prev) => prev?.type === 'camera' ? null : prev);
+    }
+  }, [webcamReady]);
+
+  useEffect(() => {
+    if (!sessionStartedRef.current) return;
+    if (!screenReady) {
+      setMediaWarning({ type: 'screen', message: 'Screen sharing stopped. Your screen must remain shared during the assessment.' });
+    } else {
+      setMediaWarning((prev) => prev?.type === 'screen' ? null : prev);
+    }
+  }, [screenReady]);
+
+  useEffect(() => {
+    if (!sessionStartedRef.current) return;
+    const onFullscreenChange = () => {
+      const inFullscreen = !!document.fullscreenElement;
+      if (!inFullscreen) {
+        setMediaWarning({ type: 'fullscreen', message: 'Fullscreen mode exited. Stay in fullscreen for the assessment.' });
+      } else {
+        setMediaWarning((prev) => prev?.type === 'fullscreen' ? null : prev);
+      }
+    };
+    document.addEventListener('fullscreenchange', onFullscreenChange);
+    return () => document.removeEventListener('fullscreenchange', onFullscreenChange);
+  }, []);
+
   const secureExam = useSecureExam({
     enabled: !!sessionId && !loadingProctoringPolicy,
     policy: proctoringPolicy,
@@ -248,36 +333,16 @@ export default function SecureAssessmentPage() {
     onWarning: handleSecurityWarning,
     onRiskUpdate: handleSecurityRiskUpdate,
     sessionId,
-    sessionToken,
+    sessionToken: sessionToken || sessionTokenFromState,
     assessmentId,
   });
   const {
     riskScore: hookRiskScore = 0,
     warningCount: hookWarningCount = 0,
     violationCount: hookViolationCount = 0,
-    requestFullscreen,
   } = secureExam;
-  const examActivationRequestedRef = useRef(false);
-  const [isFullscreen, setIsFullscreen] = useState(
-    typeof document !== 'undefined' && !!document.fullscreenElement
-  );
 
-  useEffect(() => {
-    // Re-arm activation only when session context changes.
-    examActivationRequestedRef.current = false;
-  }, [sessionId]);
-
-  useEffect(() => {
-    if (typeof document === 'undefined') return undefined;
-    const onFullscreenChange = () => {
-      setIsFullscreen(!!document.fullscreenElement);
-    };
-    document.addEventListener('fullscreenchange', onFullscreenChange);
-    return () => {
-      document.removeEventListener('fullscreenchange', onFullscreenChange);
-    };
-  }, []);
-
+  // Start exam on mount — all pre-checks already passed in ProctoringSetupPage
   useEffect(() => {
     if (loadingProctoringPolicy) {
       return;
@@ -289,11 +354,11 @@ export default function SecureAssessmentPage() {
       return;
     }
 
-    if (examActivationRequestedRef.current) {
+    if (sessionStartedRef.current) {
       return;
     }
 
-    examActivationRequestedRef.current = true;
+    sessionStartedRef.current = true;
     startExamSession();
   }, [assessmentId, loadingProctoringPolicy, navigate, sessionId, startExamSession]);
 
@@ -531,97 +596,32 @@ export default function SecureAssessmentPage() {
   const isRunning = runMutation.isPending || submitMutation.isPending;
   const visibleResultRows = currentResult?.testResults?.filter((tr) => !tr.isHidden) || [];
   const hiddenResultCount = currentResult?.testResults?.filter((tr) => tr.isHidden).length || 0;
-  const fullscreenRequired = proctoringPolicy?.fullscreenRequired !== false;
-  const requiresMonitoringPrompt =
-    (aiProctoringEnabled &&
-      (!monitoringReady || ['MEDIA_SETUP_REQUIRED', 'RESUMING'].includes(proctoringStatus))) ||
-    (fullscreenRequired && !isFullscreen);
-
   return (
     <div className="h-screen flex flex-col bg-[#1e1e1e] overflow-hidden select-none">
       {/* Hidden proctoring video/canvas elements for AI frame capture */}
       <video ref={proctoringVideoRef} autoPlay playsInline muted className="hidden" />
       <canvas ref={proctoringCanvasRef} className="hidden" />
 
-      {requiresMonitoringPrompt && (
-        <div className="absolute inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-6">
-          <div className="w-full max-w-lg rounded-2xl border border-gray-700 bg-[#1f1f1f] p-6 text-white shadow-2xl">
-            <div className="flex items-center gap-3 mb-4">
-              <Shield className="h-6 w-6 text-amber-400" />
-              <div>
-                <h2 className="text-lg font-semibold">Monitoring Access Required</h2>
-                <p className="text-sm text-gray-400">Camera and screen sharing must remain active before the exam can continue.</p>
-              </div>
-            </div>
-
-            {!secureContext && (
-              <p className="rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-sm text-red-300 mb-3">
-                Secure media capture requires HTTPS or localhost.
-              </p>
-            )}
-
-            {!mediaSupport.webcam && (
-              <p className="rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-sm text-red-300 mb-3">
-                Your browser does not support the required camera capture APIs.
-              </p>
-            )}
-
-            {!mediaSupport.screen && (
-              <p className="rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-sm text-red-300 mb-3">
-                Your browser does not support the required screen sharing APIs.
-              </p>
-            )}
-
-            {mediaErrors.webcam && (
-              <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm text-amber-200 space-y-1 mb-4">
-                {mediaErrors.webcam && <p>{mediaErrors.webcam.message}</p>}
-              </div>
-            )}
-
-            {mediaErrors.screen && (
-              <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm text-amber-200 space-y-1 mb-4">
-                {mediaErrors.screen && <p>{mediaErrors.screen.message}</p>}
-              </div>
-            )}
-
-            <div className="grid gap-2 text-sm text-gray-300 mb-5">
-              <div className="flex items-center justify-between rounded-lg bg-white/5 px-3 py-2">
-                <span>Camera</span>
-                <span className={webcamReady ? 'text-green-400' : 'text-red-300'}>{webcamReady ? 'Ready' : 'Not connected'}</span>
-              </div>
-              <div className="flex items-center justify-between rounded-lg bg-white/5 px-3 py-2">
-                <span>Screen sharing</span>
-                <span className={screenReady ? 'text-green-400' : 'text-red-300'}>{screenReady ? 'Ready' : 'Not connected'}</span>
-              </div>
-              {fullscreenRequired && (
-                <div className="flex items-center justify-between rounded-lg bg-white/5 px-3 py-2">
-                  <span>Fullscreen</span>
-                  <span className={isFullscreen ? 'text-green-400' : 'text-red-300'}>{isFullscreen ? 'Active' : 'Required'}</span>
-                </div>
-              )}
-              <div className="flex items-center justify-between rounded-lg bg-white/5 px-3 py-2">
-                <span>Monitoring session</span>
-                <span className="text-amber-300">{proctoringStatus}</span>
-              </div>
-            </div>
-
-            <button
-              onClick={() => {
-                examActivationRequestedRef.current = true;
-                if (fullscreenRequired) {
-                  requestFullscreen();
-                }
-                startExamSession().then((started) => {
-                  if (!started) {
-                    examActivationRequestedRef.current = false;
-                  }
-                });
-              }}
-              className="w-full rounded-xl bg-amber-500 px-4 py-3 text-sm font-semibold text-black hover:bg-amber-400 transition"
-            >
-              Enable Monitoring And Continue
+      {/* Inline media warning banners — non-intrusive, allows restore without repeating setup */}
+      {mediaWarning && (
+        <div className="shrink-0 bg-gradient-to-r from-amber-500/20 via-amber-500/10 to-transparent border-b border-amber-500/30 px-4 py-2 flex items-center gap-3">
+          <AlertTriangle className="h-4 w-4 text-amber-400 shrink-0" />
+          <p className="text-xs text-amber-200 flex-1">{mediaWarning.message}</p>
+          {mediaWarning.type === 'camera' && (
+            <button onClick={restoreCamera} className="inline-flex items-center gap-1 text-xs font-medium text-amber-300 hover:text-amber-200 bg-amber-500/10 hover:bg-amber-500/20 px-2.5 py-1 rounded-md transition-colors">
+              <RefreshCw className="h-3 w-3" /> Reconnect Camera
             </button>
-          </div>
+          )}
+          {mediaWarning.type === 'screen' && (
+            <button onClick={restoreScreenShare} className="inline-flex items-center gap-1 text-xs font-medium text-amber-300 hover:text-amber-200 bg-amber-500/10 hover:bg-amber-500/20 px-2.5 py-1 rounded-md transition-colors">
+              <RefreshCw className="h-3 w-3" /> Re-share Screen
+            </button>
+          )}
+          {mediaWarning.type === 'fullscreen' && (
+            <button onClick={handleRestoreFullscreen} className="inline-flex items-center gap-1 text-xs font-medium text-amber-300 hover:text-amber-200 bg-amber-500/10 hover:bg-amber-500/20 px-2.5 py-1 rounded-md transition-colors">
+              <Maximize2 className="h-3 w-3" /> Re-enter Fullscreen
+            </button>
+          )}
         </div>
       )}
 

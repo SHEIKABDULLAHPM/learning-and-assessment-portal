@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
@@ -9,10 +9,14 @@ import { useAuth } from '../../hooks/useAuth';
 import {
   getAssessmentResult, requestCodeReview, DIFFICULTY_BADGE
 } from '../../features/assessment/assessmentService';
+import { releaseAllMediaStreams } from '../../features/proctoring/mediaSessionManager';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
 import toast from 'react-hot-toast';
 
 export default function AssessmentResultPage() {
+  useEffect(() => {
+    releaseAllMediaStreams();
+  }, []);
   const { assessmentId } = useParams();
   const { user } = useAuth();
   const queryClient = useQueryClient();

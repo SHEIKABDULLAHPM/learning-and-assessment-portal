@@ -60,13 +60,13 @@ public class AuthService {
         user.setFullName(request.getFullName());
         user.setEmail(request.getEmail());
         user.setPasswordHash(passwordEncoder.encode(request.getPassword()));
-        user.setRole(determineRoleForNewUser(request.getEmail()));
+        User.Role role = determineRoleForNewUser(request.getEmail());
+        user.setRole(role);
+        user.setAuthId("TEMP_" + System.currentTimeMillis());
 
         User saved = userRepository.save(user);
-        if (saved.getAuthId() == null) {
-            saved.setAuthId(saved.getRole().name() + saved.getUserId());
-            saved = userRepository.save(saved);
-        }
+        saved.setAuthId(role.name() + saved.getUserId());
+        saved = userRepository.save(saved);
         return saved;
     }
 

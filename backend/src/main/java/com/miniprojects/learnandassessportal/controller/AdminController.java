@@ -33,6 +33,7 @@ public class AdminController {
     private final AssessmentSubmissionRepository assessmentSubmissionRepository;
     private final AssessmentResultRepository assessmentResultRepository;
     private final ProctoringViolationRepository proctoringViolationRepository;
+    private final CodingProfileRepository codingProfileRepository;
     private final PasswordEncoder passwordEncoder;
 
     // ─── Dashboard ──────────────────────────────────────────────
@@ -106,14 +107,11 @@ public class AdminController {
         user.setPasswordHash(passwordEncoder.encode(password));
         user.setRole(role);
         user.setAccountStatus(User.AccountStatus.ACTIVE);
+        user.setAuthId("TEMP_" + System.currentTimeMillis());
 
         User saved = userRepository.save(user);
-        // authId is unique and required downstream (used in AuthResponse / audit logs).
-        // Seed one deterministically from the generated userId if the caller didn't supply it.
-        if (saved.getAuthId() == null) {
-            saved.setAuthId(role.name() + saved.getUserId());
-            saved = userRepository.save(saved);
-        }
+        saved.setAuthId(role.name() + saved.getUserId());
+        saved = userRepository.save(saved);
         return ResponseEntity.status(HttpStatus.CREATED).body(saved);
     }
 
@@ -146,6 +144,7 @@ public class AdminController {
         assessmentSlotRepository.deleteByStudent_UserId(userId);
         proctoringViolationRepository.deleteBySession_Student_UserId(userId);
         proctoringSessionRepository.deleteByStudent_UserId(userId);
+        codingProfileRepository.deleteByUser_UserId(userId);
         courseRepository.updateInstructorNullByInstructorUserId(userId);
         assessmentRepository.updateInstructorNullByInstructorUserId(userId);
         userRepository.deleteById(userId);

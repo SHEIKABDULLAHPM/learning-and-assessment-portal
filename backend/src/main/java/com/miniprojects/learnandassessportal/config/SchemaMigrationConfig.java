@@ -41,11 +41,11 @@ public class SchemaMigrationConfig {
 
                 // Backfill any NULL auth_id before applying NOT NULL
                 jdbcTemplate.execute(
-                    "UPDATE users SET auth_id = CONCAT(role, user_id) WHERE auth_id IS NULL");
-                ensureColumnNotNull(jdbcTemplate, "users", "auth_id");
+                    "UPDATE Users SET auth_id = CONCAT(role, user_id) WHERE auth_id IS NULL");
+                ensureColumnNotNull(jdbcTemplate, "Users", "auth_id");
 
                 // FACULTY role has been removed; normalize legacy records.
-                jdbcTemplate.execute("UPDATE users SET role = 'INSTRUCTOR' WHERE role = 'FACULTY'");
+                jdbcTemplate.execute("UPDATE Users SET role = 'INSTRUCTOR' WHERE role = 'FACULTY'");
 
                 // Backfill defaults for existing data when possible
                 jdbcTemplate.execute("UPDATE assessments SET slot_start_date = DATE(scheduled_at) WHERE slot_start_date IS NULL");

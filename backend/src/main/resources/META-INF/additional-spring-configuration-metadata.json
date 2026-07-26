@@ -88,7 +88,7 @@
     {
       "name": "proctoring.identity-confidence-threshold",
       "type": "java.lang.Double",
-      "description": "Minimum identity confidence required for face registration."
+      "description": "Minimum identity confidence required for face registration. Must match AI engine's FACE_REGISTRATION_CONFIDENCE_THRESHOLD (default 0.55)."
     }
   ]
 }

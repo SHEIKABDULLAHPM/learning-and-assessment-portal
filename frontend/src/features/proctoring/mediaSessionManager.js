@@ -7,6 +7,17 @@ function isSecureRuntime() {
     return true;
   }
 
+  // Browsers require a secure context (HTTPS) for getUserMedia/getDisplayMedia.
+  // localhost / 127.0.0.1 / ::1 are treated as secure even on HTTP.
+  // LAN IPs (192.168.x.x, 10.x.x.x, etc.) require HTTPS — the browser itself
+  // enforces this, so we only log a warning and let the native error surface.
+  if (!window.isSecureContext && !localhostHosts.has(window.location.hostname)) {
+    console.warn(
+      '[mediaSession] Insecure context – camera/screen APIs require HTTPS. ' +
+      'Access via localhost or a secure (HTTPS) connection.'
+    );
+  }
+
   return window.isSecureContext || localhostHosts.has(window.location.hostname);
 }
 
@@ -250,15 +261,31 @@ async function requestWebcam() {
   try {
     updateStreamState('webcam', { status: 'requesting', error: null });
 
-    const stream = await navigator.mediaDevices.getUserMedia({
-      video: {
-        facingMode: 'user',
-        width: { ideal: 1280, max: 1280 },
-        height: { ideal: 720, max: 720 },
-        frameRate: { ideal: 12, max: 15 },
-      },
-      audio: false,
-    });
+    // Request with audio first — needed for ambient noise monitoring.
+    // If audio is denied, fall back to video-only (audio monitor skips gracefully).
+    let stream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        video: {
+          facingMode: 'user',
+          width: { ideal: 1280, max: 1280 },
+          height: { ideal: 720, max: 720 },
+          frameRate: { ideal: 12, max: 15 },
+        },
+        audio: true,
+      });
+    } catch (audioErr) {
+      // Audio denied or unavailable — attempt video-only
+      stream = await navigator.mediaDevices.getUserMedia({
+        video: {
+          facingMode: 'user',
+          width: { ideal: 1280, max: 1280 },
+          height: { ideal: 720, max: 720 },
+          frameRate: { ideal: 12, max: 15 },
+        },
+        audio: false,
+      });
+    }
 
     const track = getActiveTrack(stream);
     updateStreamState('webcam', {
@@ -360,12 +387,14 @@ function getSnapshot() {
   return state;
 }
 
-if (typeof navigator !== 'undefined' && navigator.mediaDevices?.addEventListener) {
-  navigator.mediaDevices.addEventListener('devicechange', () => {
-    updateStreamState('webcam', {
-      error: state.webcam.error,
-    });
+const onDeviceChange = () => {
+  updateStreamState('webcam', {
+    error: state.webcam.error,
   });
+};
+
+if (typeof navigator !== 'undefined' && navigator.mediaDevices?.addEventListener) {
+  navigator.mediaDevices.addEventListener('devicechange', onDeviceChange);
 }
 
 export function subscribeToMediaSession(listener) {
@@ -404,6 +433,9 @@ export function stopScreenStream() {
 export function releaseAllMediaStreams() {
   stopStream('webcam');
   stopStream('screen');
+  if (typeof navigator !== 'undefined' && navigator.mediaDevices?.removeEventListener) {
+    navigator.mediaDevices.removeEventListener('devicechange', onDeviceChange);
+  }
 }
 
 export function getMediaStreams() {

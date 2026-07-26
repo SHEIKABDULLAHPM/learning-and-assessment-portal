@@ -67,10 +67,11 @@ def _warmup_models(app: Flask) -> None:
     def _run() -> None:
         try:
             with app.app_context():
+                logger.info("Starting model warm-up...")
+                app.analyzer.warmup()
                 warmup = np.zeros((480, 640, 3), dtype=np.uint8)
                 app.analyzer.analyze_frame("__warmup__", warmup)
                 app.analyzer.remove_session("__warmup__")
-                app.analyzer.warmup()
                 logger.info("Model warm-up complete.")
         except Exception as exc:
             logger.warning("Model warm-up failed: %s", exc)
@@ -88,7 +89,7 @@ def create_app() -> Flask:
     CORS(app, resources={r"/*": {"origins": config.CORS_ALLOWED_ORIGINS}})
 
     # ── SocketIO ──────────────────────────────────────────────────
-    socketio.init_app(app, cors_allowed_origins=config.SOCKET_ALLOWED_ORIGINS, async_mode="threading")
+    socketio.init_app(app, cors_allowed_origins=config.SOCKET_ALLOWED_ORIGINS, async_mode="eventlet")
 
     @app.before_request
     def enforce_ai_service_key():

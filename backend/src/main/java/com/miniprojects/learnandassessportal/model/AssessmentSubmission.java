@@ -9,8 +9,8 @@ import java.time.LocalDateTime;
 @Entity
 @Table(name = "assessment_submissions", indexes = {
     @Index(name = "idx_submission_student", columnList = "student_id"),
-    @Index(name = "idx_submission_assessment", columnList = "assessment_assessment_id"),
-    @Index(name = "idx_submission_question", columnList = "question_question_id")
+    @Index(name = "idx_submission_assessment", columnList = "assessment_id"),
+    @Index(name = "idx_submission_question", columnList = "question_id")
 })
 @Data
 @Builder

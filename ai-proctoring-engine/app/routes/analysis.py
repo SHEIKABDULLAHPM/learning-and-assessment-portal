@@ -1,5 +1,6 @@
 import base64
 import logging
+import os
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
@@ -15,7 +16,9 @@ logger = logging.getLogger(__name__)
 
 analysis_bp = Blueprint("analysis", __name__, url_prefix="/api/ai")
 
-FACE_REGISTRATION_CONFIDENCE_THRESHOLD = 0.75
+FACE_REGISTRATION_CONFIDENCE_THRESHOLD = float(
+    os.environ.get("FACE_REGISTRATION_CONFIDENCE_THRESHOLD", "0.55")
+)
 
 _ANALYSIS_EXECUTOR = ThreadPoolExecutor(max_workers=max(1, config.REST_ANALYSIS_WORKERS))
 _AUDIO_EXECUTOR = ThreadPoolExecutor(max_workers=2)
@@ -115,6 +118,7 @@ def register_face():
                     "status": "registered",
                     "sessionId": session_id,
                     "faceConfidence": round(normalized_confidence, 3),
+                    "confidenceThreshold": FACE_REGISTRATION_CONFIDENCE_THRESHOLD,
                     "identityVerified": identity_verified,
                     "canProceed": identity_verified,
                 }

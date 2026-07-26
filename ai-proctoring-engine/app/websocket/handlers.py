@@ -34,6 +34,10 @@ logger = logging.getLogger(__name__)
 
 @socketio.on("connect")
 def on_connect():
+    auth_header = request.headers.get("X-AI-Service-Key", "")
+    if auth_header != config.AI_SERVICE_API_KEY:
+        logger.warning("WebSocket connect rejected: invalid API key (sid=%s)", request.sid)
+        return False
     logger.info("WebSocket client connected: sid=%s", request.sid)
 
 
@@ -77,6 +81,14 @@ def on_video_frame(data: dict):
     if not session_id or not session_store.exists(session_id):
         return
 
+    if len(image_data) > config.MAX_FRAME_BASE64_CHARS:
+        logger.warning(
+            "Oversized frame rejected (sid=%s, size=%d)",
+            request.sid, len(image_data),
+        )
+        emit("frame_error", {"error": "FRAME_TOO_LARGE", "message": "Frame exceeds maximum allowed size"})
+        return
+
     try:
         frame_count = session_store.increment_frame(session_id)
     except KeyError:
@@ -118,7 +130,8 @@ def on_video_frame(data: dict):
         )
 
     except Exception as exc:
-        logger.error("WebSocket frame processing error: %s", exc)
+        logger.exception("WebSocket frame processing error (sid=%s): %s", request.sid, exc)
+        emit("frame_error", {"error": "PROCESSING_FAILED", "message": "Frame analysis failed"})
 
 
 @socketio.on("audio_data")

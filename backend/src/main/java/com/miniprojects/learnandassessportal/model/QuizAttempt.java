@@ -6,8 +6,8 @@ import java.time.LocalDateTime;
 
 @Entity
 @Table(name = "quizattempts", indexes = {
-    @Index(name = "idx_quizattempt_student", columnList = "student_id"),
-    @Index(name = "idx_quizattempt_quiz", columnList = "quiz_quiz_id")
+    @Index(name = "idx_quizattempt_student", columnList = "user_id"),
+    @Index(name = "idx_quizattempt_quiz", columnList = "quiz_id")
 })
 public class QuizAttempt {
 

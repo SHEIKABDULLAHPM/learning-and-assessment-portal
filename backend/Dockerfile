@@ -18,7 +18,7 @@ FROM eclipse-temurin:21-jre-jammy
 WORKDIR /app
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-	netcat-openbsd \
+	curl \
 	&& rm -rf /var/lib/apt/lists/*
 
 # Create upload directory

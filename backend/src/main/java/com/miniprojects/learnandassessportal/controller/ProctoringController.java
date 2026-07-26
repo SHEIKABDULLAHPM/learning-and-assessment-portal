@@ -248,11 +248,12 @@ public class ProctoringController {
     public ResponseEntity<Map<String, Object>> updateMediaStatus(
             @PathVariable String sessionId,
             @RequestBody UpdateMediaStatusRequest request,
+            @RequestHeader(value = "X-Session-Token", required = false) String sessionToken,
             @AuthenticationPrincipal UserDetails userDetails) {
         if (userDetails == null) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
         }
-        return ResponseEntity.ok(proctoringService.updateMediaStatus(sessionId, request, userDetails.getUsername()));
+        return ResponseEntity.ok(proctoringService.updateMediaStatus(sessionId, request, userDetails.getUsername(), sessionToken));
     }
 
     // ─── Violations ───────────────────────────────────────────────

@@ -396,14 +396,14 @@ public class ProfileController {
         long totalProctored = sessions.size();
 
         if (totalProctored == 0) {
-            return ResponseEntity.ok(Map.of(
-                    "totalProctored", 0L,
-                    "cleanAssessments", 0L,
-                    "violationsDetected", 0L,
-                    "suspiciousAssessments", 0L,
-                    "lastProctored", null,
-                    "complianceScore", 100.0
-            ));
+            Map<String, Object> empty = new HashMap<>();
+            empty.put("totalProctored", 0L);
+            empty.put("cleanAssessments", 0L);
+            empty.put("violationsDetected", 0L);
+            empty.put("suspiciousAssessments", 0L);
+            empty.put("lastProctored", null);
+            empty.put("complianceScore", 100.0);
+            return ResponseEntity.ok(empty);
         }
 
         long cleanSessions = sessions.stream().filter(s -> s.getTotalViolations() == null || s.getTotalViolations() == 0).count();
@@ -419,14 +419,14 @@ public class ProfileController {
                 .map(s -> s.getEndedAt().toString())
                 .orElse(null);
 
-        return ResponseEntity.ok(Map.of(
-                "totalProctored", totalProctored,
-                "cleanAssessments", cleanSessions,
-                "violationsDetected", (long) totalViolations,
-                "suspiciousAssessments", suspiciousSessions,
-                "lastProctored", lastProctored,
-                "complianceScore", Math.round(complianceScore * 10.0) / 10.0
-        ));
+        Map<String, Object> result = new HashMap<>();
+        result.put("totalProctored", totalProctored);
+        result.put("cleanAssessments", cleanSessions);
+        result.put("violationsDetected", (long) totalViolations);
+        result.put("suspiciousAssessments", suspiciousSessions);
+        result.put("lastProctored", lastProctored);
+        result.put("complianceScore", Math.round(complianceScore * 10.0) / 10.0);
+        return ResponseEntity.ok(result);
     }
 
     // ─── Achievements (Student) ──────────────────────────────────

@@ -21,6 +21,10 @@ export default function ConfirmDialog({
   confirmLabel = 'Confirm',
   confirmingLabel = 'Processing...',
   variant = 'danger',
+  inputLabel,
+  inputValue,
+  onInputChange,
+  inputPlaceholder,
 }) {
   const [loading, setLoading] = useState(false);
 
@@ -41,6 +45,19 @@ export default function ConfirmDialog({
   return (
     <Modal isOpen={isOpen} onClose={onClose} title={title}>
       <div className="text-gray-600 mb-6">{message}</div>
+      {inputLabel && (
+        <div className="mb-4">
+          <label className="block text-sm font-medium text-gray-700 mb-1">{inputLabel}</label>
+          <input
+            type="text"
+            value={inputValue || ''}
+            onChange={(e) => onInputChange?.(e.target.value)}
+            placeholder={inputPlaceholder || ''}
+            className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-blue-500 focus:ring-1 focus:ring-blue-500 outline-none"
+            autoFocus
+          />
+        </div>
+      )}
       <div className="flex justify-end gap-3">
         <button
           onClick={onClose}

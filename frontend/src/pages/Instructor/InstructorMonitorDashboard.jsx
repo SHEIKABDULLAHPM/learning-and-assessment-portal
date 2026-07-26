@@ -235,6 +235,7 @@ export default function InstructorMonitorDashboard() {
   const [liveSessionPatches, setLiveSessionPatches] = useState({});
   const [timelineSession, setTimelineSession] = useState(null);
   const [confirmDialog, setConfirmDialog] = useState(null);
+  const [overrideDialog, setOverrideDialog] = useState(null);
 
   // ── Fetch this instructor's assessments for dropdown ────────
   const { data: assessments = [] } = useQuery({
@@ -321,6 +322,18 @@ export default function InstructorMonitorDashboard() {
     });
   }, [liveSessions, liveSessionPatches]);
 
+  // Clean up stale patches for sessions no longer in live data
+  useEffect(() => {
+    const activeIds = new Set(liveSessions.map((s) => s.sessionId).filter(Boolean));
+    setLiveSessionPatches((prev) => {
+      const stale = Object.keys(prev).filter((id) => !activeIds.has(id));
+      if (stale.length === 0) return prev;
+      const next = { ...prev };
+      stale.forEach((id) => delete next[id]);
+      return next;
+    });
+  }, [liveSessions]);
+
   const blockedCandidates = useMemo(() => {
     const candidates = Array.isArray(assessmentSummary?.candidates) ? assessmentSummary.candidates : [];
     return candidates.filter((candidate) => {
@@ -337,7 +350,7 @@ export default function InstructorMonitorDashboard() {
     const event = String(data?.event || data?.eventType || "").toUpperCase();
     const isAi = isAiProctoredRef.current;
 
-    if (isAi && (event === "ALERT" || event === "VIOLATION_DETECTED") && data.violations?.length > 0) {
+    if ((event === "ALERT" || event === "VIOLATION_DETECTED") && data.violations?.length > 0) {
       mergeLiveSessionPatch({
         sessionId: data.sessionId,
         studentId: data.studentId,
@@ -1087,22 +1100,8 @@ export default function InstructorMonitorDashboard() {
                 logs={assessmentLogs || []}
                 actionPending={overrideMut.isPending}
                 onViewTimeline={(session) => setTimelineSession(session)}
-                onAllow={(sessionId) => {
-                  const note = globalThis.prompt('Optional instructor note for allowing reattempt:', 'Instructor override approved');
-                  overrideMut.mutate({
-                    sessionId,
-                    action: 'ALLOW_REATTEMPT',
-                    reason: note || 'Instructor override approved',
-                  });
-                }}
-                onDeny={(sessionId) => {
-                  const note = globalThis.prompt('Reason for keeping this student blocked:', 'Violation confirmed after review');
-                  overrideMut.mutate({
-                    sessionId,
-                    action: 'KEEP_BLOCKED',
-                    reason: note || 'Violation confirmed after review',
-                  });
-                }}
+                onAllow={(sessionId) => setOverrideDialog({ sessionId, action: 'ALLOW_REATTEMPT', defaultReason: 'Instructor override approved' })}
+                onDeny={(sessionId) => setOverrideDialog({ sessionId, action: 'KEEP_BLOCKED', defaultReason: 'Violation confirmed after review' })}
               />
             </div>
           )}
@@ -1222,6 +1221,32 @@ export default function InstructorMonitorDashboard() {
         confirmLabel="Confirm"
         variant={confirmDialog?.action === 'allowRejoin' ? 'primary' : 'danger'}
       />
+
+      {overrideDialog && (
+        <ConfirmDialog
+          isOpen={!!overrideDialog}
+          onClose={() => setOverrideDialog(null)}
+          onConfirm={async () => {
+            const od = overrideDialog;
+            setOverrideDialog(null);
+            overrideMut.mutate({
+              sessionId: od.sessionId,
+              action: od.action,
+              reason: od.reason || od.defaultReason,
+            });
+          }}
+          title={overrideDialog.action === 'ALLOW_REATTEMPT' ? 'Allow Reattempt' : 'Keep Blocked'}
+          message={overrideDialog.action === 'ALLOW_REATTEMPT'
+            ? 'Add an optional note explaining why this student is being allowed to reattempt.'
+            : 'Provide a reason for keeping this student permanently blocked.'}
+          confirmLabel={overrideDialog.action === 'ALLOW_REATTEMPT' ? 'Allow Reattempt' : 'Keep Blocked'}
+          variant={overrideDialog.action === 'ALLOW_REATTEMPT' ? 'primary' : 'danger'}
+          inputLabel="Instructor Note"
+          inputValue={overrideDialog.reason || overrideDialog.defaultReason || ''}
+          onInputChange={(val) => setOverrideDialog((prev) => prev ? { ...prev, reason: val } : null)}
+          inputPlaceholder="Enter reason..."
+        />
+      )}
     </div>
   );
 }
@@ -1241,27 +1266,41 @@ function LiveMonitorTab({
   terminating,
   rejoining,
 }) {
+  const isAiProctored = proctoringPolicy?.aiProctoring !== false;
   if (loading) return <LoadingSpinner />;
   if (!sessions.length)
     return <EmptyState message="No active proctored sessions." />;
 
   return (
-    <div className="grid gap-5 sm:grid-cols-1 lg:grid-cols-2 xl:grid-cols-2">
-      {sessions.map((s) => (
-        <StudentMonitorPanel
-          key={s.sessionId}
-          session={s}
-          proctoringPolicy={proctoringPolicy}
-          onWarn={onWarn}
-          onReject={onReject}
-          onTerminate={onTerminate}
-          onFlag={onFlag}
-          onMarkInvalid={onMarkInvalid}
-          onAllowRejoin={onAllowRejoin}
-          terminating={terminating}
-          rejoining={rejoining}
-        />
-      ))}
+    <div className="space-y-3">
+      <div className="flex items-center justify-between">
+        <p className="text-sm text-gray-500">
+          Monitoring <span className="font-semibold text-gray-800">{sessions.length}</span> active session{sessions.length !== 1 ? 's' : ''}
+        </p>
+        <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold ${
+          isAiProctored ? 'bg-emerald-50 text-emerald-700' : 'bg-gray-100 text-gray-600'
+        }`}>
+          <span className={`h-1.5 w-1.5 rounded-full ${isAiProctored ? 'bg-emerald-500' : 'bg-gray-400'}`} />
+          {isAiProctored ? 'AI Proctored' : 'Standard Monitoring'}
+        </span>
+      </div>
+      <div className="grid gap-5 sm:grid-cols-1 lg:grid-cols-2">
+        {sessions.map((s) => (
+          <StudentMonitorPanel
+            key={s.sessionId}
+            session={s}
+            proctoringPolicy={proctoringPolicy}
+            onWarn={onWarn}
+            onReject={onReject}
+            onTerminate={onTerminate}
+            onFlag={onFlag}
+            onMarkInvalid={onMarkInvalid}
+            onAllowRejoin={onAllowRejoin}
+            terminating={terminating}
+            rejoining={rejoining}
+          />
+        ))}
+      </div>
     </div>
   );
 }
@@ -1292,6 +1331,8 @@ function StudentMonitorPanel({
   const isAiProctored = proctoringPolicy?.aiProctoring !== false;
   const showWebcam = proctoringPolicy?.webcamMonitoring !== false;
   const showScreen = proctoringPolicy?.screenMonitoring !== false;
+
+  const riskScore = normalizeRiskValue(s.riskScore, 0);
 
   // Poll webcam frame
   const { data: webcamData } = useQuery({
@@ -1342,7 +1383,8 @@ function StudentMonitorPanel({
     return () => window.clearInterval(interval);
   }, [showPlayback, isPlaying, frameHistory.length]);
 
-  const riskColor = getRiskBorderColor(isAiProctored ? s.riskScore : 0);
+  const riskBorderColor = getRiskBorderColor(riskScore);
+  const riskTextColor = getRiskTextColor(riskScore);
   const playbackFrame = frameHistory[playbackIndex];
   const hasPlayback = frameHistory.length > 1;
 
@@ -1353,145 +1395,168 @@ function StudentMonitorPanel({
       ? "grid-cols-1 max-w-2xl mx-auto"
       : "hidden";
 
+  const webcamConnected = s.webcamReady || !!webcamData?.frame;
+  const screenConnected = s.screenReady || !!webcamData?.screenFrame;
+
   return (
-    <div
-      className={`rounded-xl border bg-white shadow-sm overflow-hidden ${riskColor}`}
-    >
-      {/* Header: Student Info */}
-      <div className="flex items-center justify-between px-4 py-3 bg-gray-50 border-b border-gray-100">
-        <div className="flex items-center gap-3">
-          <div className="flex h-10 w-10 items-center justify-center rounded-full bg-indigo-100 text-indigo-600 font-bold text-sm">
-            {s.studentName?.[0] || "?"}
+    <div className={`rounded-xl border bg-white shadow-sm overflow-hidden transition-shadow hover:shadow-md ${riskBorderColor}`}>
+      {/* Header: Gradient + Student Info */}
+      <div className={`relative px-4 py-3 ${isAiProctored && riskScore > 40 ? 'bg-gradient-to-r from-red-50 to-orange-50' : 'bg-gradient-to-r from-indigo-50 to-blue-50'} border-b border-gray-100`}>
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-sm font-bold shadow-sm ${
+              isAiProctored && candidateStatus === 'SUSPICIOUS'
+                ? 'bg-red-100 text-red-600'
+                : isAiProctored && candidateStatus === 'ACTIVE'
+                  ? 'bg-emerald-100 text-emerald-600'
+                  : 'bg-indigo-100 text-indigo-600'
+            }`}>
+              {s.studentName?.[0] || "?"}
+            </div>
+            <div className="min-w-0">
+              <p className="font-semibold text-gray-900 text-sm truncate">
+                {s.studentName || "Student"}
+              </p>
+              <p className="text-[11px] text-gray-500 truncate">
+                ID: {s.studentId || '—'} &middot; {s.studentEmail || '—'}
+              </p>
+            </div>
           </div>
-          <div>
-            <p className="font-semibold text-gray-900 text-sm">
-              {s.studentName || "Student"}
-            </p>
-            <p className="text-xs text-gray-500">
-              ID: {s.studentId} &middot; {s.studentEmail}
-            </p>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <StatusBadge status={s.status} />
           </div>
         </div>
-        <div className="flex items-center gap-2">
-          <StatusBadge status={s.status} />
-          {isAiProctored && <CandidateStatusBadge status={candidateStatus} />}
-          {isAiProctored && <RiskBadge score={s.riskScore} />}
+        <div className="mt-2 flex flex-wrap items-center gap-1.5">
+          <CandidateStatusBadge status={candidateStatus} />
+          <RiskBadge score={riskScore} />
           {s.flagged && (
             <span className="inline-flex items-center gap-1 rounded-full bg-orange-100 px-2 py-0.5 text-[10px] font-semibold text-orange-700">
               <Flag className="h-2.5 w-2.5" /> Flagged
             </span>
           )}
+          <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-medium ${
+            webcamConnected ? 'bg-green-50 text-green-700' : 'bg-gray-100 text-gray-500'
+          }`}>
+            {webcamConnected ? <Wifi className="h-2.5 w-2.5" /> : <WifiOff className="h-2.5 w-2.5" />}
+            Cam
+          </span>
+          <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-medium ${
+            screenConnected ? 'bg-green-50 text-green-700' : 'bg-gray-100 text-gray-500'
+          }`}>
+            {screenConnected ? <Wifi className="h-2.5 w-2.5" /> : <WifiOff className="h-2.5 w-2.5" />}
+            Screen
+          </span>
         </div>
       </div>
 
       {/* Live Feeds */}
-      <div className={`p-3 grid ${feedGridClass} gap-3`}>
-        {showWebcam && (
-          <div className="space-y-1">
-            <div className="flex items-center gap-1 text-xs font-medium text-gray-600">
-              <Camera className="h-3 w-3" />
-              <span>Webcam Feed</span>
-              {isActive && <LiveDot />}
+      {feedCount > 0 && (
+        <div className={`p-3 grid ${feedGridClass} gap-3`}>
+          {showWebcam && (
+            <div className="space-y-1">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-1 text-xs font-medium text-gray-600">
+                  <Camera className="h-3 w-3" />
+                  <span>Webcam Feed</span>
+                  {isActive && <LiveDot />}
+                </div>
+                {!webcamConnected && (
+                  <span className="text-[10px] text-amber-600 font-medium">Disconnected</span>
+                )}
+              </div>
+              <div className="relative aspect-video bg-gray-900 rounded-lg overflow-hidden ring-1 ring-gray-800">
+                {webcamData?.frame ? (
+                  <>
+                    <img src={`data:image/jpeg;base64,${webcamData.frame}`} alt="Webcam" className="w-full h-full object-cover" />
+                    <div className="absolute bottom-1 left-1 rounded bg-black/60 px-1.5 py-0.5 text-[10px] text-white/80 font-mono">
+                      LIVE
+                    </div>
+                  </>
+                ) : (
+                  <FeedPlaceholder label="Waiting for webcam..." icon={Camera} />
+                )}
+              </div>
             </div>
-            <div className="relative aspect-video bg-gray-900 rounded-lg overflow-hidden">
-              {webcamData?.frame ? (
-                <img
-                  src={`data:image/jpeg;base64,${webcamData.frame}`}
-                  alt="Webcam"
-                  className="w-full h-full object-cover"
-                />
-              ) : (
-                <FeedPlaceholder label="Waiting for webcam..." icon={Camera} />
-              )}
-            </div>
-          </div>
-        )}
+          )}
 
-        {showScreen && (
-          <div className="space-y-1">
-            <div className="flex items-center gap-1 text-xs font-medium text-gray-600">
-              <Monitor className="h-3 w-3" />
-              <span>Screen View</span>
-              {isActive && <LiveDot />}
+          {showScreen && (
+            <div className="space-y-1">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-1 text-xs font-medium text-gray-600">
+                  <Monitor className="h-3 w-3" />
+                  <span>Screen View</span>
+                  {isActive && <LiveDot />}
+                </div>
+                {!screenConnected && (
+                  <span className="text-[10px] text-amber-600 font-medium">Disconnected</span>
+                )}
+              </div>
+              <div className="relative aspect-video bg-gray-900 rounded-lg overflow-hidden ring-1 ring-gray-800">
+                {webcamData?.screenFrame ? (
+                  <>
+                    <img src={`data:image/jpeg;base64,${webcamData.screenFrame}`} alt="Candidate screen" className="w-full h-full object-cover" />
+                    <div className="absolute bottom-1 left-1 rounded bg-black/60 px-1.5 py-0.5 text-[10px] text-white/80 font-mono">
+                      SCREEN
+                    </div>
+                  </>
+                ) : (
+                  <FeedPlaceholder label="Waiting for screen share..." icon={Monitor} />
+                )}
+              </div>
             </div>
-            <div className="relative aspect-video bg-gray-900 rounded-lg overflow-hidden">
-              {webcamData?.screenFrame ? (
-                <img
-                  src={`data:image/jpeg;base64,${webcamData.screenFrame}`}
-                  alt="Candidate screen"
-                  className="w-full h-full object-cover"
-                />
-              ) : (
-                <FeedPlaceholder
-                  label="Waiting for screen share..."
-                  icon={Monitor}
-                />
-              )}
-            </div>
-          </div>
-        )}
-      </div>
+          )}
+        </div>
+      )}
 
-      {/* Violations Info — AI only */}
-      {isAiProctored && (
-        <div className="px-4 py-2 border-t border-gray-100">
-          <div className="flex items-center justify-between text-xs mb-1">
-            <div className="flex items-center gap-4">
-              <span className="text-gray-500">
-                Violations:{" "}
-                <strong className="text-gray-800">
-                  {s.totalViolations || 0}
-                </strong>
-              </span>
-              <span className="text-gray-500">
-                Warnings:{" "}
-                <strong className="text-gray-800">{s.totalWarnings || 0}</strong>
-              </span>
-              <span className="text-gray-500">
-                Risk:{" "}
-                <strong className={getRiskTextColor(s.riskScore)}>
-                  {Math.round(s.riskScore || 0)}%
-                </strong>
-              </span>
+      {/* Violations Info */}
+      {(s.totalViolations > 0 || s.totalWarnings > 0 || s.latestViolationType) && (
+        <div className="border-t border-gray-100">
+          <div className="px-4 py-2.5">
+            <div className="flex items-center justify-between text-xs">
+              <div className="flex items-center gap-3">
+                <span className="text-gray-500">
+                  Violations: <strong className={s.totalViolations > 0 ? 'text-red-600' : 'text-gray-800'}>{s.totalViolations || 0}</strong>
+                </span>
+                <span className="text-gray-500">
+                  Warnings: <strong className={s.totalWarnings > 0 ? 'text-amber-600' : 'text-gray-800'}>{s.totalWarnings || 0}</strong>
+                </span>
+                <span className="text-gray-500">
+                  Risk: <strong className={riskTextColor}>{Math.round(riskScore)}%</strong>
+                </span>
+              </div>
             </div>
-            <div className="flex items-center gap-2">
-              {s.webcamReady && (
-                <span className="text-green-600 flex items-center gap-0.5">
-                  <Wifi className="h-3 w-3" /> Cam
-                </span>
-              )}
-              {!s.webcamReady && (
-                <span className="text-red-400 flex items-center gap-0.5">
-                  <WifiOff className="h-3 w-3" /> Cam
-                </span>
-              )}
-              {s.screenReady && (
-                <span className="text-green-600 flex items-center gap-0.5">
-                  <Wifi className="h-3 w-3" /> Screen
-                </span>
-              )}
-              {!s.screenReady && (
-                <span className="text-red-400 flex items-center gap-0.5">
-                  <WifiOff className="h-3 w-3" /> Screen
-                </span>
-              )}
-            </div>
+            {riskScore > 0 && (
+              <div className="mt-1.5 h-1.5 w-full rounded-full bg-gray-100 overflow-hidden">
+                <div className={`h-full rounded-full transition-all duration-500 ${
+                  riskScore > 70 ? 'bg-red-500' : riskScore > 40 ? 'bg-yellow-500' : 'bg-green-500'
+                }`} style={{ width: `${Math.min(riskScore, 100)}%` }} />
+              </div>
+            )}
           </div>
 
           {/* Latest Violation Alert */}
           {s.latestViolationType && (
-            <div className="mt-1 rounded-md bg-red-50 border border-red-200 px-3 py-1.5 flex items-center gap-2 text-xs">
-              <SeverityDot severity={s.latestViolationSeverity} />
-              <span className="font-mono font-medium text-red-700">
-                {s.latestViolationType}
-              </span>
-              <span className="text-red-500 truncate flex-1">
-                {s.latestViolationDetails}
-              </span>
-              {s.latestViolationAt && (
-                <span className="text-red-400 whitespace-nowrap">
-                  {new Date(s.latestViolationAt).toLocaleTimeString()}
+            <div className={`mx-4 mb-2.5 rounded-lg border px-3 py-2 text-xs ${
+              s.latestViolationSeverity === 'HIGH' || s.latestViolationSeverity === 'CRITICAL'
+                ? 'bg-red-50 border-red-200'
+                : 'bg-amber-50 border-amber-200'
+            }`}>
+              <div className="flex items-center gap-2">
+                <SeverityDot severity={s.latestViolationSeverity} />
+                <span className={`font-semibold ${
+                  s.latestViolationSeverity === 'HIGH' || s.latestViolationSeverity === 'CRITICAL'
+                    ? 'text-red-700' : 'text-amber-700'
+                }`}>
+                  {prettifyViolationType(s.latestViolationType)}
                 </span>
+                {s.latestViolationAt && (
+                  <span className="ml-auto text-gray-400 whitespace-nowrap">
+                    {new Date(s.latestViolationAt).toLocaleTimeString()}
+                  </span>
+                )}
+              </div>
+              {s.latestViolationDetails && (
+                <p className="mt-0.5 text-gray-500 leading-relaxed">{s.latestViolationDetails}</p>
               )}
             </div>
           )}
@@ -1499,67 +1564,46 @@ function StudentMonitorPanel({
       )}
 
       {/* Action Buttons */}
-      <div className="flex flex-wrap gap-2 px-4 py-3 bg-gray-50 border-t border-gray-100">
-        <button
-          onClick={() => onWarn(s.sessionId)}
-          className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg bg-yellow-500 px-3 py-2 text-xs font-medium text-white hover:bg-yellow-600 transition-colors"
-        >
-          <AlertTriangle className="h-3.5 w-3.5" /> Warn
+      <div className="grid grid-cols-4 gap-1.5 px-3 py-2.5 bg-gray-50/80 border-t border-gray-100">
+        <button onClick={() => onWarn(s.sessionId)}
+          className="inline-flex items-center justify-center gap-1 rounded-lg bg-yellow-500 px-2 py-1.5 text-[11px] font-medium text-white hover:bg-yellow-600 transition-colors"
+          title="Send warning to student">
+          <AlertTriangle className="h-3 w-3" /> Warn
         </button>
-        <button
-          onClick={() => onReject(s.sessionId)}
-          className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg bg-rose-600 px-3 py-2 text-xs font-medium text-white hover:bg-rose-700 transition-colors"
-        >
-          <XCircle className="h-3.5 w-3.5" /> Reject
+        <button onClick={() => onReject(s.sessionId)}
+          className="inline-flex items-center justify-center gap-1 rounded-lg bg-rose-600 px-2 py-1.5 text-[11px] font-medium text-white hover:bg-rose-700 transition-colors"
+          title="Reject this session">
+          <XCircle className="h-3 w-3" /> Reject
         </button>
-        <button
-          onClick={() => onFlag(s.sessionId)}
-          disabled={s.flagged}
-          className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg bg-orange-500 px-3 py-2 text-xs font-medium text-white hover:bg-orange-600 disabled:opacity-50 transition-colors"
-        >
-          <Flag className="h-3.5 w-3.5" /> {s.flagged ? "Flagged" : "Flag"}
+        <button onClick={() => onFlag(s.sessionId)} disabled={s.flagged}
+          className="inline-flex items-center justify-center gap-1 rounded-lg bg-orange-500 px-2 py-1.5 text-[11px] font-medium text-white hover:bg-orange-600 disabled:opacity-40 transition-colors"
+          title={s.flagged ? 'Already flagged' : 'Flag this session'}>
+          <Flag className="h-3 w-3" /> {s.flagged ? "Flagged" : "Flag"}
         </button>
-        <button
-          onClick={() => onTerminate(s.sessionId)}
-          disabled={terminating}
-          className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg bg-red-500 px-3 py-2 text-xs font-medium text-white hover:bg-red-600 disabled:opacity-50 transition-colors"
-        >
-          <MonitorOff className="h-3.5 w-3.5" /> Terminate
+        <button onClick={() => onTerminate(s.sessionId)} disabled={terminating}
+          className="inline-flex items-center justify-center gap-1 rounded-lg bg-red-500 px-2 py-1.5 text-[11px] font-medium text-white hover:bg-red-600 disabled:opacity-40 transition-colors"
+          title="Terminate this session">
+          <MonitorOff className="h-3 w-3" /> Terminate
         </button>
-        <button
-          onClick={() => onMarkInvalid(s.sessionId)}
-          disabled={s.status === "INVALIDATED"}
-          className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg bg-gray-700 px-3 py-2 text-xs font-medium text-white hover:bg-gray-800 disabled:opacity-50 transition-colors"
-        >
-          <Ban className="h-3.5 w-3.5" />{" "}
-          {s.status === "INVALIDATED" ? "Invalid" : "Mark Invalid"}
+        <button onClick={() => onMarkInvalid(s.sessionId)} disabled={s.status === "INVALIDATED"}
+          className="inline-flex items-center justify-center gap-1 rounded-lg bg-gray-700 px-2 py-1.5 text-[11px] font-medium text-white hover:bg-gray-800 disabled:opacity-40 transition-colors"
+          title={s.status === "INVALIDATED" ? 'Already invalid' : 'Mark attempt as invalid'}>
+          <Ban className="h-3 w-3" /> {s.status === "INVALIDATED" ? "Invalid" : "Invalidate"}
         </button>
-        <button
-          onClick={() => onAllowRejoin(s.sessionId)}
-          disabled={!canAllowRejoin || rejoining}
-          className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-2 text-xs font-medium text-white hover:bg-emerald-700 disabled:opacity-50 transition-colors"
-          title={
-            canAllowRejoin
-              ? "Allow this student to rejoin the assessment"
-              : "Available only for blocked terminated sessions"
-          }
-        >
-          <RotateCcw className="h-3.5 w-3.5" /> Allow Rejoin
+        <button onClick={() => onAllowRejoin(s.sessionId)} disabled={!canAllowRejoin || rejoining}
+          className="inline-flex items-center justify-center gap-1 rounded-lg bg-emerald-600 px-2 py-1.5 text-[11px] font-medium text-white hover:bg-emerald-700 disabled:opacity-40 transition-colors"
+          title={canAllowRejoin ? 'Allow student to rejoin' : 'Only for blocked terminated sessions'}>
+          <RotateCcw className="h-3 w-3" /> Rejoin
         </button>
-        <button
-          onClick={() => {
-            setPlaybackIndex(Math.max(frameHistory.length - 1, 0));
-            setShowPlayback(true);
-          }}
+        <button onClick={() => { setPlaybackIndex(Math.max(frameHistory.length - 1, 0)); setShowPlayback(true); }}
           disabled={!hasPlayback}
-          className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-2 text-xs font-medium text-white hover:bg-indigo-700 disabled:opacity-50 transition-colors"
-          title={
-            hasPlayback
-              ? "Open session playback"
-              : "Playback will be available after more live frames are captured"
-          }
-        >
-          <Play className="h-3.5 w-3.5" /> Playback
+          className="inline-flex items-center justify-center gap-1 rounded-lg bg-indigo-600 px-2 py-1.5 text-[11px] font-medium text-white hover:bg-indigo-700 disabled:opacity-40 transition-colors"
+          title={hasPlayback ? 'Open frame playback' : 'Capture more frames first'}>
+          <Play className="h-3 w-3" /> Playback
+        </button>
+        <button disabled
+          className="inline-flex items-center justify-center gap-1 rounded-lg bg-gray-100 px-2 py-1.5 text-[11px] font-medium text-gray-400 cursor-not-allowed">
+          <Activity className="h-3 w-3" /> {webcamConnected && screenConnected ? 'Live' : 'Pending'}
         </button>
       </div>
 
@@ -1573,10 +1617,7 @@ function StudentMonitorPanel({
           setPlaybackIndex={setPlaybackIndex}
           isPlaying={isPlaying}
           setIsPlaying={setIsPlaying}
-          onClose={() => {
-            setIsPlaying(false);
-            setShowPlayback(false);
-          }}
+          onClose={() => { setIsPlaying(false); setShowPlayback(false); }}
         />
       )}
     </div>

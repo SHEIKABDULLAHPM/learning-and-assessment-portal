@@ -54,6 +54,8 @@ public class AssessmentService {
     private static final String KEY_ONE_QUESTION_MODE = "oneQuestionAtATimeMode";
     private static final String KEY_NO_BACK_NAVIGATION = "noBackNavigationEnabled";
     private static final String KEY_HIDDEN_TEST_CASES = "hiddenTestCasesEnabled";
+    private static final String KEY_WEBCAM_MONITORING = "webcamMonitoring";
+    private static final String KEY_SCREEN_MONITORING = "screenMonitoring";
 
     private final AssessmentRepository assessmentRepository;
     private final AssessmentQuestionRepository questionRepository;
@@ -1322,6 +1324,8 @@ public class AssessmentService {
         snapshot.put(KEY_RIGHT_CLICK_DISABLED, policy.getRightClickDisabled());
         snapshot.put(KEY_KEYBOARD_BLOCKING, policy.getKeyboardBlockingEnabled());
         snapshot.put(KEY_TEXT_SELECTION_DISABLED, policy.getTextSelectionDisabled());
+        snapshot.put(KEY_WEBCAM_MONITORING, policy.getWebcamMonitoring());
+        snapshot.put(KEY_SCREEN_MONITORING, policy.getScreenMonitoring());
         snapshot.put(KEY_FACE_DETECTION, policy.getFaceDetectionEnabled());
         snapshot.put(KEY_MULTIPLE_FACE_DETECTION, policy.getMultipleFaceDetection());
         snapshot.put(KEY_AUDIO_MONITORING, policy.getAudioMonitoring());

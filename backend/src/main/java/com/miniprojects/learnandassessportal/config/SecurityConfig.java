@@ -28,12 +28,15 @@ import java.util.stream.Collectors;
 public class SecurityConfig {
 
     private final JwtAuthenticationFilter jwtAuthenticationFilter;
+    private final com.miniprojects.learnandassessportal.security.AiIngestFilter aiIngestFilter;
 
-    @org.springframework.beans.factory.annotation.Value("${cors.allowed-origins:http://localhost:*,http://127.0.0.1:*}")
+    @org.springframework.beans.factory.annotation.Value("${cors.allowed-origins:http://localhost:*,http://127.0.0.1:*,http://192.168.*.*:*,http://10.*.*.*:*,http://172.*.*.*:*}")
     private String corsAllowedOrigins;
 
-    public SecurityConfig(JwtAuthenticationFilter jwtAuthenticationFilter) {
+    public SecurityConfig(JwtAuthenticationFilter jwtAuthenticationFilter,
+            com.miniprojects.learnandassessportal.security.AiIngestFilter aiIngestFilter) {
         this.jwtAuthenticationFilter = jwtAuthenticationFilter;
+        this.aiIngestFilter = aiIngestFilter;
     }
 
     @Bean
@@ -85,7 +88,6 @@ public class SecurityConfig {
                             "/api/assessments/review/feedback"
                         ).hasAnyRole("INSTRUCTOR", "ADMIN")
                     .requestMatchers(HttpMethod.POST, "/api/assessments/*/book", "/api/assessments/run", "/api/assessments/submit", "/api/assessments/*/finish", "/api/assessments/review/request").hasRole("STUDENT")
-                    .requestMatchers(HttpMethod.POST, "/api/proctoring/violations/ingest").permitAll()
                     .requestMatchers(HttpMethod.POST, "/api/assessments/*/proctoring-policy/reset").hasAnyRole("INSTRUCTOR", "ADMIN")
                     .requestMatchers(HttpMethod.GET, "/api/assessments/*/proctoring-policy/state").hasAnyRole("INSTRUCTOR", "ADMIN")
                     .requestMatchers(HttpMethod.GET, "/api/assessments/*/unlock-status").hasRole("STUDENT")
@@ -130,13 +132,15 @@ public class SecurityConfig {
                         .hasAnyRole("INSTRUCTOR", "ADMIN")
                     .requestMatchers("/api/admin/**").hasRole("ADMIN")
                     .requestMatchers("/api/profile/**").authenticated()
+                    .requestMatchers("/actuator/health").permitAll()
                     .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/courses/**", "/api/modules/**").authenticated()
                         .requestMatchers(HttpMethod.GET, "/api/code/languages").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/assessments/available").permitAll()
                         .anyRequest().authenticated()
                 )
-                .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class);
+                .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class)
+                .addFilterBefore(aiIngestFilter, JwtAuthenticationFilter.class);
 
         return http.build();
     }

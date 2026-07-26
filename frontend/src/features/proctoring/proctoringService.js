@@ -121,10 +121,14 @@ export const analyzeAudio = async (
   return response.data;
 };
 
-export const updateMediaStatus = async (sessionId, payload) => {
+export const updateMediaStatus = async (sessionId, payload, sessionToken) => {
+  const config = sessionToken
+    ? { headers: { 'X-Session-Token': sessionToken } }
+    : {};
   const response = await api.patch(
     `/proctoring/sessions/${sessionId}/media-status`,
     payload,
+    config,
   );
   return response.data;
 };

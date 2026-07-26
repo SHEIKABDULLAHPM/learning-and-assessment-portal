@@ -67,7 +67,7 @@ public class ProctoringService {
     @Value("${proctoring.heartbeat-timeout-seconds:45}")
     private long heartbeatTimeoutSeconds;
 
-    @Value("${proctoring.identity-confidence-threshold:0.75}")
+    @Value("${proctoring.identity-confidence-threshold:0.55}")
     private double identityConfidenceThreshold;
 
     @Value("${proctoring.session-token-ttl-minutes:20}")
@@ -118,12 +118,12 @@ public class ProctoringService {
             "BROWSER_CLOSED",
             "MANUAL_EXIT",
             "INACTIVITY_TIMEOUT",
-            "SESSION_LEFT",
-            "SCREEN_SHARE_ENDED",
-            "SCREEN_TRACK_ENDED");
+            "SESSION_LEFT");
     private static final Set<String> SECURITY_TERMINATION_REASONS = BASE_SECURITY_TERMINATION_REASONS;
     private static final Set<String> REJOIN_BLOCK_TERMINATION_REASONS = mergeTerminationReasons(
             BASE_SECURITY_TERMINATION_REASONS,
+            "SCREEN_SHARE_ENDED",
+            "SCREEN_TRACK_ENDED",
             "AI_VIOLATION_DETECTED",
             "AUDIO_VIOLATION_DETECTED",
             "CLIENT_VIOLATION_REPORTED",
@@ -515,12 +515,21 @@ public class ProctoringService {
 
     @Transactional
     public Map<String, Object> updateMediaStatus(String sessionId, UpdateMediaStatusRequest request,
-            String studentEmail) {
+            String studentEmail,
+            String sessionToken) {
         if (request == null) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "payload is required");
         }
 
-        ProctoringSession session = findOwnedSessionForStudent(sessionId, studentEmail);
+        ProctoringSession session;
+        if (sessionToken != null && !sessionToken.isBlank()) {
+            session = findAnalyzableSession(sessionId, sessionToken, studentEmail);
+        } else {
+            session = findOwnedSessionForStudent(sessionId, studentEmail);
+            if (session.getSessionTokenHash() != null) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Session token required for media status updates");
+            }
+        }
         if (request.getWebcamReady() == null
                 && request.getScreenReady() == null
                 && (request.getScreenFrameBase64() == null || request.getScreenFrameBase64().isBlank())
@@ -808,7 +817,6 @@ public class ProctoringService {
         frameCacheService.cacheWebcamFrame(sessionId, request.getFrameBase64());
 
         if (!isAiMonitoringEnabled(session)) {
-            publishSessionState(session, "AI_MONITORING_DISABLED");
             return AnalyzeFrameResponse.builder()
                     .sessionId(session.getSessionId())
                     .processingMs(0L)
@@ -925,7 +933,6 @@ public class ProctoringService {
         }
 
         if (!isAiMonitoringEnabled(session) || !isAudioMonitoringEnabled(session)) {
-            publishSessionState(session, "AI_MONITORING_DISABLED");
             return AnalyzeFrameResponse.builder()
                     .sessionId(session.getSessionId())
                     .processingMs(0L)
@@ -1869,12 +1876,26 @@ public class ProctoringService {
             return;
         }
 
-        boolean shouldTerminate = detectedViolations.stream()
-                .map(v -> normalizePolicyReason(v.getViolationType()))
-                .filter(Objects::nonNull)
-                .anyMatch(type -> !AUTO_TERMINATION_EXCLUDED_VIOLATIONS.contains(type));
+        Map<String, Object> policy = resolveSessionPolicy(session);
+        boolean autoTerminate = policyFlag(policy, "autoTerminate", true);
+        if (!autoTerminate) {
+            return;
+        }
 
-        if (!shouldTerminate) {
+        int maxViolationLimit = policyInt(policy, "maxViolationLimit", DEFAULT_MAX_VIOLATION_LIMIT);
+        int currentViolations = session.getTotalViolations() == null ? 0 : session.getTotalViolations();
+
+        boolean hasCriticalViolation = detectedViolations.stream()
+                .anyMatch(v -> {
+                    String severity = String.valueOf(v.getSeverity()).toUpperCase(Locale.ROOT);
+                    return "CRITICAL".equals(severity) || "HIGH".equals(severity);
+                });
+
+        if (!hasCriticalViolation) {
+            return;
+        }
+
+        if (currentViolations < maxViolationLimit) {
             return;
         }
 
@@ -2403,6 +2424,8 @@ public class ProctoringService {
         snapshot.put("rightClickDisabled", true);
         snapshot.put("keyboardBlockingEnabled", true);
         snapshot.put("textSelectionDisabled", true);
+        snapshot.put("webcamMonitoring", true);
+        snapshot.put("screenMonitoring", true);
         snapshot.put("faceDetectionEnabled", true);
         snapshot.put("multipleFaceDetection", true);
         snapshot.put("audioMonitoring", true);
@@ -2431,6 +2454,8 @@ public class ProctoringService {
             snapshot.put("rightClickDisabled", Boolean.TRUE.equals(policy.getRightClickDisabled()));
             snapshot.put("keyboardBlockingEnabled", Boolean.TRUE.equals(policy.getKeyboardBlockingEnabled()));
             snapshot.put("textSelectionDisabled", Boolean.TRUE.equals(policy.getTextSelectionDisabled()));
+            snapshot.put("webcamMonitoring", Boolean.TRUE.equals(policy.getWebcamMonitoring()));
+            snapshot.put("screenMonitoring", Boolean.TRUE.equals(policy.getScreenMonitoring()));
             snapshot.put("faceDetectionEnabled", Boolean.TRUE.equals(policy.getFaceDetectionEnabled()));
             snapshot.put("multipleFaceDetection", Boolean.TRUE.equals(policy.getMultipleFaceDetection()));
             snapshot.put("audioMonitoring", Boolean.TRUE.equals(policy.getAudioMonitoring()));
@@ -2454,7 +2479,7 @@ public class ProctoringService {
         try {
             return objectMapper.writeValueAsString(snapshot);
         } catch (Exception ex) {
-            return "{\"aiProctoring\":true,\"tabSwitchDetectionEnabled\":true,\"multiTabDetectionEnabled\":true,\"tabSwitchLimit\":2,\"copyPasteAllowed\":false,\"pasteInAnswersAllowed\":false,\"fullscreenRequired\":true,\"clipboardMonitoring\":true,\"rightClickDisabled\":true,\"keyboardBlockingEnabled\":true,\"textSelectionDisabled\":true,\"faceDetectionEnabled\":true,\"multipleFaceDetection\":true,\"audioMonitoring\":true,\"warningThreshold\":3,\"autoTerminate\":true,\"maxViolationLimit\":5,\"heartbeatTimeoutSeconds\":30,\"disconnectAutoSubmit\":true,\"singleDeviceLogin\":true,\"questionRandomizationEnabled\":true,\"oneQuestionAtATimeMode\":false,\"noBackNavigationEnabled\":false,\"hiddenTestCasesEnabled\":true}";
+            return "{\"aiProctoring\":true,\"tabSwitchDetectionEnabled\":true,\"multiTabDetectionEnabled\":true,\"tabSwitchLimit\":2,\"copyPasteAllowed\":false,\"pasteInAnswersAllowed\":false,\"fullscreenRequired\":true,\"clipboardMonitoring\":true,\"rightClickDisabled\":true,\"keyboardBlockingEnabled\":true,\"textSelectionDisabled\":true,\"webcamMonitoring\":true,\"screenMonitoring\":true,\"faceDetectionEnabled\":true,\"multipleFaceDetection\":true,\"audioMonitoring\":true,\"warningThreshold\":3,\"autoTerminate\":true,\"maxViolationLimit\":5,\"heartbeatTimeoutSeconds\":30,\"disconnectAutoSubmit\":true,\"singleDeviceLogin\":true,\"questionRandomizationEnabled\":true,\"oneQuestionAtATimeMode\":false,\"noBackNavigationEnabled\":false,\"hiddenTestCasesEnabled\":true}";
         }
     }
 
@@ -2706,7 +2731,7 @@ public class ProctoringService {
                 payload);
     }
 
-    private void enforcePolicyThresholds(ProctoringSession session, String violationType) {
+    private void enforcePolicyThresholds(ProctoringSession session, String violationType, String severity) {
         Map<String, Object> policy = resolveSessionPolicy(session);
         int warningThreshold = policyInt(policy, "warningThreshold", DEFAULT_WARNING_THRESHOLD);
         int tabSwitchLimit = policyInt(policy, "tabSwitchLimit", DEFAULT_TAB_SWITCH_LIMIT);
@@ -2738,7 +2763,8 @@ public class ProctoringService {
             return;
         }
 
-        if ((session.getTotalViolations() == null ? 0 : session.getTotalViolations()) >= maxViolationLimit) {
+        if ((session.getTotalViolations() == null ? 0 : session.getTotalViolations()) >= maxViolationLimit
+                && severity != null && isHighOrCriticalSeverity(severity)) {
             terminateSessionWithReason(session, "POLICY_MAX_VIOLATIONS_REACHED", "TERMINATED_POLICY_MAX_VIOLATIONS");
             return;
         }
@@ -2747,6 +2773,12 @@ public class ProctoringService {
                 && (session.getTotalWarnings() == null ? 0 : session.getTotalWarnings()) >= warningThreshold) {
             terminateSessionWithReason(session, "INACTIVITY_TIMEOUT", "TERMINATED_POLICY_WARNING_THRESHOLD");
         }
+    }
+
+    private boolean isHighOrCriticalSeverity(String severity) {
+        if (severity == null) return false;
+        String s = severity.trim().toUpperCase(Locale.ROOT);
+        return "HIGH".equals(s) || "CRITICAL".equals(s);
     }
 
     private Double toDouble(Object value) {
@@ -2799,7 +2831,12 @@ public class ProctoringService {
         }
         String modelVersion = String.valueOf(modelVersionObj);
         String signature = String.valueOf(signatureObj);
-        long timestamp = Long.parseLong(String.valueOf(timestampObj));
+        long timestamp;
+        try {
+            timestamp = Long.parseLong(String.valueOf(timestampObj));
+        } catch (NumberFormatException e) {
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "AI response timestamp is not a valid number");
+        }
 
         if (aiModelVersion != null && !aiModelVersion.isBlank() && !aiModelVersion.equals(modelVersion)) {
             throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "AI model version mismatch");
@@ -3082,7 +3119,7 @@ public class ProctoringService {
         session.setRiskScore(Math.min(100.0, currentRisk + delta));
 
         publishRiskScoreUpdate(session, type, level, delta);
-        enforcePolicyThresholds(session, type);
+        enforcePolicyThresholds(session, type, level);
     }
 
     private boolean isWarningEvent(String violationType, String severity) {
