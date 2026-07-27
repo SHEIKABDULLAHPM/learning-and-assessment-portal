@@ -65,7 +65,7 @@ The Learning and Assessment Portal provides an all-in-one solution:
 ## 6. Key Features
 
 | Feature | Description |
-|---|---|---|
+|---|---|
 | **Course Management** | Admin creates courses; Instructors manage content (modules, lessons, quizzes) |
 | **Coding Assessments** | Admin creates assessments; Instructors manage questions, slots, and proctoring policy |
 | **AI Proctoring** | Real-time face verification, object detection, head pose tracking, audio analysis |
@@ -510,36 +510,28 @@ flowchart TD
     C2 --> C2c[Take module quizzes]
     C2 --> C2d[Track progress]
     B --> D[My Assessments]
-    D --> D1[Available assessments]
+    D --> D1[View available assessments]
     D1 --> D2[Book a slot - date/time]
-    D1 --> D3[View guidelines]
-    D1 --> D4[Proctoring setup - camera/mic check]
-    D1 --> D5[Take exam - full-screen proctored]
+    D2 --> D3[View exam guidelines]
+    D3 --> D4[Proctoring setup - camera/mic check & face registration]
+    D4 --> D5[Take exam - full-screen proctored]
     D5 --> D5a[Code in Monaco editor]
-    D5 --> D5b[Compile and run code]
-    D5 --> D5c[Submit answers]
-    D5 --> D5d[View results]
+    D5a --> D5b[Compile and run code]
+    D5b --> D5c[Submit answers]
+    D5c --> D5d[View results]
     B --> E[Practice]
-    E --> E1[Coding practice problems]
+    E --> E1[Solve coding practice problems]
+    E1 --> E2[Submit code & view test case results]
     B --> F[Results]
     F --> F1[Assessment results and feedback]
-    B --> G["Profile Management"]
-    G --> G1[Basic Info - edit personal/academic fields]
-    G --> G2[Coding Profiles - LeetCode/GitHub/LinkedIn]
-    G2 --> G2a[Connect accounts & refresh stats]
-    B --> H["Dashboards"]
-    H --> H1[Learning Dashboard]
-    H1 --> H1a[Enrolled/Completed courses]
-    H1 --> H1b[Progress % · Practice sessions · Certificates]
-    H --> H2[Assessment Dashboard]
-    H2 --> H2a[Taken/Upcoming assessments]
-    H2 --> H2b[Avg/Highest score · Pass rate · Attempts]
-    H --> H3[Proctoring Dashboard]
-    H3 --> H3a[Total proctored · Clean/Suspicious sessions]
-    H3 --> H3b[Violations · Compliance score]
-    H --> H4[Achievements]
-    H4 --> H4a[Learning streak · Completed courses]
-    H4 --> H4b[Quiz badges (9 types) · Earned/Locked states]
+    B --> G["Profile Page (Tabbed)"]
+    G --> G1["Basic Info tab<br/>(edit personal/academic fields, avatar, password)"]
+    G --> G2["Coding Profiles tab<br/>(LeetCode/GitHub/LinkedIn connect & refresh)"]
+    G --> G3["Learning Dashboard tab<br/>(enrolled/completed, progress %, certificates)"]
+    G --> G4["Assessment Dashboard tab<br/>(taken/upcoming, avg/highest score, pass rate)"]
+    G --> G5["Proctoring Dashboard tab<br/>(proctored, violations, compliance score)"]
+    G --> G6["Achievements tab<br/>(streak, badges - 9 types, earned/locked)"]
+    G --> G7["Settings tab<br/>(password, notifications, sessions)"]
 ```
 
 ---
