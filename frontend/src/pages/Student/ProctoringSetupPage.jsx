@@ -186,6 +186,7 @@ export default function ProctoringSetupPage() {
   const {
     session, status, webcamReady, screenReady, mediaErrors, secureContext, mediaSupport,
     startSession, videoRef, canvasRef, identityVerification, streamHealth, startExamSession, sessionToken,
+    retryIdentityVerification,
   } = useProctoring({
     assessmentId, studentId: user?.userId, enabled: !!assessmentId,
     policy: proctoringPolicy, onViolation: handleViolation,
@@ -254,21 +255,43 @@ export default function ProctoringSetupPage() {
     };
   }, [webcamReady]);
 
-  const steps = aiProctoringEnabled
-    ? [
-        { key: 'permissions', label: 'Permissions' },
-        { key: 'camera', label: 'Camera & Mic' },
-        { key: 'screen', label: 'Screen Share' },
-        { key: 'fullscreen', label: 'Fullscreen' },
-        { key: 'identity', label: 'Identity Check' },
-        { key: 'ready', label: 'Ready' },
-      ]
-    : [
-        { key: 'permissions', label: 'Permissions' },
-        { key: 'screen', label: 'Screen Share' },
-        { key: 'fullscreen', label: 'Fullscreen' },
-        { key: 'ready', label: 'Ready' },
-      ];
+  const stepKeys = [];
+  stepKeys.push('permissions');
+
+  // Camera step: show for AI mode always; for non-AI only when instructor explicitly enables it
+  const showCameraStep = aiProctoringEnabled
+    || proctoringPolicy?.optionalWebcamRequired === true;
+  if (showCameraStep) {
+    stepKeys.push('camera');
+  }
+
+  // Screen step: show for AI mode always; for non-AI only when instructor explicitly enables it
+  const showScreenStep = aiProctoringEnabled
+    || proctoringPolicy?.optionalScreenSharingRequired === true;
+  if (showScreenStep) {
+    stepKeys.push('screen');
+  }
+
+  // Fullscreen step: only if instructor enabled fullscreen requirement
+  if (proctoringPolicy?.fullscreenRequired !== false) {
+    stepKeys.push('fullscreen');
+  }
+
+  // Identity step: only for AI-proctored when identity verification is enabled
+  if (aiProctoringEnabled && proctoringPolicy?.identityVerification !== false) {
+    stepKeys.push('identity');
+  }
+  stepKeys.push('ready');
+
+  const stepLabels = {
+    permissions: 'Permissions',
+    camera: 'Camera & Mic',
+    screen: 'Screen Share',
+    fullscreen: 'Fullscreen',
+    identity: 'Identity Check',
+    ready: 'Ready',
+  };
+  const steps = stepKeys.map((key) => ({ key, label: stepLabels[key] }));
 
   const preAssessmentChecks = {
     secureContext: { passed: secureContext, label: 'HTTPS / Secure Context' },
@@ -292,25 +315,38 @@ export default function ProctoringSetupPage() {
     }
   };
 
+  // Step advancement using dynamic step index resolution
+  const getNextStepKey = (currentKey) => {
+    const currentIdx = steps.findIndex((s) => s.key === currentKey);
+    const nextIdx = currentIdx + 1;
+    return nextIdx < steps.length ? steps[nextIdx].key : null;
+  };
+
+  const advanceToStep = (currentKey) => {
+    const nextKey = getNextStepKey(currentKey);
+    if (nextKey) {
+      setCurrentStep(steps.findIndex((s) => s.key === nextKey));
+    }
+  };
+
   // Step 0: Permissions → go to next step
   const handlePermissionsDone = () => {
-    const next = aiProctoringEnabled ? 1 : 1; // both go to screen share (AI goes to camera first)
-    setCurrentStep(aiProctoringEnabled ? 1 : 1);
+    advanceToStep('permissions');
   };
 
-  // Step 1 (AI): Camera & Mic
+  // Camera & Mic
   const handleCameraMicDone = () => {
-    setCurrentStep(2);
+    advanceToStep('camera');
   };
 
-  // Step 1 or 2 (non-AI) / Step 2 (AI): Screen Share
+  // Screen Share
   const handleScreenDone = () => {
-    setCurrentStep(aiProctoringEnabled ? 3 : 2);
+    advanceToStep('screen');
   };
 
   // Fullscreen step
   const handleFullscreenDone = () => {
-    setCurrentStep(aiProctoringEnabled ? 4 : 3);
+    advanceToStep('fullscreen');
   };
 
   const handleRequestFullscreen = () => {
@@ -330,10 +366,13 @@ export default function ProctoringSetupPage() {
     setStartingExam(true);
     try {
       if (aiProctoringEnabled) {
-        // For AI-proctored, session is already pending approval
-        // Faculty approval will trigger navigation
+        const retryResult = await retryIdentityVerification();
+        if (!retryResult) {
+          setStartingExam(false);
+          return;
+        }
         toast.success('All checks passed! Waiting for faculty approval to begin...');
-        setCurrentStep(aiProctoringEnabled ? 5 : 3);
+        setCurrentStep(findStepIndex('ready'));
         return;
       }
 
@@ -348,7 +387,7 @@ export default function ProctoringSetupPage() {
       const sessionToken = data.sessionToken;
 
       toast.success('All checks passed! Starting assessment...');
-      setNavigatedToExam(true);
+      navigatedToExamRef.current = true;
       navigate(`/student/assessment/${assessmentId}/exam`, {
         state: {
           sessionId: session.sessionId,
@@ -391,12 +430,23 @@ export default function ProctoringSetupPage() {
   const isReadyStep = currentStep === steps.length - 1;
 
   // Determine if current step requirements are met
+  const isCameraRequired = aiProctoringEnabled;
+  const isCameraOptional = !aiProctoringEnabled && proctoringPolicy?.optionalWebcamRequired === true;
+  const isScreenRequired = aiProctoringEnabled;
+  const isScreenOptional = !aiProctoringEnabled && proctoringPolicy?.optionalScreenSharingRequired === true;
+
   const stepRequirementsMet = () => {
     const stepKey = steps[currentStep]?.key;
     switch (stepKey) {
-      case 'permissions': return true; // Always can proceed from permissions
-      case 'camera': return webcamReady && (micReady || true); // Mic is optional
-      case 'screen': return screenReady;
+      case 'permissions': return true;
+      case 'camera': {
+        if (isCameraRequired) return webcamReady;
+        return true; // optional or not required — can skip
+      }
+      case 'screen': {
+        if (isScreenRequired) return screenReady;
+        return true; // optional or not required — can skip
+      }
       case 'fullscreen': return isFullscreen || fullscreenRequested;
       case 'identity': return identityVerification.verified === true;
       case 'ready': return true;
@@ -406,18 +456,20 @@ export default function ProctoringSetupPage() {
 
   const canProceed = stepRequirementsMet();
 
+  const findStepIndex = (key) => steps.findIndex((s) => s.key === key);
+
   const handleNextStep = () => {
     const stepKey = steps[currentStep]?.key;
     switch (stepKey) {
       case 'permissions':
-        // If AI enabled, start setup first then go to camera step
         if (!startAttempted) {
           handleStartSetup().then(() => {
-            setTimeout(() => setCurrentStep(aiProctoringEnabled ? 1 : 1), 500);
+            const nextIdx = findStepIndex('camera') >= 0 ? findStepIndex('camera') : findStepIndex('screen');
+            setTimeout(() => setCurrentStep(Math.max(1, nextIdx)), 500);
           }).catch(err => console.error('[ProctoringSetupPage] handleStartSetup failed', err));
           return;
         }
-        setCurrentStep(aiProctoringEnabled ? 1 : 1);
+        advanceToStep('permissions');
         break;
       case 'camera':
         handleCameraMicDone();
@@ -429,8 +481,7 @@ export default function ProctoringSetupPage() {
         handleFullscreenDone();
         break;
       case 'identity':
-        // Identity check was done during startSession, just proceed
-        setCurrentStep(aiProctoringEnabled ? 5 : 3);
+        setCurrentStep(findStepIndex('ready'));
         break;
       default:
         break;
@@ -599,8 +650,8 @@ export default function ProctoringSetupPage() {
                   </div>
                   <div className="absolute bottom-2 left-2 right-2 flex items-center gap-2 bg-black/60 rounded-lg px-3 py-2 text-[10px] text-white">
                     <div className="flex items-center gap-1.5">
-                      <div className="h-2 w-2 rounded-full bg-emerald-400" />
-                      <span>Face visible</span>
+                      <div className={`h-2 w-2 rounded-full ${identityVerification.verified === true ? 'bg-emerald-400' : identityVerification.verified === false ? 'bg-red-400' : status === 'VERIFYING_IDENTITY' ? 'bg-amber-400 animate-pulse' : 'bg-gray-400'}`} />
+                      <span>{identityVerification.verified === true ? 'Verified' : identityVerification.verified === false ? 'Failed' : status === 'VERIFYING_IDENTITY' ? 'Verifying...' : 'Ready'}</span>
                     </div>
                     <div className="text-white/60">•</div>
                     <span>Center face in the dashed guide</span>
@@ -614,7 +665,24 @@ export default function ProctoringSetupPage() {
               )}
             </div>
 
-            {identityVerification.verified === null && identityVerification.confidence === null && (
+            {identityVerification.quality && (
+              <div className="grid grid-cols-3 gap-2 text-[10px]">
+                <div className={`rounded-lg p-2 text-center ${identityVerification.quality.brightness >= 30 ? 'bg-emerald-50 text-emerald-700' : identityVerification.quality.brightness >= 15 ? 'bg-amber-50 text-amber-700' : 'bg-red-50 text-red-700'}`}>
+                  <div className="font-semibold">Lighting</div>
+                  <div>{Math.round(identityVerification.quality.brightness)}/255</div>
+                </div>
+                <div className={`rounded-lg p-2 text-center ${identityVerification.quality.sharpness > 25 ? 'bg-emerald-50 text-emerald-700' : 'bg-red-50 text-red-700'}`}>
+                  <div className="font-semibold">Sharpness</div>
+                  <div>{identityVerification.quality.sharpness > 25 ? 'Good' : 'Blurry'}</div>
+                </div>
+                <div className={`rounded-lg p-2 text-center ${identityVerification.quality.centerBrightness >= 30 ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'}`}>
+                  <div className="font-semibold">Face Area</div>
+                  <div>{Math.round(identityVerification.quality.centerBrightness)}/255</div>
+                </div>
+              </div>
+            )}
+
+            {identityVerification.verified === null && identityVerification.confidence === null && !identityVerification.errorCode && (
               <div className="rounded-lg bg-blue-50 border border-blue-200 p-3 flex items-start gap-2">
                 <Camera className="h-4 w-4 text-blue-600 mt-0.5 shrink-0" />
                 <div className="text-xs text-blue-700">
@@ -645,35 +713,88 @@ export default function ProctoringSetupPage() {
               <div className="rounded-lg bg-red-50 border border-red-200 p-3">
                 <div className="flex items-center gap-2">
                   <XCircle className="h-5 w-5 text-red-600 shrink-0" />
-                  <p className="text-sm font-semibold text-red-800">Identity Check Failed</p>
+                  <p className="text-sm font-semibold text-red-800">
+                    {identityVerification.errorCode === 'POOR_LIGHTING' && 'Poor Lighting Detected'}
+                    {identityVerification.errorCode === 'LOW_LIGHTING' && 'Low Lighting Conditions'}
+                    {identityVerification.errorCode === 'BLURRY_IMAGE' && 'Blurry Camera Image'}
+                    {identityVerification.errorCode === 'FACE_CAPTURE_FAILED' && 'No Frame Captured'}
+                    {identityVerification.errorCode === 'FACE_NOT_DETECTED' && 'No Face Detected by AI'}
+                    {identityVerification.errorCode === 'IDENTITY_CHECK_FAILED' && 'Face Does Not Match Profile'}
+                    {identityVerification.errorCode === 'AI_SERVICE_UNAVAILABLE' && 'AI Service Unavailable'}
+                    {identityVerification.errorCode === 'RETRY_FAILED' && 'Verification Service Error'}
+                    {identityVerification.errorCode === 'HTTP_503' && 'Identity Service Unavailable'}
+                    {(!identityVerification.errorCode || identityVerification.errorCode === 'SETUP_START_FAILED') && 'Identity Check Failed'}
+                  </p>
                 </div>
-                <p className="text-xs text-red-600 mt-1">Ensure your face is clearly visible with good lighting, then retry setup.</p>
-                {identityVerification.confidence !== null && identityVerification.threshold !== null && (
-                  <div className="mt-2 flex items-center gap-4 text-xs">
-                    <span className="text-red-600">Confidence: <strong>{(identityVerification.confidence * 100).toFixed(0)}%</strong></span>
-                    <span className="text-red-400">Required: {(identityVerification.threshold * 100).toFixed(0)}%</span>
-                  </div>
-                )}
+                <p className="text-xs text-red-600 mt-1">
+                  {identityVerification.errorMessage || 'Ensure your face is clearly visible with good lighting, then retry.'}
+                </p>
+
+                {/* Specific guidance based on error code */}
                 <div className="mt-2 space-y-1 text-xs text-red-600">
-                  <p>• Position your face centered in the frame</p>
-                  <p>• Ensure even, bright lighting on your face (avoid shadows)</p>
-                  <p>• Remove glasses or adjust to reduce glare</p>
-                  <p>• Move closer to the camera if you appear too small</p>
+                  {(identityVerification.errorCode === 'POOR_LIGHTING' || identityVerification.errorCode === 'LOW_LIGHTING') && (
+                    <>
+                      <p>• Move to a well-lit area or face a window for natural light</p>
+                      <p>• Avoid backlight (light source behind you)</p>
+                      <p>• Remove objects casting shadows on your face</p>
+                    </>
+                  )}
+                  {identityVerification.errorCode === 'BLURRY_IMAGE' && (
+                    <>
+                      <p>• Hold still and avoid sudden movements</p>
+                      <p>• Ensure your camera lens is clean</p>
+                      <p>• Move closer to the camera for better detail</p>
+                    </>
+                  )}
+                  {identityVerification.errorCode === 'FACE_CAPTURE_FAILED' && (
+                    <>
+                      <p>• Ensure your face is clearly visible in the camera frame</p>
+                      <p>• Remove masks, sunglasses, or items covering your face</p>
+                      <p>• Position yourself in the center of the frame</p>
+                    </>
+                  )}
+                  {identityVerification.errorCode === 'IDENTITY_CHECK_FAILED' && identityVerification.confidence !== null && (
+                    <>
+                      <p>• Ensure your face is well-lit and clearly visible</p>
+                      <p>• Remove glasses or adjust to reduce glare</p>
+                      <p>• Your profile photo may need to be updated if you appearance has changed</p>
+                      {identityVerification.threshold !== null && (
+                        <p className="mt-1 font-medium">
+                          Match confidence: {(identityVerification.confidence * 100).toFixed(0)}% (requires {(identityVerification.threshold * 100).toFixed(0)}%)
+                        </p>
+                      )}
+                    </>
+                  )}
+                  {(!identityVerification.errorCode || identityVerification.errorCode === 'SETUP_START_FAILED') && (
+                    <>
+                      <p>• Position your face centered in the frame</p>
+                      <p>• Ensure even, bright lighting on your face (avoid shadows)</p>
+                      <p>• Remove glasses or adjust to reduce glare</p>
+                      <p>• Move closer to the camera if you appear too small</p>
+                    </>
+                  )}
                 </div>
+
                 <button
-                  onClick={handleStartSetup}
+                  onClick={async () => {
+                    setStartAttempted(true);
+                    await retryIdentityVerification();
+                  }}
                   disabled={startInFlight.current}
-                  className="mt-2 inline-flex items-center gap-1 text-xs font-medium text-red-600 hover:text-red-700"
+                  className="mt-3 inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white shadow-sm hover:bg-indigo-700 disabled:opacity-50 transition"
                 >
-                  <RefreshCw className="h-3 w-3" /> Retry Identity Check
+                  <RefreshCw className="h-3.5 w-3.5" /> Retry Identity Check
                 </button>
               </div>
             )}
 
-            {(identityVerification.verified === null || identityVerification.verified === false) && status === 'PENDING_APPROVAL' && (
-              <div className="rounded-lg bg-blue-50 border border-blue-200 p-3 flex items-center gap-2">
-                <Loader2 className="h-4 w-4 animate-spin text-blue-600" />
-                <span className="text-sm text-blue-700">Verifying identity...</span>
+            {status === 'VERIFYING_IDENTITY' && (
+              <div className="rounded-lg bg-blue-50 border border-blue-200 p-3 flex items-center gap-3">
+                <Loader2 className="h-4 w-4 animate-spin text-blue-600 shrink-0" />
+                <div>
+                  <p className="text-sm font-medium text-blue-800">Verifying identity...</p>
+                  <p className="text-xs text-blue-600">Capturing and analyzing your face. Please stay still and face the camera.</p>
+                </div>
               </div>
             )}
           </div>
@@ -796,7 +917,7 @@ export default function ProctoringSetupPage() {
                       : 'bg-gray-200 text-gray-400 cursor-not-allowed'
                   }`}
                 >
-                  {steps[currentStep]?.key === 'screen' && !screenReady ? 'Skip (Not Required)' : 'Continue'}
+                  {steps[currentStep]?.key === 'screen' && !screenReady && !isScreenRequired ? 'Skip (Optional)' : 'Continue'}
                   <ChevronRight className="h-4 w-4" />
                 </button>
               </div>
@@ -832,7 +953,8 @@ export default function ProctoringSetupPage() {
                   onClick={() => {
                     setStartAttempted(true);
                     handleStartSetup().then(() => {
-                      setTimeout(() => setCurrentStep(aiProctoringEnabled ? 1 : 1), 500);
+                      const nextIdx = findStepIndex('camera') >= 0 ? findStepIndex('camera') : findStepIndex('screen');
+                      setTimeout(() => setCurrentStep(Math.max(1, nextIdx)), 500);
                     }).catch(err => console.error('[ProctoringSetupPage] handleStartSetup failed', err));
                   }}
                   disabled={startInFlight.current}

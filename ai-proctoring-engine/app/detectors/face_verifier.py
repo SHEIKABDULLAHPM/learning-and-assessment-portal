@@ -14,7 +14,7 @@ logger = logging.getLogger(__name__)
 # Minimum face detection confidence for a valid registration / verification frame.
 # Frames below this confidence are treated as "no face detected".
 _MIN_FACE_CONFIDENCE = float(
-    os.environ.get("MIN_FACE_CONFIDENCE", "0.35")
+    os.environ.get("MIN_FACE_CONFIDENCE", "0.15")
 )
 
 

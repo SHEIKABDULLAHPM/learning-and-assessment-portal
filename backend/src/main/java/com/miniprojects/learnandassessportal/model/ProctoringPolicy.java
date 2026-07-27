@@ -37,7 +37,7 @@ public class ProctoringPolicy {
 
     @Builder.Default
     @Column(nullable = false)
-    private Integer tabSwitchLimit = 3;
+    private Integer tabSwitchLimit = 2;
 
     @Builder.Default
     @Column(nullable = false)
@@ -126,6 +126,84 @@ public class ProctoringPolicy {
     @Builder.Default
     @Column(nullable = false)
     private Boolean hiddenTestCasesEnabled = true;
+
+    // ─── V007: New AI/Non-AI Proctored Assessment Configuration ───
+
+    @Builder.Default
+    @Column(nullable = false)
+    private Boolean microphoneRequired = false;
+
+    @Builder.Default
+    @Column(nullable = false)
+    private Boolean faceVisibilityCheck = true;
+
+    @Builder.Default
+    @Column(nullable = false)
+    private Boolean identityVerification = true;
+
+    @Builder.Default
+    @Column(nullable = false)
+    private Boolean profilePhotoMatching = true;
+
+    @Builder.Default
+    @Column(nullable = false)
+    private Boolean personDetection = true;
+
+    @Builder.Default
+    @Column(nullable = false)
+    private Boolean mobilePhoneDetection = true;
+
+    @Builder.Default
+    @Column(nullable = false)
+    private Boolean prohibitedObjectDetection = true;
+
+    @Builder.Default
+    @Column(nullable = false)
+    private Boolean lookingAwayDetection = true;
+
+    @Builder.Default
+    @Column(nullable = false)
+    private Boolean browserFocusDetection = true;
+
+    @Builder.Default
+    @Column(nullable = false)
+    private Boolean screenshotOnViolation = true;
+
+    @Builder.Default
+    @Column(nullable = false)
+    private Boolean realTimeMonitoring = true;
+
+    @Builder.Default
+    @Column(nullable = false)
+    private Boolean liveNotifications = true;
+
+    @Builder.Default
+    @Column(nullable = false)
+    private Boolean optionalWebcamRequired = false;
+
+    @Builder.Default
+    @Column(nullable = false)
+    private Boolean optionalScreenSharingRequired = false;
+
+    @Builder.Default
+    @Column(nullable = false)
+    private Boolean webcamRequired = true;
+
+    @Builder.Default
+    @Column(nullable = false)
+    private Boolean screenSharingRequired = true;
+
+    @Builder.Default
+    @Column(nullable = false)
+    private Boolean continuousIdentityVerification = true;
+
+    @Builder.Default
+    @Column(nullable = false)
+    private Boolean captureEvidenceOnViolation = true;
+
+    @Builder.Default
+    @Column(nullable = false)
+    private Boolean assessmentMonitoringEnabled = true;
 
     @Builder.Default
     @Column(nullable = false)

@@ -98,7 +98,10 @@ export default function useWebSocket({ enabled = true, url, subscriptions = [] }
       heartbeatOutgoing: 10000,
       onConnect: () => {
         setConnected(true);
-        subscribeAll(client, subsRef.current);
+        const currentSubs = subsRef.current;
+        if (currentSubs.length > 0) {
+          subscribeAll(client, currentSubs);
+        }
       },
       onDisconnect: () => {
         stompSubsRef.current = {};

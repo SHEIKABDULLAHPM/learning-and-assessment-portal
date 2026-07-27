@@ -1,15 +1,25 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, Shield, Bot, AlertTriangle, Save, RotateCcw, Eye, Camera, Monitor, Wifi, Mic, Lock, Globe, FileCode, HelpCircle, ChevronDown, ChevronUp, Clock, Sliders, Loader2 } from 'lucide-react';
+import {
+  ArrowLeft, Shield, Bot, AlertTriangle, Save, RotateCcw, Eye, Camera, Monitor,
+  Wifi, Mic, Lock, Globe, FileCode, HelpCircle, ChevronDown, ChevronUp, Clock,
+  Sliders, Loader2, Sparkles, UserCheck, ScanFace, Smartphone, EyeOff, Focus,
+  BellRing, CameraOff, Repeat, Image, Activity, Video, VideoOff, ChevronRight,
+  CheckCircle2, XCircle, Gavel, BookOpen
+} from 'lucide-react';
 import toast from 'react-hot-toast';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
 import ConfirmDialog from '../../components/common/ConfirmDialog';
-import { getAssessment, getAssessmentProctoringPolicy, getAssessmentProctoringPolicyState, previewAssessmentProctoringPolicy, resetAssessmentProctoringPolicy, updateAssessmentProctoringPolicy } from '../../features/assessment/assessmentService';
+import {
+  getAssessment, getAssessmentProctoringPolicy, getAssessmentProctoringPolicyState,
+  previewAssessmentProctoringPolicy, resetAssessmentProctoringPolicy,
+  updateAssessmentProctoringPolicy
+} from '../../features/assessment/assessmentService';
 
 const defaultPolicy = {
   aiProctoring: true,
-  tabSwitchDetectionEnabled: true, multiTabDetectionEnabled: true, tabSwitchLimit: 3,
+  tabSwitchDetectionEnabled: true, multiTabDetectionEnabled: true, tabSwitchLimit: 2,
   copyPasteAllowed: false, pasteInAnswersAllowed: false,
   fullscreenRequired: true, clipboardMonitoring: true, rightClickDisabled: true,
   keyboardBlockingEnabled: true, textSelectionDisabled: true,
@@ -19,59 +29,67 @@ const defaultPolicy = {
   heartbeatTimeoutSeconds: 30, disconnectAutoSubmit: true, singleDeviceLogin: true,
   questionRandomizationEnabled: true, oneQuestionAtATimeMode: false,
   noBackNavigationEnabled: false, hiddenTestCasesEnabled: true,
+  microphoneRequired: false, faceVisibilityCheck: true,
+  identityVerification: true, profilePhotoMatching: true,
+  personDetection: true, mobilePhoneDetection: true,
+  prohibitedObjectDetection: true, lookingAwayDetection: true,
+  browserFocusDetection: true, screenshotOnViolation: true,
+  realTimeMonitoring: true, liveNotifications: true,
+  optionalWebcamRequired: false, optionalScreenSharingRequired: false,
+  webcamRequired: true, screenSharingRequired: true,
+  continuousIdentityVerification: true, captureEvidenceOnViolation: true,
+  assessmentMonitoringEnabled: true,
 };
 
-const POLICY_SECTIONS = [
-  {
-    key: 'ai', icon: Bot, color: 'emerald', label: 'AI Proctoring', desc: 'AI-powered monitoring and violation detection',
-    fields: ['aiProctoring', 'faceDetectionEnabled', 'multipleFaceDetection', 'audioMonitoring', 'webcamMonitoring', 'screenMonitoring'],
-  },
-  {
-    key: 'security', icon: Lock, color: 'blue', label: 'Security Controls', desc: 'Browser-level exam security enforcement',
-    fields: ['fullscreenRequired', 'tabSwitchDetectionEnabled', 'multiTabDetectionEnabled', 'tabSwitchLimit', 'copyPasteAllowed', 'pasteInAnswersAllowed', 'clipboardMonitoring', 'rightClickDisabled', 'keyboardBlockingEnabled', 'textSelectionDisabled'],
-  },
-  {
-    key: 'session', icon: Wifi, color: 'indigo', label: 'Session & Network', desc: 'Connection and device session policies',
-    fields: ['singleDeviceLogin', 'disconnectAutoSubmit', 'heartbeatTimeoutSeconds'],
-  },
-  {
-    key: 'questions', icon: FileCode, color: 'fuchsia', label: 'Question Flow', desc: 'Question delivery and navigation rules',
-    fields: ['questionRandomizationEnabled', 'oneQuestionAtATimeMode', 'noBackNavigationEnabled', 'hiddenTestCasesEnabled'],
-  },
-  {
-    key: 'violations', icon: AlertTriangle, color: 'amber', label: 'Violation Rules', desc: 'Thresholds for warnings and auto-termination',
-    fields: ['warningThreshold', 'maxViolationLimit', 'autoTerminate'],
-  },
+const AI_FIELDS = [
+  { key: 'faceDetectionEnabled', label: 'Face Detection', hint: 'Detect whether a face is present in the camera feed', icon: ScanFace },
+  { key: 'faceVisibilityCheck', label: 'Face Visibility Check', hint: 'Ensure the full face remains visible throughout the exam', icon: Eye },
+  { key: 'multipleFaceDetection', label: 'Multiple Face Detection', hint: 'Flag when more than one face is detected', icon: Camera },
+  { key: 'identityVerification', label: 'Identity Verification', hint: 'Verify student identity against profile photo at exam start', icon: UserCheck },
+  { key: 'profilePhotoMatching', label: 'Profile Photo Matching', hint: 'Match captured face with registered profile photo', icon: Image },
+  { key: 'continuousIdentityVerification', label: 'Continuous Identity Verification', hint: 'Periodically verify the same person remains throughout the exam', icon: Repeat },
+  { key: 'personDetection', label: 'Person Detection', hint: 'Detect if a person is physically present in front of the device', icon: Activity },
+  { key: 'mobilePhoneDetection', label: 'Mobile Phone Detection', hint: 'Detect and flag mobile phones in the camera frame', icon: Smartphone },
+  { key: 'prohibitedObjectDetection', label: 'Prohibited Object Detection', hint: 'Detect books, notes, or unauthorized devices', icon: BookOpen },
+  { key: 'lookingAwayDetection', label: 'Looking Away Detection', hint: 'Detect when the student looks away from the screen', icon: EyeOff },
+  { key: 'audioMonitoring', label: 'Audio Monitoring', hint: 'Detect suspicious noises, voices, or multiple speakers', icon: Mic },
+  { key: 'microphoneRequired', label: 'Microphone Required', hint: 'Require microphone access for audio monitoring', icon: Mic },
+  { key: 'browserFocusDetection', label: 'Browser Focus Detection', hint: 'Detect when the exam browser tab loses focus', icon: Focus },
+  { key: 'screenshotOnViolation', label: 'Screenshot on Violation', hint: 'Capture screenshot/photo evidence when violations are detected', icon: CameraOff },
+  { key: 'captureEvidenceOnViolation', label: 'Capture Evidence', hint: 'Store captured evidence securely with violation records', icon: Image },
+  { key: 'realTimeMonitoring', label: 'Real-time AI Monitoring', hint: 'Continuous AI-powered frame analysis during the exam', icon: Sparkles },
+  { key: 'liveNotifications', label: 'Live Notifications', hint: 'Send real-time alerts to instructor when violations occur', icon: BellRing },
 ];
 
-const FIELD_LABELS = {
-  aiProctoring: { label: 'Enable AI Proctoring', hint: 'Master switch for AI frame, face, and audio monitoring' },
-  faceDetectionEnabled: { label: 'Face Detection', hint: 'Detect face presence and identity consistency' },
-  multipleFaceDetection: { label: 'Multiple Face Detection', hint: 'Flag extra persons in camera feed' },
-  audioMonitoring: { label: 'Audio Monitoring', hint: 'Detect suspicious noise or multiple voices' },
-  webcamMonitoring: { label: 'Webcam Monitoring', hint: 'Enable live webcam feed viewing for instructors' },
-  screenMonitoring: { label: 'Screen Monitoring', hint: 'Enable live screen sharing feed for instructors' },
-  fullscreenRequired: { label: 'Require Fullscreen', hint: 'Students must stay in fullscreen mode during assessment' },
-  tabSwitchDetectionEnabled: { label: 'Tab Switch Detection', hint: 'Detect when students leave the exam window' },
-  multiTabDetectionEnabled: { label: 'Multi-Tab Detection', hint: 'Detect duplicate exam tabs or windows' },
-  tabSwitchLimit: { label: 'Tab Switch Limit', hint: 'Max allowed tab switches before action' },
-  copyPasteAllowed: { label: 'Allow Copy & Paste', hint: 'Allow copy, cut, and paste operations during exam' },
-  pasteInAnswersAllowed: { label: 'Paste in Answers', hint: 'Allow pasting content into answer fields' },
-  clipboardMonitoring: { label: 'Clipboard Monitoring', hint: 'Track clipboard-related exam events' },
-  rightClickDisabled: { label: 'Disable Right Click', hint: 'Block context menu interactions during exam' },
-  keyboardBlockingEnabled: { label: 'Block Keyboard Shortcuts', hint: 'Block restricted key combinations' },
-  textSelectionDisabled: { label: 'Disable Text Selection', hint: 'Prevent selecting question text' },
-  singleDeviceLogin: { label: 'Single Device Login', hint: 'Allow only one active session per student' },
-  disconnectAutoSubmit: { label: 'Auto-Submit on Disconnect', hint: 'Terminate and submit if offline beyond timeout' },
-  heartbeatTimeoutSeconds: { label: 'Heartbeat Timeout', hint: 'Seconds without heartbeat before considered disconnected' },
-  questionRandomizationEnabled: { label: 'Randomize Questions', hint: 'Shuffle question order per student' },
-  oneQuestionAtATimeMode: { label: 'One Question at a Time', hint: 'Restrict jumping across questions' },
-  noBackNavigationEnabled: { label: 'No Back Navigation', hint: 'Prevent returning to previous questions' },
-  hiddenTestCasesEnabled: { label: 'Hidden Test Cases', hint: 'Evaluate hidden test cases during submission' },
-  warningThreshold: { label: 'Warning Threshold', hint: 'Number of warnings before escalation' },
-  maxViolationLimit: { label: 'Max Violation Limit', hint: 'Auto-terminate after this many violations' },
-  autoTerminate: { label: 'Auto-Terminate', hint: 'Automatically terminate session on threshold breach' },
-};
+const NON_AI_FIELDS = [
+  { key: 'optionalWebcamRequired', label: 'Optional Webcam Monitoring', hint: 'Enable webcam feed for instructor live view (no AI analysis)', icon: Video },
+  { key: 'optionalScreenSharingRequired', label: 'Optional Screen Sharing', hint: 'Enable screen sharing feed for instructor monitoring', icon: Monitor },
+  { key: 'assessmentMonitoringEnabled', label: 'Assessment Monitoring', hint: 'General monitoring of assessment activity and browser behavior', icon: Activity },
+];
+
+const SECURITY_FIELDS = [
+  { key: 'fullscreenRequired', label: 'Require Fullscreen', hint: 'Students must stay in fullscreen mode', icon: MaximizeIcon },
+  { key: 'tabSwitchDetectionEnabled', label: 'Tab Switch Detection', hint: 'Detect when students leave the exam window', icon: SwitchIcon },
+  { key: 'multiTabDetectionEnabled', label: 'Multi-Tab Detection', hint: 'Detect duplicate exam tabs or windows', icon: Globe },
+  { key: 'copyPasteAllowed', label: 'Allow Copy & Paste', hint: 'Allow clipboard operations during the exam', icon: ClipboardIcon },
+  { key: 'pasteInAnswersAllowed', label: 'Paste in Answers', hint: 'Allow pasting content into answer fields', icon: ClipboardIcon },
+  { key: 'clipboardMonitoring', label: 'Clipboard Monitoring', hint: 'Track clipboard-related exam events', icon: ClipboardIcon },
+  { key: 'rightClickDisabled', label: 'Disable Right Click', hint: 'Block context menu interactions', icon: Lock },
+  { key: 'keyboardBlockingEnabled', label: 'Block Keyboard Shortcuts', hint: 'Block restricted key combinations', icon: Lock },
+  { key: 'textSelectionDisabled', label: 'Disable Text Selection', hint: 'Prevent selecting question text', icon: Lock },
+];
+
+function MaximizeIcon({ className }) { return <svg className={className} fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 8V4m0 0h4M4 4l5 5m11-1V4m0 0h-4m4 0l-5 5M4 16v4m0 0h4m-4 0l5-5m11 5l-5-5m5 5v-4m0 4h-4" /></svg>; }
+function SwitchIcon({ className }) { return <svg className={className} fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4" /></svg>; }
+function ClipboardIcon({ className }) { return <svg className={className} fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2" /></svg>; }
+
+const normalizePolicyPayload = (value) => ({
+  ...defaultPolicy, ...(value || {}),
+  tabSwitchLimit: Math.max(1, Number(value?.tabSwitchLimit ?? defaultPolicy.tabSwitchLimit)),
+  warningThreshold: Math.max(1, Number(value?.warningThreshold ?? defaultPolicy.warningThreshold)),
+  maxViolationLimit: Math.max(1, Number(value?.maxViolationLimit ?? defaultPolicy.maxViolationLimit)),
+  heartbeatTimeoutSeconds: Math.max(5, Number(value?.heartbeatTimeoutSeconds ?? defaultPolicy.heartbeatTimeoutSeconds)),
+});
 
 function ToggleField({ label, hint, checked, onChange, disabled }) {
   return (
@@ -93,15 +111,67 @@ function ToggleField({ label, hint, checked, onChange, disabled }) {
   );
 }
 
-function NumericField({ label, hint, value, min, onChange, disabled }) {
+function ToggleCard({ icon: Icon, label, hint, checked, onChange, disabled, accent }) {
+  const accentColor = accent || (checked ? 'emerald' : 'gray');
+  const colorMap = {
+    emerald: { bg: 'bg-emerald-50', icon: 'text-emerald-600', border: 'border-emerald-200', badge: 'bg-emerald-100 text-emerald-700' },
+    blue: { bg: 'bg-blue-50', icon: 'text-blue-600', border: 'border-blue-200', badge: 'bg-blue-100 text-blue-700' },
+    amber: { bg: 'bg-amber-50', icon: 'text-amber-600', border: 'border-amber-200', badge: 'bg-amber-100 text-amber-700' },
+    indigo: { bg: 'bg-indigo-50', icon: 'text-indigo-600', border: 'border-indigo-200', badge: 'bg-indigo-100 text-indigo-700' },
+    gray: { bg: 'bg-gray-50', icon: 'text-gray-400', border: 'border-gray-200', badge: 'bg-gray-100 text-gray-600' },
+  };
+  const cc = colorMap[accentColor] || colorMap.gray;
   return (
-    <div className="rounded-lg border border-gray-200 p-3.5">
-      <label className="mb-1 block text-sm font-medium text-gray-700">{label}</label>
-      {hint && <p className="mb-2 text-xs text-gray-500">{hint}</p>}
-      <input type="number" min={min} value={value} disabled={disabled}
-        onChange={(e) => onChange(e.target.value)}
-        className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-blue-500 focus:ring-2 focus:ring-blue-500 outline-none disabled:bg-gray-100 disabled:cursor-not-allowed"
-      />
+    <div className={`rounded-xl border transition-all ${checked ? `${cc.border} ${cc.bg}` : 'border-gray-200 bg-white'}`}>
+      <div className="p-4">
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex items-start gap-3 min-w-0 flex-1">
+            <div className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-lg ${cc.bg}`}>
+              <Icon className={`h-5 w-5 ${cc.icon}`} />
+            </div>
+            <div>
+              <div className="flex items-center gap-2">
+                <span className={`text-sm font-semibold ${checked ? 'text-gray-900' : 'text-gray-600'}`}>{label}</span>
+                <span className={`text-[10px] font-medium rounded px-1.5 py-0.5 ${checked ? cc.badge : 'bg-gray-100 text-gray-500'}`}>
+                  {checked ? 'ON' : 'OFF'}
+                </span>
+              </div>
+              {hint && <p className="mt-0.5 text-xs text-gray-500">{hint}</p>}
+            </div>
+          </div>
+          <button type="button" onClick={onChange} disabled={disabled}
+            className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-all ${
+              checked ? 'bg-blue-600' : 'bg-gray-300'
+            } ${disabled ? 'opacity-50 cursor-not-allowed' : ''}`}
+          >
+            <span className={`inline-block h-5 w-5 transform rounded-full bg-white shadow-sm transition ${
+              checked ? 'translate-x-5' : 'translate-x-1'
+            }`} />
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function NumericField({ label, hint, value, min, onChange, disabled, icon: Icon }) {
+  return (
+    <div className="rounded-xl border border-gray-200 bg-white p-4">
+      <div className="flex items-start gap-3">
+        {Icon && (
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-gray-50">
+            <Icon className="h-5 w-5 text-gray-400" />
+          </div>
+        )}
+        <div className="flex-1 min-w-0">
+          <label className="block text-sm font-semibold text-gray-900">{label}</label>
+          {hint && <p className="mt-0.5 text-xs text-gray-500">{hint}</p>}
+          <input type="number" min={min} value={value} disabled={disabled}
+            onChange={(e) => onChange(e.target.value)}
+            className="mt-2 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-blue-500 focus:ring-2 focus:ring-blue-500 outline-none disabled:bg-gray-100 disabled:cursor-not-allowed"
+          />
+        </div>
+      </div>
     </div>
   );
 }
@@ -114,6 +184,9 @@ function SectionCard({ icon: Icon, color, label, desc, children, defaultOpen }) 
     indigo: { bg: 'bg-indigo-50', icon: 'text-indigo-600', border: 'border-indigo-200' },
     fuchsia: { bg: 'bg-fuchsia-50', icon: 'text-fuchsia-600', border: 'border-fuchsia-200' },
     amber: { bg: 'bg-amber-50', icon: 'text-amber-600', border: 'border-amber-200' },
+    violet: { bg: 'bg-violet-50', icon: 'text-violet-600', border: 'border-violet-200' },
+    sky: { bg: 'bg-sky-50', icon: 'text-sky-600', border: 'border-sky-200' },
+    rose: { bg: 'bg-rose-50', icon: 'text-rose-600', border: 'border-rose-200' },
   };
   const cc = colorClasses[color] || colorClasses.blue;
   return (
@@ -130,7 +203,7 @@ function SectionCard({ icon: Icon, color, label, desc, children, defaultOpen }) 
         </div>
         {open ? <ChevronUp className="h-4 w-4 text-gray-400" /> : <ChevronDown className="h-4 w-4 text-gray-400" />}
       </button>
-      {open && <div className="px-5 pb-5 space-y-3 border-t border-gray-100 pt-4">{children}</div>}
+      {open && <div className="px-5 pb-5 border-t border-gray-100 pt-4">{children}</div>}
     </div>
   );
 }
@@ -139,19 +212,12 @@ export default function ExamSecuritySettingsPage() {
   const { assessmentId } = useParams();
   const queryClient = useQueryClient();
   const [form, setForm] = useState(defaultPolicy);
+  const [activeTab, setActiveTab] = useState('ai');
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
   const [lastSyncAt, setLastSyncAt] = useState(null);
   const [showResetConfirm, setShowResetConfirm] = useState(false);
   const syncKeyRef = useRef('');
   const hydratedFromServerRef = useRef(false);
-
-  const normalizePolicyPayload = (value) => ({
-    ...defaultPolicy, ...(value || {}),
-    tabSwitchLimit: Math.max(1, Number(value?.tabSwitchLimit ?? defaultPolicy.tabSwitchLimit)),
-    warningThreshold: Math.max(1, Number(value?.warningThreshold ?? defaultPolicy.warningThreshold)),
-    maxViolationLimit: Math.max(1, Number(value?.maxViolationLimit ?? defaultPolicy.maxViolationLimit)),
-    heartbeatTimeoutSeconds: Math.max(5, Number(value?.heartbeatTimeoutSeconds ?? defaultPolicy.heartbeatTimeoutSeconds)),
-  });
 
   const { data: assessment, isLoading: loadingAssessment } = useQuery({
     queryKey: ['assessment', assessmentId], queryFn: () => getAssessment(assessmentId), enabled: !!assessmentId,
@@ -231,6 +297,19 @@ export default function ExamSecuritySettingsPage() {
 
   const updateField = (key, value) => { if (!ensureEditable()) return; setForm((prev) => ({ ...prev, [key]: value })); };
 
+  const handleTabChange = (tab) => {
+    setActiveTab(tab);
+    if (tab === 'non-ai') {
+      updateField('aiProctoring', false);
+      updateField('webcamRequired', false);
+      updateField('screenSharingRequired', false);
+    } else {
+      updateField('aiProctoring', true);
+      updateField('webcamRequired', true);
+      updateField('screenSharingRequired', true);
+    }
+  };
+
   useEffect(() => {
     if (!assessmentId || saveMutation.isPending || !isEditable) { setHasUnsavedChanges(false); return; }
     const normalized = normalizePolicyPayload(form);
@@ -244,14 +323,16 @@ export default function ExamSecuritySettingsPage() {
 
   const submit = (e) => { e.preventDefault(); if (!ensureEditable()) return; saveMutation.mutate(normalizePolicyPayload(form)); };
 
-  const renderField = (fieldKey) => {
-    const meta = FIELD_LABELS[fieldKey];
-    if (!meta) return null;
+  const isAi = form?.aiProctoring !== false;
+
+  const renderToggleField = (fieldKey, label, hint) => {
     const val = form[fieldKey];
-    if (fieldKey === 'tabSwitchLimit' || fieldKey === 'heartbeatTimeoutSeconds' || fieldKey === 'warningThreshold' || fieldKey === 'maxViolationLimit') {
-      return <NumericField key={fieldKey} label={meta.label} hint={meta.hint} value={val} min={fieldKey === 'heartbeatTimeoutSeconds' ? 5 : 1} onChange={(v) => updateField(fieldKey, v)} disabled={!isEditable} />;
-    }
-    return <ToggleField key={fieldKey} label={meta.label} hint={meta.hint} checked={!!val} onChange={() => updateField(fieldKey, !val)} disabled={!isEditable} />;
+    return <ToggleField key={fieldKey} label={label} hint={hint} checked={!!val} onChange={() => updateField(fieldKey, !val)} disabled={!isEditable} />;
+  };
+
+  const renderToggleCard = (field) => {
+    const val = form[field.key];
+    return <ToggleCard key={field.key} icon={field.icon} label={field.label} hint={field.hint} checked={!!val} onChange={() => updateField(field.key, !val)} disabled={!isEditable} />;
   };
 
   if (loadingAssessment || loadingPolicy || loadingPolicyState) {
@@ -259,13 +340,13 @@ export default function ExamSecuritySettingsPage() {
   }
 
   return (
-    <div className="mx-auto max-w-4xl space-y-6">
+    <div className="mx-auto max-w-5xl space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div>
           <Link to="/instructor/assessments" className="inline-flex items-center text-sm text-gray-500 hover:text-gray-900 mb-2">
             <ArrowLeft className="mr-1 h-4 w-4" /> Back to Assessments
           </Link>
-          <h1 className="text-2xl font-bold text-gray-900">Exam Security Settings</h1>
+          <h1 className="text-2xl font-bold text-gray-900">Proctored Exam Setup</h1>
           <p className="mt-1 text-sm text-gray-500">
             Configure proctoring and security policies for <span className="font-medium text-gray-700">{assessment?.title || 'this assessment'}</span>
           </p>
@@ -279,16 +360,154 @@ export default function ExamSecuritySettingsPage() {
         </div>
       </div>
 
+      {/* Mode Selection Tabs */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <button type="button" onClick={() => handleTabChange('ai')}
+          className={`relative rounded-xl border-2 p-5 text-left transition-all ${
+            isAi ? 'border-indigo-500 bg-indigo-50/50 shadow-md' : 'border-gray-200 bg-white hover:border-gray-300'
+          }`}
+        >
+          <div className="flex items-start gap-4">
+            <div className={`flex h-14 w-14 items-center justify-center rounded-xl ${isAi ? 'bg-indigo-100' : 'bg-gray-100'}`}>
+              <Sparkles className={`h-7 w-7 ${isAi ? 'text-indigo-600' : 'text-gray-400'}`} />
+            </div>
+            <div className="flex-1">
+              <div className="flex items-center gap-2">
+                <h3 className={`text-base font-bold ${isAi ? 'text-indigo-900' : 'text-gray-700'}`}>AI-Proctored</h3>
+                {isAi && (
+                  <span className="rounded-full bg-indigo-100 px-2.5 py-0.5 text-[10px] font-semibold text-indigo-700">ACTIVE</span>
+                )}
+              </div>
+              <p className="mt-1 text-sm text-gray-500">
+                Full AI-powered monitoring with face detection, identity verification, phone detection, audio monitoring, and real-time violation alerts.
+              </p>
+              <div className="mt-3 flex flex-wrap gap-1.5">
+                {['Face Detection', 'Identity Check', 'Phone Detection', 'Audio Monitoring', 'AI Alerts'].map((tag) => (
+                  <span key={tag} className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${isAi ? 'bg-indigo-100 text-indigo-600' : 'bg-gray-100 text-gray-500'}`}>
+                    {tag}
+                  </span>
+                ))}
+              </div>
+            </div>
+            {isAi && <CheckCircle2 className="h-6 w-6 text-indigo-600 shrink-0" />}
+          </div>
+        </button>
+
+        <button type="button" onClick={() => handleTabChange('non-ai')}
+          className={`relative rounded-xl border-2 p-5 text-left transition-all ${
+            !isAi ? 'border-emerald-500 bg-emerald-50/50 shadow-md' : 'border-gray-200 bg-white hover:border-gray-300'
+          }`}
+        >
+          <div className="flex items-start gap-4">
+            <div className={`flex h-14 w-14 items-center justify-center rounded-xl ${!isAi ? 'bg-emerald-100' : 'bg-gray-100'}`}>
+              <Shield className={`h-7 w-7 ${!isAi ? 'text-emerald-600' : 'text-gray-400'}`} />
+            </div>
+            <div className="flex-1">
+              <div className="flex items-center gap-2">
+                <h3 className={`text-base font-bold ${!isAi ? 'text-emerald-900' : 'text-gray-700'}`}>Non-AI-Proctored</h3>
+                {!isAi && (
+                  <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-[10px] font-semibold text-emerald-700">ACTIVE</span>
+                )}
+              </div>
+              <p className="mt-1 text-sm text-gray-500">
+                Standard browser-based proctoring with webcam/screen monitoring options and security controls. No AI analysis or advanced detections.
+              </p>
+              <div className="mt-3 flex flex-wrap gap-1.5">
+                {['Webcam Option', 'Screen Share', 'Fullscreen', 'Tab Detection', 'Browser Lock'].map((tag) => (
+                  <span key={tag} className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${!isAi ? 'bg-emerald-100 text-emerald-600' : 'bg-gray-100 text-gray-500'}`}>
+                    {tag}
+                  </span>
+                ))}
+              </div>
+            </div>
+            {!isAi && <CheckCircle2 className="h-6 w-6 text-emerald-600 shrink-0" />}
+          </div>
+        </button>
+      </div>
+
       <form onSubmit={submit} className="space-y-4">
-        {POLICY_SECTIONS.map((section) => (
-          <SectionCard key={section.key} icon={section.icon} color={section.color} label={section.label} desc={section.desc}>
-            <div className={section.fields.length > 3 && ['warningThreshold', 'maxViolationLimit', 'tabSwitchLimit', 'heartbeatTimeoutSeconds'].some(f => section.fields.includes(f))
-              ? 'grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3' : 'space-y-3'}>
-              {section.fields.map(renderField)}
+        {/* ── AI-PROCTORED SECTION ── */}
+        {isAi && (
+          <SectionCard icon={Sparkles} color="indigo" label="AI Proctoring Configuration" desc="Advanced AI-powered monitoring and detection features" defaultOpen={true}>
+            <div className="space-y-3">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {AI_FIELDS.slice(0, 8).map(renderToggleCard)}
+              </div>
+              <div className="border-t border-gray-100 pt-3">
+                <h4 className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-3">Advanced Detection</h4>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  {AI_FIELDS.slice(8).map(renderToggleCard)}
+                </div>
+              </div>
             </div>
           </SectionCard>
-        ))}
+        )}
 
+        {/* ── NON-AI-PROCTORED SECTION ── */}
+        {!isAi && (
+          <SectionCard icon={Shield} color="emerald" label="Non-AI Proctoring Configuration" desc="Standard monitoring options without AI analysis" defaultOpen={true}>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {NON_AI_FIELDS.map(renderToggleCard)}
+            </div>
+          </SectionCard>
+        )}
+
+        {/* ── SECURITY CONTROLS (shared) ── */}
+        <SectionCard icon={Lock} color="blue" label="Security Controls" desc="Browser-level exam security enforcement">
+          <div className="space-y-3">
+            {isAi ? (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {SECURITY_FIELDS.slice(0, 4).map((f) => renderToggleCard(f))}
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {SECURITY_FIELDS.slice(0, 4).map((f) => renderToggleCard(f))}
+              </div>
+            )}
+            <div className="border-t border-gray-100 pt-3">
+              <h4 className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-3">Clipboard & Input Controls</h4>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {SECURITY_FIELDS.slice(4).map((f) => renderToggleCard(f))}
+              </div>
+            </div>
+            <div className="border-t border-gray-100 pt-3">
+              <h4 className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-3">Limits & Thresholds</h4>
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+                <NumericField label="Tab Switch Limit" hint="Max allowed tab switches before action" value={form.tabSwitchLimit} min={1} onChange={(v) => updateField('tabSwitchLimit', v)} disabled={!isEditable} icon={SwitchIcon} />
+              </div>
+            </div>
+          </div>
+        </SectionCard>
+
+        {/* ── SESSION & NETWORK ── */}
+        <SectionCard icon={Wifi} color="indigo" label="Session & Network" desc="Connection and device session policies">
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+            {renderToggleField('singleDeviceLogin', 'Single Device Login', 'Allow only one active session per student')}
+            {renderToggleField('disconnectAutoSubmit', 'Auto-Submit on Disconnect', 'Terminate and submit if offline beyond timeout')}
+            <NumericField label="Heartbeat Timeout" hint="Seconds without heartbeat before considered disconnected" value={form.heartbeatTimeoutSeconds} min={5} onChange={(v) => updateField('heartbeatTimeoutSeconds', v)} disabled={!isEditable} icon={Clock} />
+          </div>
+        </SectionCard>
+
+        {/* ── QUESTION FLOW ── */}
+        <SectionCard icon={FileCode} color="fuchsia" label="Question Flow" desc="Question delivery and navigation rules">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {renderToggleField('questionRandomizationEnabled', 'Randomize Questions', 'Shuffle question order per student')}
+            {renderToggleField('oneQuestionAtATimeMode', 'One Question at a Time', 'Restrict jumping across questions')}
+            {renderToggleField('noBackNavigationEnabled', 'No Back Navigation', 'Prevent returning to previous questions')}
+            {renderToggleField('hiddenTestCasesEnabled', 'Hidden Test Cases', 'Evaluate hidden test cases during submission')}
+          </div>
+        </SectionCard>
+
+        {/* ── VIOLATION RULES ── */}
+        <SectionCard icon={AlertTriangle} color="amber" label="Violation Rules" desc="Thresholds for warnings and auto-termination">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            <NumericField label="Warning Threshold" hint="Number of warnings before escalation" value={form.warningThreshold} min={1} onChange={(v) => updateField('warningThreshold', v)} disabled={!isEditable} icon={AlertTriangle} />
+            <NumericField label="Max Violation Limit" hint="Auto-terminate after this many violations" value={form.maxViolationLimit} min={1} onChange={(v) => updateField('maxViolationLimit', v)} disabled={!isEditable} icon={Gavel} />
+            {renderToggleField('autoTerminate', 'Auto-Terminate', 'Automatically terminate session on threshold breach')}
+          </div>
+        </SectionCard>
+
+        {/* ── ACTIONS ── */}
         <div className="rounded-xl border border-gray-200 bg-white p-5 shadow-sm">
           <h3 className="text-sm font-semibold text-gray-900 mb-4 flex items-center gap-2">
             <Sliders className="h-4 w-4 text-gray-400" /> Actions

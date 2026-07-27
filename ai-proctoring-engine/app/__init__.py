@@ -69,7 +69,7 @@ def _warmup_models(app: Flask) -> None:
             with app.app_context():
                 logger.info("Starting model warm-up...")
                 app.analyzer.warmup()
-                warmup = np.zeros((480, 640, 3), dtype=np.uint8)
+                warmup = app.analyzer._create_synthetic_face()
                 app.analyzer.analyze_frame("__warmup__", warmup)
                 app.analyzer.remove_session("__warmup__")
                 logger.info("Model warm-up complete.")

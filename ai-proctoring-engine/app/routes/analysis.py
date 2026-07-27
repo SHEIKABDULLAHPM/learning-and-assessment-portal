@@ -107,6 +107,7 @@ def register_face():
             )
 
         current_app.analyzer.set_reference_embedding(session_id, embedding)
+        session_store.set_reference_embedding(session_id, embedding.tolist())
         normalized_confidence = max(0.0, min(1.0, float(face_confidence or 0.0)))
         identity_verified = normalized_confidence >= FACE_REGISTRATION_CONFIDENCE_THRESHOLD
 
@@ -154,6 +155,33 @@ def analyze_frame():
     except KeyError:
         return _error("SESSION_NOT_ACTIVE", "Session is not active", 404)
 
+    # Synchronous quick face verification for continuous identity monitoring.
+    # This ensures every non-skipped frame returns identityMatch/identityVerified
+    # fields so the backend can detect face mismatches in real time.
+    face_match_result = {}
+    if frame_count % config.FRAME_SKIP == 0:
+        try:
+            frame_sync = decode_frame(image_data)
+            session_state = session_store.get(session_id)
+            if session_state and session_state.get("referenceEmbedding") is not None:
+                ref_emb = session_state["referenceEmbedding"]
+                import numpy as np
+                ref_np = np.array(ref_emb, dtype=np.float32)
+                emb, _ = current_app.analyzer.face_verifier.get_embedding_with_confidence(frame_sync)
+                if emb is not None and ref_np.size > 0:
+                    if np.linalg.norm(ref_np) > 0:
+                        ref_np = ref_np / np.linalg.norm(ref_np)
+                    sim = float(np.dot(ref_np, emb))
+                    threshold = current_app.analyzer.face_verifier.threshold
+                    face_match_result = {
+                        "identityMatch": sim >= threshold,
+                        "identityVerified": sim >= threshold,
+                        "identityConfidence": round(min(1.0, max(0.0, sim)), 3),
+                        "identitySimilarity": round(sim, 3),
+                    }
+        except Exception as fe:
+            logger.debug("Sync face verification skipped: %s", fe)
+
     if frame_count % config.FRAME_SKIP != 0:
         return (
             jsonify(
@@ -163,6 +191,7 @@ def analyze_frame():
                     "frameCount": frame_count,
                     "processing_ms": 0,
                     "violations": [],
+                    **face_match_result,
                 }
             ),
             200,
@@ -178,6 +207,7 @@ def analyze_frame():
                         "frameCount": frame_count,
                         "processing_ms": 0,
                         "violations": [],
+                        **face_match_result,
                     }
                 ),
                 202,
@@ -202,6 +232,7 @@ def analyze_frame():
                 "frameCount": frame_count,
                 "processing_ms": 0,
                 "violations": [],
+                **face_match_result,
             }
         ),
         202,

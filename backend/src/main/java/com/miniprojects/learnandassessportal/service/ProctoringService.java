@@ -468,6 +468,8 @@ public class ProctoringService {
         Double aiThreshold = null;
         double effectiveThreshold = validateConfidenceThreshold(identityConfidenceThreshold);
         boolean identityVerified = false;
+        String errorCode = null;
+        String errorMessage = null;
 
         if (isAiMonitoringEnabled(session)) {
             startAiSession(session, request.getFrameBase64());
@@ -482,6 +484,11 @@ public class ProctoringService {
             if (faceConfidence != null) {
                 identityVerified = identityVerified && faceConfidence >= effectiveThreshold;
             }
+
+            Object rawCode = aiFaceResult.get("errorCode");
+            errorCode = rawCode != null ? String.valueOf(rawCode) : null;
+            Object rawMsg = aiFaceResult.get("message");
+            errorMessage = rawMsg != null ? String.valueOf(rawMsg) : null;
         } else {
             identityVerified = true;
         }
@@ -497,8 +504,8 @@ public class ProctoringService {
         payload.put("identityVerified", identityVerified);
         payload.put("policy", buildMonitoringPolicyPayload(session));
         if (!identityVerified) {
-            payload.put(
-                    "message",
+            payload.put("errorCode", errorCode != null ? errorCode : "IDENTITY_MISMATCH");
+            payload.put("message", errorMessage != null ? errorMessage :
                     String.format(
                             "Identity verification confidence %.2f is below threshold %.2f. Please retry face capture.",
                             faceConfidence == null ? 0.0 : faceConfidence,
@@ -887,6 +894,48 @@ public class ProctoringService {
                     .build());
 
             applyRiskAndCounters(session, violationType, severity);
+        }
+
+        // Continuous identity verification: check if the AI response indicates
+        // the current frame does not match the registered face.
+        if (!violationDtos.stream().anyMatch(v -> "IDENTITY_MISMATCH".equals(v.getViolationType()))) {
+            Map<String, Object> policy = resolveSessionPolicy(session);
+            boolean continuousIdentityVerification = policyFlag(policy, "continuousIdentityVerification", true);
+            if (continuousIdentityVerification) {
+                Object identityMatchObj = aiResponse.get("identityMatch");
+                Object identityVerifiedObj = aiResponse.get("identityVerified");
+                boolean identityMismatch = Boolean.FALSE.equals(identityMatchObj)
+                        || Boolean.FALSE.equals(identityVerifiedObj);
+                if (identityMismatch) {
+                    String mismatchDetails = "Continuous identity verification detected face mismatch";
+                    Double mismatchConfidence = toDouble(aiResponse.get("identityConfidence"));
+                    if (mismatchConfidence != null) {
+                        mismatchConfidence = Math.max(0.0, Math.min(1.0, mismatchConfidence));
+                        mismatchDetails += String.format(" (confidence: %.2f)", mismatchConfidence);
+                    }
+                    ProctoringViolation mismatchViolation = ProctoringViolation.builder()
+                            .session(session)
+                            .violationType("IDENTITY_MISMATCH")
+                            .severity("HIGH")
+                            .confidence(mismatchConfidence)
+                            .details(mismatchDetails)
+                            .frameId(request.getFrameId())
+                            .build();
+                    mismatchViolation = violationRepository.save(mismatchViolation);
+                    ProctoringViolationDto mismatchDto = ProctoringViolationDto.builder()
+                            .violationType(mismatchViolation.getViolationType())
+                            .severity(mismatchViolation.getSeverity())
+                            .confidence(mismatchViolation.getConfidence())
+                            .details(mismatchViolation.getDetails())
+                            .frameId(mismatchViolation.getFrameId())
+                            .timestamp(mismatchViolation.getDetectedAt() == null
+                                    ? LocalDateTime.now()
+                                    : mismatchViolation.getDetectedAt())
+                            .build();
+                    violationDtos.add(mismatchDto);
+                    applyRiskAndCounters(session, "IDENTITY_MISMATCH", "HIGH");
+                }
+            }
         }
 
         session.setLastFrameAt(LocalDateTime.now());
@@ -2474,12 +2523,32 @@ public class ProctoringService {
             snapshot.put("oneQuestionAtATimeMode", Boolean.TRUE.equals(policy.getOneQuestionAtATimeMode()));
             snapshot.put("noBackNavigationEnabled", Boolean.TRUE.equals(policy.getNoBackNavigationEnabled()));
             snapshot.put("hiddenTestCasesEnabled", Boolean.TRUE.equals(policy.getHiddenTestCasesEnabled()));
+            // V007 fields
+            snapshot.put("microphoneRequired", Boolean.TRUE.equals(policy.getMicrophoneRequired()));
+            snapshot.put("faceVisibilityCheck", Boolean.TRUE.equals(policy.getFaceVisibilityCheck()));
+            snapshot.put("identityVerification", Boolean.TRUE.equals(policy.getIdentityVerification()));
+            snapshot.put("profilePhotoMatching", Boolean.TRUE.equals(policy.getProfilePhotoMatching()));
+            snapshot.put("personDetection", Boolean.TRUE.equals(policy.getPersonDetection()));
+            snapshot.put("mobilePhoneDetection", Boolean.TRUE.equals(policy.getMobilePhoneDetection()));
+            snapshot.put("prohibitedObjectDetection", Boolean.TRUE.equals(policy.getProhibitedObjectDetection()));
+            snapshot.put("lookingAwayDetection", Boolean.TRUE.equals(policy.getLookingAwayDetection()));
+            snapshot.put("browserFocusDetection", Boolean.TRUE.equals(policy.getBrowserFocusDetection()));
+            snapshot.put("screenshotOnViolation", Boolean.TRUE.equals(policy.getScreenshotOnViolation()));
+            snapshot.put("realTimeMonitoring", Boolean.TRUE.equals(policy.getRealTimeMonitoring()));
+            snapshot.put("liveNotifications", Boolean.TRUE.equals(policy.getLiveNotifications()));
+            snapshot.put("optionalWebcamRequired", Boolean.TRUE.equals(policy.getOptionalWebcamRequired()));
+            snapshot.put("optionalScreenSharingRequired", Boolean.TRUE.equals(policy.getOptionalScreenSharingRequired()));
+            snapshot.put("webcamRequired", Boolean.TRUE.equals(policy.getWebcamRequired()));
+            snapshot.put("screenSharingRequired", Boolean.TRUE.equals(policy.getScreenSharingRequired()));
+            snapshot.put("continuousIdentityVerification", Boolean.TRUE.equals(policy.getContinuousIdentityVerification()));
+            snapshot.put("captureEvidenceOnViolation", Boolean.TRUE.equals(policy.getCaptureEvidenceOnViolation()));
+            snapshot.put("assessmentMonitoringEnabled", Boolean.TRUE.equals(policy.getAssessmentMonitoringEnabled()));
         }
 
         try {
             return objectMapper.writeValueAsString(snapshot);
         } catch (Exception ex) {
-            return "{\"aiProctoring\":true,\"tabSwitchDetectionEnabled\":true,\"multiTabDetectionEnabled\":true,\"tabSwitchLimit\":2,\"copyPasteAllowed\":false,\"pasteInAnswersAllowed\":false,\"fullscreenRequired\":true,\"clipboardMonitoring\":true,\"rightClickDisabled\":true,\"keyboardBlockingEnabled\":true,\"textSelectionDisabled\":true,\"webcamMonitoring\":true,\"screenMonitoring\":true,\"faceDetectionEnabled\":true,\"multipleFaceDetection\":true,\"audioMonitoring\":true,\"warningThreshold\":3,\"autoTerminate\":true,\"maxViolationLimit\":5,\"heartbeatTimeoutSeconds\":30,\"disconnectAutoSubmit\":true,\"singleDeviceLogin\":true,\"questionRandomizationEnabled\":true,\"oneQuestionAtATimeMode\":false,\"noBackNavigationEnabled\":false,\"hiddenTestCasesEnabled\":true}";
+            return "{\"aiProctoring\":true,\"tabSwitchDetectionEnabled\":true,\"multiTabDetectionEnabled\":true,\"tabSwitchLimit\":2,\"copyPasteAllowed\":false,\"pasteInAnswersAllowed\":false,\"fullscreenRequired\":true,\"clipboardMonitoring\":true,\"rightClickDisabled\":true,\"keyboardBlockingEnabled\":true,\"textSelectionDisabled\":true,\"webcamMonitoring\":true,\"screenMonitoring\":true,\"faceDetectionEnabled\":true,\"multipleFaceDetection\":true,\"audioMonitoring\":true,\"warningThreshold\":3,\"autoTerminate\":true,\"maxViolationLimit\":5,\"heartbeatTimeoutSeconds\":30,\"disconnectAutoSubmit\":true,\"singleDeviceLogin\":true,\"questionRandomizationEnabled\":true,\"oneQuestionAtATimeMode\":false,\"noBackNavigationEnabled\":false,\"hiddenTestCasesEnabled\":true,\"microphoneRequired\":false,\"faceVisibilityCheck\":true,\"identityVerification\":true,\"profilePhotoMatching\":true,\"personDetection\":true,\"mobilePhoneDetection\":true,\"prohibitedObjectDetection\":true,\"lookingAwayDetection\":true,\"browserFocusDetection\":true,\"screenshotOnViolation\":true,\"realTimeMonitoring\":true,\"liveNotifications\":true,\"optionalWebcamRequired\":false,\"optionalScreenSharingRequired\":false,\"webcamRequired\":true,\"screenSharingRequired\":true,\"continuousIdentityVerification\":true,\"captureEvidenceOnViolation\":true,\"assessmentMonitoringEnabled\":true}";
         }
     }
 
@@ -2558,6 +2627,25 @@ public class ProctoringService {
         fallback.put("oneQuestionAtATimeMode", false);
         fallback.put("noBackNavigationEnabled", false);
         fallback.put("hiddenTestCasesEnabled", true);
+        fallback.put("microphoneRequired", false);
+        fallback.put("faceVisibilityCheck", true);
+        fallback.put("identityVerification", true);
+        fallback.put("profilePhotoMatching", true);
+        fallback.put("personDetection", true);
+        fallback.put("mobilePhoneDetection", true);
+        fallback.put("prohibitedObjectDetection", true);
+        fallback.put("lookingAwayDetection", true);
+        fallback.put("browserFocusDetection", true);
+        fallback.put("screenshotOnViolation", true);
+        fallback.put("realTimeMonitoring", true);
+        fallback.put("liveNotifications", true);
+        fallback.put("optionalWebcamRequired", false);
+        fallback.put("optionalScreenSharingRequired", false);
+        fallback.put("webcamRequired", true);
+        fallback.put("screenSharingRequired", true);
+        fallback.put("continuousIdentityVerification", true);
+        fallback.put("captureEvidenceOnViolation", true);
+        fallback.put("assessmentMonitoringEnabled", true);
         return fallback;
     }
 
@@ -2610,6 +2698,15 @@ public class ProctoringService {
         boolean multipleFaceDetection = policyFlag(policy, "multipleFaceDetection", true);
         boolean audioMonitoring = policyFlag(policy, "audioMonitoring", true);
 
+        // V007 fields
+        boolean faceVisibilityCheck = policyFlag(policy, "faceVisibilityCheck", true);
+        boolean personDetection = policyFlag(policy, "personDetection", true);
+        boolean mobilePhoneDetection = policyFlag(policy, "mobilePhoneDetection", true);
+        boolean prohibitedObjectDetection = policyFlag(policy, "prohibitedObjectDetection", true);
+        boolean lookingAwayDetectionFlag = policyFlag(policy, "lookingAwayDetection", true);
+        boolean browserFocusDetection = policyFlag(policy, "browserFocusDetection", true);
+        boolean captureEvidenceOnViolation = policyFlag(policy, "captureEvidenceOnViolation", true);
+
         if ((normalized.contains("TAB") || normalized.contains("WINDOW_BLUR")) && !tabDetection) {
             return false;
         }
@@ -2647,6 +2744,15 @@ public class ProctoringService {
                 || normalized.contains("AUDIO")) && !audioMonitoring) {
             return false;
         }
+
+        // V007 specific detection toggles
+        if (normalized.contains("FACE_NOT_VISIBLE") && !faceVisibilityCheck) return false;
+        if (normalized.contains("NO_PERSON") && !personDetection) return false;
+        if (normalized.contains("PHONE") && !mobilePhoneDetection) return false;
+        if ((normalized.contains("BOOK") || normalized.contains("OBJECT")) && !prohibitedObjectDetection) return false;
+        if (normalized.contains("LOOKING_AWAY") && !lookingAwayDetectionFlag) return false;
+        if ((normalized.contains("WINDOW_BLUR") || normalized.contains("BROWSER_FOCUS")) && !browserFocusDetection) return false;
+        if (normalized.contains("EVIDENCE") && !captureEvidenceOnViolation) return false;
 
         boolean aiOnlyViolation = normalized.contains("PHONE")
                 || normalized.contains("BOOK")
@@ -2708,6 +2814,26 @@ public class ProctoringService {
         payload.put("hiddenTestCasesEnabled", policyFlag(policy, "hiddenTestCasesEnabled", true));
         payload.put("policyVersion", policyInt(policy, "policyVersion",
                 session.getPolicyVersion() == null ? 1 : session.getPolicyVersion()));
+        // V007 fields
+        payload.put("microphoneRequired", policyFlag(policy, "microphoneRequired", false));
+        payload.put("faceVisibilityCheck", policyFlag(policy, "faceVisibilityCheck", true));
+        payload.put("identityVerification", policyFlag(policy, "identityVerification", true));
+        payload.put("profilePhotoMatching", policyFlag(policy, "profilePhotoMatching", true));
+        payload.put("personDetection", policyFlag(policy, "personDetection", true));
+        payload.put("mobilePhoneDetection", policyFlag(policy, "mobilePhoneDetection", true));
+        payload.put("prohibitedObjectDetection", policyFlag(policy, "prohibitedObjectDetection", true));
+        payload.put("lookingAwayDetection", policyFlag(policy, "lookingAwayDetection", true));
+        payload.put("browserFocusDetection", policyFlag(policy, "browserFocusDetection", true));
+        payload.put("screenshotOnViolation", policyFlag(policy, "screenshotOnViolation", true));
+        payload.put("realTimeMonitoring", policyFlag(policy, "realTimeMonitoring", true));
+        payload.put("liveNotifications", policyFlag(policy, "liveNotifications", true));
+        payload.put("optionalWebcamRequired", policyFlag(policy, "optionalWebcamRequired", false));
+        payload.put("optionalScreenSharingRequired", policyFlag(policy, "optionalScreenSharingRequired", false));
+        payload.put("webcamRequired", policyFlag(policy, "webcamRequired", true));
+        payload.put("screenSharingRequired", policyFlag(policy, "screenSharingRequired", true));
+        payload.put("continuousIdentityVerification", policyFlag(policy, "continuousIdentityVerification", true));
+        payload.put("captureEvidenceOnViolation", policyFlag(policy, "captureEvidenceOnViolation", true));
+        payload.put("assessmentMonitoringEnabled", policyFlag(policy, "assessmentMonitoringEnabled", true));
         return payload;
     }
 
@@ -2931,12 +3057,33 @@ public class ProctoringService {
     }
 
     private Map<String, Object> registerFaceInAi(String sessionId, String frameBase64) {
-        Exception lastError = null;
         for (int attempt = 1; attempt <= AI_ANALYZE_MAX_RETRIES; attempt++) {
             try {
-                return aiProctoringGateway.registerFace(sessionId, frameBase64);
+                Map<String, Object> result = aiProctoringGateway.registerFace(sessionId, frameBase64);
+
+                String errorCode = null;
+                if (result.containsKey("errorCode")) {
+                    errorCode = String.valueOf(result.get("errorCode"));
+                } else if (result.containsKey("error")) {
+                    errorCode = String.valueOf(result.get("error"));
+                }
+
+                if (errorCode != null) {
+                    log.warn("AI face registration returned {} for session {}: {}",
+                            errorCode, sessionId, result.get("message"));
+                    Map<String, Object> response = new HashMap<>();
+                    response.put("identityVerified", false);
+                    response.put("faceConfidence", null);
+                    response.put("confidenceThreshold", identityConfidenceThreshold);
+                    response.put("errorCode", errorCode);
+                    response.put("message", result.getOrDefault("message",
+                            "Face could not be detected. Please ensure you are in a well-lit area and looking directly at the camera."));
+                    response.put("details", result.get("details"));
+                    return response;
+                }
+
+                return result;
             } catch (Exception ex) {
-                lastError = ex;
                 log.warn("AI face registration attempt {}/{} failed for session {}: {}",
                         attempt, AI_ANALYZE_MAX_RETRIES, sessionId, ex.getMessage());
                 if (attempt < AI_ANALYZE_MAX_RETRIES) {
@@ -2951,8 +3098,10 @@ public class ProctoringService {
         }
         Map<String, Object> fallback = new HashMap<>();
         fallback.put("identityVerified", false);
-        fallback.put("faceConfidence", 0.0);
+        fallback.put("faceConfidence", null);
         fallback.put("confidenceThreshold", identityConfidenceThreshold);
+        fallback.put("errorCode", "AI_SERVICE_UNAVAILABLE");
+        fallback.put("message", "AI identity service is currently unavailable. Please ensure the AI service is running and try again.");
         log.warn("AI face registration failed after {} retries for session {}", AI_ANALYZE_MAX_RETRIES, sessionId);
         return fallback;
     }

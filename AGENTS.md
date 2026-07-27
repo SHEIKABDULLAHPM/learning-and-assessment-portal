@@ -110,6 +110,73 @@
 - `ProctoringPolicyRequest.java` — added corresponding DTO fields
 - `AssessmentService.java` — default creation, update handler, and reset now include both new fields
 
+### AI Identity Verification — Root Cause Analysis & Fixes
+
+## Objective
+- Fix AI identity verification pipeline for proctored exams: face capture, face detection, face matching, and continuous identity verification.
+- Ensure the entire identity verification chain (frontend → backend → AI engine → database) works correctly with no dummy/placeholder logic.
+
+## Identity Verification Pipeline (End-to-End)
+
+### Frontend (`useProctoring.jsx`)
+1. `startSession()` (line 1210): initializes webcam+screen, starts session, waits 800ms for camera auto-exposure/auto-focus
+2. `captureBestFaceFrame()` (line 985): captures 8 frames at 250ms intervals, scores each via `assessFrameQuality()`
+3. `assessFrameQuality()` (line 897): checks brightness (min 15, ideal 30) and **sharpness via center-region contrast** (`maxLocalContrast > 25 || avgGlobalContrast > 15`)
+4. **Post-capture quality gate** (line 1322-1336): if `quality.ok === false`, immediately fails with `FACE_CAPTURE_FAILED`/`POOR_LIGHTING`/`BLURRY_IMAGE` **without** sending frame to AI
+5. `registerFace()` API call (line 1338): sends best frame to backend
+
+### Backend (`ProctoringService.java`)
+1. `registerFace()` (line 457): saves referenceEmbedding, calls `startAiSession()` → Python `/api/ai/start_proctoring`
+2. `registerFaceInAi()` (line 3059): calls `HttpAiProctoringGateway.registerFace()` → Python `/api/ai/register_face`
+3. `HttpAiProctoringGateway.postWithFallback()` (line 93): `restTemplate.exchange()` — **throws exception for ANY non-2xx response** (including Python's 422 FACE_NOT_DETECTED)
+4. On exception: retries up to `AI_ANALYZE_MAX_RETRIES` times, then returns fallback `{identityVerified: false, errorCode: "AI_SERVICE_UNAVAILABLE"}`
+
+### Python AI Engine
+1. `/api/ai/start_proctoring` (`sessions.py:27`): creates session in `session_store`
+2. `/api/ai/register_face` (`analysis.py:78`):
+   - Decodes frame → calls `FaceVerifier.get_embedding_with_confidence()`
+   - If `embedding is None`: returns **422** with `FACE_NOT_DETECTED`
+   - Otherwise: stores embedding via `set_reference_embedding()`, returns `{faceConfidence, confidenceThreshold: 0.55, identityVerified: normalized_confidence >= 0.55}`
+3. `FaceVerifier.get_embedding_with_confidence()` (`face_verifier.py:51`):
+   - Uses DeepFace Facenet model, detector_backend=mediapipe, enforce_detection=False
+   - First call triggers model download (large facenet_weights.h5 ~100MB)
+   - If `objs` empty: returns `(None, None)` → triggers 422
+4. Continuous verification: `_run_frame_analysis()` (analysis.py:61) async → `analyzer.analyze_frame()` → `FaceVerifier.verify()` checks cosine similarity against reference embedding (threshold 0.55 from `face_match_threshold` config)
+
+## Root Causes Identified
+
+### PRIMARY: Frontend quality check rejects valid faces
+- `assessFrameQuality()` (useProctoring.jsx:897) uses **center-region contrast** as a sharpness proxy
+- **Even illumination** (ideal for AI face recognition) produces **low center-region contrast** because there are no harsh shadows
+- `sharpEnough = maxLocalContrast > 25 || avgGlobalContrast > 15` fails for evenly-lit faces
+- The **post-capture quality gate** at line 1322-1336 rejects ALL frames when `quality.ok === false` — preventing them from ever reaching the AI engine
+- Result: user sees "Blurry Camera Image" or "No Face Detected" despite clearly visible face
+
+### SECONDARY: 422 FACE_NOT_DETECTED becomes misleading "AI_SERVICE_UNAVAILABLE"
+- `HttpAiProctoringGateway.postWithFallback()` (line 93) uses `restTemplate.exchange()` which throws on ANY non-2xx
+- Python returns 422 with meaningful body `{error: "FACE_NOT_DETECTED", message: "No face detected"}`
+- Backend catches exception and eventually returns `{identityVerified: false, errorCode: "AI_SERVICE_UNAVAILABLE"}`
+- **The error is MISLEADING** — "AI service unavailable" when the real issue is "no face detected by AI"
+
+### TERTIARY: DeepFace model on first load
+- First request triggers model download from GitHub (facenet_weights.h5, ~100MB at `~/.deepface/`)
+- Can take 30-60 seconds; all requests during that time return 422 FACE_NOT_DETECTED
+- Model warmup in `ProctoringAnalyzer.warmup()` uses dummy frame but is called at startup
+
+## Key Configuration Constants
+| Constant | File | Value | Description |
+|---|---|---|---|
+| `FACE_REGISTRATION_CONFIDENCE_THRESHOLD` | analysis.py:19 | 0.55 | Min face confidence for identity verification during registration |
+| `FACE_MATCH_THRESHOLD` | config.py:53 | 0.55 | Cosine similarity threshold for continuous face matching |
+| `FACE_QUALITY_BRIGHTNESS_MIN` | useProctoring.jsx:40 | 15 | Min average brightness (0-255) |
+| `FACE_QUALITY_BLUR_THRESHOLD` | useProctoring.jsx:42 | 25 | Min center-region contrast for sharpness |
+| `FACE_CAPTURE_BEST_OF` | useProctoring.jsx:38 | 8 | Number of frames to sample during capture |
+| `FACE_CAPTURE_STABILIZE_DELAY_MS` | useProctoring.jsx:39 | 800 | Delay before capture to let camera settle |
+| `_MIN_FACE_CONFIDENCE` | face_verifier.py:16 | 0.35 | Minimum DeepFace detection confidence threshold |
+| `FRAME_SKIP` | config.py:60 | 3 | Analyze every Nth frame |
+| `FACE_VERIFY_INTERVAL` | config.py:63 | 10 | Verify identity every Nth frame |
+| `continuousIdentityVerification` | ProctoringService.java:903 | true | Backend policy flag for continuous identity check |
+
 ## Pending
 - Verify user deletion via `GET /api/admin/users` then `DELETE /api/admin/users/{id}`.
 - DB migration: `ddl-auto=validate` means new columns must be added manually:

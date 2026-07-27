@@ -95,5 +95,12 @@ class SessionStore:
             if len(violations) > config.MAX_VIOLATIONS_PER_SESSION:
                 del violations[:-config.MAX_VIOLATIONS_PER_SESSION]
 
+    def set_reference_embedding(self, session_id: str, embedding: list) -> None:
+        with self._lock:
+            meta = self._sessions.get(session_id)
+            if meta is None:
+                return
+            meta["referenceEmbedding"] = embedding
+
 
 session_store = SessionStore()

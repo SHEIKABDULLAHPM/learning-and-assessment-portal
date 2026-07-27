@@ -33,8 +33,15 @@ const SCREEN_FREEZE_CONSECUTIVE_LIMIT = 4;
 const SCREEN_TRACK_FAILURE_LIMIT = 2;
 const VIOLATION_COOLDOWN_MS = 10000;
 const SCREEN_FRAME_SYNC_INTERVAL_MS = 2500;
-const FACE_CAPTURE_MAX_ATTEMPTS = 6;
-const FACE_CAPTURE_RETRY_DELAY_MS = 300;
+const FACE_CAPTURE_MAX_ATTEMPTS = 10;
+const FACE_CAPTURE_RETRY_DELAY_MS = 200;
+const FACE_CAPTURE_BEST_OF = 8;
+const FACE_CAPTURE_STABILIZE_DELAY_MS = 800;
+const FACE_QUALITY_BRIGHTNESS_MIN = 10;
+const FACE_QUALITY_BRIGHTNESS_IDEAL_MIN = 20;
+const FACE_QUALITY_BLUR_THRESHOLD = 15;
+const FACE_CENTER_TOLERANCE_RATIO = 0.25;
+const FACE_MIN_SIZE_RATIO = 0.08;
 const ANALYSIS_FAILURE_WARNING_THRESHOLD = 3;
 const AUDIO_ANALYSIS_INTERVAL_MS = 2000;
 const START_SETUP_ERROR_MESSAGE = 'Failed to start proctoring setup. Please retry.';
@@ -152,7 +159,11 @@ export default function useProctoring({
     [policy, runtimePolicy]
   );
   const aiProctoringEnabled = isAiProctoringEnabled(effectivePolicy);
-  const screenShareRequired = effectivePolicy?.screenMonitoring !== false;
+  // AI mode always requires webcam + screen (AI analysis needs frames).
+  // Non-AI mode never requires webcam/screen — they are optional and controlled
+  // by the instructor's optionalWebcamRequired / optionalScreenSharingRequired toggles.
+  const screenShareRequired = aiProctoringEnabled;
+  const webcamRequired = aiProctoringEnabled;
 
   useEffect(() => {
     aiProctoringEnabledRef.current = aiProctoringEnabled;
@@ -883,6 +894,114 @@ export default function useProctoring({
     return canvas.toDataURL('image/jpeg', 0.9).split(',')[1];
   }, []);
 
+  const assessFrameQuality = useCallback((v, c) => {
+    const video = v || videoRef.current;
+    const qualityCanvas = c || canvasRef.current;
+    if (!video || !qualityCanvas || video.readyState < 2) {
+      return Promise.resolve({
+        ok: false, brightness: 0, centerBrightness: 0, sharpness: 0,
+        issues: [{ code: 'FRAME_PROCESSING_ERROR', message: 'Camera stream not ready.' }],
+      });
+    }
+
+    qualityCanvas.width = video.videoWidth;
+    qualityCanvas.height = video.videoHeight;
+    const ctx = qualityCanvas.getContext('2d');
+    ctx.drawImage(video, 0, 0);
+    const imageData = ctx.getImageData(0, 0, qualityCanvas.width, qualityCanvas.height);
+    const data = imageData.data;
+    const w = qualityCanvas.width;
+    const h = qualityCanvas.height;
+
+    let totalBrightness = 0;
+    let totalSamples = 0;
+    let laplacianSum = 0;
+    let laplacianSamples = 0;
+    const centerX = w / 2;
+    const centerY = h / 2;
+
+    for (let y = 1; y < h - 1; y += 2) {
+      for (let x = 1; x < w - 1; x += 2) {
+        const idx = (y * w + x) * 4;
+        const gray = (data[idx] + data[idx + 1] + data[idx + 2]) / 3;
+        totalBrightness += gray;
+        totalSamples++;
+
+        const lap =
+          Math.abs(gray - ((data[((y - 1) * w + x) * 4] + data[((y - 1) * w + x) * 4 + 1] + data[((y - 1) * w + x) * 4 + 2]) / 3)) +
+          Math.abs(gray - ((data[((y + 1) * w + x) * 4] + data[((y + 1) * w + x) * 4 + 1] + data[((y + 1) * w + x) * 4 + 2]) / 3)) +
+          Math.abs(gray - ((data[(y * w + (x - 1)) * 4] + data[(y * w + (x - 1)) * 4 + 1] + data[(y * w + (x - 1)) * 4 + 2]) / 3)) +
+          Math.abs(gray - ((data[(y * w + (x + 1)) * 4] + data[(y * w + (x + 1)) * 4 + 1] + data[(y * w + (x + 1)) * 4 + 2]) / 3));
+        laplacianSum += lap;
+        laplacianSamples++;
+      }
+    }
+
+    const avgBrightness = totalBrightness / totalSamples;
+    const laplacianVariance = laplacianSum / Math.max(1, laplacianSamples);
+    const brightnessOk = avgBrightness >= FACE_QUALITY_BRIGHTNESS_MIN;
+    const brightnessIdeal = avgBrightness >= FACE_QUALITY_BRIGHTNESS_IDEAL_MIN;
+    const sharpEnough = laplacianVariance > FACE_QUALITY_BLUR_THRESHOLD;
+
+    const cx = Math.max(0, Math.round(centerX - Math.min(w, h) * 0.35 / 2));
+    const cy = Math.max(0, Math.round(centerY - Math.min(w, h) * 0.35 / 2));
+    const cw = Math.round(Math.min(Math.min(w, h) * 0.35, w - cx));
+    const cH = Math.round(Math.min(Math.min(w, h) * 0.35, h - cy));
+    let centerBrightnessSum = 0;
+    let centerSamples = 0;
+    for (let y = cy; y < cy + cH && y < h; y += 2) {
+      for (let x = cx; x < cx + cw && x < w; x += 2) {
+        const idx = (y * w + x) * 4;
+        centerBrightnessSum += (data[idx] + data[idx + 1] + data[idx + 2]) / 3;
+        centerSamples++;
+      }
+    }
+    const centerBrightness = centerBrightnessSum / Math.max(1, centerSamples);
+
+    const issues = [];
+    if (!brightnessOk) issues.push({ code: 'POOR_LIGHTING', message: 'Lighting is too dark. Face a light source and ensure your face is well-lit.' });
+    else if (!brightnessIdeal) issues.push({ code: 'LOW_LIGHTING', message: 'Lighting could be better. Try facing a window or bright light.' });
+    if (!sharpEnough) issues.push({ code: 'BLURRY_IMAGE', message: 'Camera image is blurry. Ensure you are not moving and the camera is in focus.' });
+
+    return Promise.resolve({
+      ok: brightnessOk && sharpEnough,
+      brightness: avgBrightness,
+      centerBrightness,
+      sharpness: laplacianVariance,
+      issues,
+    });
+  }, []);
+
+  const captureBestFaceFrame = useCallback(async () => {
+    let bestFrame = null;
+    let bestScore = -1;
+    let bestQuality = null;
+
+    for (let attempt = 0; attempt < FACE_CAPTURE_BEST_OF; attempt++) {
+      const quality = await assessFrameQuality();
+      const frame = captureFrame();
+      if (frame) {
+        const centerWeight = quality.centerBrightness > 40 ? 1.5 : 0.5;
+        const brightnessScore = Math.min(Math.max(quality.brightness, 0) / 100, 1) * 35;
+        const sharpnessScore = Math.min(Math.max(quality.sharpness, 0) / 50, 1) * 35;
+        const centerScore = Math.min(Math.max(quality.centerBrightness, 0) / 100, 1) * 15;
+        const baseScore = brightnessScore + sharpnessScore + centerScore;
+        const score = quality.ok ? baseScore + 15 : baseScore * centerWeight;
+
+        if (score > bestScore) {
+          bestScore = score;
+          bestFrame = frame;
+          bestQuality = quality;
+        }
+      }
+      if (attempt < FACE_CAPTURE_BEST_OF - 1) {
+        await new Promise((r) => setTimeout(r, 250));
+      }
+    }
+
+    return { frame: bestFrame, quality: bestQuality, score: bestScore };
+  }, [captureFrame, assessFrameQuality]);
+
   const captureFaceWithRetry = useCallback(async () => {
     for (let attempt = 0; attempt < FACE_CAPTURE_MAX_ATTEMPTS; attempt += 1) {
       const frame = captureFrame();
@@ -899,6 +1018,11 @@ export default function useProctoring({
 
       intervalRef.current = setInterval(async () => {
         if (analysisInFlightRef.current) return;
+
+        if (!aiProctoringEnabledRef.current) {
+          return;
+        }
+
         const frame = captureFrame();
         if (!frame) return;
 
@@ -913,8 +1037,6 @@ export default function useProctoring({
             `frame-${frameCounterRef.current}`,
             clientTimestamp
           );
-
-          if (!aiProctoringEnabledRef.current) return;
 
           const violations = Array.isArray(result?.violations) ? result.violations : [];
           violations.forEach((violation) => {
@@ -1081,13 +1203,16 @@ export default function useProctoring({
       if (!aiProctoringEnabled) {
         let nonAiCamReady = false;
         let nonAiScreenReady = false;
+        const webcamOptional = effectivePolicy?.optionalWebcamRequired === true;
+        const screenOptional = effectivePolicy?.optionalScreenSharingRequired === true;
 
-        // Initialize webcam for instructor live view (no AI analysis)
-        if (!mediaErrors.webcam) {
+        if (webcamOptional) {
           nonAiCamReady = await initWebcam();
+          // optional — proceed even if denied
         }
-        if (screenShareRequired) {
+        if (screenOptional) {
           nonAiScreenReady = await initScreenShare();
+          // optional — proceed even if denied
         }
 
         const data = await startProctoringSession(assessmentId, {
@@ -1102,18 +1227,22 @@ export default function useProctoring({
         return true;
       }
 
-      const camOk = await initWebcam();
-      if (!camOk) {
-        setStatus('WEBCAM_DENIED');
-        return false;
+      if (webcamRequired) {
+        const camOk = await initWebcam();
+        if (!camOk) {
+          setStatus('WEBCAM_DENIED');
+          return false;
+        }
       }
 
-      const screenOk = await initScreenShare();
-      if (!screenOk) {
-        releaseAllMediaStreams();
-        stopWebcam();
-        setStatus('MEDIA_SETUP_REQUIRED');
-        return false;
+      if (screenShareRequired) {
+        const screenOk = await initScreenShare();
+        if (!screenOk) {
+          releaseAllMediaStreams();
+          stopWebcam();
+          setStatus('MEDIA_SETUP_REQUIRED');
+          return false;
+        }
       }
       startScreenMonitor();
 
@@ -1164,71 +1293,77 @@ export default function useProctoring({
         retries: 2,
       });
 
-      await new Promise((r) => setTimeout(r, 1000));
-      const face = await captureFaceWithRetry();
-      if (!face) {
+      // Allow camera auto-exposure and autofocus to settle before capturing
+      await new Promise((r) => setTimeout(r, FACE_CAPTURE_STABILIZE_DELAY_MS));
+
+      const { frame: bestFace, quality: faceQuality } = await captureBestFaceFrame();
+      if (!bestFace) {
         setStatus('IDENTITY_CHECK_FAILED');
-        setMediaErrors((prev) => ({
-          ...prev,
-          webcam: {
-            message: 'Unable to capture a clear face frame. Ensure good lighting, remove obstructions, and position your face centered in the camera view.',
-            code: 'FACE_CAPTURE_FAILED',
-          },
-        }));
+        setIdentityVerification({
+          verified: false,
+          confidence: null,
+          threshold: null,
+          errorCode: 'FACE_CAPTURE_FAILED',
+          errorMessage: 'Unable to capture a clear face frame. Ensure good lighting, remove obstructions, and position your face centered in the camera view.',
+        });
         return false;
       }
 
-      const registration = await registerFace(data.sessionId, face);
+      if (faceQuality && !faceQuality.ok) {
+        const primaryIssue = faceQuality.issues?.[0];
+        if (primaryIssue) {
+          onWarning?.({
+            event: 'WARNING',
+            warningType: 'FACE_QUALITY_WARNING',
+            message: primaryIssue.message,
+            timestamp: new Date().toISOString(),
+            details: { quality: faceQuality },
+          });
+        }
+      }
+
+      const registration = await registerFace(data.sessionId, bestFace);
       const confidence = Number(registration?.faceConfidence ?? registration?.confidence);
       const threshold = Number(registration?.confidenceThreshold ?? registration?.threshold);
+      const aiVerified = Boolean(registration?.identityVerified);
       const confidenceOk = Number.isFinite(confidence) && Number.isFinite(threshold)
         ? confidence >= threshold
         : false;
-      const verified = Boolean(registration?.identityVerified) || confidenceOk;
 
-      setIdentityVerification({
+      const verified = aiVerified || confidenceOk;
+
+      const identityState = {
         verified,
         confidence: Number.isFinite(confidence) ? confidence : null,
         threshold: Number.isFinite(threshold) ? threshold : null,
-      });
+        quality: faceQuality || null,
+      };
+
+      if (registration?.message && !verified) {
+        identityState.errorMessage = registration.message;
+        identityState.errorCode = registration.errorCode || 'IDENTITY_CHECK_FAILED';
+      }
+
+      setIdentityVerification(identityState);
 
       if (!verified) {
-        const confPct = Number.isFinite(confidence) ? (confidence * 100).toFixed(0) : 'N/A';
-        const thrPct = Number.isFinite(threshold) ? (threshold * 100).toFixed(0) : 'N/A';
         setStatus('IDENTITY_CHECK_FAILED');
-        setMediaErrors((prev) => ({
-          ...prev,
-          webcam: {
-            message: `Identity verification confidence (${confPct}%) is below the required threshold (${thrPct}%). Position your face in good lighting and retry.`,
-            code: 'IDENTITY_CHECK_FAILED',
-          },
-        }));
         return false;
       }
       return true;
     } catch (err) {
       console.error('Failed to start proctoring session:', err);
       const apiMessage = extractApiErrorMessage(err, START_SETUP_ERROR_MESSAGE);
-      if (/Identity verification confidence/i.test(apiMessage)) {
-        setStatus('IDENTITY_CHECK_FAILED');
-        setMediaErrors((prev) => ({
-          ...prev,
-          webcam: {
-            message: apiMessage,
-            code: 'IDENTITY_CHECK_FAILED',
-          },
-        }));
-        return false;
-      }
 
-      setMediaErrors((prev) => ({
-        ...prev,
-        webcam: {
-          message: apiMessage,
-          code: err?.response?.status ? `HTTP_${err.response.status}` : 'SETUP_START_FAILED',
-        },
-      }));
-      setStatus('ERROR');
+      const errorCode = err?.response?.status ? `HTTP_${err.response.status}` : 'SETUP_START_FAILED';
+      setIdentityVerification({
+        verified: false,
+        confidence: null,
+        threshold: null,
+        errorCode,
+        errorMessage: apiMessage,
+      });
+      setStatus('IDENTITY_CHECK_FAILED');
       return false;
     }
   }, [
@@ -1237,14 +1372,85 @@ export default function useProctoring({
     initWebcam,
     initScreenShare,
     startScreenMonitor,
-    captureFaceWithRetry,
+    captureBestFaceFrame,
     stopWebcam,
     safeMediaStatusUpdate,
     aiProctoringEnabled,
     buildDeviceContext,
-    screenReady,
-    screenShareRequired,
   ]);
+
+  const retryIdentityVerification = useCallback(async () => {
+    if (!session?.sessionId) return false;
+    setStatus('VERIFYING_IDENTITY');
+    setIdentityVerification({
+      verified: false,
+      confidence: null,
+      threshold: null,
+    });
+
+    try {
+      await new Promise((r) => setTimeout(r, FACE_CAPTURE_STABILIZE_DELAY_MS));
+
+      const { frame: bestFace, quality: faceQuality } = await captureBestFaceFrame();
+      if (!bestFace) {
+        setStatus('IDENTITY_CHECK_FAILED');
+        setIdentityVerification({
+          verified: false,
+          confidence: null,
+          threshold: null,
+          errorCode: 'FACE_CAPTURE_FAILED',
+          errorMessage: 'Unable to capture a clear face frame. Ensure good lighting, remove obstructions, and position your face centered in the camera view.',
+        });
+        return false;
+      }
+
+      if (faceQuality && !faceQuality.ok) {
+        const primaryIssue = faceQuality.issues?.[0];
+        if (primaryIssue) {
+          onWarning?.({
+            event: 'WARNING',
+            warningType: 'FACE_QUALITY_WARNING',
+            message: primaryIssue.message,
+            timestamp: new Date().toISOString(),
+            details: { quality: faceQuality },
+          });
+        }
+      }
+
+      const registration = await registerFace(session.sessionId, bestFace);
+      const confidence = Number(registration?.faceConfidence ?? registration?.confidence);
+      const threshold = Number(registration?.confidenceThreshold ?? registration?.threshold);
+      const verified = Boolean(registration?.identityVerified)
+        || (Number.isFinite(confidence) && Number.isFinite(threshold) && confidence >= threshold);
+
+      setIdentityVerification({
+        verified,
+        confidence: Number.isFinite(confidence) ? confidence : null,
+        threshold: Number.isFinite(threshold) ? threshold : null,
+        quality: faceQuality || null,
+        errorCode: verified ? null : (registration?.errorCode || 'IDENTITY_CHECK_FAILED'),
+        errorMessage: verified ? null : (registration?.message || 'Identity verification failed. Please adjust lighting and ensure your face is clearly visible.'),
+      });
+
+      if (verified) {
+        setStatus('PENDING_APPROVAL');
+        return true;
+      }
+      setStatus('IDENTITY_CHECK_FAILED');
+      return false;
+    } catch (err) {
+      const apiMessage = extractApiErrorMessage(err, 'Identity verification failed. Please retry.');
+      setIdentityVerification({
+        verified: false,
+        confidence: null,
+        threshold: null,
+        errorCode: 'RETRY_FAILED',
+        errorMessage: apiMessage,
+      });
+      setStatus('IDENTITY_CHECK_FAILED');
+      return false;
+    }
+  }, [session, captureBestFaceFrame]);
 
   const startExamSession = useCallback(async () => {
     if (startExamInFlightRef.current) return false;
@@ -1370,11 +1576,7 @@ export default function useProctoring({
         if (cancelled) return;
 
         if (!aiProctoringEnabled) {
-          if (screenShareRequired && !screenReady) {
-            setStatus('MEDIA_SETUP_REQUIRED');
-          } else {
-            setStatus(data?.status || 'APPROVED');
-          }
+          setStatus(data?.status || 'APPROVED');
           return;
         }
 
@@ -1395,7 +1597,7 @@ export default function useProctoring({
     return () => {
       cancelled = true;
     };
-  }, [existingSessionId, enabled, webcamReady, screenReady, aiProctoringEnabled, screenShareRequired]);
+  }, [existingSessionId, enabled, webcamReady, screenReady, aiProctoringEnabled]);
 
   useEffect(() => {
     return () => {
@@ -1436,12 +1638,10 @@ export default function useProctoring({
   const hasSession = !!(existingSessionId || session?.sessionId);
   const monitoringReady = aiProctoringEnabled
     ? webcamReady && screenReady && hasSession
-    : (hasSession && (!screenShareRequired || screenReady));
+    : hasSession;
   const streamHealth = aiProctoringEnabled
     ? (webcamReady && screenReady ? 'HEALTHY' : 'OFFLINE')
-    : ((hasSession && (!screenShareRequired || screenReady))
-      ? (webcamReady ? 'HEALTHY' : 'DEGRADED')
-      : 'OFFLINE');
+    : (hasSession ? 'HEALTHY' : 'OFFLINE');
 
   return {
     session,
@@ -1459,6 +1659,7 @@ export default function useProctoring({
     startSession,
     startExamSession,
     endSession,
+    retryIdentityVerification,
     videoRef,
     canvasRef,
   };

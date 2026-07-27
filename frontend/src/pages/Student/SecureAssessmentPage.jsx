@@ -63,6 +63,7 @@ const VIOLATION_TYPE_MAP = {
   NOISE_DETECTED: { key: 'noise-detected', label: 'Suspicious noise detected' },
   VOICE_ACTIVITY_DETECTED: { key: 'voice-activity-detected', label: 'Background voice detected' },
   MULTIPLE_SPEAKERS_DETECTED: { key: 'multiple-speakers-detected', label: 'Multiple speakers detected' },
+  IDENTITY_MISMATCH: { key: 'identity-mismatch', label: 'Face no longer matches registered identity' },
 };
 
 const normalizeViolation = (violation = {}) => {
@@ -98,9 +99,21 @@ export default function SecureAssessmentPage() {
   const location = useLocation();
   const { user } = useAuth();
 
-  // Get sessionId passed from ProctoringSetupPage
-  const sessionId = location.state?.sessionId;
-  const sessionTokenFromState = location.state?.sessionToken;
+  // Get sessionId passed from ProctoringSetupPage, or recover from sessionStorage on refresh
+  const [sessionId, setSessionId] = useState(() => {
+    if (location.state?.sessionId) return location.state.sessionId;
+    try {
+      const saved = sessionStorage.getItem('proctoring_session');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        return parsed.sessionId || null;
+      }
+    } catch {}
+    return null;
+  });
+  const sessionTokenFromState = location.state?.sessionToken || (() => {
+    try { return sessionStorage.getItem('proctoring_session_token'); } catch { return null; }
+  })();
   const remainingMinutesFromState = location.state?.remainingMinutes;
 
   // Security state
@@ -349,7 +362,7 @@ export default function SecureAssessmentPage() {
     }
 
     if (!sessionId) {
-      toast('Secure exam setup is required before starting this assessment.');
+      toast('Session not found. Please start the assessment setup again.');
       navigate(`/student/assessment/${assessmentId}/proctoring`, { replace: true });
       return;
     }

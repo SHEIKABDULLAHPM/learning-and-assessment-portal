@@ -30,4 +30,25 @@ public class ProctoringPolicyRequest {
     private Boolean oneQuestionAtATimeMode;
     private Boolean noBackNavigationEnabled;
     private Boolean hiddenTestCasesEnabled;
+
+    // V007: New AI/Non-AI Proctored assessment configuration fields
+    private Boolean microphoneRequired;
+    private Boolean faceVisibilityCheck;
+    private Boolean identityVerification;
+    private Boolean profilePhotoMatching;
+    private Boolean personDetection;
+    private Boolean mobilePhoneDetection;
+    private Boolean prohibitedObjectDetection;
+    private Boolean lookingAwayDetection;
+    private Boolean browserFocusDetection;
+    private Boolean screenshotOnViolation;
+    private Boolean realTimeMonitoring;
+    private Boolean liveNotifications;
+    private Boolean optionalWebcamRequired;
+    private Boolean optionalScreenSharingRequired;
+    private Boolean webcamRequired;
+    private Boolean screenSharingRequired;
+    private Boolean continuousIdentityVerification;
+    private Boolean captureEvidenceOnViolation;
+    private Boolean assessmentMonitoringEnabled;
 }

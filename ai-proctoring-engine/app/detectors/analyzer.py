@@ -57,12 +57,23 @@ class ProctoringAnalyzer:
         try:
             self.yolo.ensure_loaded()
             self.face_verifier.ensure_ready()
-            dummy = np.zeros((480, 640, 3), dtype=np.uint8)
+            dummy = self._create_synthetic_face()
             self.face_verifier.get_embedding_with_confidence(dummy)
             self._warmup_complete = True
         except Exception as exc:
             logger.warning("Model warmup failed: %s", exc)
             self._warmup_complete = False
+
+    @staticmethod
+    def _create_synthetic_face() -> np.ndarray:
+        h, w = 480, 640
+        frame = np.ones((h, w, 3), dtype=np.uint8) * 180
+        center_x, center_y = w // 2, h // 2
+        cv2.ellipse(frame, (center_x, center_y), (100, 130), 0, 0, 360, (210, 190, 180), -1)
+        cv2.circle(frame, (center_x - 35, center_y - 30), 18, (60, 50, 40), -1)
+        cv2.circle(frame, (center_x + 35, center_y - 30), 18, (60, 50, 40), -1)
+        cv2.ellipse(frame, (center_x, center_y + 30), (45, 22), 0, 0, 180, (80, 60, 50), 3)
+        return frame
 
     def model_status(self) -> Dict[str, object]:
         return {

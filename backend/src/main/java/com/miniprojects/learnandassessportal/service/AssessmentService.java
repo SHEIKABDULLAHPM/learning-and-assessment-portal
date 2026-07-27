@@ -57,6 +57,27 @@ public class AssessmentService {
     private static final String KEY_WEBCAM_MONITORING = "webcamMonitoring";
     private static final String KEY_SCREEN_MONITORING = "screenMonitoring";
 
+    // V007 fields
+    private static final String KEY_MICROPHONE_REQUIRED = "microphoneRequired";
+    private static final String KEY_FACE_VISIBILITY_CHECK = "faceVisibilityCheck";
+    private static final String KEY_IDENTITY_VERIFICATION = "identityVerification";
+    private static final String KEY_PROFILE_PHOTO_MATCHING = "profilePhotoMatching";
+    private static final String KEY_PERSON_DETECTION = "personDetection";
+    private static final String KEY_MOBILE_PHONE_DETECTION = "mobilePhoneDetection";
+    private static final String KEY_PROHIBITED_OBJECT_DETECTION = "prohibitedObjectDetection";
+    private static final String KEY_LOOKING_AWAY_DETECTION = "lookingAwayDetection";
+    private static final String KEY_BROWSER_FOCUS_DETECTION = "browserFocusDetection";
+    private static final String KEY_SCREENSHOT_ON_VIOLATION = "screenshotOnViolation";
+    private static final String KEY_REAL_TIME_MONITORING = "realTimeMonitoring";
+    private static final String KEY_LIVE_NOTIFICATIONS = "liveNotifications";
+    private static final String KEY_OPTIONAL_WEBCAM_REQUIRED = "optionalWebcamRequired";
+    private static final String KEY_OPTIONAL_SCREEN_SHARING_REQUIRED = "optionalScreenSharingRequired";
+    private static final String KEY_WEBCAM_REQUIRED = "webcamRequired";
+    private static final String KEY_SCREEN_SHARING_REQUIRED = "screenSharingRequired";
+    private static final String KEY_CONTINUOUS_IDENTITY_VERIFICATION = "continuousIdentityVerification";
+    private static final String KEY_CAPTURE_EVIDENCE_ON_VIOLATION = "captureEvidenceOnViolation";
+    private static final String KEY_ASSESSMENT_MONITORING_ENABLED = "assessmentMonitoringEnabled";
+
     private final AssessmentRepository assessmentRepository;
     private final AssessmentQuestionRepository questionRepository;
     private final AssessmentTestCaseRepository testCaseRepository;
@@ -1069,6 +1090,27 @@ public class AssessmentService {
             policy.setHiddenTestCasesEnabled(request.getHiddenTestCasesEnabled());
         }
 
+        // V007 fields
+        if (request.getMicrophoneRequired() != null) policy.setMicrophoneRequired(request.getMicrophoneRequired());
+        if (request.getFaceVisibilityCheck() != null) policy.setFaceVisibilityCheck(request.getFaceVisibilityCheck());
+        if (request.getIdentityVerification() != null) policy.setIdentityVerification(request.getIdentityVerification());
+        if (request.getProfilePhotoMatching() != null) policy.setProfilePhotoMatching(request.getProfilePhotoMatching());
+        if (request.getPersonDetection() != null) policy.setPersonDetection(request.getPersonDetection());
+        if (request.getMobilePhoneDetection() != null) policy.setMobilePhoneDetection(request.getMobilePhoneDetection());
+        if (request.getProhibitedObjectDetection() != null) policy.setProhibitedObjectDetection(request.getProhibitedObjectDetection());
+        if (request.getLookingAwayDetection() != null) policy.setLookingAwayDetection(request.getLookingAwayDetection());
+        if (request.getBrowserFocusDetection() != null) policy.setBrowserFocusDetection(request.getBrowserFocusDetection());
+        if (request.getScreenshotOnViolation() != null) policy.setScreenshotOnViolation(request.getScreenshotOnViolation());
+        if (request.getRealTimeMonitoring() != null) policy.setRealTimeMonitoring(request.getRealTimeMonitoring());
+        if (request.getLiveNotifications() != null) policy.setLiveNotifications(request.getLiveNotifications());
+        if (request.getOptionalWebcamRequired() != null) policy.setOptionalWebcamRequired(request.getOptionalWebcamRequired());
+        if (request.getOptionalScreenSharingRequired() != null) policy.setOptionalScreenSharingRequired(request.getOptionalScreenSharingRequired());
+        if (request.getWebcamRequired() != null) policy.setWebcamRequired(request.getWebcamRequired());
+        if (request.getScreenSharingRequired() != null) policy.setScreenSharingRequired(request.getScreenSharingRequired());
+        if (request.getContinuousIdentityVerification() != null) policy.setContinuousIdentityVerification(request.getContinuousIdentityVerification());
+        if (request.getCaptureEvidenceOnViolation() != null) policy.setCaptureEvidenceOnViolation(request.getCaptureEvidenceOnViolation());
+        if (request.getAssessmentMonitoringEnabled() != null) policy.setAssessmentMonitoringEnabled(request.getAssessmentMonitoringEnabled());
+
         policy.setPolicyVersion((policy.getPolicyVersion() == null ? 0 : policy.getPolicyVersion()) + 1);
         ProctoringPolicy savedPolicy = proctoringPolicyRepository.save(policy);
         List<ProctoringSession> updatedSessions = syncPolicyToNonTerminalSessions(assessment, savedPolicy);
@@ -1124,6 +1166,28 @@ public class AssessmentService {
         policy.setOneQuestionAtATimeMode(false);
         policy.setNoBackNavigationEnabled(false);
         policy.setHiddenTestCasesEnabled(true);
+
+        // V007 reset to defaults
+        policy.setMicrophoneRequired(false);
+        policy.setFaceVisibilityCheck(true);
+        policy.setIdentityVerification(true);
+        policy.setProfilePhotoMatching(true);
+        policy.setPersonDetection(true);
+        policy.setMobilePhoneDetection(true);
+        policy.setProhibitedObjectDetection(true);
+        policy.setLookingAwayDetection(true);
+        policy.setBrowserFocusDetection(true);
+        policy.setScreenshotOnViolation(true);
+        policy.setRealTimeMonitoring(true);
+        policy.setLiveNotifications(true);
+        policy.setOptionalWebcamRequired(false);
+        policy.setOptionalScreenSharingRequired(false);
+        policy.setWebcamRequired(true);
+        policy.setScreenSharingRequired(true);
+        policy.setContinuousIdentityVerification(true);
+        policy.setCaptureEvidenceOnViolation(true);
+        policy.setAssessmentMonitoringEnabled(true);
+
         policy.setPolicyVersion(nextVersion);
 
         ProctoringPolicy savedPolicy = proctoringPolicyRepository.save(policy);
@@ -1178,6 +1242,26 @@ public class AssessmentService {
             KEY_ONE_QUESTION_MODE, policy.getOneQuestionAtATimeMode(),
             KEY_NO_BACK_NAVIGATION, policy.getNoBackNavigationEnabled(),
             KEY_HIDDEN_TEST_CASES, policy.getHiddenTestCasesEnabled()));
+        Map<String, Object> aiConfig = new LinkedHashMap<>();
+        aiConfig.put("microphoneRequired", policy.getMicrophoneRequired());
+        aiConfig.put("faceVisibilityCheck", policy.getFaceVisibilityCheck());
+        aiConfig.put("identityVerification", policy.getIdentityVerification());
+        aiConfig.put("profilePhotoMatching", policy.getProfilePhotoMatching());
+        aiConfig.put("personDetection", policy.getPersonDetection());
+        aiConfig.put("mobilePhoneDetection", policy.getMobilePhoneDetection());
+        aiConfig.put("prohibitedObjectDetection", policy.getProhibitedObjectDetection());
+        aiConfig.put("lookingAwayDetection", policy.getLookingAwayDetection());
+        aiConfig.put("browserFocusDetection", policy.getBrowserFocusDetection());
+        aiConfig.put("screenshotOnViolation", policy.getScreenshotOnViolation());
+        aiConfig.put("realTimeMonitoring", policy.getRealTimeMonitoring());
+        aiConfig.put("liveNotifications", policy.getLiveNotifications());
+        aiConfig.put("continuousIdentityVerification", policy.getContinuousIdentityVerification());
+        aiConfig.put("captureEvidenceOnViolation", policy.getCaptureEvidenceOnViolation());
+        summary.put("aiProctoringConfig", aiConfig);
+        summary.put("nonAiProctoringConfig", Map.of(
+            "optionalWebcamRequired", policy.getOptionalWebcamRequired(),
+            "optionalScreenSharingRequired", policy.getOptionalScreenSharingRequired(),
+            "assessmentMonitoringEnabled", policy.getAssessmentMonitoringEnabled()));
         summary.put("state", buildPolicyMutabilityState(assessmentId, policy));
         summary.put("updatedAt", policy.getUpdatedAt());
         return summary;
@@ -1223,6 +1307,25 @@ public class AssessmentService {
                             .oneQuestionAtATimeMode(false)
                             .noBackNavigationEnabled(false)
                             .hiddenTestCasesEnabled(true)
+                            .microphoneRequired(false)
+                            .faceVisibilityCheck(true)
+                            .identityVerification(true)
+                            .profilePhotoMatching(true)
+                            .personDetection(true)
+                            .mobilePhoneDetection(true)
+                            .prohibitedObjectDetection(true)
+                            .lookingAwayDetection(true)
+                            .browserFocusDetection(true)
+                            .screenshotOnViolation(true)
+                            .realTimeMonitoring(true)
+                            .liveNotifications(true)
+                            .optionalWebcamRequired(false)
+                            .optionalScreenSharingRequired(false)
+                            .webcamRequired(true)
+                            .screenSharingRequired(true)
+                            .continuousIdentityVerification(true)
+                            .captureEvidenceOnViolation(true)
+                            .assessmentMonitoringEnabled(true)
                             .policyVersion(1)
                             .build();
                     assessment.setProctoringPolicy(policy);
@@ -1281,6 +1384,26 @@ public class AssessmentService {
         policyPayload.put(KEY_ONE_QUESTION_MODE, Boolean.TRUE.equals(policy.getOneQuestionAtATimeMode()));
         policyPayload.put(KEY_NO_BACK_NAVIGATION, Boolean.TRUE.equals(policy.getNoBackNavigationEnabled()));
         policyPayload.put(KEY_HIDDEN_TEST_CASES, Boolean.TRUE.equals(policy.getHiddenTestCasesEnabled()));
+        // V007 fields
+        policyPayload.put(KEY_MICROPHONE_REQUIRED, Boolean.TRUE.equals(policy.getMicrophoneRequired()));
+        policyPayload.put(KEY_FACE_VISIBILITY_CHECK, Boolean.TRUE.equals(policy.getFaceVisibilityCheck()));
+        policyPayload.put(KEY_IDENTITY_VERIFICATION, Boolean.TRUE.equals(policy.getIdentityVerification()));
+        policyPayload.put(KEY_PROFILE_PHOTO_MATCHING, Boolean.TRUE.equals(policy.getProfilePhotoMatching()));
+        policyPayload.put(KEY_PERSON_DETECTION, Boolean.TRUE.equals(policy.getPersonDetection()));
+        policyPayload.put(KEY_MOBILE_PHONE_DETECTION, Boolean.TRUE.equals(policy.getMobilePhoneDetection()));
+        policyPayload.put(KEY_PROHIBITED_OBJECT_DETECTION, Boolean.TRUE.equals(policy.getProhibitedObjectDetection()));
+        policyPayload.put(KEY_LOOKING_AWAY_DETECTION, Boolean.TRUE.equals(policy.getLookingAwayDetection()));
+        policyPayload.put(KEY_BROWSER_FOCUS_DETECTION, Boolean.TRUE.equals(policy.getBrowserFocusDetection()));
+        policyPayload.put(KEY_SCREENSHOT_ON_VIOLATION, Boolean.TRUE.equals(policy.getScreenshotOnViolation()));
+        policyPayload.put(KEY_REAL_TIME_MONITORING, Boolean.TRUE.equals(policy.getRealTimeMonitoring()));
+        policyPayload.put(KEY_LIVE_NOTIFICATIONS, Boolean.TRUE.equals(policy.getLiveNotifications()));
+        policyPayload.put(KEY_OPTIONAL_WEBCAM_REQUIRED, Boolean.TRUE.equals(policy.getOptionalWebcamRequired()));
+        policyPayload.put(KEY_OPTIONAL_SCREEN_SHARING_REQUIRED, Boolean.TRUE.equals(policy.getOptionalScreenSharingRequired()));
+        policyPayload.put(KEY_WEBCAM_REQUIRED, Boolean.TRUE.equals(policy.getWebcamRequired()));
+        policyPayload.put(KEY_SCREEN_SHARING_REQUIRED, Boolean.TRUE.equals(policy.getScreenSharingRequired()));
+        policyPayload.put(KEY_CONTINUOUS_IDENTITY_VERIFICATION, Boolean.TRUE.equals(policy.getContinuousIdentityVerification()));
+        policyPayload.put(KEY_CAPTURE_EVIDENCE_ON_VIOLATION, Boolean.TRUE.equals(policy.getCaptureEvidenceOnViolation()));
+        policyPayload.put(KEY_ASSESSMENT_MONITORING_ENABLED, Boolean.TRUE.equals(policy.getAssessmentMonitoringEnabled()));
         policyPayload.put("timestamp", LocalDateTime.now().toString());
 
         String aiEvent = Boolean.TRUE.equals(policy.getAiProctoring())
@@ -1339,6 +1462,26 @@ public class AssessmentService {
         snapshot.put(KEY_ONE_QUESTION_MODE, policy.getOneQuestionAtATimeMode());
         snapshot.put(KEY_NO_BACK_NAVIGATION, policy.getNoBackNavigationEnabled());
         snapshot.put(KEY_HIDDEN_TEST_CASES, policy.getHiddenTestCasesEnabled());
+        // V007 fields
+        snapshot.put(KEY_MICROPHONE_REQUIRED, policy.getMicrophoneRequired());
+        snapshot.put(KEY_FACE_VISIBILITY_CHECK, policy.getFaceVisibilityCheck());
+        snapshot.put(KEY_IDENTITY_VERIFICATION, policy.getIdentityVerification());
+        snapshot.put(KEY_PROFILE_PHOTO_MATCHING, policy.getProfilePhotoMatching());
+        snapshot.put(KEY_PERSON_DETECTION, policy.getPersonDetection());
+        snapshot.put(KEY_MOBILE_PHONE_DETECTION, policy.getMobilePhoneDetection());
+        snapshot.put(KEY_PROHIBITED_OBJECT_DETECTION, policy.getProhibitedObjectDetection());
+        snapshot.put(KEY_LOOKING_AWAY_DETECTION, policy.getLookingAwayDetection());
+        snapshot.put(KEY_BROWSER_FOCUS_DETECTION, policy.getBrowserFocusDetection());
+        snapshot.put(KEY_SCREENSHOT_ON_VIOLATION, policy.getScreenshotOnViolation());
+        snapshot.put(KEY_REAL_TIME_MONITORING, policy.getRealTimeMonitoring());
+        snapshot.put(KEY_LIVE_NOTIFICATIONS, policy.getLiveNotifications());
+        snapshot.put(KEY_OPTIONAL_WEBCAM_REQUIRED, policy.getOptionalWebcamRequired());
+        snapshot.put(KEY_OPTIONAL_SCREEN_SHARING_REQUIRED, policy.getOptionalScreenSharingRequired());
+        snapshot.put(KEY_WEBCAM_REQUIRED, policy.getWebcamRequired());
+        snapshot.put(KEY_SCREEN_SHARING_REQUIRED, policy.getScreenSharingRequired());
+        snapshot.put(KEY_CONTINUOUS_IDENTITY_VERIFICATION, policy.getContinuousIdentityVerification());
+        snapshot.put(KEY_CAPTURE_EVIDENCE_ON_VIOLATION, policy.getCaptureEvidenceOnViolation());
+        snapshot.put(KEY_ASSESSMENT_MONITORING_ENABLED, policy.getAssessmentMonitoringEnabled());
         snapshot.put(KEY_POLICY_VERSION, policy.getPolicyVersion());
 
         try {

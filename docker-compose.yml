@@ -147,7 +147,10 @@ services:
       TF_ENABLE_ONEDNN_OPTS: "0"
 
     volumes:
-      - ./ai-proctoring-engine:/app
+      # Only mount the app source code directory — NOT the project root,
+      # to avoid overwriting model weights (yolov8n.pt, facenet_weights.h5)
+      # that are baked into the Docker image.
+      - ./ai-proctoring-engine/app:/app/app
       - ultralytics_config:/tmp/Ultralytics
 
     healthcheck:

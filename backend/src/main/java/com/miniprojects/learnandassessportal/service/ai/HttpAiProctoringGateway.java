@@ -6,9 +6,11 @@ import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Component;
+import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestTemplate;
 
 import java.net.URI;
@@ -89,6 +91,11 @@ public class HttpAiProctoringGateway implements AiProctoringGateway {
      * Attempts an HTTP POST against all configured service URLs in order.
      * If the primary fails, falls back to the next URL. On success, the
      * primary URL is used again for the next call.
+     *
+     * Business-logic 4xx errors from the AI service (e.g. 422 FACE_NOT_DETECTED)
+     * are treated as valid responses — the body is returned with an added
+     * "httpStatus" field so callers can distinguish business errors from
+     * infrastructure failures.
      */
     private Map<String, Object> postWithFallback(String path, Map<String, Object> payload) {
         List<String> urls = getServiceUrls();
@@ -114,7 +121,42 @@ public class HttpAiProctoringGateway implements AiProctoringGateway {
                 if (idx != 0) {
                     currentUrlIndex = 0;
                 }
-                return response.getBody() == null ? Map.of() : response.getBody();
+                Map<String, Object> body = response.getBody() == null ? Map.of() : response.getBody();
+                body.put("httpStatus", response.getStatusCode().value());
+                return body;
+            } catch (HttpClientErrorException ex) {
+                HttpStatus statusCode = HttpStatus.resolve(ex.getStatusCode().value());
+                if (statusCode != null && statusCode.is4xxClientError()) {
+                    try {
+                        String responseBody = ex.getResponseBodyAsString();
+                        Map<String, Object> body = new HashMap<>();
+                        body.put("httpStatus", ex.getStatusCode().value());
+                        if (responseBody != null && !responseBody.isEmpty()) {
+                            try {
+                                com.fasterxml.jackson.databind.ObjectMapper mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+                                Map<String, Object> parsed = mapper.readValue(responseBody, Map.class);
+                                body.putAll(parsed);
+                            } catch (Exception e) {
+                                body.put("error", ex.getStatusText());
+                                body.put("message", responseBody);
+                            }
+                        } else {
+                            body.put("error", ex.getStatusText());
+                            body.put("message", "AI service returned " + ex.getStatusCode().value());
+                        }
+                        return body;
+                    } catch (Exception parseEx) {
+                        lastError = ex;
+                        if (i < urls.size() - 1) {
+                            currentUrlIndex = (idx + 1) % urls.size();
+                        }
+                    }
+                } else {
+                    lastError = ex;
+                    if (i < urls.size() - 1) {
+                        currentUrlIndex = (idx + 1) % urls.size();
+                    }
+                }
             } catch (RuntimeException ex) {
                 lastError = ex;
                 if (i < urls.size() - 1) {
