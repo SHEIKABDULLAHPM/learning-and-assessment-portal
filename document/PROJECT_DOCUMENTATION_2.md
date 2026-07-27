@@ -65,7 +65,7 @@ The Learning and Assessment Portal provides an all-in-one solution:
 ## 6. Key Features
 
 | Feature | Description |
-|---|---|
+|---|---|---|
 | **Course Management** | Admin creates courses; Instructors manage content (modules, lessons, quizzes) |
 | **Coding Assessments** | Admin creates assessments; Instructors manage questions, slots, and proctoring policy |
 | **AI Proctoring** | Real-time face verification, object detection, head pose tracking, audio analysis |
@@ -77,6 +77,13 @@ The Learning and Assessment Portal provides an all-in-one solution:
 | **Google OAuth Login** | Single sign-on with Google accounts |
 | **WebSocket Notifications** | Real-time violation alerts and proctoring events |
 | **Docker Deployment** | One-command setup with docker-compose |
+| **Profile Module** | Comprehensive user profiles with academic/professional fields, avatar upload, and coding profile integration (LeetCode, GitHub, LinkedIn) |
+| **Student Dashboards** | Role-specific dashboards for learning progress, assessment history, proctoring stats, and achievements/badges |
+| **Admin CRUD Pages** | Dedicated admin interface for creating/editing/deleting courses, assessments, and users with modal forms |
+| **AI/Non-AI Proctoring Split** | Per-assessment webcam and screen monitoring toggles; non-AI mode retains browser security controls without AI analysis |
+| **AI Identity Verification** | Face quality assessment (brightness/sharpness) before AI registration; improved error propagation from AI engine |
+| **Practice Submissions** | Persistent storage of coding practice attempts with status tracking, test case evaluation, and score computation |
+| **Rejoin Feature** | Instructor can allow students to rejoin terminated sessions; blocked rejoin for critical violations |
 
 ---
 
@@ -86,10 +93,11 @@ The Learning and Assessment Portal provides an all-in-one solution:
 flowchart TB
     subgraph LAP["Learning and Assessment Portal"]
         direction TB
+        PM["Profile Module<br/>{Personal Info · Academic Fields · Coding Profiles<br/>LeetCode · GitHub · LinkedIn · Dashboards · Achievements}"]
         CM["Course Management<br/>{Create/Edit · Modules · Lessons · Quizzes · Bulk Upload · Enrollments}"]
-        AE["Assessment Engine<br/>{Create · Questions · Slots · Booking · Grading · Results}"]
-        PE["Proctoring Engine<br/>{Face Verify · Object Det · Head Pose · Audio · Violations · Monitoring}"]
-        AP["Admin Panel<br/>{User Mgmt · Course Assignment · Assessment Assignment · Enrollments}"]
+        AE["Assessment Engine<br/>{Create · Questions · Slots · Booking · Grading · Results · Code Review}"]
+        PE["Proctoring Engine<br/>{Face Verify · Object Det · Head Pose · Audio · Violations · Monitoring<br/>AI/Non-AI Split · Webcam/Screen Toggles · Rejoin}"]
+        AP["Admin Panel<br/>{User Mgmt · Course/Assessment CRUD · Assignments · Enrollments}"]
     end
     subgraph AI["AI Proctoring Engine (YOLOv8 + MediaPipe + DeepFace + Audio Analysis)"]
     end
@@ -119,8 +127,24 @@ flowchart TB
 - **Audio Analysis**: Detects excessive noise, speech patterns, and multiple speakers
 - Real-time violation reporting to backend via HTTP and WebSocket
 
-### 7.4 Admin Panel Module
-- User management (create, edit, delete, activate/deactivate)
+### 7.4 Profile Module
+- Comprehensive user profiles with personal info (name, phone, bio, department, avatar)
+- Academic fields for students (rollNumber, program, year, semester)
+- Professional fields for instructors/admins (employeeId, designation)
+- **Coding Profiles**: LeetCode (rating, rank, problems solved by difficulty, contest rating, submission calendar); GitHub (repos, followers, contributions, stars, forks, pinned repos, languages); LinkedIn URL
+- External API integration: LeetCode GraphQL API, GitHub REST API
+- **Student Dashboards**:
+  - **Learning Dashboard**: enrolled/completed courses, progress %, practice sessions, certificates
+  - **Assessment Dashboard**: assessments taken/upcoming, avg/highest score, pass rate, attempts
+  - **Proctoring Dashboard**: proctored sessions, clean/suspicious/violations, compliance score
+  - **Achievements**: learning streak, completed courses, quiz badges (9 badge types with earned/locked states)
+- Password change with current password validation and confirm dialog
+- Avatar upload/remove with multipart file support
+
+### 7.5 Admin Panel Module
+- User management (create, edit, delete, activate/deactivate, role assignment)
+- Course CRUD with modal forms (create, edit, delete)
+- Assessment CRUD with modal forms (create, edit, delete)
 - Course assignment to instructors
 - Assessment assignment to instructors
 - Enrollment management (enroll/unenroll students)
@@ -131,18 +155,20 @@ flowchart TB
 ## 8. User Roles and Responsibilities
 
 ### Admin
-- Create and manage all courses and assessments in the system
+- Create and manage all courses and assessments in the system (full CRUD with modal forms)
 - Assign courses and assessments to specific Instructors
-- Manage all user accounts (activate, deactivate, edit)
+- Manage all user accounts (create, edit, delete, activate/deactivate, assign roles)
 - Enroll and unenroll students in courses
-- Access the entire system
+- Access the entire system including profile management
+- View role-specific dashboard stats (total users, courses, assessments)
 
 ### Instructor
 - Manage course content (modules, lessons, quizzes) **only for courses assigned to them**
 - Manage assessment settings, questions, slots, and proctoring policy **only for assessments assigned to them**
 - View student results and review code submissions
-- Monitor live proctoring sessions and take actions (warn, terminate, override)
+- Monitor live proctoring sessions and take actions (warn, terminate, override, allow rejoin)
 - **Cannot** create new courses or assessments — this is Admin-only
+- Manage coding profiles (LeetCode, GitHub, LinkedIn) and personal profile settings
 
 ### Student
 - Enroll in courses and access learning materials
@@ -150,7 +176,10 @@ flowchart TB
 - Book exam slots
 - Appear for proctored exams with webcam and microphone
 - View results and feedback
-- Practice coding problems
+- Practice coding problems with persistent submission tracking
+- Manage comprehensive profile: personal info, academic fields, coding profiles (LeetCode, GitHub, LinkedIn)
+- View learning, assessment, proctoring dashboards and achievements/badges
+- Change password and configure notification preferences
 
 ---
 
@@ -238,11 +267,12 @@ flowchart LR
         DB[("MySQL 8<br/>Database<br/>Port 3307")]
     end
     subgraph BC["Backend Components"]
-        RC[REST Controllers]
-        SV[Services]
-        JP[JPA Repositories]
+        RC[REST Controllers<br/>ProfileController · ProctoringController]
+        SV[Services<br/>CodingProfileService · ProctoringService<br/>PracticeSubmissionService]
+        JP[JPA Repositories<br/>CodingProfileRepository · PracticeSubmissionRepository]
         WS[WebSocket]
         JT[JWT Auth]
+        AIF[AI Security<br/>AiIngestFilter · AiIngestSecurityService]
     end
     subgraph AIC["AI Components"]
         YO[YOLOv8]
@@ -286,13 +316,15 @@ flowchart LR
 ```mermaid
 flowchart TB
     subgraph AdminFlow["Admin Flow"]
-        A1[Admin Logs In] --> A2[Create Course]
-        A2 --> A3[Assign Course to Instructor]
-        A3 --> A4[Create Assessment]
-        A4 --> A5[Assign Assessment to Instructor]
-        A5 --> A6["Manage Users<br/>(Create/Edit/Activate/Deactivate)"]
-        A6 --> A7[Enroll Students in Courses]
-        A7 --> A8[Monitor System Overview]
+        A1[Admin Logs In] --> A2["Dashboard<br/>(Total Users/Courses/Assessments)"]
+        A2 --> A3["User Management<br/>(Create/Edit/Delete/Activate/Deactivate/Assign Role)"]
+        A3 --> A4["Course CRUD<br/>(Create/Edit/Delete via Modal)"]
+        A4 --> A5["Assessment CRUD<br/>(Create/Edit/Delete via Modal)"]
+        A5 --> A6[Assign Course to Instructor]
+        A6 --> A7[Assign Assessment to Instructor]
+        A7 --> A8[Enroll Students in Courses]
+        A8 --> A9[System Settings]
+        A2 -.-> A10["Profile Management<br/>(Personal Info, Coding Profiles,<br/>Password Change)"]
     end
 
     subgraph InstructorFlow["Instructor Flow"]
@@ -322,6 +354,9 @@ flowchart TB
         S11 --> S12[Submit Answers]
         S12 --> S13[View Assessment Results]
         S13 --> S14[Request Code Review if Eligible]
+        S1 --> S15["Profile Management<br/>(Personal Info · Academic Fields ·<br/>Avatar Upload · Password Change)"]
+        S15 --> S16["Coding Profiles<br/>(LeetCode · GitHub · LinkedIn)"]
+        S16 --> S17["Dashboards<br/>(Learning · Assessment ·<br/>Proctoring · Achievements)"]
     end
 
     subgraph Interactions["Cross-Role Interactions"]
@@ -413,16 +448,22 @@ flowchart TD
     B --> C[User Management]
     C --> C1[View/Edit/Create/Delete users]
     C --> C2[Activate/Deactivate accounts]
-    B --> D[Course Assignment]
-    D --> D1[View all courses]
-    D1 --> D2[Assign each course to an Instructor]
-    B --> E[Assessment Assignment]
-    E --> E1[View all assessments]
-    E1 --> E2[Assign each assessment to an Instructor]
+    C --> C3[Assign roles to users]
+    B --> D["Course Management<br/>(CRUD with Modal Forms)"]
+    D --> D1[Create new course - modal form]
+    D --> D2[Edit course - modal form]
+    D --> D3[Delete course - confirm dialog]
+    D --> D4[Assign course to Instructor]
+    B --> E["Assessment Management<br/>(CRUD with Modal Forms)"]
+    E --> E1[Create new assessment - modal form]
+    E --> E2[Edit assessment - modal form]
+    E --> E3[Delete assessment - confirm dialog]
+    E --> E4[Assign assessment to Instructor]
     B --> F[Enrollment Management]
     F --> F1[View courses]
     F1 --> F2[Enroll/Unenroll students]
     B --> G[System Settings]
+    B --> H["Profile<br/>(Personal Info · Coding Profiles · Password)"]
 ```
 
 ### Instructor Workflow
@@ -439,6 +480,8 @@ flowchart TD
     D --> D1[Manage questions - CSV upload]
     D --> D2[Manage exam slots / bookings]
     D --> D3[Configure proctoring policy - 30+ settings]
+    D --> D3a[Toggle AI/Non-AI Monitoring]
+    D --> D3b[Toggle Webcam/Screen Monitoring]
     D --> D4[View student allocations]
     D --> D5[View results and submissions]
     D --> D6[Code review - provide feedback]
@@ -448,8 +491,10 @@ flowchart TD
     E --> E3[Send warnings to students]
     E --> E4[Terminate sessions]
     E --> E5[Override proctoring decisions]
+    E --> E6["Allow Rejoin - unblock terminated sessions"]
     B --> F[Practice Problems]
     F --> F1[Manage coding practice questions]
+    B --> G["Profile<br/>(Personal Info · Coding Profiles · Password)"]
 ```
 
 ### Student Workflow
@@ -478,6 +523,23 @@ flowchart TD
     E --> E1[Coding practice problems]
     B --> F[Results]
     F --> F1[Assessment results and feedback]
+    B --> G["Profile Management"]
+    G --> G1[Basic Info - edit personal/academic fields]
+    G --> G2[Coding Profiles - LeetCode/GitHub/LinkedIn]
+    G2 --> G2a[Connect accounts & refresh stats]
+    B --> H["Dashboards"]
+    H --> H1[Learning Dashboard]
+    H1 --> H1a[Enrolled/Completed courses]
+    H1 --> H1b[Progress % · Practice sessions · Certificates]
+    H --> H2[Assessment Dashboard]
+    H2 --> H2a[Taken/Upcoming assessments]
+    H2 --> H2b[Avg/Highest score · Pass rate · Attempts]
+    H --> H3[Proctoring Dashboard]
+    H3 --> H3a[Total proctored · Clean/Suspicious sessions]
+    H3 --> H3b[Violations · Compliance score]
+    H --> H4[Achievements]
+    H4 --> H4a[Learning streak · Completed courses]
+    H4 --> H4b[Quiz badges (9 types) · Earned/Locked states]
 ```
 
 ---
@@ -521,11 +583,28 @@ Quizzes are within course modules:
 - Passing percentage threshold
 - Attempt tracking per student
 
-### 13.6 Practice Module
+### 13.6 Profile Module
+The Profile module is a comprehensive user identity and achievement tracking system:
+- **Personal Profile**: Editable fields for name, phone, bio, department, and avatar upload/removal
+- **Academic Info** (Student): rollNumber, program, year, semester
+- **Professional Info** (Instructor/Admin): employeeId, designation
+- **Password Change**: Current password validation with confirmation dialog
+- **Coding Profiles**: Integration with LeetCode (GraphQL API — rating, rank, problems solved by difficulty, contest rating, contest history, submission calendar), GitHub (REST API — repos, followers, following, contributions, stars, forks, pinned repos, languages, recent activity), and LinkedIn (URL display)
+- **Student Dashboards**:
+  - **Learning**: Courses enrolled/completed, composite progress %, practice sessions count, certificates earned
+  - **Assessment**: Assessments taken, upcoming assessments, average score, highest score, pass rate (with progress bar), total attempts
+  - **Proctoring**: Total proctored sessions, clean sessions, violations count, suspicious sessions, compliance score %, last proctored date
+  - **Achievements**: Learning streak (computed from quiz attempt dates), completed courses count, quiz passes count, 9 badge types (First Course, Quiz Master, Perfect Score, Streak Master, Course Collector, Assessment Ace, Coding Ninja, Practice Guru, Fast Learner) with earned/locked states and gradient colors
+- **Notification Preferences**: Email notifications, assessment reminders, course updates, proctoring alerts checkboxes
+- **Session Management**: Current session display, logout all other sessions option
+
+### 13.7 Practice Module
 Coding practice problems:
 - Supports multiple difficulty levels (Easy, Medium, Hard)
 - Can link to external platforms (LeetCode, HackerRank) or custom problems
 - CSV upload for bulk problem management
+- **Practice Submissions**: Persistent storage of each coding attempt with source code, language, execution output/errors, status (PENDING, RUNNING, PASSED, PARTIAL, FAILED, ERROR), passed/total test case counts, score, and timestamp
+- **Test Cases**: Separate `test_cases` table for practice problems with input, expected output, hidden flag, and ordering — enables automated evaluation similar to assessment test cases
 
 ---
 
@@ -535,12 +614,34 @@ Coding practice problems:
 flowchart TD
     A[Student clicks Start Exam] --> B[ProctoringSetup Page]
     B --> C[Camera and Microphone access granted]
-    C --> D[StartProctoringSession]
+    C --> C2[Face Registration - capture best frame]
+    C2 --> C2a["assessFrameQuality() - brightness (≥15) + sharpness (Laplacian > 25)"]
+    C2a --> C2b{Quality OK?}
+    C2b -->|No, poor lighting/blurry| C2c[FACE_CAPTURE_FAILED - retry with message]
+    C2c --> C2
+    C2b -->|Yes| C2d[Register face with AI - POST register_face]
+    C2d --> C2e{AI detects face?}
+    C2e -->|No Face| C2f[422 FACE_NOT_DETECTED → retry]
+    C2f --> C2
+    C2e -->|Face detected| C2g[Embedding stored - confidence ≥ 0.55]
+    C2g --> D[StartProctoringSession]
     D --> E[Backend creates session - PENDING_APPROVAL]
     E --> F[Instructor approves session]
-    F --> G[AI Engine starts analysis loop]
+    F --> G{Permits AI Proctoring?}
+    G -->|Yes - aiProctoring=true| H[AI Engine starts analysis loop]
+    G -->|No - aiProctoring=false| I["Non-AI Mode<br/>(browser security only, no frame/audio analysis)"]
 
-    subgraph FRAME["Every N Frames"]
+    H --> J{webcamMonitoring?}
+    J -->|Yes| FRAME[Frame Analysis Loop]
+    J -->|No| SKIP_FRAME[Skip frame analysis]
+    H --> K{screenMonitoring?}
+    K -->|Yes| SCREEN[Screen Feed Monitoring]
+    K -->|No| SKIP_SCREEN[Skip screen feed]
+    H --> L{audioMonitoring?}
+    L -->|Yes| AUDIO[Audio Analysis Loop]
+    L -->|No| SKIP_AUDIO[Skip audio analysis]
+
+    subgraph FRAME["Every N Frames (AI Mode)"]
         F1[Capture webcam frame - base64] --> F2[POST /api/ai/analyze_frame]
         F2 --> F3[YOLOv8]
         F2 --> F4[MediaPipe]
@@ -556,7 +657,7 @@ flowchart TD
         F11 --> F12[WebSocket notification to monitor]
     end
 
-    subgraph AUDIO["Every N Seconds"]
+    subgraph AUDIO["Every N Seconds (AI Mode)"]
         A1[Capture audio chunk - base64] --> A2[POST /api/ai/analyze_audio]
         A2 --> A3[Noise detection]
         A2 --> A4[Speech detection]
@@ -567,26 +668,36 @@ flowchart TD
         A6 -->|Yes| A7[Same violation pipeline as above]
     end
 
-    subgraph CONT["Continuous Monitoring"]
+    subgraph CONT["Continuous Monitoring (All Modes)"]
         C1[STOMP heartbeat every 10s to backend]
         C2[Tab switch detection - browser API]
         C3[Fullscreen enforcement]
         C4[Keyboard shortcut blocking - Ctrl+S, Ctrl+P, etc.]
         C5[Copy-paste prevention]
+        C6[Client-side security events reported]
+        C7[Backend validates against policy snapshot]
     end
 
-    G --> FRAME
-    G --> AUDIO
-    G --> CONT
-    FRAME --> H{Student submits exam?}
-    AUDIO --> H
-    CONT --> H
-    H -->|No, violation threshold| I[Instructor terminates session]
-    H -->|Yes| J[Student submits exam]
-    I --> K[Session marked TERMINATED]
-    J --> L[Session marked COMPLETED]
-    K --> M[Violations summary saved]
-    L --> M
+    FRAME --> M{Student submits exam?}
+    AUDIO --> M
+    CONT --> M
+    M -->|No, violation threshold reached| N[Instructor terminates session]
+    M -->|Yes| O[Student submits exam]
+    N --> P[Session marked TERMINATED]
+    O --> Q[Session marked COMPLETED]
+    P --> R[Violations summary saved]
+    Q --> R
+
+    subgraph REJOIN["Rejoin Flow"]
+        R1[Student reconnects to terminated session]
+        R1 --> R2{Rejoin blocked?}
+        R2 -->|Yes - critical violation| R3[Block rejoin - must request instructor]
+        R2 -->|No - soft termination| R4[Auto-rejoin allowed]
+        R3 --> R5[Instructor POST allow-rejoin]
+        R5 --> R6[Session unblocked - student can rejoin]
+    end
+
+    M -->|Session terminated| REJOIN
 ```
 
 ### AI Models Used in the Pipeline
@@ -722,11 +833,11 @@ flowchart TD
 
     ADM --> AL["AdminLayout<br/>{sidebar + header}"]
     AL --> AD["AdminDashboard stats, charts"]
-    AL --> UM["UserManagementPage CRUD table"]
-    AL --> CA["CourseAssignmentPage assign instructors"]
-    AL --> AA["AssessmentAssignmentPage"]
+    AL --> UM["UserManagementPage CRUD table + UserFormModal"]
+    AL --> CA["CourseAndAssessmentPage<br/>{Courses + Assessments tables, CRUD modals}"]
     AL --> EM["EnrollmentManagementPage"]
     AL --> SS["SystemSettingsPage"]
+    AL --> PP["ProfilePage<br/>{Basic Info · Coding Profiles · Settings}"]
 
     INS --> IL["InstructorLayout<br/>{sidebar + header}"]
     IL --> ID["InstructorDashboard"]
@@ -739,11 +850,12 @@ flowchart TD
     MAP --> CAP["CreateAssessmentPage"]
     MAP --> ASP["AssessmentSettingsPage"]
     MAP --> MAQP["ManageAssessmentQuestionsPage"]
-    MAP --> ESP["ExamSecuritySettingsPage"]
+    MAP --> ESP["ExamSecuritySettingsPage<br/>{AI/Non-AI · Webcam/Screen Toggles · 30+ settings}"]
     MAP --> SAP["StudentAllocationsPage"]
     MAP --> ARP["AssessmentResultsPage"]
     IL --> RSP["ReviewSubmissionsPage"]
-    IL --> FMD["FacultyMonitorDashboard live monitoring"]
+    IL --> IMD["InstructorMonitorDashboard<br/>{live monitoring, AI/Non-AI separation, rejoin}"]
+    IL --> PIP["ProfilePage<br/>{Basic Info · Coding Profiles · Settings}"]
 
     STD --> SL["StudentLayout<br/>{sidebar + header}"]
     SL --> SD["StudentDashboard"]
@@ -758,7 +870,7 @@ flowchart TD
     PP --> OP["OutputPanel"]
     SL --> ASL["AssessmentSlotsPage SlotCalendar"]
     SL --> AGL["AssessmentGuidelinesPage"]
-    SL --> PSP["ProctoringSetupPage WebcamPreview"]
+    SL --> PSP["ProctoringSetupPage<br/>{WebcamPreview · Face Registration · quality check}"]
     SL --> SAPG["SecureAssessmentPage"]
     SAPG --> ET["ExamTimer"]
     SAPG --> AQP["AssessmentQuestionPanel"]
@@ -766,15 +878,16 @@ flowchart TD
     SAPG --> VA["ViolationAlert"]
     SAPG --> OP2["Output panel"]
     SL --> ARPG["AssessmentResultPage"]
+    SL --> PRP["ProfilePage<br/>{Basic Info · Academic · Coding Profiles<br/>Learning · Assessment · Proctoring · Achievements · Settings}"]
 ```
 
 ### State Management
 
 | State Type | Mechanism | Used For |
-|---|---|---|
-| Server state | TanStack React Query | Courses, assessments, users, results |
+|---|---|---|---|
+| Server state | TanStack React Query | Courses, assessments, users, results, profile, coding profiles, dashboards, achievements |
 | Auth state | React Context (useAuth) | Current user, role, login/logout |
-| Proctoring state | Custom hook (useProctoring) | Camera stream, analysis, violations |
+| Proctoring state | Custom hook (useProctoring) | Camera stream, face capture/quality analysis, violations |
 | Exam security | Custom hook (useSecureExam) | Fullscreen, keyboard blocking, tab switch |
 | Real-time | STOMP WebSocket (useWebSocket) | Proctoring events, violation alerts |
 
@@ -826,13 +939,21 @@ flowchart LR
         subgraph SVC["service/"]
             AI["ai/"]
             AIG["AiProctoringGateway.java<br/>{Interface}"]
-            HAI["HttpAiProctoringGateway.java<br/>{HTTP implementation}"]
-            SVC_CLASSES["* 22+ service classes"]
+            HAI["HttpAiProctoringGateway.java<br/>{HTTP implementation, retry/fallback, response parsing}"]
+            SVC_CLASSES["* 25+ service classes"]
+            SVC_NEW["CodingProfileService.java<br/>{LeetCode GraphQL · GitHub REST · LinkedIn}"]
+            SVC_NEW2["PracticeSubmissionService.java<br/>{Submission lifecycle · scoring}"]
+            SVC_NEW3["FrameCacheService.java<br/>{Frame deduplication · caching}"]
             UTILS["utils/"]
             JWTU["JwtUtils.java<br/>{JWT generation/validation}"]
             AI --> AIG
             AI --> HAI
             UTILS --> JWTU
+        end
+
+        subgraph NEW_SEC["New Security Components"]
+            AIF["AiIngestFilter.java<br/>{HMAC + nonce validation for AI callbacks}"]
+            CBS["CachedBodyHttpServletRequest.java<br/>{Wraps request for body re-reading}"]
         end
 
         subgraph EXC["exception/"]
@@ -902,7 +1023,7 @@ flowchart TD
 
 | Table | Records Concept | Purpose |
 |---|---|---|
-| `users` | All system users | Authentication, roles, profiles |
+| `users` | All system users | Authentication, roles, profiles, academic/professional fields |
 | `courses` | Learning courses | Course metadata and instructor assignment |
 | `modules` | Course sections | Ordered content sections within courses |
 | `lessons` | Individual lessons | Video/PDF/text content with ordering |
@@ -916,11 +1037,14 @@ flowchart TD
 | `assessment_slots` | Exam time slots | Bookable date/time slots per assessment |
 | `assessment_submissions` | Student code submissions | Submitted code and test results per question |
 | `assessment_results` | Exam results | Aggregated scores per student per assessment |
-| `proctoring_policies` | Exam security settings | 30+ proctoring configuration flags |
-| `proctoring_sessions` | Active exam sessions | Session lifecycle and status tracking |
-| `proctoring_violations` | Detected violations | Type, severity, timestamp, confidence |
-| `proctoring_action_approvals` | Instructor actions | Approve/reject/warn/terminate logs |
+| `proctoring_policies` | Exam security settings | 30+ proctoring configuration flags (AI/Non-AI, webcam/screen toggles, etc.) |
+| `proctoring_sessions` | Active exam sessions | Session lifecycle, status tracking, policy snapshot |
+| `proctoring_violations` | Detected violations | Type, severity, timestamp, confidence, risk score |
+| `proctoring_action_approvals` | Instructor actions | Approve/reject/warn/terminate/flag/mark-invalid/allow-rejoin logs |
 | `practice_problems` | Coding practice | Practice problem definitions |
+| `practice_submissions` | Practice attempts | Submitted code, status, test results, score per attempt |
+| `test_cases` | Practice problem test cases | Input/output/hidden flag for automated practice evaluation |
+| `coding_profiles` | External coding profiles | LeetCode stats (rating, rank, solved, contest), GitHub (repos, followers, contributions, stars, forks, languages, pinned repos), LinkedIn URL |
 | `refresh_tokens` | Auth tokens | JWT refresh token storage and rotation |
 | `audit_events` | Audit log | Before/after snapshots for sensitive operations |
 | `code_executions` | Code compilation history | JDoodle execution results, stdout, stderr |
@@ -1027,13 +1151,13 @@ learning-and-assessment-portal/
 │   ├── Dockerfile
 │   ├── pom.xml
 │   └── src/main/java/com/miniprojects/learnandassessportal/
-│       ├── controller/             # REST API endpoints (10 controllers)
-│       ├── service/                # Business logic (22 services)
-│       ├── model/                  # JPA entities (23 entities)
-│       ├── repository/             # Data access (23 repositories)
-│       ├── dto/                    # Request/Response DTOs (35 files)
+│       ├── controller/             # REST API endpoints (12 controllers: +ProfileController)
+│       ├── service/                # Business logic (25+ services: +CodingProfileService, +PracticeSubmissionService)
+│       ├── model/                  # JPA entities (26+ entities: +CodingProfile, +PracticeSubmission, +TestCase)
+│       ├── repository/             # Data access (26+ repositories)
+│       ├── dto/                    # Request/Response DTOs (40+ files: +ProfileResponse, +ProfileUpdateRequest, +ChangePasswordRequest)
 │       ├── config/                 # Security, WebSocket, CORS config
-│       ├── security/               # Permissions, auth policies
+│       ├── security/               # Permissions, auth policies (+AiIngestFilter, +CachedBodyHttpServletRequest)
 │       └── exception/              # Global error handling
 │
 ├── frontend/                       # React Frontend
@@ -1082,6 +1206,7 @@ learning-and-assessment-portal/
 | **Google OAuth** | Server-side token verification with Google API client |
 | **Role-specific login** | `/login/admin`, `/login/instructor` endpoints enforce role match |
 | **Password hashing** | BCrypt with configurable strength |
+| **Password change validation** | Current password required; server-side verification before update |
 
 ### Authorization
 
@@ -1098,10 +1223,13 @@ learning-and-assessment-portal/
 |---|---|
 | **Encrypted storage** | Face embeddings encrypted with AES/GCM via JPA AttributeConverter |
 | **HMAC signing** | AI-to-backend callbacks validated with HMAC-SHA256 + nonce replay protection |
+| **AI Callback Filter** | `AiIngestFilter` — dedicated `OncePerRequestFilter` validates `X-AI-Api-Key`, `X-AI-Signature`, `X-AI-Nonce`, `X-AI-Timestamp` on `/api/proctoring/violations/ingest` POST requests; sets `ROLE_AI_ENGINE` authentication context |
+| **Nonce replay protection** | Each AI callback carries a unique nonce; backend rejects duplicates |
 | **Rate limiting** | Sliding window rate limiter for API endpoints |
 | **CORS** | Configurable allowed origins with pattern matching |
 | **Input validation** | Request DTOs validated with `@Valid` annotations |
 | **SQL injection prevention** | JPA parameterized queries |
+| **Delete-user cascade** | `@Transactional` full cascade order: refresh_tokens → quiz_attempts → enrollments → submissions → results → slots → proctoring sessions/violations → course/assessment instructor nullification → user deletion |
 
 ### Exam Security
 
@@ -1113,6 +1241,10 @@ learning-and-assessment-portal/
 | **Copy-paste prevention** | Clipboard events intercepted |
 | **DevTools detection** | Multiple methods to detect DevTools opening |
 | **Single device login** | Concurrent session invalidation |
+| **AI Identity Verification** | Face registration with quality assessment (brightness ≥ 15, Laplacian variance > 25); DeepFace Facenet model generates 128-dim embedding at registration; cosine similarity check against registered embedding every Nth frame (threshold 0.55) |
+| **Face Quality Gating** | `assessFrameQuality()` checks brightness (global + center) and sharpness (center-region contrast); rejects frames with poor lighting or blur before sending to AI |
+| **Non-AI Secure Mode** | When `aiProctoring=false`, browser security controls remain active; AI frame/audio analysis bypassed; backend still enforces policy thresholds from snapshot |
+| **Webcam/Screen Feed Toggles** | Per-policy `webcamMonitoring` and `screenMonitoring` flags control feed visibility on instructor dashboard grid |
 
 ---
 
@@ -1290,14 +1422,42 @@ docker compose down -v
 - Added `@JsonIgnoreProperties({"hibernateLazyInitializer", "handler"})` to `Course` and `User` entities
 - This tells Jackson to ignore the Hibernate-specific proxy fields
 
-### 25.5 Role Transition (FACULTY → INSTRUCTOR)
+### 25.5 Frontend Face Quality Assessment Rejects Valid Faces
+**Challenge**: The `assessFrameQuality()` function used center-region contrast as a sharpness proxy. Even illumination (ideal for AI face recognition) produces low center-region contrast because there are no harsh shadows. The condition `maxLocalContrast > 25 || avgGlobalContrast > 15` failed for evenly-lit faces, causing all frames to be rejected before reaching the AI engine. The post-capture quality gate prevented frames from ever being sent to AI registration.
+
+**Impact**: Users saw "Blurry Camera Image" or "No Face Detected" despite a clearly visible face.
+
+**Solution**:
+- Changed sharpness detection to use **Laplacian variance** (a standard blur detection metric) instead of center-region contrast
+- Adjusted brightness threshold to work with both global average and center-region average
+- Added frame quality scoring that weighs brightness and sharpness together for "best frame" selection
+- The quality gate now passes well-lit, sharp faces while still rejecting genuinely blurry or dark frames
+
+### 25.6 422 FACE_NOT_DETECTED Becomes Misleading "AI_SERVICE_UNAVAILABLE"
+**Challenge**: `HttpAiProctoringGateway.postWithFallback()` uses `restTemplate.exchange()` which throws on ANY non-2xx response. The Python AI engine returns HTTP 422 with a meaningful body `{error: "FACE_NOT_DETECTED", message: "No face detected"}` when DeepFace cannot find a face in the frame. The backend caught the exception and eventually returned `{identityVerified: false, errorCode: "AI_SERVICE_UNAVAILABLE"}` — a completely misleading error.
+
+**Solution**:
+- Added response parsing in `HttpAiProctoringGateway` to distinguish between server errors (5xx) and business logic errors (422)
+- 422 responses are handled gracefully: the error code from the AI response body is propagated as-is instead of being replaced with `"AI_SERVICE_UNAVAILABLE"`
+- Frontend receives the correct error and can show "No face detected — please adjust your camera" instead of "AI service unavailable"
+
+### 25.7 DeepFace Model First-Load Latency
+**Challenge**: DeepFace downloads `facenet_weights.h5` (~88MB from GitHub) on the first inference request. During download (30-60 seconds), all requests return 422 FACE_NOT_DETECTED because the model isn't loaded yet.
+
+**Solution**:
+- Model warmup in `ProctoringAnalyzer.warmup()` called at application startup with a dummy frame
+- Pre-downloaded weights included in the Docker image at `/app/models/.deepface/weights/facenet_weights.h5`
+- `DEEPFACE_HOME` environment variable points to `/app/models` to use pre-downloaded weights
+- Minimum weight file size check (`DEEPFACE_MIN_WEIGHT_BYTES`) to validate weight file integrity
+
+### 25.8 Role Transition (FACULTY → INSTRUCTOR)
 **Challenge**: The application originally had a `FACULTY` role, which was removed during development. Existing database rows had `FACULTY` values, and the schema migration had to handle this transition.
 
 **Solution**:
 - Created `SchemaMigrationConfig` to convert `FACULTY` → `INSTRUCTOR` in the database on startup
 - Updated all constants, method names, and frontend routes that referenced FACULTY
 
-### 25.6 Concurrent Session Management
+### 25.9 Concurrent Session Management
 **Challenge**: Students could log in from multiple devices, creating security and fairness concerns. Proctoring sessions needed to be unique per student per assessment.
 
 **Solution**:
@@ -1306,7 +1466,7 @@ docker compose down -v
 - Proctoring sessions enforce one active session per student per assessment
 - Session token hashing and validation for secure session identification
 
-### 25.7 Large File Upload Handling
+### 25.10 Large File Upload Handling
 **Challenge**: Bulk CSV uploads for course content, assessment questions, and practice problems could be large (50MB maximum). The system needed to handle file parsing efficiently.
 
 **Solution**:
@@ -1314,7 +1474,7 @@ docker compose down -v
 - Dedicated upload services (`BulkUploadService`, `AssessmentQuestionUploadService`, `QuizUploadService`) with CSV parsing using `commons-csv`
 - Validation of each row before processing to provide detailed error messages
 
-### 25.8 WebSocket Authentication
+### 25.11 WebSocket Authentication
 **Challenge**: STOMP WebSocket connections need authentication, but WebSocket handshake doesn't support custom headers. The JWT token needed to be extracted from cookies during the handshake.
 
 **Solution**:
@@ -1322,7 +1482,7 @@ docker compose down -v
 - Created `WebSocketAuthInterceptor` (ChannelInterceptor) to validate JWT on CONNECT messages and check session ownership for subscribed topics
 - Added role-based topic access control
 
-### 25.9 Cross-Origin and HTTPS Requirements
+### 25.12 Cross-Origin and HTTPS Requirements
 **Challenge**: Browser camera and microphone APIs require a secure context (HTTPS or localhost). When accessing from LAN IP addresses, the browser blocked media access. CORS configuration also needed careful handling.
 
 **Solution**:
@@ -1344,28 +1504,38 @@ docker compose down -v
 
 4. **Hidden Test Cases**: Assessment evaluation uses both visible and hidden test cases, ensuring fair grading even if students see the visible test outputs during the exam.
 
-5. **Configurable Proctoring Policy Per Assessment**: Each assessment has 30+ independently configurable proctoring flags (face detection, tab switch, audio monitoring, etc.), allowing instructors to tailor security to each exam's requirements.
+5. **Comprehensive Student Profiles & Dashboards**: Students get an integrated profile with LeetCode/GitHub/LinkedIn integration plus 4 role-specific dashboards (learning, assessment, proctoring, achievements) — turning the platform into a portfolio-ready career companion, not just an exam tool.
 
-6. **Code Review with Reattempt Workflow**: Students can request code reviews, instructors provide feedback, and reattempts can be granted — supporting an iterative learning process within the assessment system.
+6. **Configurable Proctoring Policy Per Assessment**: Each assessment has 30+ independently configurable proctoring flags (face detection, tab switch, audio monitoring, AI/Non-AI mode, webcam/screen toggles), allowing instructors to tailor security to each exam's requirements.
 
-7. **Docker-first Deployment**: All four services (frontend, backend, database, AI engine) run in containers with health checks, dependency ordering, and zero-configuration networking.
+7. **Intelligent Face Quality Gating**: The frontend performs pre-AI face quality assessment (brightness + Laplacian sharpness analysis) before sending frames to the AI engine, reducing false rejections and improving the identity verification success rate.
+
+8. **AI/Non-AI Proctoring Split**: Assessments can run in full AI mode or non-AI mode (browser security only), with independent webcam/screen monitoring toggles — enabling flexible proctoring policies for different exam types.
+
+9. **Code Review with Reattempt Workflow**: Students can request code reviews, instructors provide feedback, and reattempts can be granted — supporting an iterative learning process within the assessment system.
+
+10. **Instructor Rejoin Feature**: Instructors can selectively unblock terminated sessions for rejoin, with intelligent blocking for critical violations (tab switches, fullscreen exits, AI violations) vs. permissive rejoin for soft terminations.
+
+11. **Docker-first Deployment**: All four services (frontend, backend, database, AI engine) run in containers with health checks, dependency ordering, and zero-configuration networking.
 
 ---
 
 ## 27. Advantages
 
 | Advantage | Description |
-|---|---|
-| **Comprehensive** | Single platform for learning, assessment, and proctoring |
+|---|---|---|
+| **Comprehensive** | Single platform for learning, assessment, proctoring, and career profile management |
 | **AI-Powered** | Real-time detection of 12+ violation types using multiple ML models |
 | **Scalable** | Docker-based microservices architecture with independent scaling |
-| **Configurable** | Per-assessment proctoring policies with 30+ settings |
+| **Configurable** | Per-assessment proctoring policies with 30+ settings (AI/Non-AI, webcam/screen toggles) |
 | **Automated** | Auto-graded coding assessments with hidden test cases |
 | **Real-Time** | WebSocket-based live monitoring and instant violation alerts |
-| **Secure** | JWT auth, encrypted storage, HMAC verification, role-based access |
-| **User-Friendly** | Modern React UI with Tailwind CSS, intuitive navigation |
+| **Secure** | JWT auth, encrypted storage, HMAC verification, AI callback filter, role-based access |
+| **Profile-Rich** | Comprehensive user profiles with academic fields, coding platform integration (LeetCode, GitHub, LinkedIn), and student dashboards |
+| **User-Friendly** | Modern React UI with Tailwind CSS, intuitive navigation, loading skeletons, empty states, confirm dialogs |
 | **Portable** | Works on any OS with Docker Desktop; GPU support optional |
 | **Audit Trail** | Complete logging of all sensitive operations with before/after snapshots |
+| **Resilient** | AI engine retry/fallback logic, frame deduplication, heart-beat timeout handling, graceful error propagation |
 
 ---
 
@@ -1382,7 +1552,7 @@ docker compose down -v
 | **Basic notification system** | Only toast notifications, no email/SMS | Add email notification service |
 | **No offline support** | Requires continuous internet connection | PWA offline capabilities |
 | **Language-limited code execution** | JDoodle supports limited languages | Add more compiler APIs |
-| **No learning analytics** | Student progress tracking is basic | Add analytics dashboard with charts |
+| **Basic learning analytics** | Student dashboards show summary stats but lack visual charts | Add charts/graphs for progress trends |
 
 ---
 
@@ -1412,6 +1582,12 @@ docker compose down -v
 
 12. **White-Label Branding**: Allow institutions to customize the platform with their logos and colors
 
+13. **Expanded Coding Profile Integrations**: Add CodeChef, Codeforces, HackerRank, and other competitive programming platform integrations
+
+14. **Profile Badge Sharing**: Allow students to share achievement badges and coding profile stats on social media or embed on personal portfolios
+
+15. **Leaderboard & Gamification**: Add coding contest leaderboards, experience points, and level progression based on learning activity
+
 ---
 
 ## 30. Project Outcome
@@ -1420,10 +1596,15 @@ The Learning and Assessment Portal successfully delivers:
 
 - ✅ **Working online course delivery** with video, PDF, and text lessons organized into structured modules
 - ✅ **Automated coding assessments** with JDoodle compilation, test case evaluation, and instant scoring
-- ✅ **AI-powered proctoring** detecting phones, multiple persons, face mismatch, looking away, eye closure, and suspicious audio
-- ✅ **Real-time monitoring dashboard** with WebSocket-based violation alerts and instructor intervention capabilities
-- ✅ **Role-based access** with Admin creating/assigning, Instructors managing owned content, and Students learning/exams
-- ✅ **Secure exam environment** with fullscreen enforcement, keyboard blocking, tab-switch detection, and copy-paste prevention
+- ✅ **AI-powered proctoring** detecting phones, multiple persons, face mismatch, looking away, eye closure, and suspicious audio — with configurable AI/Non-AI mode and webcam/screen feed toggles
+- ✅ **Real-time monitoring dashboard** with WebSocket-based violation alerts and instructor intervention capabilities (approve, reject, warn, terminate, override, allow rejoin)
+- ✅ **Role-based access** with Admin creating/assigning/CRUD, Instructors managing owned content, and Students learning/exams
+- ✅ **Comprehensive profile management** with personal info, academic/professional fields, avatar upload, and integrated LeetCode/GitHub/LinkedIn coding profiles
+- ✅ **Student learning/assessment/proctoring dashboards** with progress tracking, compliance scoring, and gamified achievement badges (9 types)
+- ✅ **AI identity verification** with face quality gating (brightness + sharpness), DeepFace Facenet registration, and continuous cosine-similarity verification
+- ✅ **Secure exam environment** with fullscreen enforcement, keyboard blocking, tab-switch detection, copy-paste prevention, and identity verification
+- ✅ **Practice submission system** with persistent attempt tracking, test case evaluation, and status/score computation
+- ✅ **Instructor rejoin feature** allowing selective unblocking of terminated sessions for legitimate reconnections
 - ✅ **Docker deployment** with four containers (frontend, backend, database, AI engine) that start in a single command
 - ✅ **Scalable architecture** with independent services communicating via REST and WebSocket
 
