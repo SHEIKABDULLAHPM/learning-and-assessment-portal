@@ -121,7 +121,9 @@ public class HttpAiProctoringGateway implements AiProctoringGateway {
                 if (idx != 0) {
                     currentUrlIndex = 0;
                 }
-                Map<String, Object> body = response.getBody() == null ? Map.of() : response.getBody();
+                Map<String, Object> body = response.getBody() == null
+                        ? new HashMap<>()
+                        : new HashMap<>(response.getBody());
                 body.put("httpStatus", response.getStatusCode().value());
                 return body;
             } catch (HttpClientErrorException ex) {

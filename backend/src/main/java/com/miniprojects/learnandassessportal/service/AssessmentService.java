@@ -494,22 +494,14 @@ public class AssessmentService {
                     "Assessment is locked. " + unlockStatus.get("reason"));
         }
 
-        Optional<AssessmentResult> latestResult = resultRepository
-                .findTopByAssessment_AssessmentIdAndStudent_UserIdOrderByAttemptNumberDesc(assessmentId, userId);
-        if (latestResult.isPresent() && latestResult.get().getPercentage() != null
-                && latestResult.get().getPercentage() >= 100.0) {
+        if (hasCompletedAttempt(assessmentId, userId)) {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
-                    "Assessment already passed with 100%. Reattempt is not allowed.");
+                    "Assessment already completed. Reattempt is not allowed.");
         }
 
-        List<AssessmentSlot.SlotStatus> activeStatuses = List.of(
-                AssessmentSlot.SlotStatus.BOOKED,
-                AssessmentSlot.SlotStatus.CONFIRMED,
-                AssessmentSlot.SlotStatus.IN_PROGRESS);
-        if (slotRepository.existsByAssessment_AssessmentIdAndStudent_UserIdAndStatusIn(
-                assessmentId, userId, activeStatuses)) {
+        if (slotRepository.existsByAssessment_AssessmentIdAndStudent_UserId(assessmentId, userId)) {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
-                    "You already have an active booking for this assessment");
+                "You already have a booking for this assessment");
         }
 
         validateSlotSelection(assessment, request.getSlotDate(), request.getSlotIndex());
@@ -956,6 +948,12 @@ public class AssessmentService {
 
     public List<AssessmentResult> getStudentResults(Integer userId) {
         return resultRepository.findByStudent_UserIdOrderByCompletedAtDesc(userId);
+    }
+
+    public boolean hasCompletedAttempt(Long assessmentId, Integer userId) {
+        return resultRepository
+                .findTopByAssessment_AssessmentIdAndStudent_UserIdOrderByAttemptNumberDesc(assessmentId, userId)
+                .isPresent();
     }
 
     @PreAuthorize("hasAuthority('ASSESSMENT_REVIEW')")

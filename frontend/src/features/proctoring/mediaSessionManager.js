@@ -1,223 +1,118 @@
-const listeners = new Set();
-
-const localhostHosts = new Set(['localhost', '127.0.0.1', '::1']);
-
-function isSecureRuntime() {
-  if (typeof window === 'undefined') {
-    return true;
-  }
-
-  // Browsers require a secure context (HTTPS) for getUserMedia/getDisplayMedia.
-  // localhost / 127.0.0.1 / ::1 are treated as secure even on HTTP.
-  // LAN IPs (192.168.x.x, 10.x.x.x, etc.) require HTTPS — the browser itself
-  // enforces this, so we only log a warning and let the native error surface.
-  if (!window.isSecureContext && !localhostHosts.has(window.location.hostname)) {
-    console.warn(
-      '[mediaSession] Insecure context – camera/screen APIs require HTTPS. ' +
-      'Access via localhost or a secure (HTTPS) connection.'
-    );
-  }
-
-  return window.isSecureContext || localhostHosts.has(window.location.hostname);
-}
-
-function createStreamState(kind) {
-  return {
-    kind,
-    stream: null,
-    status: 'idle',
-    permission: 'prompt',
-    error: null,
-    deviceLabel: '',
-    lastUpdatedAt: Date.now(),
-  };
-}
-
-let state = {
-  secureContext: isSecureRuntime(),
+// ─── Singleton state ───────────────────────────────────────────
+const state = {
+  secureContext: false,
   support: {
-    mediaDevices: typeof navigator !== 'undefined' && !!navigator.mediaDevices,
-    webcam:
-      typeof navigator !== 'undefined' && !!navigator.mediaDevices?.getUserMedia,
-    screen:
-      typeof navigator !== 'undefined' && !!navigator.mediaDevices?.getDisplayMedia,
-    permissions:
-      typeof navigator !== 'undefined' && !!navigator.permissions?.query,
+    mediaDevices: false,
+    webcam: false,
+    screen: false,
+    permissions: false,
   },
-  webcam: createStreamState('webcam'),
-  screen: createStreamState('screen'),
+  webcam: { stream: null, status: 'idle', error: null, permission: 'prompt' },
+  screen: { stream: null, status: 'idle', error: null },
 };
 
-function emitChange() {
-  listeners.forEach((listener) => listener());
-}
+const listeners = new Set();
+let mediaSessionCounter = 0;
 
-function updateState(patch) {
-  state = {
-    ...state,
-    ...patch,
-  };
+const isSecureRuntime = () => {
+  if (typeof window === 'undefined') return true;
+  return window.isSecureContext ||
+    window.location.hostname === 'localhost' ||
+    window.location.hostname === '127.0.0.1' ||
+    window.location.hostname === '::1';
+};
+
+const updateState = (partial) => { Object.assign(state, partial); };
+const updateStreamState = (kind, partial) => {
+  state[kind] = { ...state[kind], ...partial };
   emitChange();
-}
+};
 
-function updateStreamState(kind, patch) {
-  updateState({
-    [kind]: {
-      ...state[kind],
-      ...patch,
-      lastUpdatedAt: Date.now(),
-    },
-  });
-}
+const hasLiveStream = (kind) => {
+  const track = state[kind]?.stream?.getVideoTracks?.()?.find((t) => t.readyState === 'live');
+  return !!track;
+};
 
-function getActiveTrack(stream) {
-  return stream?.getVideoTracks?.().find((track) => track.readyState === 'live') ?? null;
-}
+const emitChange = () => listeners.forEach((fn) => { try { fn(state); } catch { /* ignore */ } });
 
-function hasLiveStream(kind) {
-  return !!getActiveTrack(state[kind].stream);
-}
-
-function stopStream(kind) {
-  const stream = state[kind].stream;
-  if (stream) {
-    stream.getTracks().forEach((track) => track.stop());
+// ─── Detect support ────────────────────────────────────────────
+(function detectSupport() {
+  if (typeof navigator === 'undefined') {
+    state.support.mediaDevices = false;
+    return;
   }
 
-  updateStreamState(kind, {
-    stream: null,
-    status: 'idle',
-    deviceLabel: '',
-  });
+  const md = navigator.mediaDevices;
+  if (!md) {
+    state.support.mediaDevices = false;
+    return;
+  }
+
+  state.support.mediaDevices = true;
+  state.secureContext = isSecureRuntime();
+  state.support.webcam = typeof md.getUserMedia === 'function';
+  state.support.screen = typeof md.getDisplayMedia === 'function';
+  state.support.permissions = typeof navigator.permissions?.query === 'function';
+})();
+
+// ─── Track lifecycle (mute / unmute / ended) ───────────────────
+function bindTrackLifecycle(track, kind) {
+  track.onended = () => {
+    if (state[kind]?.stream) {
+      state[kind].stream.getTracks().forEach((t) => t.stop());
+    }
+    updateStreamState(kind, {
+      stream: null,
+      status: 'ended',
+      error: { code: 'TRACK_ENDED', message: `${kind} stream ended`, recoverable: true },
+    });
+  };
+  track.onmute = () => updateStreamState(kind, { status: 'muted' });
+  track.onunmute = () => updateStreamState(kind, { status: 'ready' });
 }
 
+// ─── Stop stream helper ────────────────────────────────────────
+function stopStream(kind) {
+  const current = state[kind];
+  if (current?.stream) {
+    current.stream.getTracks().forEach((t) => {
+      t.onended = null;
+      t.onmute = null;
+      t.onunmute = null;
+      t.stop();
+    });
+  }
+  updateStreamState(kind, { stream: null, status: 'idle', error: null });
+}
+
+// ─── Request helpers ───────────────────────────────────────────
 function mapMediaError(kind, error) {
   const name = error?.name || 'UnknownError';
+  const kindUpper = kind.toUpperCase();
+  const defaults = {
+    webcam: 'Camera',
+    screen: 'Screen sharing',
+  };
+  const label = defaults[kind] || kind;
 
-  switch (name) {
-    case 'NotAllowedError':
-    case 'PermissionDeniedError':
-      return {
-        code: `${kind.toUpperCase()}_DENIED`,
-        permission: 'denied',
-        recoverable: true,
-        message:
-          kind === 'screen'
-            ? 'Screen sharing was denied. Choose a screen, window, or tab to continue.'
-            : 'Camera access was denied. Allow camera permission and retry.',
-      };
-    case 'NotFoundError':
-    case 'DevicesNotFoundError':
-      return {
-        code: `${kind.toUpperCase()}_NOT_FOUND`,
-        permission: 'prompt',
-        recoverable: false,
-        message:
-          kind === 'screen'
-            ? 'No shareable display source is available in this browser.'
-            : 'No camera was found. Connect a webcam and retry.',
-      };
-    case 'NotReadableError':
-    case 'TrackStartError':
-      return {
-        code: `${kind.toUpperCase()}_BUSY`,
-        permission: 'granted',
-        recoverable: true,
-        message:
-          kind === 'screen'
-            ? 'Screen capture is busy or blocked by another application.'
-            : 'The camera is already in use by another application or device.',
-      };
-    case 'OverconstrainedError':
-    case 'ConstraintNotSatisfiedError':
-      return {
-        code: `${kind.toUpperCase()}_CONSTRAINT`,
-        permission: 'prompt',
-        recoverable: true,
-        message:
-          kind === 'screen'
-            ? 'The browser could not satisfy the screen-share capture settings.'
-            : 'The requested camera settings are not supported on this device.',
-      };
-    case 'AbortError':
-      return {
-        code: `${kind.toUpperCase()}_ABORTED`,
-        permission: 'prompt',
-        recoverable: true,
-        message:
-          kind === 'screen'
-            ? 'Screen sharing was interrupted before it could start.'
-            : 'Camera startup was interrupted before it could begin.',
-      };
-    case 'InvalidStateError':
-      return {
-        code: `${kind.toUpperCase()}_INVALID_STATE`,
-        permission: 'prompt',
-        recoverable: true,
-        message:
-          kind === 'screen'
-            ? 'Screen sharing must be started from an active browser interaction.'
-            : 'The browser is not ready to start the camera yet.',
-      };
-    default:
-      return {
-        code: `${kind.toUpperCase()}_ERROR`,
-        permission: 'prompt',
-        recoverable: true,
-        message:
-          kind === 'screen'
-            ? 'Screen sharing could not be started in this browser.'
-            : 'Camera access could not be started in this browser.',
-      };
-  }
-}
+  const map = {
+    NotAllowedError: { code: `${kindUpper}_DENIED`, permission: 'denied', recoverable: true, message: `${label} was denied. Allow permission and retry.` },
+    PermissionDeniedError: { code: `${kindUpper}_DENIED`, permission: 'denied', recoverable: true, message: `${label} was denied. Allow permission and retry.` },
+    NotFoundError: { code: `${kindUpper}_NOT_FOUND`, permission: 'prompt', recoverable: false, message: `No ${label.toLowerCase()} found.` },
+    DevicesNotFoundError: { code: `${kindUpper}_NOT_FOUND`, permission: 'prompt', recoverable: false, message: `No ${label.toLowerCase()} found.` },
+    NotReadableError: { code: `${kindUpper}_BUSY`, permission: 'granted', recoverable: true, message: `${label} is in use by another application.` },
+    TrackStartError: { code: `${kindUpper}_BUSY`, permission: 'granted', recoverable: true, message: `${label} is in use by another application.` },
+    OverconstrainedError: { code: `${kindUpper}_CONSTRAINT`, permission: 'prompt', recoverable: true, message: `${label} settings not supported.` },
+    ConstraintNotSatisfiedError: { code: `${kindUpper}_CONSTRAINT`, permission: 'prompt', recoverable: true, message: `${label} settings not supported.` },
+    AbortError: { code: `${kindUpper}_ABORTED`, permission: 'prompt', recoverable: true, message: `${label} was interrupted.` },
+    InvalidStateError: { code: `${kindUpper}_INVALID_STATE`, permission: 'prompt', recoverable: true, message: `${label} not ready.` },
+  };
 
-function bindTrackLifecycle(kind, stream) {
-  stream.getTracks().forEach((track) => {
-    track.onended = () => {
-      if (state[kind].stream !== stream) {
-        return;
-      }
-
-      updateStreamState(kind, {
-        stream: null,
-        status: 'ended',
-        deviceLabel: '',
-        error: {
-          code: `${kind.toUpperCase()}_ENDED`,
-          permission: kind === 'screen' ? 'prompt' : state[kind].permission,
-          recoverable: true,
-          message:
-            kind === 'screen'
-              ? 'Screen sharing stopped. Re-share your screen to continue the assessment.'
-              : 'Camera stream stopped. Re-enable the camera to continue the assessment.',
-        },
-      });
-    };
-
-    track.onmute = () => {
-      if (state[kind].stream !== stream) {
-        return;
-      }
-
-      updateStreamState(kind, { status: 'muted' });
-    };
-
-    track.onunmute = () => {
-      if (state[kind].stream !== stream) {
-        return;
-      }
-
-      updateStreamState(kind, { status: 'ready', error: null });
-    };
-  });
+  return map[name] || { code: `${kindUpper}_ERROR`, permission: 'prompt', recoverable: true, message: `${label} could not be started.` };
 }
 
 async function refreshPermission(kind) {
-  if (!state.support.permissions || kind === 'screen') {
-    return state[kind].permission;
-  }
-
+  if (!state.support.permissions || kind === 'screen') return state[kind].permission;
   try {
     const status = await navigator.permissions.query({ name: 'camera' });
     updateStreamState(kind, { permission: status.state });
@@ -231,25 +126,14 @@ async function refreshPermission(kind) {
 async function requestWebcam() {
   updateState({ secureContext: isSecureRuntime() });
   if (!state.secureContext) {
-    const error = {
-      code: 'INSECURE_CONTEXT',
-      permission: 'denied',
-      recoverable: false,
-      message: 'Camera access requires a secure context. Use HTTPS or localhost.',
-    };
-    updateStreamState('webcam', { status: 'error', error });
-    return { ok: false, error };
+    const err = { code: 'INSECURE_CONTEXT', permission: 'denied', recoverable: false, message: 'Camera requires HTTPS or localhost.' };
+    updateStreamState('webcam', { status: 'error', error: err });
+    return { ok: false, error: err };
   }
-
   if (!state.support.webcam) {
-    const error = {
-      code: 'WEBCAM_UNSUPPORTED',
-      permission: 'denied',
-      recoverable: false,
-      message: 'This browser does not support webcam capture.',
-    };
-    updateStreamState('webcam', { status: 'error', error });
-    return { ok: false, error };
+    const err = { code: 'WEBCAM_UNSUPPORTED', permission: 'denied', recoverable: false, message: 'Webcam not supported.' };
+    updateStreamState('webcam', { status: 'error', error: err });
+    return { ok: false, error: err };
   }
 
   await refreshPermission('webcam');
@@ -259,53 +143,27 @@ async function requestWebcam() {
   }
 
   try {
-    updateStreamState('webcam', { status: 'requesting', error: null });
-
-    // Request with audio first — needed for ambient noise monitoring.
-    // If audio is denied, fall back to video-only (audio monitor skips gracefully).
     let stream;
     try {
       stream = await navigator.mediaDevices.getUserMedia({
-        video: {
-          facingMode: 'user',
-          width: { ideal: 1280, max: 1280 },
-          height: { ideal: 720, max: 720 },
-          frameRate: { ideal: 12, max: 15 },
-        },
+        video: { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 12 } },
         audio: true,
       });
-    } catch (audioErr) {
-      // Audio denied or unavailable — attempt video-only
+    } catch {
       stream = await navigator.mediaDevices.getUserMedia({
-        video: {
-          facingMode: 'user',
-          width: { ideal: 1280, max: 1280 },
-          height: { ideal: 720, max: 720 },
-          frameRate: { ideal: 12, max: 15 },
-        },
-        audio: false,
+        video: { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 12 } },
       });
     }
 
-    const track = getActiveTrack(stream);
-    updateStreamState('webcam', {
-      stream,
-      status: 'ready',
-      permission: 'granted',
-      error: null,
-      deviceLabel: track?.label || '',
-    });
-    bindTrackLifecycle('webcam', stream);
+    state.webcam.stream?.getTracks().forEach((t) => t.stop());
+    const [track] = stream.getVideoTracks();
+    if (track) bindTrackLifecycle(track, 'webcam');
+
+    updateStreamState('webcam', { stream, status: 'ready', error: null });
     return { ok: true, stream };
-  } catch (error) {
-    const mapped = mapMediaError('webcam', error);
-    updateStreamState('webcam', {
-      stream: null,
-      status: 'error',
-      permission: mapped.permission,
-      error: mapped,
-      deviceLabel: '',
-    });
+  } catch (err) {
+    const mapped = mapMediaError(err, 'webcam');
+    updateStreamState('webcam', { status: 'error', error: mapped });
     return { ok: false, error: mapped };
   }
 }
@@ -313,25 +171,14 @@ async function requestWebcam() {
 async function requestScreenShare() {
   updateState({ secureContext: isSecureRuntime() });
   if (!state.secureContext) {
-    const error = {
-      code: 'INSECURE_CONTEXT',
-      permission: 'denied',
-      recoverable: false,
-      message: 'Screen sharing requires a secure context. Use HTTPS or localhost.',
-    };
-    updateStreamState('screen', { status: 'error', error });
-    return { ok: false, error };
+    const err = { code: 'INSECURE_CONTEXT', permission: 'denied', recoverable: false, message: 'Screen sharing requires HTTPS or localhost.' };
+    updateStreamState('screen', { status: 'error', error: err });
+    return { ok: false, error: err };
   }
-
   if (!state.support.screen) {
-    const error = {
-      code: 'SCREEN_UNSUPPORTED',
-      permission: 'denied',
-      recoverable: false,
-      message: 'This browser does not support screen sharing.',
-    };
-    updateStreamState('screen', { status: 'error', error });
-    return { ok: false, error };
+    const err = { code: 'SCREEN_UNSUPPORTED', permission: 'denied', recoverable: false, message: 'Screen sharing not supported.' };
+    updateStreamState('screen', { status: 'error', error: err });
+    return { ok: false, error: err };
   }
 
   if (hasLiveStream('screen')) {
@@ -340,62 +187,25 @@ async function requestScreenShare() {
   }
 
   try {
-    updateStreamState('screen', { status: 'requesting', error: null });
-
     const stream = await navigator.mediaDevices.getDisplayMedia({
-      video: {
-        frameRate: { ideal: 8, max: 12 },
-        width: { ideal: 1440, max: 1920 },
-        height: { ideal: 900, max: 1080 },
-        cursor: 'always',
-      },
+      video: { width: { ideal: 1440 }, height: { ideal: 900 }, frameRate: { ideal: 8 } },
       audio: false,
     });
 
-    const track = getActiveTrack(stream);
-    updateStreamState('screen', {
-      stream,
-      status: 'ready',
-      permission: 'granted',
-      error: null,
-      deviceLabel: track?.label || '',
-    });
-    bindTrackLifecycle('screen', stream);
+    state.screen.stream?.getTracks().forEach((t) => t.stop());
+    const [track] = stream.getVideoTracks();
+    if (track) bindTrackLifecycle(track, 'screen');
+
+    updateStreamState('screen', { stream, status: 'ready', error: null });
     return { ok: true, stream };
-  } catch (error) {
-    const mapped = mapMediaError('screen', error);
-    updateStreamState('screen', {
-      stream: null,
-      status: 'error',
-      permission: mapped.permission,
-      error: mapped,
-      deviceLabel: '',
-    });
+  } catch (err) {
+    const mapped = mapMediaError(err, 'screen');
+    updateStreamState('screen', { status: 'error', error: mapped });
     return { ok: false, error: mapped };
   }
 }
 
-function attachStreamToElement(element, stream) {
-  if (!element || element.srcObject === stream) {
-    return;
-  }
-
-  element.srcObject = stream ?? null;
-}
-
-function getSnapshot() {
-  return state;
-}
-
-const onDeviceChange = () => {
-  updateStreamState('webcam', {
-    error: state.webcam.error,
-  });
-};
-
-if (typeof navigator !== 'undefined' && navigator.mediaDevices?.addEventListener) {
-  navigator.mediaDevices.addEventListener('devicechange', onDeviceChange);
-}
+// ─── Exports ───────────────────────────────────────────────────
 
 export function subscribeToMediaSession(listener) {
   listeners.add(listener);
@@ -403,7 +213,7 @@ export function subscribeToMediaSession(listener) {
 }
 
 export function getMediaSessionSnapshot() {
-  return getSnapshot();
+  return state;
 }
 
 export async function ensureCameraPermission() {
@@ -412,14 +222,6 @@ export async function ensureCameraPermission() {
 
 export async function ensureScreenPermission() {
   return requestScreenShare();
-}
-
-export async function refreshCameraPermissionState() {
-  return refreshPermission('webcam');
-}
-
-export function bindStream(element, kind) {
-  attachStreamToElement(element, state[kind].stream);
 }
 
 export function stopCameraStream() {
@@ -433,14 +235,8 @@ export function stopScreenStream() {
 export function releaseAllMediaStreams() {
   stopStream('webcam');
   stopStream('screen');
-  if (typeof navigator !== 'undefined' && navigator.mediaDevices?.removeEventListener) {
-    navigator.mediaDevices.removeEventListener('devicechange', onDeviceChange);
-  }
 }
 
 export function getMediaStreams() {
-  return {
-    webcam: state.webcam.stream,
-    screen: state.screen.stream,
-  };
+  return { webcam: state.webcam.stream, screen: state.screen.stream };
 }

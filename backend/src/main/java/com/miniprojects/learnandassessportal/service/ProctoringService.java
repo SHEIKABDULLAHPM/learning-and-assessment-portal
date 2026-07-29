@@ -140,11 +140,21 @@ public class ProctoringService {
             "BROWSER_CLOSED",
             "SCREEN_SHARE_ENDED",
             "SCREEN_TRACK_ENDED",
-            "MANUAL_EXIT");
+            "MANUAL_EXIT",
+            "TAB_SWITCH_LIMIT_REACHED",
+            "POLICY_MAX_VIOLATIONS_REACHED",
+            "RISK_THRESHOLD_REACHED",
+            "FULLSCREEN_EXIT_DETECTED",
+            "MULTI_TAB_DETECTED",
+            "UNLOAD_ATTEMPT_DETECTED",
+            "CLIENT_VIOLATION_REPORTED",
+            "AI_VIOLATION_DETECTED",
+            "AUDIO_VIOLATION_DETECTED");
     private static final int DEFAULT_WARNING_THRESHOLD = 3;
     private static final int DEFAULT_TAB_SWITCH_LIMIT = 2;
     private static final int DEFAULT_MAX_VIOLATION_LIMIT = 5;
     private static final int DEFAULT_HEARTBEAT_TIMEOUT_SECONDS = 30;
+    private static final double RISK_TERMINATION_THRESHOLD = 100.0;
     private final Map<String, Long> aiUnavailableWarningAt = new ConcurrentHashMap<>();
     private final Map<String, Boolean> warningThresholdNotified = new ConcurrentHashMap<>();
     private final Map<String, AiCircuitBreakerState> aiCircuitBreakers = new ConcurrentHashMap<>();
@@ -327,6 +337,11 @@ public class ProctoringService {
 
         if (student.getRole() != User.Role.STUDENT) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Only student sessions are supported");
+        }
+
+        if (assessmentService.hasCompletedAttempt(assessment.getAssessmentId(), student.getUserId())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "Assessment already completed. Reattempt is not allowed.");
         }
 
         List<AssessmentSlot.SlotStatus> activeSlotStatuses = List.of(
@@ -2892,6 +2907,11 @@ public class ProctoringService {
         if ((session.getTotalViolations() == null ? 0 : session.getTotalViolations()) >= maxViolationLimit
                 && severity != null && isHighOrCriticalSeverity(severity)) {
             terminateSessionWithReason(session, "POLICY_MAX_VIOLATIONS_REACHED", "TERMINATED_POLICY_MAX_VIOLATIONS");
+            return;
+        }
+
+        if ((session.getRiskScore() == null ? 0.0 : session.getRiskScore()) >= RISK_TERMINATION_THRESHOLD) {
+            terminateSessionWithReason(session, "RISK_THRESHOLD_REACHED", "TERMINATED_POLICY_RISK_THRESHOLD");
             return;
         }
 

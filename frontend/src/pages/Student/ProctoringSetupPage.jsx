@@ -1,14 +1,33 @@
-import { useState, useCallback, useEffect, useRef } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
-import { useQuery, useMutation } from '@tanstack/react-query';
-import { Camera, Monitor, Shield, Loader2, CheckCircle, XCircle, AlertTriangle, Mic, Wifi, WifiOff, RefreshCw, ChevronRight, Clock, Maximize2 } from 'lucide-react';
-import { getAssessment, getAssessmentProctoringPolicy } from '../../features/assessment/assessmentService';
-import useProctoring from '../../hooks/useProctoring';
-import { useAuth } from '../../hooks/useAuth';
-import { isAiProctoringEnabled } from '../../features/proctoring/proctoringPolicy';
-import { getMediaStreams } from '../../features/proctoring/mediaSessionManager';
-import { startApprovedSession } from '../../features/proctoring/proctoringService';
-import toast from 'react-hot-toast';
+import { useState, useCallback, useEffect, useRef } from "react";
+import { useParams, useNavigate } from "react-router-dom";
+import { useQuery, useMutation } from "@tanstack/react-query";
+import {
+  Camera,
+  Monitor,
+  Shield,
+  Loader2,
+  CheckCircle,
+  XCircle,
+  AlertTriangle,
+  Mic,
+  Wifi,
+  WifiOff,
+  RefreshCw,
+  ChevronRight,
+  Clock,
+  Maximize2,
+} from "lucide-react";
+import {
+  getAssessment,
+  getAssessmentProctoringPolicy,
+  getAssessmentResult,
+} from "../../features/assessment/assessmentService";
+import useProctoring from "../../hooks/useProctoring";
+import { useAuth } from "../../hooks/useAuth";
+import { isAiProctoringEnabled } from "../../features/proctoring/proctoringPolicy";
+import { getMediaStreams } from "../../features/proctoring/mediaSessionManager";
+import { startApprovedSession } from "../../features/proctoring/proctoringService";
+import toast from "react-hot-toast";
 
 function StepIndicator({ steps, currentStep }) {
   return (
@@ -18,20 +37,30 @@ function StepIndicator({ steps, currentStep }) {
         const isCurrent = idx === currentStep;
         return (
           <div key={step.key} className="flex items-center gap-2 flex-1">
-            <div className={`flex items-center gap-2 ${isCurrent ? 'text-indigo-600' : isDone ? 'text-emerald-600' : 'text-gray-400'}`}>
-              <div className={`flex h-8 w-8 items-center justify-center rounded-full text-xs font-bold transition-all ${
-                isDone ? 'bg-emerald-100 text-emerald-700' :
-                isCurrent ? 'bg-indigo-100 text-indigo-700 ring-2 ring-indigo-300' :
-                'bg-gray-100 text-gray-500'
-              }`}>
+            <div
+              className={`flex items-center gap-2 ${isCurrent ? "text-indigo-600" : isDone ? "text-emerald-600" : "text-gray-400"}`}
+            >
+              <div
+                className={`flex h-8 w-8 items-center justify-center rounded-full text-xs font-bold transition-all ${
+                  isDone
+                    ? "bg-emerald-100 text-emerald-700"
+                    : isCurrent
+                      ? "bg-indigo-100 text-indigo-700 ring-2 ring-indigo-300"
+                      : "bg-gray-100 text-gray-500"
+                }`}
+              >
                 {isDone ? <CheckCircle className="h-4 w-4" /> : idx + 1}
               </div>
-              <span className={`text-xs font-medium hidden sm:inline ${isCurrent ? 'text-indigo-700' : isDone ? 'text-emerald-600' : 'text-gray-400'}`}>
+              <span
+                className={`text-xs font-medium hidden sm:inline ${isCurrent ? "text-indigo-700" : isDone ? "text-emerald-600" : "text-gray-400"}`}
+              >
                 {step.label}
               </span>
             </div>
             {idx < steps.length - 1 && (
-              <div className={`flex-1 h-px mx-2 ${isDone ? 'bg-emerald-300' : 'bg-gray-200'}`} />
+              <div
+                className={`flex-1 h-px mx-2 ${isDone ? "bg-emerald-300" : "bg-gray-200"}`}
+              />
             )}
           </div>
         );
@@ -40,37 +69,79 @@ function StepIndicator({ steps, currentStep }) {
   );
 }
 
-function CheckCard({ icon: Icon, label, checked, loading, error, detail, onRetry }) {
+function CheckCard({
+  icon: Icon,
+  label,
+  checked,
+  loading,
+  error,
+  detail,
+  onRetry,
+}) {
   return (
-    <div className={`rounded-xl border p-4 transition-all ${
-      checked ? 'border-emerald-200 bg-emerald-50' :
-      error ? 'border-red-200 bg-red-50' :
-      loading ? 'border-blue-200 bg-blue-50' :
-      'border-gray-200 bg-white'
-    }`}>
+    <div
+      className={`rounded-xl border p-4 transition-all ${
+        checked
+          ? "border-emerald-200 bg-emerald-50"
+          : error
+            ? "border-red-200 bg-red-50"
+            : loading
+              ? "border-blue-200 bg-blue-50"
+              : "border-gray-200 bg-white"
+      }`}
+    >
       <div className="flex items-start gap-3">
-        <div className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-lg ${
-          checked ? 'bg-emerald-100 text-emerald-600' :
-          error ? 'bg-red-100 text-red-600' :
-          loading ? 'bg-blue-100 text-blue-600' :
-          'bg-gray-100 text-gray-400'
-        }`}>
-          {loading ? <Loader2 className="h-5 w-5 animate-spin" /> :
-           checked ? <CheckCircle className="h-5 w-5" /> :
-           error ? <XCircle className="h-5 w-5" /> :
-           <Icon className="h-5 w-5" />}
+        <div
+          className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-lg ${
+            checked
+              ? "bg-emerald-100 text-emerald-600"
+              : error
+                ? "bg-red-100 text-red-600"
+                : loading
+                  ? "bg-blue-100 text-blue-600"
+                  : "bg-gray-100 text-gray-400"
+          }`}
+        >
+          {loading ? (
+            <Loader2 className="h-5 w-5 animate-spin" />
+          ) : checked ? (
+            <CheckCircle className="h-5 w-5" />
+          ) : error ? (
+            <XCircle className="h-5 w-5" />
+          ) : (
+            <Icon className="h-5 w-5" />
+          )}
         </div>
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-2">
-            <span className={`text-sm font-semibold ${checked ? 'text-emerald-800' : error ? 'text-red-800' : loading ? 'text-blue-800' : 'text-gray-700'}`}>
+            <span
+              className={`text-sm font-semibold ${checked ? "text-emerald-800" : error ? "text-red-800" : loading ? "text-blue-800" : "text-gray-700"}`}
+            >
               {label}
             </span>
-            {checked && <span className="text-[10px] font-medium text-emerald-600 bg-emerald-100 px-1.5 py-0.5 rounded">PASS</span>}
-            {error && <span className="text-[10px] font-medium text-red-600 bg-red-100 px-1.5 py-0.5 rounded">FAIL</span>}
+            {checked && (
+              <span className="text-[10px] font-medium text-emerald-600 bg-emerald-100 px-1.5 py-0.5 rounded">
+                PASS
+              </span>
+            )}
+            {error && (
+              <span className="text-[10px] font-medium text-red-600 bg-red-100 px-1.5 py-0.5 rounded">
+                FAIL
+              </span>
+            )}
           </div>
-          {detail && <p className={`text-xs mt-0.5 ${error ? 'text-red-600' : 'text-gray-500'}`}>{detail}</p>}
+          {detail && (
+            <p
+              className={`text-xs mt-0.5 ${error ? "text-red-600" : "text-gray-500"}`}
+            >
+              {detail}
+            </p>
+          )}
           {error && onRetry && (
-            <button onClick={onRetry} className="mt-1.5 text-xs font-medium text-red-600 hover:text-red-700 inline-flex items-center gap-1">
+            <button
+              onClick={onRetry}
+              className="mt-1.5 text-xs font-medium text-red-600 hover:text-red-700 inline-flex items-center gap-1"
+            >
               <RefreshCw className="h-3 w-3" /> Retry
             </button>
           )}
@@ -81,16 +152,29 @@ function CheckCard({ icon: Icon, label, checked, loading, error, detail, onRetry
 }
 
 function ViolationAlert({ violation }) {
-  const severityColors = { LOW: 'bg-yellow-50 border-yellow-200 text-yellow-800', MEDIUM: 'bg-orange-50 border-orange-200 text-orange-800', HIGH: 'bg-red-50 border-red-200 text-red-800', CRITICAL: 'bg-red-100 border-red-300 text-red-900' };
+  const severityColors = {
+    LOW: "bg-yellow-50 border-yellow-200 text-yellow-800",
+    MEDIUM: "bg-orange-50 border-orange-200 text-orange-800",
+    HIGH: "bg-red-50 border-red-200 text-red-800",
+    CRITICAL: "bg-red-100 border-red-300 text-red-900",
+  };
   const color = severityColors[violation?.severity] || severityColors.MEDIUM;
   return (
     <div className={`rounded-lg border p-3 text-xs ${color}`}>
       <div className="flex items-center gap-2">
         <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-        <span className="font-mono font-semibold">{violation?.violationType || 'VIOLATION'}</span>
-        <span className="ml-auto opacity-70">{new Date(violation?.detectedAt || violation?.timestamp || Date.now()).toLocaleTimeString()}</span>
+        <span className="font-mono font-semibold">
+          {violation?.violationType || "VIOLATION"}
+        </span>
+        <span className="ml-auto opacity-70">
+          {new Date(
+            violation?.detectedAt || violation?.timestamp || Date.now(),
+          ).toLocaleTimeString()}
+        </span>
       </div>
-      {violation?.details && <p className="mt-1 opacity-80">{violation.details}</p>}
+      {violation?.details && (
+        <p className="mt-1 opacity-80">{violation.details}</p>
+      )}
     </div>
   );
 }
@@ -98,17 +182,33 @@ function ViolationAlert({ violation }) {
 function PermissionCheckCard({ title, checks }) {
   const allPassed = checks.every((c) => c.passed);
   return (
-    <div className={`rounded-xl border p-4 ${allPassed ? 'border-emerald-200 bg-emerald-50/50' : 'border-gray-200 bg-white'}`}>
+    <div
+      className={`rounded-xl border p-4 ${allPassed ? "border-emerald-200 bg-emerald-50/50" : "border-gray-200 bg-white"}`}
+    >
       <div className="flex items-center gap-2 mb-3">
-        {allPassed ? <CheckCircle className="h-4 w-4 text-emerald-600" /> : <Shield className="h-4 w-4 text-gray-400" />}
+        {allPassed ? (
+          <CheckCircle className="h-4 w-4 text-emerald-600" />
+        ) : (
+          <Shield className="h-4 w-4 text-gray-400" />
+        )}
         <span className="text-sm font-semibold text-gray-800">{title}</span>
-        {allPassed && <span className="text-[10px] font-medium text-emerald-600 ml-auto">All Checks Passed</span>}
+        {allPassed && (
+          <span className="text-[10px] font-medium text-emerald-600 ml-auto">
+            All Checks Passed
+          </span>
+        )}
       </div>
       <div className="space-y-2">
         {checks.map((check, idx) => (
           <div key={idx} className="flex items-center gap-2 text-xs">
-            {check.passed ? <CheckCircle className="h-3.5 w-3.5 text-emerald-500 shrink-0" /> : <XCircle className="h-3.5 w-3.5 text-red-400 shrink-0" />}
-            <span className={check.passed ? 'text-gray-700' : 'text-red-600'}>{check.label}</span>
+            {check.passed ? (
+              <CheckCircle className="h-3.5 w-3.5 text-emerald-500 shrink-0" />
+            ) : (
+              <XCircle className="h-3.5 w-3.5 text-red-400 shrink-0" />
+            )}
+            <span className={check.passed ? "text-gray-700" : "text-red-600"}>
+              {check.label}
+            </span>
           </div>
         ))}
       </div>
@@ -118,10 +218,13 @@ function PermissionCheckCard({ title, checks }) {
 
 const requestFullscreenApi = () => {
   const el = document.documentElement;
-  const rfs = el.requestFullscreen || el.webkitRequestFullscreen || el.msRequestFullscreen;
+  const rfs =
+    el.requestFullscreen ||
+    el.webkitRequestFullscreen ||
+    el.msRequestFullscreen;
   if (!rfs) return false;
   const maybePromise = rfs.call(el);
-  if (maybePromise && typeof maybePromise.catch === 'function') {
+  if (maybePromise && typeof maybePromise.catch === "function") {
     maybePromise.catch(() => {});
   }
   return true;
@@ -147,15 +250,33 @@ export default function ProctoringSetupPage() {
   const micCheckIntervalRef = useRef(null);
 
   const { data: assessment, isLoading: loadingAssessment } = useQuery({
-    queryKey: ['assessment', assessmentId],
+    queryKey: ["assessment", assessmentId],
     queryFn: () => getAssessment(assessmentId),
     enabled: !!assessmentId,
   });
 
   const { data: proctoringPolicy, isLoading: loadingPolicy } = useQuery({
-    queryKey: ['assessment-proctoring-policy', assessmentId],
+    queryKey: ["assessment-proctoring-policy", assessmentId],
     queryFn: () => getAssessmentProctoringPolicy(assessmentId),
     enabled: !!assessmentId,
+  });
+
+  const { data: completedResult } = useQuery({
+    queryKey: [
+      "assessment-result",
+      assessmentId,
+      user?.userId,
+      "proctoring-precheck",
+    ],
+    queryFn: async () => {
+      try {
+        return await getAssessmentResult(assessmentId, user?.userId);
+      } catch (err) {
+        if (err.response?.status === 404) return null;
+        throw err;
+      }
+    },
+    enabled: !!assessmentId && !!user?.userId,
   });
 
   const aiProctoringEnabled = isAiProctoringEnabled(proctoringPolicy);
@@ -168,35 +289,69 @@ export default function ProctoringSetupPage() {
     setWarningMessage(w.message);
   }, []);
 
-  const handleStatusChange = useCallback((data) => {
-    if ((data.status === 'APPROVED' || data.status === 'IN_PROGRESS') && !navigatedToExamRef.current) {
-      if (aiProctoringEnabled) {
-        navigatedToExamRef.current = true;
-        toast.success('Session approved! Starting exam...');
-        setTimeout(() => navigate(`/student/assessment/${assessmentId}/exam`, { state: { sessionId: data.sessionId } }), 1000);
+  const handleStatusChange = useCallback(
+    (data) => {
+      if (
+        (data.status === "APPROVED" || data.status === "IN_PROGRESS") &&
+        !navigatedToExamRef.current
+      ) {
+        if (aiProctoringEnabled) {
+          navigatedToExamRef.current = true;
+          toast.success("Session approved! Starting exam...");
+          setTimeout(
+            () =>
+              navigate(`/student/assessment/${assessmentId}/exam`, {
+                state: { sessionId: data.sessionId },
+              }),
+            1000,
+          );
+        }
+      } else if (data.status === "REJECTED") {
+        toast.error("Session was rejected by faculty.");
+      } else if (data.status === "TERMINATED") {
+        toast.error("Session was terminated.");
+        navigate("/student/assessments");
       }
-    } else if (data.status === 'REJECTED') {
-      toast.error('Session was rejected by faculty.');
-    } else if (data.status === 'TERMINATED') {
-      toast.error('Session was terminated.');
-      navigate('/student/assessments');
-    }
-  }, [assessmentId, navigate, aiProctoringEnabled]);
+    },
+    [assessmentId, navigate, aiProctoringEnabled],
+  );
 
   const {
-    session, status, webcamReady, screenReady, mediaErrors, secureContext, mediaSupport,
-    startSession, videoRef, canvasRef, identityVerification, streamHealth, startExamSession, sessionToken,
+    session,
+    status,
+    webcamReady,
+    screenReady,
+    mediaErrors,
+    secureContext,
+    mediaSupport,
+    startSession,
+    videoRef,
+    canvasRef,
+    identityVerification,
+    streamHealth,
+    startExamSession,
+    sessionToken,
     retryIdentityVerification,
   } = useProctoring({
-    assessmentId, studentId: user?.userId, enabled: !!assessmentId,
-    policy: proctoringPolicy, onViolation: handleViolation,
-    onWarning: handleWarning, onStatusChange: handleStatusChange,
+    assessmentId,
+    studentId: user?.userId,
+    enabled: !!assessmentId,
+    policy: proctoringPolicy,
+    onViolation: handleViolation,
+    onWarning: handleWarning,
+    onStatusChange: handleStatusChange,
   });
 
   useEffect(() => {
     if (navigator?.permissions?.query) {
-      navigator.permissions.query({ name: 'camera' }).then((s) => setCamPermission(s.state)).catch(() => {});
-      navigator.permissions.query({ name: 'microphone' }).then((s) => setMicPermission(s.state)).catch(() => {});
+      navigator.permissions
+        .query({ name: "camera" })
+        .then((s) => setCamPermission(s.state))
+        .catch(() => {});
+      navigator.permissions
+        .query({ name: "microphone" })
+        .then((s) => setMicPermission(s.state))
+        .catch(() => {});
     }
     setBrowserInfo({
       userAgent: navigator.userAgent,
@@ -214,8 +369,9 @@ export default function ProctoringSetupPage() {
     const onFullscreenChange = () => {
       setIsFullscreen(!!document.fullscreenElement);
     };
-    document.addEventListener('fullscreenchange', onFullscreenChange);
-    return () => document.removeEventListener('fullscreenchange', onFullscreenChange);
+    document.addEventListener("fullscreenchange", onFullscreenChange);
+    return () =>
+      document.removeEventListener("fullscreenchange", onFullscreenChange);
   }, []);
 
   // Check for mic in the webcam stream
@@ -226,7 +382,9 @@ export default function ProctoringSetupPage() {
     }
     const checkMic = () => {
       const streams = getMediaStreams();
-      const hasAudio = streams.webcam?.getAudioTracks?.()?.some((t) => t.readyState === 'live');
+      const hasAudio = streams.webcam
+        ?.getAudioTracks?.()
+        ?.some((t) => t.readyState === "live");
       if (hasAudio) {
         setMicReady(true);
         if (micCheckIntervalRef.current) {
@@ -256,59 +414,83 @@ export default function ProctoringSetupPage() {
   }, [webcamReady]);
 
   const stepKeys = [];
-  stepKeys.push('permissions');
+  stepKeys.push("permissions");
 
   // Camera step: show for AI mode always; for non-AI only when instructor explicitly enables it
-  const showCameraStep = aiProctoringEnabled
-    || proctoringPolicy?.optionalWebcamRequired === true;
+  const showCameraStep =
+    aiProctoringEnabled || proctoringPolicy?.optionalWebcamRequired === true;
   if (showCameraStep) {
-    stepKeys.push('camera');
+    stepKeys.push("camera");
   }
 
   // Screen step: show for AI mode always; for non-AI only when instructor explicitly enables it
-  const showScreenStep = aiProctoringEnabled
-    || proctoringPolicy?.optionalScreenSharingRequired === true;
+  const showScreenStep =
+    aiProctoringEnabled ||
+    proctoringPolicy?.optionalScreenSharingRequired === true;
   if (showScreenStep) {
-    stepKeys.push('screen');
+    stepKeys.push("screen");
   }
 
   // Fullscreen step: only if instructor enabled fullscreen requirement
   if (proctoringPolicy?.fullscreenRequired !== false) {
-    stepKeys.push('fullscreen');
+    stepKeys.push("fullscreen");
   }
 
   // Identity step: only for AI-proctored when identity verification is enabled
   if (aiProctoringEnabled && proctoringPolicy?.identityVerification !== false) {
-    stepKeys.push('identity');
+    stepKeys.push("identity");
   }
-  stepKeys.push('ready');
+  stepKeys.push("ready");
 
   const stepLabels = {
-    permissions: 'Permissions',
-    camera: 'Camera & Mic',
-    screen: 'Screen Share',
-    fullscreen: 'Fullscreen',
-    identity: 'Identity Check',
-    ready: 'Ready',
+    permissions: "Permissions",
+    camera: "Camera & Mic",
+    screen: "Screen Share",
+    fullscreen: "Fullscreen",
+    identity: "Identity Check",
+    ready: "Ready",
   };
   const steps = stepKeys.map((key) => ({ key, label: stepLabels[key] }));
 
   const preAssessmentChecks = {
-    secureContext: { passed: secureContext, label: 'HTTPS / Secure Context' },
-    cameraApi: { passed: mediaSupport.webcam, label: 'Camera API available' },
-    screenApi: { passed: mediaSupport.screen, label: 'Screen Share API available' },
-    cookiesEnabled: { passed: browserInfo.cookiesEnabled !== false, label: 'Cookies enabled' },
-    webcamPermission: { passed: camPermission !== 'denied', label: 'Camera permission granted' },
-    micPermission: { passed: micPermission !== 'denied', label: 'Microphone permission granted' },
+    secureContext: { passed: secureContext, label: "HTTPS / Secure Context" },
+    cameraApi: { passed: mediaSupport.webcam, label: "Camera API available" },
+    screenApi: {
+      passed: mediaSupport.screen,
+      label: "Screen Share API available",
+    },
+    cookiesEnabled: {
+      passed: browserInfo.cookiesEnabled !== false,
+      label: "Cookies enabled",
+    },
+    webcamPermission: {
+      passed: camPermission !== "denied",
+      label: "Camera permission granted",
+    },
+    micPermission: {
+      passed: micPermission !== "denied",
+      label: "Microphone permission granted",
+    },
   };
 
-  const allPreChecksPassed = Object.values(preAssessmentChecks).every((c) => c.passed);
+  const allPreChecksPassed = Object.values(preAssessmentChecks).every(
+    (c) => c.passed,
+  );
 
   const handleStartSetup = async () => {
     if (startInFlight.current) return;
     startInFlight.current = true;
     setStartAttempted(true);
     try {
+      if (completedResult?.resultId) {
+        toast(
+          "You have already completed this assessment. Showing your result.",
+        );
+        navigate(`/student/assessment/${assessmentId}/result`, {
+          replace: true,
+        });
+        return;
+      }
       await startSession();
     } finally {
       startInFlight.current = false;
@@ -331,22 +513,22 @@ export default function ProctoringSetupPage() {
 
   // Step 0: Permissions → go to next step
   const handlePermissionsDone = () => {
-    advanceToStep('permissions');
+    advanceToStep("permissions");
   };
 
   // Camera & Mic
   const handleCameraMicDone = () => {
-    advanceToStep('camera');
+    advanceToStep("camera");
   };
 
   // Screen Share
   const handleScreenDone = () => {
-    advanceToStep('screen');
+    advanceToStep("screen");
   };
 
   // Fullscreen step
   const handleFullscreenDone = () => {
-    advanceToStep('fullscreen');
+    advanceToStep("fullscreen");
   };
 
   const handleRequestFullscreen = () => {
@@ -355,7 +537,9 @@ export default function ProctoringSetupPage() {
     // If fullscreen doesn't happen within 3s, allow proceeding anyway
     setTimeout(() => {
       if (!document.fullscreenElement) {
-        toast('Fullscreen could not be activated automatically. You will be prompted again during the exam.');
+        toast(
+          "Fullscreen could not be activated automatically. You will be prompted again during the exam.",
+        );
       }
     }, 3000);
   };
@@ -371,14 +555,16 @@ export default function ProctoringSetupPage() {
           setStartingExam(false);
           return;
         }
-        toast.success('All checks passed! Waiting for faculty approval to begin...');
-        setCurrentStep(findStepIndex('ready'));
+        toast.success(
+          "All checks passed! Waiting for faculty approval to begin...",
+        );
+        setCurrentStep(findStepIndex("ready"));
         return;
       }
 
       // For non-AI: start the approved session and navigate to exam
       if (!session?.sessionId) {
-        toast.error('Session not created. Please retry setup.');
+        toast.error("Session not created. Please retry setup.");
         setStartingExam(false);
         return;
       }
@@ -386,7 +572,7 @@ export default function ProctoringSetupPage() {
       const data = await startApprovedSession(session.sessionId);
       const sessionToken = data.sessionToken;
 
-      toast.success('All checks passed! Starting assessment...');
+      toast.success("All checks passed! Starting assessment...");
       navigatedToExamRef.current = true;
       navigate(`/student/assessment/${assessmentId}/exam`, {
         state: {
@@ -397,22 +583,30 @@ export default function ProctoringSetupPage() {
         replace: true,
       });
     } catch (err) {
-      toast.error(err?.response?.data?.message || err?.message || 'Failed to start assessment');
+      toast.error(
+        err?.response?.data?.message ||
+          err?.message ||
+          "Failed to start assessment",
+      );
       setStartingExam(false);
     }
   };
 
   const statusMessage = {
     IDLE: 'Setup is ready. Click "Begin Setup" below.',
-    STARTING: 'Initializing webcam and session...',
-    WEBCAM_DENIED: 'Webcam access was denied. Please allow camera permissions and try again.',
-    MEDIA_SETUP_REQUIRED: 'Screen sharing is required for proctored exams. Please allow permissions and retry.',
-    IDENTITY_CHECK_FAILED: 'Identity verification failed. Ensure good lighting, center your face, and retry.',
-    PENDING_APPROVAL: 'All checks passed! Your session is pending faculty approval. Please wait...',
-    APPROVED: 'Session approved! Starting exam...',
-    REJECTED: 'Your session was rejected by faculty.',
-    TERMINATED: 'Your session was terminated.',
-    ERROR: 'Setup failed. Please check the details below and retry.',
+    STARTING: "Initializing webcam and session...",
+    WEBCAM_DENIED:
+      "Webcam access was denied. Please allow camera permissions and try again.",
+    MEDIA_SETUP_REQUIRED:
+      "Screen sharing is required for proctored exams. Please allow permissions and retry.",
+    IDENTITY_CHECK_FAILED:
+      "Identity verification failed. Ensure good lighting, center your face, and retry.",
+    PENDING_APPROVAL:
+      "All checks passed! Your session is pending faculty approval. Please wait...",
+    APPROVED: "Session approved! Starting exam...",
+    REJECTED: "Your session was rejected by faculty.",
+    TERMINATED: "Your session was terminated.",
+    ERROR: "Setup failed. Please check the details below and retry.",
   };
 
   if (loadingAssessment || loadingPolicy) {
@@ -420,7 +614,9 @@ export default function ProctoringSetupPage() {
       <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-slate-50 to-indigo-50">
         <div className="text-center">
           <Loader2 className="h-10 w-10 animate-spin text-indigo-500 mx-auto" />
-          <p className="mt-3 text-sm text-gray-500">Loading assessment details...</p>
+          <p className="mt-3 text-sm text-gray-500">
+            Loading assessment details...
+          </p>
         </div>
       </div>
     );
@@ -431,26 +627,34 @@ export default function ProctoringSetupPage() {
 
   // Determine if current step requirements are met
   const isCameraRequired = aiProctoringEnabled;
-  const isCameraOptional = !aiProctoringEnabled && proctoringPolicy?.optionalWebcamRequired === true;
+  const isCameraOptional =
+    !aiProctoringEnabled && proctoringPolicy?.optionalWebcamRequired === true;
   const isScreenRequired = aiProctoringEnabled;
-  const isScreenOptional = !aiProctoringEnabled && proctoringPolicy?.optionalScreenSharingRequired === true;
+  const isScreenOptional =
+    !aiProctoringEnabled &&
+    proctoringPolicy?.optionalScreenSharingRequired === true;
 
   const stepRequirementsMet = () => {
     const stepKey = steps[currentStep]?.key;
     switch (stepKey) {
-      case 'permissions': return true;
-      case 'camera': {
+      case "permissions":
+        return true;
+      case "camera": {
         if (isCameraRequired) return webcamReady;
         return true; // optional or not required — can skip
       }
-      case 'screen': {
+      case "screen": {
         if (isScreenRequired) return screenReady;
         return true; // optional or not required — can skip
       }
-      case 'fullscreen': return isFullscreen || fullscreenRequested;
-      case 'identity': return identityVerification.verified === true;
-      case 'ready': return true;
-      default: return false;
+      case "fullscreen":
+        return isFullscreen || fullscreenRequested;
+      case "identity":
+        return identityVerification.verified === true;
+      case "ready":
+        return true;
+      default:
+        return false;
     }
   };
 
@@ -461,27 +665,37 @@ export default function ProctoringSetupPage() {
   const handleNextStep = () => {
     const stepKey = steps[currentStep]?.key;
     switch (stepKey) {
-      case 'permissions':
+      case "permissions":
         if (!startAttempted) {
-          handleStartSetup().then(() => {
-            const nextIdx = findStepIndex('camera') >= 0 ? findStepIndex('camera') : findStepIndex('screen');
-            setTimeout(() => setCurrentStep(Math.max(1, nextIdx)), 500);
-          }).catch(err => console.error('[ProctoringSetupPage] handleStartSetup failed', err));
+          handleStartSetup()
+            .then(() => {
+              const nextIdx =
+                findStepIndex("camera") >= 0
+                  ? findStepIndex("camera")
+                  : findStepIndex("screen");
+              setTimeout(() => setCurrentStep(Math.max(1, nextIdx)), 500);
+            })
+            .catch((err) =>
+              console.error(
+                "[ProctoringSetupPage] handleStartSetup failed",
+                err,
+              ),
+            );
           return;
         }
-        advanceToStep('permissions');
+        advanceToStep("permissions");
         break;
-      case 'camera':
+      case "camera":
         handleCameraMicDone();
         break;
-      case 'screen':
+      case "screen":
         handleScreenDone();
         break;
-      case 'fullscreen':
+      case "fullscreen":
         handleFullscreenDone();
         break;
-      case 'identity':
-        setCurrentStep(findStepIndex('ready'));
+      case "identity":
+        setCurrentStep(findStepIndex("ready"));
         break;
       default:
         break;
@@ -492,25 +706,83 @@ export default function ProctoringSetupPage() {
     const stepKey = steps[currentStep]?.key;
 
     switch (stepKey) {
-      case 'permissions':
+      case "permissions":
         return (
           <div className="space-y-5">
-            <h2 className="text-base font-semibold text-gray-800">Pre-Assessment System Checks</h2>
+            <h2 className="text-base font-semibold text-gray-800">
+              Pre-Assessment System Checks
+            </h2>
             <div className="grid gap-3 sm:grid-cols-2">
-              <CheckCard icon={Shield} label="Secure Context (HTTPS)" checked={secureContext} detail={secureContext ? 'Connection is secure' : 'Camera/screen require HTTPS'} />
-              <CheckCard icon={Camera} label="Camera API Available" checked={mediaSupport.webcam} detail={mediaSupport.webcam ? 'getUserMedia supported' : 'Browser not supported'} />
-              <CheckCard icon={Monitor} label="Screen Share API Available" checked={mediaSupport.screen} detail={mediaSupport.screen ? 'getDisplayMedia supported' : 'Browser not supported'} />
-              <CheckCard icon={Mic} label="Microphone Available" checked={micPermission !== 'denied'} detail={micPermission === 'denied' ? 'Microphone access denied' : 'Microphone available'} />
-              <CheckCard icon={Shield} label="Browser Permissions" checked={allPreChecksPassed} detail={allPreChecksPassed ? 'All permissions granted' : 'Some permissions needed'} />
-              <CheckCard icon={Monitor} label="Device Info Captured" checked={!!browserInfo.cookiesEnabled} detail={browserInfo.userAgent ? `${browserInfo.platform || 'Unknown'} browser` : 'Checking...'} />
+              <CheckCard
+                icon={Shield}
+                label="Secure Context (HTTPS)"
+                checked={secureContext}
+                detail={
+                  secureContext
+                    ? "Connection is secure"
+                    : "Camera/screen require HTTPS"
+                }
+              />
+              <CheckCard
+                icon={Camera}
+                label="Camera API Available"
+                checked={mediaSupport.webcam}
+                detail={
+                  mediaSupport.webcam
+                    ? "getUserMedia supported"
+                    : "Browser not supported"
+                }
+              />
+              <CheckCard
+                icon={Monitor}
+                label="Screen Share API Available"
+                checked={mediaSupport.screen}
+                detail={
+                  mediaSupport.screen
+                    ? "getDisplayMedia supported"
+                    : "Browser not supported"
+                }
+              />
+              <CheckCard
+                icon={Mic}
+                label="Microphone Available"
+                checked={micPermission !== "denied"}
+                detail={
+                  micPermission === "denied"
+                    ? "Microphone access denied"
+                    : "Microphone available"
+                }
+              />
+              <CheckCard
+                icon={Shield}
+                label="Browser Permissions"
+                checked={allPreChecksPassed}
+                detail={
+                  allPreChecksPassed
+                    ? "All permissions granted"
+                    : "Some permissions needed"
+                }
+              />
+              <CheckCard
+                icon={Monitor}
+                label="Device Info Captured"
+                checked={!!browserInfo.cookiesEnabled}
+                detail={
+                  browserInfo.userAgent
+                    ? `${browserInfo.platform || "Unknown"} browser`
+                    : "Checking..."
+                }
+              />
             </div>
             {!allPreChecksPassed && (
               <div className="rounded-lg bg-amber-50 border border-amber-200 p-4">
                 <div className="flex items-start gap-2">
                   <AlertTriangle className="h-4 w-4 text-amber-600 mt-0.5 shrink-0" />
                   <p className="text-xs text-amber-800">
-                    Some system requirements are not met. The assessment may still work, but certain features might be unavailable.
-                    For the best experience, use a modern browser (Chrome, Edge, or Firefox) with HTTPS or localhost.
+                    Some system requirements are not met. The assessment may
+                    still work, but certain features might be unavailable. For
+                    the best experience, use a modern browser (Chrome, Edge, or
+                    Firefox) with HTTPS or localhost.
                   </p>
                 </div>
               </div>
@@ -518,41 +790,78 @@ export default function ProctoringSetupPage() {
           </div>
         );
 
-      case 'camera':
+      case "camera":
         return (
           <div className="space-y-5">
-            <h2 className="text-base font-semibold text-gray-800">Camera & Microphone Check</h2>
+            <h2 className="text-base font-semibold text-gray-800">
+              Camera & Microphone Check
+            </h2>
             <div className="rounded-xl bg-gray-900 aspect-video flex items-center justify-center overflow-hidden relative">
               {webcamReady ? (
                 <>
-                  <video ref={videoRef} autoPlay playsInline muted className="w-full h-full object-cover" />
+                  <video
+                    ref={videoRef}
+                    autoPlay
+                    playsInline
+                    muted
+                    className="w-full h-full object-cover"
+                  />
                   <div className="absolute top-2 left-2 flex items-center gap-1.5 rounded-full bg-black/60 px-2.5 py-1 text-[10px] text-white">
                     <Camera className="h-3 w-3" /> Live Preview
                   </div>
                   <div className="absolute top-2 right-2 flex items-center gap-1.5 rounded-full bg-black/60 px-2.5 py-1 text-[10px] text-white">
-                    {streamHealth === 'HEALTHY' ? <Wifi className="h-3 w-3 text-green-400" /> : <WifiOff className="h-3 w-3 text-red-400" />}
-                    {streamHealth === 'HEALTHY' ? 'Connected' : 'Disconnected'}
+                    {streamHealth === "HEALTHY" ? (
+                      <Wifi className="h-3 w-3 text-green-400" />
+                    ) : (
+                      <WifiOff className="h-3 w-3 text-red-400" />
+                    )}
+                    {streamHealth === "HEALTHY" ? "Connected" : "Disconnected"}
                   </div>
                 </>
               ) : (
                 <div className="text-center text-gray-400">
                   <Camera className="mx-auto h-14 w-14 mb-2 opacity-50" />
                   <p className="text-sm">Camera preview will appear here</p>
-                  <p className="text-xs text-gray-500 mt-1">Once you begin setup</p>
+                  <p className="text-xs text-gray-500 mt-1">
+                    Once you begin setup
+                  </p>
                 </div>
               )}
               <canvas ref={canvasRef} className="hidden" />
             </div>
 
             <div className="grid gap-3 sm:grid-cols-2">
-              <CheckCard icon={Camera} label="Webcam" checked={webcamReady} loading={status === 'STARTING'} error={!webcamReady && status === 'WEBCAM_DENIED'} detail={webcamReady ? 'Camera is active' : (mediaErrors?.webcam?.message || 'Not started')} onRetry={handleStartSetup} />
-              <CheckCard icon={Mic} label="Microphone" checked={micReady} detail={micReady ? 'Microphone is active' : (mediaErrors?.webcam?.message || 'Checking...')} />
+              <CheckCard
+                icon={Camera}
+                label="Webcam"
+                checked={webcamReady}
+                loading={status === "STARTING"}
+                error={!webcamReady && status === "WEBCAM_DENIED"}
+                detail={
+                  webcamReady
+                    ? "Camera is active"
+                    : mediaErrors?.webcam?.message || "Not started"
+                }
+                onRetry={handleStartSetup}
+              />
+              <CheckCard
+                icon={Mic}
+                label="Microphone"
+                checked={micReady}
+                detail={
+                  micReady
+                    ? "Microphone is active"
+                    : mediaErrors?.webcam?.message || "Checking..."
+                }
+              />
             </div>
 
             {webcamReady && !micReady && (
               <div className="rounded-lg bg-amber-50 border border-amber-200 p-3 text-xs text-amber-700">
                 <AlertTriangle className="h-3.5 w-3.5 inline mr-1" />
-                Microphone access was not granted or unavailable. Audio monitoring will be disabled, but the assessment can still proceed.
+                Microphone access was not granted or unavailable. Audio
+                monitoring will be disabled, but the assessment can still
+                proceed.
               </div>
             )}
 
@@ -563,7 +872,11 @@ export default function ProctoringSetupPage() {
                   disabled={startInFlight.current}
                   className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-6 py-3 text-sm font-semibold text-white shadow-sm hover:bg-indigo-700 disabled:opacity-50 transition"
                 >
-                  {startInFlight.current ? <Loader2 className="h-4 w-4 animate-spin" /> : <Camera className="h-4 w-4" />}
+                  {startInFlight.current ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Camera className="h-4 w-4" />
+                  )}
                   Start Camera
                 </button>
               </div>
@@ -571,17 +884,35 @@ export default function ProctoringSetupPage() {
           </div>
         );
 
-      case 'screen':
+      case "screen":
         return (
           <div className="space-y-5">
-            <h2 className="text-base font-semibold text-gray-800">Screen Sharing</h2>
+            <h2 className="text-base font-semibold text-gray-800">
+              Screen Sharing
+            </h2>
             <div className="rounded-lg bg-gray-50 border border-gray-200 p-6 text-center">
               <Monitor className="mx-auto h-16 w-16 text-gray-300 mb-3" />
-              <p className="text-sm text-gray-600 mb-1">Screen sharing is required to monitor your assessment activity.</p>
-              <p className="text-xs text-gray-500">You will be prompted to choose which screen or window to share.</p>
+              <p className="text-sm text-gray-600 mb-1">
+                Screen sharing is required to monitor your assessment activity.
+              </p>
+              <p className="text-xs text-gray-500">
+                You will be prompted to choose which screen or window to share.
+              </p>
             </div>
 
-            <CheckCard icon={Monitor} label="Screen Sharing" checked={screenReady} loading={status === 'STARTING'} error={!screenReady && status === 'MEDIA_SETUP_REQUIRED'} detail={screenReady ? 'Screen is being shared' : (mediaErrors?.screen?.message || 'Not started')} onRetry={handleStartSetup} />
+            <CheckCard
+              icon={Monitor}
+              label="Screen Sharing"
+              checked={screenReady}
+              loading={status === "STARTING"}
+              error={!screenReady && status === "MEDIA_SETUP_REQUIRED"}
+              detail={
+                screenReady
+                  ? "Screen is being shared"
+                  : mediaErrors?.screen?.message || "Not started"
+              }
+              onRetry={handleStartSetup}
+            />
 
             {!screenReady && startAttempted && (
               <div className="flex justify-end">
@@ -590,7 +921,11 @@ export default function ProctoringSetupPage() {
                   disabled={startInFlight.current}
                   className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-6 py-3 text-sm font-semibold text-white shadow-sm hover:bg-indigo-700 disabled:opacity-50 transition"
                 >
-                  {startInFlight.current ? <Loader2 className="h-4 w-4 animate-spin" /> : <Monitor className="h-4 w-4" />}
+                  {startInFlight.current ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Monitor className="h-4 w-4" />
+                  )}
                   Share Screen
                 </button>
               </div>
@@ -598,18 +933,30 @@ export default function ProctoringSetupPage() {
           </div>
         );
 
-      case 'fullscreen':
+      case "fullscreen":
         return (
           <div className="space-y-5">
-            <h2 className="text-base font-semibold text-gray-800">Fullscreen Mode</h2>
+            <h2 className="text-base font-semibold text-gray-800">
+              Fullscreen Mode
+            </h2>
             <div className="rounded-lg bg-gray-50 border border-gray-200 p-6 text-center">
               <Maximize2 className="mx-auto h-16 w-16 text-gray-300 mb-3" />
-              <p className="text-sm text-gray-600 mb-1">The assessment requires fullscreen mode to prevent distractions.</p>
-              <p className="text-xs text-gray-500">Click the button below to enter fullscreen. We'll verify it's active before proceeding.</p>
+              <p className="text-sm text-gray-600 mb-1">
+                The assessment requires fullscreen mode to prevent distractions.
+              </p>
+              <p className="text-xs text-gray-500">
+                Click the button below to enter fullscreen. We'll verify it's
+                active before proceeding.
+              </p>
             </div>
 
             {isFullscreen ? (
-              <CheckCard icon={Maximize2} label="Fullscreen" checked={true} detail="Fullscreen is active" />
+              <CheckCard
+                icon={Maximize2}
+                label="Fullscreen"
+                checked={true}
+                detail="Fullscreen is active"
+              />
             ) : (
               <div className="flex justify-center">
                 <button
@@ -617,7 +964,9 @@ export default function ProctoringSetupPage() {
                   className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-6 py-3 text-sm font-semibold text-white shadow-sm hover:bg-indigo-700 transition"
                 >
                   <Maximize2 className="h-4 w-4" />
-                  {fullscreenRequested ? 'Retry Fullscreen' : 'Enter Fullscreen'}
+                  {fullscreenRequested
+                    ? "Retry Fullscreen"
+                    : "Enter Fullscreen"}
                 </button>
               </div>
             )}
@@ -625,22 +974,34 @@ export default function ProctoringSetupPage() {
             {fullscreenRequested && !isFullscreen && (
               <div className="rounded-lg bg-amber-50 border border-amber-200 p-3 text-xs text-amber-700">
                 <AlertTriangle className="h-3.5 w-3.5 inline mr-1" />
-                Fullscreen could not be activated. You can proceed, but fullscreen will be enforced during the exam.
+                Fullscreen could not be activated. You can proceed, but
+                fullscreen will be enforced during the exam.
               </div>
             )}
           </div>
         );
 
-      case 'identity':
+      case "identity":
         return (
           <div className="space-y-5">
-            <h2 className="text-base font-semibold text-gray-800">Identity Verification</h2>
-            <p className="text-xs text-gray-500">We need to verify your identity by matching your face with your profile photo. Make sure your face is well-lit and centered.</p>
+            <h2 className="text-base font-semibold text-gray-800">
+              Identity Verification
+            </h2>
+            <p className="text-xs text-gray-500">
+              We need to verify your identity by matching your face with your
+              profile photo. Make sure your face is well-lit and centered.
+            </p>
 
             <div className="rounded-xl bg-gray-900 aspect-video flex items-center justify-center overflow-hidden relative">
               {webcamReady ? (
                 <>
-                  <video ref={videoRef} autoPlay playsInline muted className="w-full h-full object-cover" />
+                  <video
+                    ref={videoRef}
+                    autoPlay
+                    playsInline
+                    muted
+                    className="w-full h-full object-cover"
+                  />
                   <div className="absolute top-2 left-2 flex items-center gap-1.5 rounded-full bg-black/60 px-2.5 py-1 text-[10px] text-white">
                     <Camera className="h-3 w-3" /> Face Capture
                   </div>
@@ -650,8 +1011,18 @@ export default function ProctoringSetupPage() {
                   </div>
                   <div className="absolute bottom-2 left-2 right-2 flex items-center gap-2 bg-black/60 rounded-lg px-3 py-2 text-[10px] text-white">
                     <div className="flex items-center gap-1.5">
-                      <div className={`h-2 w-2 rounded-full ${identityVerification.verified === true ? 'bg-emerald-400' : identityVerification.verified === false ? 'bg-red-400' : status === 'VERIFYING_IDENTITY' ? 'bg-amber-400 animate-pulse' : 'bg-gray-400'}`} />
-                      <span>{identityVerification.verified === true ? 'Verified' : identityVerification.verified === false ? 'Failed' : status === 'VERIFYING_IDENTITY' ? 'Verifying...' : 'Ready'}</span>
+                      <div
+                        className={`h-2 w-2 rounded-full ${identityVerification.verified === true ? "bg-emerald-400" : identityVerification.verified === false ? "bg-red-400" : status === "VERIFYING_IDENTITY" ? "bg-amber-400 animate-pulse" : "bg-gray-400"}`}
+                      />
+                      <span>
+                        {identityVerification.verified === true
+                          ? "Verified"
+                          : identityVerification.verified === false
+                            ? "Failed"
+                            : status === "VERIFYING_IDENTITY"
+                              ? "Verifying..."
+                              : "Ready"}
+                      </span>
                     </div>
                     <div className="text-white/60">•</div>
                     <span>Center face in the dashed guide</span>
@@ -667,43 +1038,71 @@ export default function ProctoringSetupPage() {
 
             {identityVerification.quality && (
               <div className="grid grid-cols-3 gap-2 text-[10px]">
-                <div className={`rounded-lg p-2 text-center ${identityVerification.quality.brightness >= 30 ? 'bg-emerald-50 text-emerald-700' : identityVerification.quality.brightness >= 15 ? 'bg-amber-50 text-amber-700' : 'bg-red-50 text-red-700'}`}>
+                <div
+                  className={`rounded-lg p-2 text-center ${identityVerification.quality.brightness >= 30 ? "bg-emerald-50 text-emerald-700" : identityVerification.quality.brightness >= 15 ? "bg-amber-50 text-amber-700" : "bg-red-50 text-red-700"}`}
+                >
                   <div className="font-semibold">Lighting</div>
-                  <div>{Math.round(identityVerification.quality.brightness)}/255</div>
+                  <div>
+                    {Math.round(identityVerification.quality.brightness)}/255
+                  </div>
                 </div>
-                <div className={`rounded-lg p-2 text-center ${identityVerification.quality.sharpness > 25 ? 'bg-emerald-50 text-emerald-700' : 'bg-red-50 text-red-700'}`}>
+                <div
+                  className={`rounded-lg p-2 text-center ${identityVerification.quality.sharpness > 25 ? "bg-emerald-50 text-emerald-700" : "bg-red-50 text-red-700"}`}
+                >
                   <div className="font-semibold">Sharpness</div>
-                  <div>{identityVerification.quality.sharpness > 25 ? 'Good' : 'Blurry'}</div>
+                  <div>
+                    {identityVerification.quality.sharpness > 25
+                      ? "Good"
+                      : "Blurry"}
+                  </div>
                 </div>
-                <div className={`rounded-lg p-2 text-center ${identityVerification.quality.centerBrightness >= 30 ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'}`}>
+                <div
+                  className={`rounded-lg p-2 text-center ${identityVerification.quality.centerBrightness >= 30 ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-700"}`}
+                >
                   <div className="font-semibold">Face Area</div>
-                  <div>{Math.round(identityVerification.quality.centerBrightness)}/255</div>
+                  <div>
+                    {Math.round(identityVerification.quality.centerBrightness)}
+                    /255
+                  </div>
                 </div>
               </div>
             )}
 
-            {identityVerification.verified === null && identityVerification.confidence === null && !identityVerification.errorCode && (
-              <div className="rounded-lg bg-blue-50 border border-blue-200 p-3 flex items-start gap-2">
-                <Camera className="h-4 w-4 text-blue-600 mt-0.5 shrink-0" />
-                <div className="text-xs text-blue-700">
-                  <p className="font-semibold">Tips for best results:</p>
-                  <ul className="mt-1 space-y-0.5 list-disc list-inside">
-                    <li>Face a window or bright light source for even illumination</li>
-                    <li>Remove hats, masks, or sunglasses</li>
-                    <li>Position your face centered in the dashed guide above</li>
-                    <li>Ensure your full face is visible (not partially cut off)</li>
-                  </ul>
+            {identityVerification.verified === null &&
+              identityVerification.confidence === null &&
+              !identityVerification.errorCode && (
+                <div className="rounded-lg bg-blue-50 border border-blue-200 p-3 flex items-start gap-2">
+                  <Camera className="h-4 w-4 text-blue-600 mt-0.5 shrink-0" />
+                  <div className="text-xs text-blue-700">
+                    <p className="font-semibold">Tips for best results:</p>
+                    <ul className="mt-1 space-y-0.5 list-disc list-inside">
+                      <li>
+                        Face a window or bright light source for even
+                        illumination
+                      </li>
+                      <li>Remove hats, masks, or sunglasses</li>
+                      <li>
+                        Position your face centered in the dashed guide above
+                      </li>
+                      <li>
+                        Ensure your full face is visible (not partially cut off)
+                      </li>
+                    </ul>
+                  </div>
                 </div>
-              </div>
-            )}
+              )}
 
             {identityVerification.verified === true && (
               <div className="rounded-lg bg-emerald-50 border border-emerald-200 p-3 flex items-center gap-3">
                 <CheckCircle className="h-5 w-5 text-emerald-600 shrink-0" />
                 <div>
-                  <p className="text-sm font-semibold text-emerald-800">Identity Verified</p>
+                  <p className="text-sm font-semibold text-emerald-800">
+                    Identity Verified
+                  </p>
                   <p className="text-xs text-emerald-600">
-                    {identityVerification.confidence !== null ? `Confidence: ${(identityVerification.confidence * 100).toFixed(0)}%` : 'Face matched successfully'}
+                    {identityVerification.confidence !== null
+                      ? `Confidence: ${(identityVerification.confidence * 100).toFixed(0)}%`
+                      : "Face matched successfully"}
                   </p>
                 </div>
               </div>
@@ -714,61 +1113,98 @@ export default function ProctoringSetupPage() {
                 <div className="flex items-center gap-2">
                   <XCircle className="h-5 w-5 text-red-600 shrink-0" />
                   <p className="text-sm font-semibold text-red-800">
-                    {identityVerification.errorCode === 'POOR_LIGHTING' && 'Poor Lighting Detected'}
-                    {identityVerification.errorCode === 'LOW_LIGHTING' && 'Low Lighting Conditions'}
-                    {identityVerification.errorCode === 'BLURRY_IMAGE' && 'Blurry Camera Image'}
-                    {identityVerification.errorCode === 'FACE_CAPTURE_FAILED' && 'No Frame Captured'}
-                    {identityVerification.errorCode === 'FACE_NOT_DETECTED' && 'No Face Detected by AI'}
-                    {identityVerification.errorCode === 'IDENTITY_CHECK_FAILED' && 'Face Does Not Match Profile'}
-                    {identityVerification.errorCode === 'AI_SERVICE_UNAVAILABLE' && 'AI Service Unavailable'}
-                    {identityVerification.errorCode === 'RETRY_FAILED' && 'Verification Service Error'}
-                    {identityVerification.errorCode === 'HTTP_503' && 'Identity Service Unavailable'}
-                    {(!identityVerification.errorCode || identityVerification.errorCode === 'SETUP_START_FAILED') && 'Identity Check Failed'}
+                    {identityVerification.errorCode === "POOR_LIGHTING" &&
+                      "Poor Lighting Detected"}
+                    {identityVerification.errorCode === "LOW_LIGHTING" &&
+                      "Low Lighting Conditions"}
+                    {identityVerification.errorCode === "BLURRY_IMAGE" &&
+                      "Blurry Camera Image"}
+                    {identityVerification.errorCode === "FACE_CAPTURE_FAILED" &&
+                      "No Frame Captured"}
+                    {identityVerification.errorCode === "FACE_NOT_DETECTED" &&
+                      "No Face Detected by AI"}
+                    {identityVerification.errorCode ===
+                      "IDENTITY_CHECK_FAILED" && "Face Does Not Match Profile"}
+                    {identityVerification.errorCode ===
+                      "AI_SERVICE_UNAVAILABLE" && "AI Service Unavailable"}
+                    {identityVerification.errorCode === "RETRY_FAILED" &&
+                      "Verification Service Error"}
+                    {identityVerification.errorCode === "HTTP_503" &&
+                      "Identity Service Unavailable"}
+                    {(!identityVerification.errorCode ||
+                      identityVerification.errorCode ===
+                        "SETUP_START_FAILED") &&
+                      "Identity Check Failed"}
                   </p>
                 </div>
                 <p className="text-xs text-red-600 mt-1">
-                  {identityVerification.errorMessage || 'Ensure your face is clearly visible with good lighting, then retry.'}
+                  {identityVerification.errorMessage ||
+                    "Ensure your face is clearly visible with good lighting, then retry."}
                 </p>
 
                 {/* Specific guidance based on error code */}
                 <div className="mt-2 space-y-1 text-xs text-red-600">
-                  {(identityVerification.errorCode === 'POOR_LIGHTING' || identityVerification.errorCode === 'LOW_LIGHTING') && (
+                  {(identityVerification.errorCode === "POOR_LIGHTING" ||
+                    identityVerification.errorCode === "LOW_LIGHTING") && (
                     <>
-                      <p>• Move to a well-lit area or face a window for natural light</p>
+                      <p>
+                        • Move to a well-lit area or face a window for natural
+                        light
+                      </p>
                       <p>• Avoid backlight (light source behind you)</p>
                       <p>• Remove objects casting shadows on your face</p>
                     </>
                   )}
-                  {identityVerification.errorCode === 'BLURRY_IMAGE' && (
+                  {identityVerification.errorCode === "BLURRY_IMAGE" && (
                     <>
                       <p>• Hold still and avoid sudden movements</p>
                       <p>• Ensure your camera lens is clean</p>
                       <p>• Move closer to the camera for better detail</p>
                     </>
                   )}
-                  {identityVerification.errorCode === 'FACE_CAPTURE_FAILED' && (
+                  {identityVerification.errorCode === "FACE_CAPTURE_FAILED" && (
                     <>
-                      <p>• Ensure your face is clearly visible in the camera frame</p>
-                      <p>• Remove masks, sunglasses, or items covering your face</p>
+                      <p>
+                        • Ensure your face is clearly visible in the camera
+                        frame
+                      </p>
+                      <p>
+                        • Remove masks, sunglasses, or items covering your face
+                      </p>
                       <p>• Position yourself in the center of the frame</p>
                     </>
                   )}
-                  {identityVerification.errorCode === 'IDENTITY_CHECK_FAILED' && identityVerification.confidence !== null && (
-                    <>
-                      <p>• Ensure your face is well-lit and clearly visible</p>
-                      <p>• Remove glasses or adjust to reduce glare</p>
-                      <p>• Your profile photo may need to be updated if you appearance has changed</p>
-                      {identityVerification.threshold !== null && (
-                        <p className="mt-1 font-medium">
-                          Match confidence: {(identityVerification.confidence * 100).toFixed(0)}% (requires {(identityVerification.threshold * 100).toFixed(0)}%)
+                  {identityVerification.errorCode === "IDENTITY_CHECK_FAILED" &&
+                    identityVerification.confidence !== null && (
+                      <>
+                        <p>
+                          • Ensure your face is well-lit and clearly visible
                         </p>
-                      )}
-                    </>
-                  )}
-                  {(!identityVerification.errorCode || identityVerification.errorCode === 'SETUP_START_FAILED') && (
+                        <p>• Remove glasses or adjust to reduce glare</p>
+                        <p>
+                          • Your profile photo may need to be updated if you
+                          appearance has changed
+                        </p>
+                        {identityVerification.threshold !== null && (
+                          <p className="mt-1 font-medium">
+                            Match confidence:{" "}
+                            {(identityVerification.confidence * 100).toFixed(0)}
+                            % (requires{" "}
+                            {(identityVerification.threshold * 100).toFixed(0)}
+                            %)
+                          </p>
+                        )}
+                      </>
+                    )}
+                  {(!identityVerification.errorCode ||
+                    identityVerification.errorCode ===
+                      "SETUP_START_FAILED") && (
                     <>
                       <p>• Position your face centered in the frame</p>
-                      <p>• Ensure even, bright lighting on your face (avoid shadows)</p>
+                      <p>
+                        • Ensure even, bright lighting on your face (avoid
+                        shadows)
+                      </p>
                       <p>• Remove glasses or adjust to reduce glare</p>
                       <p>• Move closer to the camera if you appear too small</p>
                     </>
@@ -788,44 +1224,93 @@ export default function ProctoringSetupPage() {
               </div>
             )}
 
-            {status === 'VERIFYING_IDENTITY' && (
+            {status === "VERIFYING_IDENTITY" && (
               <div className="rounded-lg bg-blue-50 border border-blue-200 p-3 flex items-center gap-3">
                 <Loader2 className="h-4 w-4 animate-spin text-blue-600 shrink-0" />
                 <div>
-                  <p className="text-sm font-medium text-blue-800">Verifying identity...</p>
-                  <p className="text-xs text-blue-600">Capturing and analyzing your face. Please stay still and face the camera.</p>
+                  <p className="text-sm font-medium text-blue-800">
+                    Verifying identity...
+                  </p>
+                  <p className="text-xs text-blue-600">
+                    Capturing and analyzing your face. Please stay still and
+                    face the camera.
+                  </p>
                 </div>
               </div>
             )}
           </div>
         );
 
-      case 'ready':
+      case "ready":
         return (
           <div className="space-y-5">
             <h2 className="text-base font-semibold text-gray-800">
-              {showNonAi ? 'Pre-Checks Complete' : 'All Checks Passed'}
+              {showNonAi ? "Pre-Checks Complete" : "All Checks Passed"}
             </h2>
-            <p className="text-xs text-gray-500">All verification checks have been completed successfully. You can now start the assessment.</p>
+            <p className="text-xs text-gray-500">
+              All verification checks have been completed successfully. You can
+              now start the assessment.
+            </p>
 
             <div className="grid gap-2">
-              <CheckCard icon={Shield} label="Secure Context & Permissions" checked={allPreChecksPassed} detail="Browser requirements met" />
-              {aiProctoringEnabled && <CheckCard icon={Camera} label="Camera & Microphone" checked={webcamReady} detail={webcamReady ? 'Camera active' : 'Not available'} />}
-              <CheckCard icon={Monitor} label="Screen Sharing" checked={screenReady} detail={screenReady ? 'Screen being shared' : 'Not available'} />
-              <CheckCard icon={Maximize2} label="Fullscreen Mode" checked={isFullscreen} detail={isFullscreen ? 'Fullscreen active' : 'Will be enforced during exam'} />
+              <CheckCard
+                icon={Shield}
+                label="Secure Context & Permissions"
+                checked={allPreChecksPassed}
+                detail="Browser requirements met"
+              />
               {aiProctoringEnabled && (
-                <CheckCard icon={Shield} label="Identity Verified" checked={identityVerification.verified === true} detail={identityVerification.verified ? 'Face matched' : 'Not verified'} />
+                <CheckCard
+                  icon={Camera}
+                  label="Camera & Microphone"
+                  checked={webcamReady}
+                  detail={webcamReady ? "Camera active" : "Not available"}
+                />
+              )}
+              <CheckCard
+                icon={Monitor}
+                label="Screen Sharing"
+                checked={screenReady}
+                detail={screenReady ? "Screen being shared" : "Not available"}
+              />
+              <CheckCard
+                icon={Maximize2}
+                label="Fullscreen Mode"
+                checked={isFullscreen}
+                detail={
+                  isFullscreen
+                    ? "Fullscreen active"
+                    : "Will be enforced during exam"
+                }
+              />
+              {aiProctoringEnabled && (
+                <CheckCard
+                  icon={Shield}
+                  label="Identity Verified"
+                  checked={identityVerification.verified === true}
+                  detail={
+                    identityVerification.verified
+                      ? "Face matched"
+                      : "Not verified"
+                  }
+                />
               )}
             </div>
 
-            <div className={`rounded-lg p-4 text-center ${status === 'PENDING_APPROVAL' ? 'bg-blue-50' : status === 'APPROVED' || status === 'IN_PROGRESS' ? 'bg-emerald-50' : status === 'ERROR' || status?.includes('FAILED') ? 'bg-red-50' : 'bg-gray-50'}`}>
-              {status === 'STARTING' || status === 'PENDING_APPROVAL' ? (
+            <div
+              className={`rounded-lg p-4 text-center ${status === "PENDING_APPROVAL" ? "bg-blue-50" : status === "APPROVED" || status === "IN_PROGRESS" ? "bg-emerald-50" : status === "ERROR" || status?.includes("FAILED") ? "bg-red-50" : "bg-gray-50"}`}
+            >
+              {status === "STARTING" || status === "PENDING_APPROVAL" ? (
                 <div className="flex items-center justify-center gap-2">
                   <Loader2 className="h-4 w-4 animate-spin text-blue-600" />
-                  <span className="text-sm font-medium text-blue-700">{statusMessage[status] || status}</span>
+                  <span className="text-sm font-medium text-blue-700">
+                    {statusMessage[status] || status}
+                  </span>
                 </div>
               ) : (
-                <span className={`text-sm font-medium ${status === 'ERROR' || status?.includes('FAILED') ? 'text-red-700' : status === 'APPROVED' || status === 'IN_PROGRESS' ? 'text-emerald-700' : 'text-gray-600'}`}>
+                <span
+                  className={`text-sm font-medium ${status === "ERROR" || status?.includes("FAILED") ? "text-red-700" : status === "APPROVED" || status === "IN_PROGRESS" ? "text-emerald-700" : "text-gray-600"}`}
+                >
                   {statusMessage[status] || status}
                 </span>
               )}
@@ -833,21 +1318,35 @@ export default function ProctoringSetupPage() {
 
             {pendingViolations.length > 0 && (
               <div>
-                <h3 className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2">Recent Events</h3>
+                <h3 className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2">
+                  Recent Events
+                </h3>
                 <div className="space-y-1.5 max-h-32 overflow-y-auto">
-                  {pendingViolations.map((v, i) => <ViolationAlert key={i} violation={v} />)}
+                  {pendingViolations.map((v, i) => (
+                    <ViolationAlert key={i} violation={v} />
+                  ))}
                 </div>
               </div>
             )}
 
             <div className="flex flex-wrap gap-3 justify-end">
-              {(status === 'WEBCAM_DENIED' || status === 'MEDIA_SETUP_REQUIRED' || status === 'ERROR' || status === 'IDENTITY_CHECK_FAILED') && (
-                <button onClick={handleStartSetup} disabled={startInFlight.current} className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-6 py-3 text-sm font-semibold text-white shadow-sm hover:bg-indigo-700 disabled:opacity-50 transition">
+              {(status === "WEBCAM_DENIED" ||
+                status === "MEDIA_SETUP_REQUIRED" ||
+                status === "ERROR" ||
+                status === "IDENTITY_CHECK_FAILED") && (
+                <button
+                  onClick={handleStartSetup}
+                  disabled={startInFlight.current}
+                  className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-6 py-3 text-sm font-semibold text-white shadow-sm hover:bg-indigo-700 disabled:opacity-50 transition"
+                >
                   <RefreshCw className="h-4 w-4" /> Retry Setup
                 </button>
               )}
-              {status === 'REJECTED' && (
-                <button onClick={() => navigate('/student/assessments')} className="inline-flex items-center gap-2 rounded-xl bg-gray-600 px-6 py-3 text-sm font-semibold text-white shadow-sm hover:bg-gray-700 transition">
+              {status === "REJECTED" && (
+                <button
+                  onClick={() => navigate("/student/assessments")}
+                  className="inline-flex items-center gap-2 rounded-xl bg-gray-600 px-6 py-3 text-sm font-semibold text-white shadow-sm hover:bg-gray-700 transition"
+                >
                   Back to Assessments
                 </button>
               )}
@@ -864,20 +1363,32 @@ export default function ProctoringSetupPage() {
     <div className="min-h-screen bg-gradient-to-br from-slate-50 to-indigo-50/30 p-4 md:p-6">
       <div className="mx-auto max-w-3xl">
         <div className="bg-white rounded-2xl shadow-lg border border-gray-100 overflow-hidden">
-          <div className={`px-6 py-5 ${showNonAi ? 'bg-emerald-600' : 'bg-indigo-600'}`}>
+          <div
+            className={`px-6 py-5 ${showNonAi ? "bg-emerald-600" : "bg-indigo-600"}`}
+          >
             <div className="flex items-center gap-3">
               <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-white/20">
                 <Shield className="h-6 w-6 text-white" />
               </div>
               <div className="flex-1">
-                <h1 className="text-lg font-bold text-white">{showNonAi ? 'Assessment Pre-Checks' : 'Proctored Exam Setup'}</h1>
-                <p className={`text-sm ${showNonAi ? 'text-emerald-100' : 'text-indigo-200'}`}>{assessment?.title || 'Assessment'}</p>
+                <h1 className="text-lg font-bold text-white">
+                  {showNonAi ? "Assessment Pre-Checks" : "Proctored Exam Setup"}
+                </h1>
+                <p
+                  className={`text-sm ${showNonAi ? "text-emerald-100" : "text-indigo-200"}`}
+                >
+                  {assessment?.title || "Assessment"}
+                </p>
               </div>
               {showNonAi && (
-                <span className="rounded-full bg-emerald-500/30 px-3 py-1 text-[10px] font-semibold text-white">Non-AI Proctored</span>
+                <span className="rounded-full bg-emerald-500/30 px-3 py-1 text-[10px] font-semibold text-white">
+                  Non-AI Proctored
+                </span>
               )}
               {aiProctoringEnabled && (
-                <span className="rounded-full bg-indigo-500/30 px-3 py-1 text-[10px] font-semibold text-white">AI Proctored</span>
+                <span className="rounded-full bg-indigo-500/30 px-3 py-1 text-[10px] font-semibold text-white">
+                  AI Proctored
+                </span>
               )}
             </div>
           </div>
@@ -889,10 +1400,19 @@ export default function ProctoringSetupPage() {
               <div className="mb-4 rounded-lg bg-yellow-50 border border-yellow-200 p-4 flex items-start gap-3">
                 <AlertTriangle className="h-5 w-5 text-yellow-600 mt-0.5 shrink-0" />
                 <div>
-                  <p className="text-sm font-medium text-yellow-800">Faculty Warning</p>
-                  <p className="text-sm text-yellow-700 mt-1">{warningMessage}</p>
+                  <p className="text-sm font-medium text-yellow-800">
+                    Faculty Warning
+                  </p>
+                  <p className="text-sm text-yellow-700 mt-1">
+                    {warningMessage}
+                  </p>
                 </div>
-                <button onClick={() => setWarningMessage(null)} className="ml-auto text-yellow-500 hover:text-yellow-700"><XCircle className="h-4 w-4" /></button>
+                <button
+                  onClick={() => setWarningMessage(null)}
+                  className="ml-auto text-yellow-500 hover:text-yellow-700"
+                >
+                  <XCircle className="h-4 w-4" />
+                </button>
               </div>
             )}
 
@@ -913,11 +1433,15 @@ export default function ProctoringSetupPage() {
                   disabled={!canProceed}
                   className={`inline-flex items-center gap-2 rounded-xl px-6 py-2.5 text-sm font-semibold shadow-sm transition ${
                     canProceed
-                      ? 'bg-indigo-600 text-white hover:bg-indigo-700'
-                      : 'bg-gray-200 text-gray-400 cursor-not-allowed'
+                      ? "bg-indigo-600 text-white hover:bg-indigo-700"
+                      : "bg-gray-200 text-gray-400 cursor-not-allowed"
                   }`}
                 >
-                  {steps[currentStep]?.key === 'screen' && !screenReady && !isScreenRequired ? 'Skip (Optional)' : 'Continue'}
+                  {steps[currentStep]?.key === "screen" &&
+                  !screenReady &&
+                  !isScreenRequired
+                    ? "Skip (Optional)"
+                    : "Continue"}
                   <ChevronRight className="h-4 w-4" />
                 </button>
               </div>
@@ -926,9 +1450,10 @@ export default function ProctoringSetupPage() {
             {/* "Start Assessment" button on Ready step */}
             {isReadyStep && (
               <div className="flex flex-col items-center gap-3 mt-6 pt-4 border-t border-gray-100">
-                {status === 'PENDING_APPROVAL' && aiProctoringEnabled ? (
+                {status === "PENDING_APPROVAL" && aiProctoringEnabled ? (
                   <div className="flex items-center gap-2 text-sm text-yellow-600 bg-yellow-50 rounded-lg px-6 py-3">
-                    <Clock className="h-4 w-4" /> Waiting for instructor approval...
+                    <Clock className="h-4 w-4" /> Waiting for instructor
+                    approval...
                   </div>
                 ) : (
                   <button
@@ -936,12 +1461,19 @@ export default function ProctoringSetupPage() {
                     disabled={startingExam}
                     className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-8 py-3 text-sm font-semibold text-white shadow-sm hover:bg-emerald-700 disabled:opacity-50 transition"
                   >
-                    {startingExam ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle className="h-4 w-4" />}
-                    {startingExam ? 'Starting...' : 'Start Assessment'}
+                    {startingExam ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <CheckCircle className="h-4 w-4" />
+                    )}
+                    {startingExam ? "Starting..." : "Start Assessment"}
                   </button>
                 )}
                 {!aiProctoringEnabled && (
-                  <p className="text-[10px] text-gray-400">All verification checks passed. Click to begin your assessment.</p>
+                  <p className="text-[10px] text-gray-400">
+                    All verification checks passed. Click to begin your
+                    assessment.
+                  </p>
                 )}
               </div>
             )}
@@ -952,15 +1484,32 @@ export default function ProctoringSetupPage() {
                 <button
                   onClick={() => {
                     setStartAttempted(true);
-                    handleStartSetup().then(() => {
-                      const nextIdx = findStepIndex('camera') >= 0 ? findStepIndex('camera') : findStepIndex('screen');
-                      setTimeout(() => setCurrentStep(Math.max(1, nextIdx)), 500);
-                    }).catch(err => console.error('[ProctoringSetupPage] handleStartSetup failed', err));
+                    handleStartSetup()
+                      .then(() => {
+                        const nextIdx =
+                          findStepIndex("camera") >= 0
+                            ? findStepIndex("camera")
+                            : findStepIndex("screen");
+                        setTimeout(
+                          () => setCurrentStep(Math.max(1, nextIdx)),
+                          500,
+                        );
+                      })
+                      .catch((err) =>
+                        console.error(
+                          "[ProctoringSetupPage] handleStartSetup failed",
+                          err,
+                        ),
+                      );
                   }}
                   disabled={startInFlight.current}
                   className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-6 py-3 text-sm font-semibold text-white shadow-sm hover:bg-indigo-700 disabled:opacity-50 transition"
                 >
-                  {startInFlight.current ? <Loader2 className="h-4 w-4 animate-spin" /> : <Camera className="h-4 w-4" />}
+                  {startInFlight.current ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Camera className="h-4 w-4" />
+                  )}
                   Begin Setup
                 </button>
               </div>
@@ -969,31 +1518,50 @@ export default function ProctoringSetupPage() {
         </div>
 
         <div className="mt-4 rounded-xl bg-white/80 backdrop-blur p-5 shadow-sm border border-gray-100">
-          <h3 className="text-sm font-semibold text-gray-700 mb-3">Exam Guidelines</h3>
+          <h3 className="text-sm font-semibold text-gray-700 mb-3">
+            Exam Guidelines
+          </h3>
           <div className="grid gap-2 sm:grid-cols-2 text-xs text-gray-500">
             <div className="flex items-start gap-2">
               <div className="h-1.5 w-1.5 rounded-full bg-indigo-400 mt-1.5 shrink-0" />
-              <span>Ensure you are in a well-lit, quiet room with no distractions.</span>
+              <span>
+                Ensure you are in a well-lit, quiet room with no distractions.
+              </span>
             </div>
             <div className="flex items-start gap-2">
               <div className="h-1.5 w-1.5 rounded-full bg-indigo-400 mt-1.5 shrink-0" />
-              <span>Keep your face clearly visible to the camera at all times during the exam.</span>
+              <span>
+                Keep your face clearly visible to the camera at all times during
+                the exam.
+              </span>
             </div>
             <div className="flex items-start gap-2">
               <div className="h-1.5 w-1.5 rounded-full bg-indigo-400 mt-1.5 shrink-0" />
-              <span>Do not use mobile phones, secondary devices, or unauthorized materials.</span>
+              <span>
+                Do not use mobile phones, secondary devices, or unauthorized
+                materials.
+              </span>
             </div>
             <div className="flex items-start gap-2">
               <div className="h-1.5 w-1.5 rounded-full bg-indigo-400 mt-1.5 shrink-0" />
-              <span>Do not leave the exam window or switch tabs during the assessment.</span>
+              <span>
+                Do not leave the exam window or switch tabs during the
+                assessment.
+              </span>
             </div>
             <div className="flex items-start gap-2">
               <div className="h-1.5 w-1.5 rounded-full bg-indigo-400 mt-1.5 shrink-0" />
-              <span>Any suspicious activity will be flagged and reported to the instructor.</span>
+              <span>
+                Any suspicious activity will be flagged and reported to the
+                instructor.
+              </span>
             </div>
             <div className="flex items-start gap-2">
               <div className="h-1.5 w-1.5 rounded-full bg-indigo-400 mt-1.5 shrink-0" />
-              <span>Ensure a stable internet connection before starting the assessment.</span>
+              <span>
+                Ensure a stable internet connection before starting the
+                assessment.
+              </span>
             </div>
           </div>
         </div>

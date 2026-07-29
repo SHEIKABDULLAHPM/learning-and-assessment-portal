@@ -40,6 +40,7 @@ const SECURITY_EVENT_CONFIG = {
   contextmenu: { category: 'control', severity: 'LOW', riskDelta: 0, pattern: 'right-click' },
   keyboard: { category: 'control', severity: 'LOW', riskDelta: 0, pattern: 'restricted-keys' },
   'text-selection': { category: 'control', severity: 'LOW', riskDelta: 0, pattern: 'text-selection' },
+  'drag-drop': { category: 'violation', severity: 'HIGH', riskDelta: 22, pattern: 'external-content-drop' },
   'recording-tool': { category: 'violation', severity: 'HIGH', riskDelta: 20, pattern: 'capture-device' },
   'unload-attempt': { category: 'violation', severity: 'MEDIUM', riskDelta: 12, pattern: 'exit-attempt' },
 };
@@ -441,6 +442,22 @@ export default function useSecureExam({
       );
     };
 
+    const blockDragDrop = (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+
+      registerSecurityEvent(
+        'drag-drop',
+        'External drag/drop content blocked during secure assessment',
+        {
+          blocked: true,
+          targetTag: e.target?.tagName,
+          cooldownKey: e.type,
+        },
+        { forceTrack: true }
+      );
+    };
+
     // ── Tab / visibility change ────────────────────────────
     const handleVisibilityChange = () => {
       if (!effectivePolicy.tabSwitchDetectionEnabled) return;
@@ -540,6 +557,8 @@ export default function useSecureExam({
     // ── Attach event listeners ─────────────────────────────
     document.addEventListener('selectstart', blockTextSelection, true);
     document.addEventListener('contextmenu', blockContextMenu, true);
+    document.addEventListener('dragover', blockDragDrop, true);
+    document.addEventListener('drop', blockDragDrop, true);
     document.addEventListener('visibilitychange', handleVisibilityChange);
     document.addEventListener('fullscreenchange', handleFullscreenChange);
     window.addEventListener('blur', handleBlur);
@@ -559,6 +578,8 @@ export default function useSecureExam({
     return () => {
       document.removeEventListener('selectstart', blockTextSelection, true);
       document.removeEventListener('contextmenu', blockContextMenu, true);
+      document.removeEventListener('dragover', blockDragDrop, true);
+      document.removeEventListener('drop', blockDragDrop, true);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       document.removeEventListener('fullscreenchange', handleFullscreenChange);
       window.removeEventListener('blur', handleBlur);

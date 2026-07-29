@@ -77,7 +77,7 @@ public class User {
     private String designation;
 
     public enum Role {
-        ADMIN, INSTRUCTOR, STUDENT
+        ADMIN, FACULTY, INSTRUCTOR, STUDENT
     }
 
     public enum AccountStatus {
