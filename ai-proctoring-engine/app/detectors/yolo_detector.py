@@ -68,7 +68,10 @@ class YOLODetector:
     def detect(self, frame: np.ndarray) -> Tuple[List[DetectionResult], int]:
         self._load_model()
         results: List[DetectionResult] = []
-        person_count = 0
+        h, w = frame.shape[:2]
+        frame_area = w * h
+        min_person_area = frame_area * 0.10
+        person_boxes = []
 
         try:
             with torch.inference_mode():
@@ -86,9 +89,12 @@ class YOLODetector:
                     cls_id = int(box.cls[0])
                     conf = float(box.conf[0])
                     class_name = self._model.names[cls_id]
+                    x1, y1, x2, y2 = box.xyxy[0].cpu().tolist()
+                    box_area = (x2 - x1) * (y2 - y1)
 
                     if class_name == "person":
-                        person_count += 1
+                        if box_area >= min_person_area:
+                            person_boxes.append((x1, y1, x2, y2))
                         continue
 
                     if class_name in self._suspicious_objects:
@@ -103,16 +109,20 @@ class YOLODetector:
                             )
                         )
 
+            person_count = len(person_boxes)
             if person_count > 1:
-                results.append(
-                    DetectionResult(
-                        violation_type="MULTIPLE_PERSON_DETECTED",
-                        confidence=0.95,
-                        severity="CRITICAL",
-                        details=f"Security alert: {person_count} people detected in room",
-                        detected=True,
+                largest = sorted(person_boxes, key=lambda b: (b[2]-b[0])*(b[3]-b[1]), reverse=True)
+                significant = sum(1 for b in largest[:2] if (b[2]-b[0])*(b[3]-b[1]) >= frame_area * 0.25)
+                if significant >= 2:
+                    results.append(
+                        DetectionResult(
+                            violation_type="MULTIPLE_PERSON_DETECTED",
+                            confidence=0.95,
+                            severity="CRITICAL",
+                            details=f"Security alert: {person_count} people detected in room",
+                            detected=True,
+                        )
                     )
-                )
 
         except Exception as exc:
             logger.error("YOLO inference error: %s", exc)

@@ -5,7 +5,9 @@ import com.miniprojects.learnandassessportal.dto.LoginRequest;
 import com.miniprojects.learnandassessportal.dto.RoleLoginRequest;
 import com.miniprojects.learnandassessportal.dto.RegisterRequest;
 import com.miniprojects.learnandassessportal.dto.GoogleLoginRequest;
+import com.miniprojects.learnandassessportal.model.SystemSetting;
 import com.miniprojects.learnandassessportal.model.User;
+import com.miniprojects.learnandassessportal.repository.SystemSettingRepository;
 import com.miniprojects.learnandassessportal.repository.UserRepository;
 
 import com.miniprojects.learnandassessportal.utils.JwtUtils;
@@ -35,6 +37,7 @@ public class AuthService {
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
     private final JwtUtils jwtUtils;
+    private final SystemSettingRepository systemSettingRepository;
 
     @Value("${auth.admin-emails:}")
     private String adminEmails;
@@ -45,7 +48,22 @@ public class AuthService {
     @Value("${google.client-id:}")
     private String googleClientId;
 
+    private boolean isSelfRegistrationEnabled() {
+        return systemSettingRepository.findById(1)
+                .map(SystemSetting::getEnableSelfRegistration)
+                .orElse(true);
+    }
+
+    private boolean isGoogleAuthEnabled() {
+        return systemSettingRepository.findById(1)
+                .map(SystemSetting::getEnableGoogleAuth)
+                .orElse(false);
+    }
+
     public User register(RegisterRequest request) {
+        if (!isSelfRegistrationEnabled()) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Self registration is currently disabled");
+        }
         if (userRepository.existsByEmail(request.getEmail())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Email already in use");
         }
@@ -115,6 +133,10 @@ public class AuthService {
         try {
             if (request == null || request.getToken() == null || request.getToken().isBlank()) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Google token is required");
+            }
+
+            if (!isGoogleAuthEnabled()) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Google authentication is currently disabled");
             }
 
             if (googleClientId == null || googleClientId.isBlank()) {

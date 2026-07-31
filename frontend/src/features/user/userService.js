@@ -68,3 +68,15 @@ export async function getAchievements() {
   const res = await api.get('/profile/dashboard/achievements');
   return res.data;
 }
+
+// ─── Sessions ───────────────────────────────────────────────
+
+export async function getActiveSessions() {
+  const res = await api.get('/auth/sessions');
+  return res.data;
+}
+
+export async function logoutAllSessions() {
+  const res = await api.post('/auth/sessions/logout-all');
+  return res.data;
+}

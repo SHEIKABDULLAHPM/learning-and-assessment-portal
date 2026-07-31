@@ -34,7 +34,7 @@ const SECURITY_EVENT_CONFIG = {
   'window-blur': { category: 'warning', severity: 'LOW', riskDelta: 8, pattern: 'focus-loss' },
   'fullscreen-exit': { category: 'warning', severity: 'LOW', riskDelta: 10, pattern: 'fullscreen' },
   'multi-tab': { category: 'violation', severity: 'HIGH', riskDelta: 28, pattern: 'multi-tab' },
-  'devtools-open': { category: 'violation', severity: 'HIGH', riskDelta: 24, pattern: 'devtools' },
+  'devtools-open': { category: 'violation', severity: 'MEDIUM', riskDelta: 24, pattern: 'devtools' },
   devtools: { category: 'warning', severity: 'LOW', riskDelta: 10, pattern: 'devtools' },
   clipboard: { category: 'control', severity: 'LOW', riskDelta: 0, pattern: 'clipboard' },
   contextmenu: { category: 'control', severity: 'LOW', riskDelta: 0, pattern: 'right-click' },

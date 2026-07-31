@@ -32,6 +32,10 @@ public class ProfileResponse {
     private String designation;
 
     // Role-specific stats
+    private Boolean emailNotifications;
+    private Boolean assessmentReminders;
+    private Boolean courseUpdates;
+
     private Long enrolledCoursesCount;
     private Long completedAssessmentsCount;
     private Long quizAttemptsCount;
@@ -60,6 +64,9 @@ public class ProfileResponse {
                 .year(user.getYear())
                 .semester(user.getSemester())
                 .designation(user.getDesignation())
+                .emailNotifications(user.getEmailNotifications())
+                .assessmentReminders(user.getAssessmentReminders())
+                .courseUpdates(user.getCourseUpdates())
                 .build();
     }
 }

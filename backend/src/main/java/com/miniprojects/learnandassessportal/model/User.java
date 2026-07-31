@@ -76,6 +76,18 @@ public class User {
     @Column
     private String designation;
 
+    @Column(nullable = false)
+    @Builder.Default
+    private Boolean emailNotifications = true;
+
+    @Column(nullable = false)
+    @Builder.Default
+    private Boolean assessmentReminders = true;
+
+    @Column(nullable = false)
+    @Builder.Default
+    private Boolean courseUpdates = false;
+
     public enum Role {
         ADMIN, FACULTY, INSTRUCTOR, STUDENT
     }

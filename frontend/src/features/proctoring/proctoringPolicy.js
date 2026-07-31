@@ -21,18 +21,20 @@ export const getActiveProctoringSettings = (policy) => {
     mobilePhoneDetection: ai && policy.mobilePhoneDetection !== false,
     prohibitedObjectDetection: ai && policy.prohibitedObjectDetection !== false,
     lookingAwayDetection: ai && policy.lookingAwayDetection !== false,
-    browserFocusDetection: ai && policy.browserFocusDetection !== false,
     screenshotOnViolation: ai && policy.screenshotOnViolation !== false,
     realTimeMonitoring: ai && policy.realTimeMonitoring !== false,
     liveNotifications: ai && policy.liveNotifications !== false,
     continuousIdentityVerification: ai && policy.continuousIdentityVerification !== false,
     captureEvidenceOnViolation: ai && policy.captureEvidenceOnViolation !== false,
+    // Shared media settings
+    webcamMonitoring: policy?.webcamMonitoring !== false,
+    screenMonitoring: policy?.screenMonitoring !== false,
+    webcamRequired: policy?.webcamRequired !== false,
+    screenSharingRequired: policy?.screenSharingRequired !== false,
     // Non-AI settings
     optionalWebcamRequired: !ai && policy.optionalWebcamRequired === true,
     optionalScreenSharingRequired: !ai && policy.optionalScreenSharingRequired === true,
     assessmentMonitoringEnabled: !ai ? policy.assessmentMonitoringEnabled !== false : true,
-    webcamRequired: policy?.webcamRequired !== false,
-    screenSharingRequired: policy?.screenSharingRequired !== false,
   };
 };
 
@@ -48,7 +50,6 @@ export const getAiSettings = (policy) => ({
   mobilePhoneDetection: policy?.mobilePhoneDetection !== false,
   prohibitedObjectDetection: policy?.prohibitedObjectDetection !== false,
   lookingAwayDetection: policy?.lookingAwayDetection !== false,
-  browserFocusDetection: policy?.browserFocusDetection !== false,
   screenshotOnViolation: policy?.screenshotOnViolation !== false,
   realTimeMonitoring: policy?.realTimeMonitoring !== false,
   liveNotifications: policy?.liveNotifications !== false,
@@ -118,7 +119,7 @@ export const defaultPolicy = {
   identityVerification: true, profilePhotoMatching: true,
   personDetection: true, mobilePhoneDetection: true,
   prohibitedObjectDetection: true, lookingAwayDetection: true,
-  browserFocusDetection: true, screenshotOnViolation: true,
+  screenshotOnViolation: true,
   realTimeMonitoring: true, liveNotifications: true,
   optionalWebcamRequired: false, optionalScreenSharingRequired: false,
   webcamRequired: true, screenSharingRequired: true,

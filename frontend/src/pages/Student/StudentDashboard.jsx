@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
-import { BookOpen, GraduationCap, Award, Clock } from 'lucide-react';
+import { BookOpen, GraduationCap, Clock } from 'lucide-react';
 import StatCard from '../../components/common/StatCard';
 import api from '../../lib/axios';
 
@@ -23,7 +23,6 @@ export default function StudentDashboard() {
     { label: 'Enrolled Courses', value: String(enrolledCourseIds.length), icon: BookOpen, color: 'bg-blue-500' },
     { label: 'Completed', value: String(completedAssessments), icon: GraduationCap, color: 'bg-green-500' },
     { label: 'Assessments Scheduled', value: String(slotList.length), icon: Clock, color: 'bg-yellow-500' },
-    { label: 'Certificates', value: '0', icon: Award, color: 'bg-purple-500' },
   ];
 
   return (

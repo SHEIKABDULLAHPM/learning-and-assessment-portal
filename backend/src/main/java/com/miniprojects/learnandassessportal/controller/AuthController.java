@@ -16,6 +16,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
@@ -262,6 +263,39 @@ public class AuthController {
                 request.getHeader("User-Agent"),
                 null);
         return ResponseEntity.ok(result);
+    }
+
+    @GetMapping("/sessions")
+    public ResponseEntity<?> getActiveSessions(HttpServletRequest request) {
+        String token = extractTokenFromCookies(request);
+        if (token == null || !jwtUtils.validateToken(token)) {
+            return ResponseEntity.status(401).body(Map.of("message", "Not authenticated"));
+        }
+        Integer userId = jwtUtils.getUserIdFromToken(token);
+        String currentUserAgent = request.getHeader("User-Agent");
+        List<Map<String, Object>> sessions = refreshTokenService.getActiveSessions(userId);
+        // Mark current session
+        for (Map<String, Object> s : sessions) {
+            String ua = (String) s.get("userAgent");
+            if (ua != null && ua.equals(currentUserAgent)) {
+                s.put("isCurrent", true);
+            }
+        }
+        return ResponseEntity.ok(Map.of("sessions", sessions));
+    }
+
+    @PostMapping("/sessions/logout-all")
+    public ResponseEntity<?> logoutAll(HttpServletRequest request, HttpServletResponse httpResponse) {
+        String token = extractTokenFromCookies(request);
+        if (token == null || !jwtUtils.validateToken(token)) {
+            return ResponseEntity.status(401).body(Map.of("message", "Not authenticated"));
+        }
+        Integer userId = jwtUtils.getUserIdFromToken(token);
+        int revoked = refreshTokenService.revokeAllSessions(userId);
+        clearCookie(httpResponse, "access_token", "/");
+        clearCookie(httpResponse, "refresh_token", "/assessment/api/auth");
+        clearCookie(httpResponse, "jwt", "/");
+        return ResponseEntity.ok(Map.of("message", "All sessions logged out", "revoked", revoked));
     }
 
     /** Clears auth cookies and revokes refresh token */

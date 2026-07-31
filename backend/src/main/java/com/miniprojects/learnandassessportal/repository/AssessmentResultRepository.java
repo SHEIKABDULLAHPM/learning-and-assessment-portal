@@ -14,6 +14,7 @@ public interface AssessmentResultRepository extends JpaRepository<AssessmentResu
     List<AssessmentResult> findByAssessment_Instructor_EmailOrderByCompletedAtDesc(String instructorEmail);
     long countByAssessment_AssessmentIdAndStudent_UserId(Long assessmentId, Integer userId);
     List<AssessmentResult> findByAssessment_AssessmentIdAndStudent_UserIdOrderByAttemptNumberDesc(Long assessmentId, Integer userId);
+    void deleteByAssessment_AssessmentIdAndStudent_UserId(Long assessmentId, Integer userId);
     void deleteByAssessment_Course_CourseId(Integer courseId);
     void deleteByStudent_UserId(Integer userId);
 }

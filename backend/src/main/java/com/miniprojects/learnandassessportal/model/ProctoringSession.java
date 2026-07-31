@@ -33,7 +33,7 @@ public class ProctoringSession {
     @JoinColumn(name = "student_id", nullable = false)
     private User student;
 
-    @Column(columnDefinition = "TEXT")
+    @Column(columnDefinition = "LONGTEXT")
     @Convert(converter = EncryptedStringConverter.class)
     private String referenceEmbedding;
 

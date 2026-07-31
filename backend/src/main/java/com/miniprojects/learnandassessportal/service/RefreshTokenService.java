@@ -18,7 +18,10 @@ import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.time.LocalDateTime;
 import java.util.Base64;
+import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.stream.Collectors;
 
 @Service
 @RequiredArgsConstructor
@@ -158,6 +161,35 @@ public class RefreshTokenService {
         byte[] bytes = new byte[64];
         SECURE_RANDOM.nextBytes(bytes);
         return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
+    }
+
+    @Transactional(readOnly = true)
+    public List<Map<String, Object>> getActiveSessions(Integer userId) {
+        LocalDateTime now = LocalDateTime.now();
+        List<RefreshToken> tokens = refreshTokenRepository
+                .findByUser_UserIdAndRevokedAtIsNullAndExpiresAtAfter(userId, now);
+        return tokens.stream().map(t -> {
+            Map<String, Object> m = new HashMap<>();
+            m.put("id", t.getId());
+            m.put("ipAddress", t.getIpAddress() != null ? t.getIpAddress() : "");
+            m.put("userAgent", t.getUserAgent() != null ? t.getUserAgent() : "");
+            m.put("issuedAt", t.getIssuedAt() != null ? t.getIssuedAt().toString() : "");
+            m.put("expiresAt", t.getExpiresAt().toString());
+            m.put("isCurrent", false);
+            return m;
+        }).collect(Collectors.toList());
+    }
+
+    @Transactional
+    public int revokeAllSessions(Integer userId) {
+        LocalDateTime now = LocalDateTime.now();
+        List<RefreshToken> active = refreshTokenRepository
+                .findByUser_UserIdAndRevokedAtIsNullAndExpiresAtAfter(userId, now);
+        for (RefreshToken token : active) {
+            token.setRevokedAt(now);
+            refreshTokenRepository.save(token);
+        }
+        return active.size();
     }
 
     private String hashToken(String rawToken) {

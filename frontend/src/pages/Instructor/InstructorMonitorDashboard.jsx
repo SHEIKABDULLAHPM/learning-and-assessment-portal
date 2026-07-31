@@ -343,7 +343,10 @@ export default function InstructorMonitorDashboard() {
       const explicitBlocked = Boolean(candidate?.blocked);
       const blockedByStatus =
         status === "TERMINATED" && reason && reason !== "REATTEMPT_ALLOWED";
-      return explicitBlocked || blockedByStatus;
+      const completedForReview =
+        (status === "COMPLETED" || status === "INVALIDATED" || status === "ENDED") &&
+        reason !== "REATTEMPT_ALLOWED";
+      return explicitBlocked || blockedByStatus || completedForReview;
     });
   }, [assessmentSummary]);
 
@@ -999,8 +1002,9 @@ export default function InstructorMonitorDashboard() {
                   Reattempt & Override Management Panel
                 </h3>
                 <p className="mt-1 text-xs text-red-700">
-                  Review blocked students, inspect violation timeline, and apply
-                  instructor override decisions.
+                  Review blocked or completed students, inspect violation
+                  timeline, and apply instructor override decisions (e.g.
+                  allow reattempt).
                 </p>
               </div>
               <BlockedTab
@@ -1880,9 +1884,15 @@ function BlockedTab({
           </div>
 
           <div className="mb-4 rounded-lg border border-red-100 bg-red-50 px-3 py-2 text-xs text-red-700">
-            <p className="font-semibold">Block Reason</p>
+            <p className="font-semibold">
+              {String(session.status || "").toUpperCase() === "COMPLETED"
+                ? "Assessment Completed"
+                : "Block Reason"}
+            </p>
             <p className="mt-1 break-words">
-              {session.rejectionReason || "Violation threshold crossed"}
+              {String(session.status || "").toUpperCase() === "COMPLETED"
+                ? "This attempt was auto-submitted/completed. Allow a reattempt if the student is eligible."
+                : session.rejectionReason || "Violation threshold crossed"}
             </p>
             <p className="mt-1 text-[11px] text-red-600">
               Current status: {session.status || "TERMINATED"}

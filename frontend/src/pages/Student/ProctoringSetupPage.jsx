@@ -325,7 +325,7 @@ export default function ProctoringSetupPage() {
     secureContext,
     mediaSupport,
     startSession,
-    videoRef,
+    attachVideoRef,
     canvasRef,
     identityVerification,
     streamHealth,
@@ -633,6 +633,7 @@ export default function ProctoringSetupPage() {
   const isScreenOptional =
     !aiProctoringEnabled &&
     proctoringPolicy?.optionalScreenSharingRequired === true;
+  const isMicRequired = aiProctoringEnabled && proctoringPolicy?.microphoneRequired === true;
 
   const stepRequirementsMet = () => {
     const stepKey = steps[currentStep]?.key;
@@ -640,7 +641,7 @@ export default function ProctoringSetupPage() {
       case "permissions":
         return true;
       case "camera": {
-        if (isCameraRequired) return webcamReady;
+        if (isCameraRequired) return webcamReady && (!isMicRequired || micReady);
         return true; // optional or not required — can skip
       }
       case "screen": {
@@ -800,11 +801,12 @@ export default function ProctoringSetupPage() {
               {webcamReady ? (
                 <>
                   <video
-                    ref={videoRef}
+                    ref={attachVideoRef}
                     autoPlay
                     playsInline
                     muted
                     className="w-full h-full object-cover"
+                    style={{ transform: 'scaleX(-1)' }}
                   />
                   <div className="absolute top-2 left-2 flex items-center gap-1.5 rounded-full bg-black/60 px-2.5 py-1 text-[10px] text-white">
                     <Camera className="h-3 w-3" /> Live Preview
@@ -856,7 +858,13 @@ export default function ProctoringSetupPage() {
               />
             </div>
 
-            {webcamReady && !micReady && (
+            {webcamReady && !micReady && isMicRequired && (
+              <div className="rounded-lg bg-red-50 border border-red-200 p-3 text-xs text-red-700">
+                <AlertTriangle className="h-3.5 w-3.5 inline mr-1" />
+                Microphone access is required for this exam. Please allow microphone permissions and refresh the page.
+              </div>
+            )}
+            {webcamReady && !micReady && !isMicRequired && (
               <div className="rounded-lg bg-amber-50 border border-amber-200 p-3 text-xs text-amber-700">
                 <AlertTriangle className="h-3.5 w-3.5 inline mr-1" />
                 Microphone access was not granted or unavailable. Audio
@@ -996,11 +1004,12 @@ export default function ProctoringSetupPage() {
               {webcamReady ? (
                 <>
                   <video
-                    ref={videoRef}
+                    ref={attachVideoRef}
                     autoPlay
                     playsInline
                     muted
                     className="w-full h-full object-cover"
+                    style={{ transform: 'scaleX(-1)' }}
                   />
                   <div className="absolute top-2 left-2 flex items-center gap-1.5 rounded-full bg-black/60 px-2.5 py-1 text-[10px] text-white">
                     <Camera className="h-3 w-3" /> Face Capture
@@ -1012,15 +1021,15 @@ export default function ProctoringSetupPage() {
                   <div className="absolute bottom-2 left-2 right-2 flex items-center gap-2 bg-black/60 rounded-lg px-3 py-2 text-[10px] text-white">
                     <div className="flex items-center gap-1.5">
                       <div
-                        className={`h-2 w-2 rounded-full ${identityVerification.verified === true ? "bg-emerald-400" : identityVerification.verified === false ? "bg-red-400" : status === "VERIFYING_IDENTITY" ? "bg-amber-400 animate-pulse" : "bg-gray-400"}`}
+                        className={`h-2 w-2 rounded-full ${identityVerification.verified === true ? "bg-emerald-400" : status === "VERIFYING_IDENTITY" ? "bg-amber-400 animate-pulse" : identityVerification.verified === false ? "bg-red-400" : "bg-gray-400"}`}
                       />
                       <span>
                         {identityVerification.verified === true
                           ? "Verified"
-                          : identityVerification.verified === false
-                            ? "Failed"
-                            : status === "VERIFYING_IDENTITY"
-                              ? "Verifying..."
+                          : status === "VERIFYING_IDENTITY"
+                            ? "Verifying..."
+                            : identityVerification.verified === false
+                              ? "Failed"
                               : "Ready"}
                       </span>
                     </div>

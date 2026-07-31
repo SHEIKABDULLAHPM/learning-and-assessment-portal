@@ -135,6 +135,15 @@ public class ProfileController {
         if (request.getDesignation() != null) {
             user.setDesignation(request.getDesignation().trim());
         }
+        if (request.getEmailNotifications() != null) {
+            user.setEmailNotifications(request.getEmailNotifications());
+        }
+        if (request.getAssessmentReminders() != null) {
+            user.setAssessmentReminders(request.getAssessmentReminders());
+        }
+        if (request.getCourseUpdates() != null) {
+            user.setCourseUpdates(request.getCourseUpdates());
+        }
 
         user = userRepository.save(user);
         ProfileResponse response = ProfileResponse.fromUser(user);

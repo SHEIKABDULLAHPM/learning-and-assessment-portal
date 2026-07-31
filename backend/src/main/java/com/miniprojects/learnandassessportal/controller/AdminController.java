@@ -34,6 +34,7 @@ public class AdminController {
     private final AssessmentResultRepository assessmentResultRepository;
     private final ProctoringViolationRepository proctoringViolationRepository;
     private final CodingProfileRepository codingProfileRepository;
+    private final SystemSettingRepository systemSettingRepository;
     private final PasswordEncoder passwordEncoder;
 
     // ─── Dashboard ──────────────────────────────────────────────
@@ -251,5 +252,35 @@ public class AdminController {
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Enrollment not found"));
         courseEnrollmentRepository.delete(enrollment);
         return ResponseEntity.ok(Map.of("message", "Student unenrolled successfully"));
+    }
+
+    // ─── System Settings ────────────────────────────────────────
+
+    @GetMapping("/settings")
+    public ResponseEntity<?> getSettings() {
+        SystemSetting s = systemSettingRepository.findById(1)
+                .orElseGet(() -> systemSettingRepository.save(new SystemSetting()));
+        return ResponseEntity.ok(Map.of(
+                "enableSelfRegistration", s.getEnableSelfRegistration(),
+                "enableGoogleAuth", s.getEnableGoogleAuth()
+        ));
+    }
+
+    @PutMapping("/settings")
+    public ResponseEntity<?> updateSettings(@RequestBody Map<String, Object> body) {
+        SystemSetting s = systemSettingRepository.findById(1)
+                .orElseGet(() -> systemSettingRepository.save(new SystemSetting()));
+        if (body.containsKey("enableSelfRegistration")) {
+            s.setEnableSelfRegistration((Boolean) body.get("enableSelfRegistration"));
+        }
+        if (body.containsKey("enableGoogleAuth")) {
+            s.setEnableGoogleAuth((Boolean) body.get("enableGoogleAuth"));
+        }
+        systemSettingRepository.save(s);
+        return ResponseEntity.ok(Map.of(
+                "message", "Settings saved",
+                "enableSelfRegistration", s.getEnableSelfRegistration(),
+                "enableGoogleAuth", s.getEnableGoogleAuth()
+        ));
     }
 }

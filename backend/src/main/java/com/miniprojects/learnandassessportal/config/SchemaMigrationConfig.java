@@ -69,6 +69,22 @@ public class SchemaMigrationConfig {
                 jdbcTemplate.execute("UPDATE refresh_tokens SET issued_at = NOW() WHERE issued_at IS NULL");
                 jdbcTemplate.execute("UPDATE refresh_tokens SET created_at = issued_at WHERE created_at IS NULL");
                 jdbcTemplate.execute("UPDATE refresh_tokens SET revoked = 0 WHERE revoked IS NULL");
+                // Notification prefs
+                ensureColumn(jdbcTemplate, "Users", "email_notifications", "TINYINT(1) NOT NULL DEFAULT 1");
+                ensureColumn(jdbcTemplate, "Users", "assessment_reminders", "TINYINT(1) NOT NULL DEFAULT 1");
+                ensureColumn(jdbcTemplate, "Users", "course_updates", "TINYINT(1) NOT NULL DEFAULT 0");
+                // Fix defaults for any existing rows without proper values
+                jdbcTemplate.execute("UPDATE users SET email_notifications = 1 WHERE email_notifications IS NULL OR email_notifications = 0");
+                jdbcTemplate.execute("UPDATE users SET assessment_reminders = 1 WHERE assessment_reminders IS NULL OR assessment_reminders = 0");
+                jdbcTemplate.execute("UPDATE users SET course_updates = 0 WHERE course_updates IS NULL OR course_updates = 1");
+                // System settings table
+                jdbcTemplate.execute("CREATE TABLE IF NOT EXISTS system_settings (" +
+                    "id INT NOT NULL AUTO_INCREMENT, " +
+                    "enable_self_registration TINYINT(1) NOT NULL DEFAULT 1, " +
+                    "enable_google_auth TINYINT(1) NOT NULL DEFAULT 0, " +
+                    "PRIMARY KEY (id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+                jdbcTemplate.execute("INSERT INTO system_settings (id, enable_self_registration, enable_google_auth) " +
+                    "VALUES (1, 1, 0) ON DUPLICATE KEY UPDATE id = id");
             } catch (Exception ex) {
                 log.warn("Schema migration guard skipped or partially applied: {}", ex.getMessage());
             }

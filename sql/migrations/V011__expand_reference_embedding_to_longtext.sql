@@ -1,0 +1,1 @@
+ALTER TABLE proctoring_sessions MODIFY COLUMN reference_embedding LONGTEXT;

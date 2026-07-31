@@ -97,8 +97,20 @@ class HeadPoseTracker:
             return None
 
         rmat, _ = cv2.Rodrigues(rot_vec)
-        angles = cv2.decomposeProjectionMatrix(np.hstack((rmat, trans_vec)))[6]
-        pitch, yaw, _ = angles.flatten()
+        # Decompose rotation matrix into physically meaningful Euler angles
+        # Pitch: [-90, 90] (looking down to looking up)
+        # Yaw: [-180, 180] (turning left to turning right)
+        # Roll: [-90, 90] (head tilt)
+        sin_pitch = -rmat[2][0]
+        cos_pitch = math.sqrt(rmat[0][0] ** 2 + rmat[1][0] ** 2)
+        if abs(cos_pitch) < 1e-6:
+            return None
+        pitch = math.degrees(math.atan2(sin_pitch, cos_pitch))
+        yaw = math.degrees(math.atan2(rmat[2][1], rmat[2][2]))
+        # Clamp gimbal-lock artifacts: exam students rarely turn heads
+        # more than 90°; values outside this range are numerical artifacts.
+        if abs(yaw) > 90:
+            yaw = 0.0
         return float(yaw), float(pitch)
 
     def analyze(self, frame: np.ndarray, state: SessionState) -> List[DetectionResult]:

@@ -1,22 +1,33 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { Clock, AlertTriangle } from 'lucide-react';
 
 /**
  * ExamTimer – countdown timer for the assessment.
  * @param {number}   durationMinutes – total exam time
  * @param {function} onTimeUp        – callback when time expires
+ * @param {function} onLowTime       – fires once when 5 minutes remain
+ * @param {function} onCriticalTime  – fires once when 1 minute remains
  */
-export default function ExamTimer({ durationMinutes = 60, onTimeUp }) {
+export default function ExamTimer({ durationMinutes = 60, onTimeUp, onLowTime, onCriticalTime }) {
   const [secondsLeft, setSecondsLeft] = useState(durationMinutes * 60);
+  const warningsFiredRef = useRef({ low: false, critical: false });
 
   useEffect(() => {
     if (secondsLeft <= 0) {
       onTimeUp?.();
       return;
     }
+    if (secondsLeft <= 300 && !warningsFiredRef.current.low) {
+      warningsFiredRef.current.low = true;
+      onLowTime?.();
+    }
+    if (secondsLeft <= 60 && !warningsFiredRef.current.critical) {
+      warningsFiredRef.current.critical = true;
+      onCriticalTime?.();
+    }
     const timer = setInterval(() => setSecondsLeft((s) => s - 1), 1000);
     return () => clearInterval(timer);
-  }, [secondsLeft, onTimeUp]);
+  }, [secondsLeft, onTimeUp, onLowTime, onCriticalTime]);
 
   const hours = Math.floor(secondsLeft / 3600);
   const minutes = Math.floor((secondsLeft % 3600) / 60);

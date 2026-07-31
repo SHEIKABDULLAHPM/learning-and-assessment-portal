@@ -19,4 +19,7 @@ public class ProfileUpdateRequest {
     private String year;
     private String semester;
     private String designation;
+    private Boolean emailNotifications;
+    private Boolean assessmentReminders;
+    private Boolean courseUpdates;
 }

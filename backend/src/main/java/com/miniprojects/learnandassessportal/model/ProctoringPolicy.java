@@ -195,7 +195,7 @@ public class ProctoringPolicy {
 
     @Builder.Default
     @Column(nullable = false)
-    private Boolean continuousIdentityVerification = true;
+    private Boolean continuousIdentityVerification = false;
 
     @Builder.Default
     @Column(nullable = false)

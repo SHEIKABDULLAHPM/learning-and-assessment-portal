@@ -2,11 +2,12 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  ArrowLeft, Shield, Bot, AlertTriangle, Save, RotateCcw, Eye, Camera, Monitor,
-  Wifi, Mic, Lock, Globe, FileCode, HelpCircle, ChevronDown, ChevronUp, Clock,
-  Sliders, Loader2, Sparkles, UserCheck, ScanFace, Smartphone, EyeOff, Focus,
-  BellRing, CameraOff, Repeat, Image, Activity, Video, VideoOff, ChevronRight,
-  CheckCircle2, XCircle, Gavel, BookOpen
+  ArrowLeft, Shield, AlertTriangle, Save, RotateCcw, Eye,
+  Wifi, Lock, FileCode, ChevronDown, ChevronUp, Clock,
+  Sliders, Loader2, Sparkles, CheckCircle2, Gavel,
+  ScanFace, Camera, UserCheck, Image, Repeat, Activity,
+  Smartphone, BookOpen, EyeOff, Mic, CameraOff,
+  Monitor, BellRing
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
@@ -33,7 +34,7 @@ const defaultPolicy = {
   identityVerification: true, profilePhotoMatching: true,
   personDetection: true, mobilePhoneDetection: true,
   prohibitedObjectDetection: true, lookingAwayDetection: true,
-  browserFocusDetection: true, screenshotOnViolation: true,
+  screenshotOnViolation: true,
   realTimeMonitoring: true, liveNotifications: true,
   optionalWebcamRequired: false, optionalScreenSharingRequired: false,
   webcamRequired: true, screenSharingRequired: true,
@@ -41,42 +42,77 @@ const defaultPolicy = {
   assessmentMonitoringEnabled: true,
 };
 
-const AI_FIELDS = [
-  { key: 'faceDetectionEnabled', label: 'Face Detection', hint: 'Detect whether a face is present in the camera feed', icon: ScanFace },
-  { key: 'faceVisibilityCheck', label: 'Face Visibility Check', hint: 'Ensure the full face remains visible throughout the exam', icon: Eye },
-  { key: 'multipleFaceDetection', label: 'Multiple Face Detection', hint: 'Flag when more than one face is detected', icon: Camera },
-  { key: 'identityVerification', label: 'Identity Verification', hint: 'Verify student identity against profile photo at exam start', icon: UserCheck },
-  { key: 'profilePhotoMatching', label: 'Profile Photo Matching', hint: 'Match captured face with registered profile photo', icon: Image },
-  { key: 'continuousIdentityVerification', label: 'Continuous Identity Verification', hint: 'Periodically verify the same person remains throughout the exam', icon: Repeat },
-  { key: 'personDetection', label: 'Person Detection', hint: 'Detect if a person is physically present in front of the device', icon: Activity },
-  { key: 'mobilePhoneDetection', label: 'Mobile Phone Detection', hint: 'Detect and flag mobile phones in the camera frame', icon: Smartphone },
-  { key: 'prohibitedObjectDetection', label: 'Prohibited Object Detection', hint: 'Detect books, notes, or unauthorized devices', icon: BookOpen },
-  { key: 'lookingAwayDetection', label: 'Looking Away Detection', hint: 'Detect when the student looks away from the screen', icon: EyeOff },
-  { key: 'audioMonitoring', label: 'Audio Monitoring', hint: 'Detect suspicious noises, voices, or multiple speakers', icon: Mic },
-  { key: 'microphoneRequired', label: 'Microphone Required', hint: 'Require microphone access for audio monitoring', icon: Mic },
-  { key: 'browserFocusDetection', label: 'Browser Focus Detection', hint: 'Detect when the exam browser tab loses focus', icon: Focus },
-  { key: 'screenshotOnViolation', label: 'Screenshot on Violation', hint: 'Capture screenshot/photo evidence when violations are detected', icon: CameraOff },
-  { key: 'captureEvidenceOnViolation', label: 'Capture Evidence', hint: 'Store captured evidence securely with violation records', icon: Image },
-  { key: 'realTimeMonitoring', label: 'Real-time AI Monitoring', hint: 'Continuous AI-powered frame analysis during the exam', icon: Sparkles },
-  { key: 'liveNotifications', label: 'Live Notifications', hint: 'Send real-time alerts to instructor when violations occur', icon: BellRing },
-];
-
-const NON_AI_FIELDS = [
-  { key: 'optionalWebcamRequired', label: 'Optional Webcam Monitoring', hint: 'Enable webcam feed for instructor live view (no AI analysis)', icon: Video },
-  { key: 'optionalScreenSharingRequired', label: 'Optional Screen Sharing', hint: 'Enable screen sharing feed for instructor monitoring', icon: Monitor },
-  { key: 'assessmentMonitoringEnabled', label: 'Assessment Monitoring', hint: 'General monitoring of assessment activity and browser behavior', icon: Activity },
+const AI_FIELD_GROUPS = [
+  {
+    label: 'Face Detection & Tracking',
+    desc: 'Detect and track the student\'s face throughout the exam',
+    icon: ScanFace,
+    color: 'emerald',
+    fields: [
+      { key: 'faceDetectionEnabled', label: 'Face Detection', hint: 'Detect whether a face is present in the camera feed', icon: ScanFace },
+      { key: 'faceVisibilityCheck', label: 'Face Visibility Check', hint: 'Ensure the full face remains visible', icon: Eye },
+      { key: 'multipleFaceDetection', label: 'Multiple Face Detection', hint: 'Flag when more than one face is detected', icon: Camera },
+      { key: 'lookingAwayDetection', label: 'Looking Away Detection', hint: 'Detect when the student looks away from the screen', icon: EyeOff },
+    ],
+  },
+  {
+    label: 'Identity Verification',
+    desc: 'Verify and continuously confirm student identity',
+    icon: UserCheck,
+    color: 'indigo',
+    fields: [
+      { key: 'identityVerification', label: 'Identity Verification', hint: 'Verify identity against profile photo at exam start', icon: UserCheck },
+      { key: 'profilePhotoMatching', label: 'Profile Photo Matching', hint: 'Match captured face with registered profile photo', icon: Image },
+      { key: 'continuousIdentityVerification', label: 'Continuous Identity Verification', hint: 'Periodically verify the same person remains', icon: Repeat },
+    ],
+  },
+  {
+    label: 'Object & Device Detection',
+    desc: 'Detect unauthorized objects, devices, or additional persons',
+    icon: Smartphone,
+    color: 'amber',
+    fields: [
+      { key: 'personDetection', label: 'Person Detection', hint: 'Detect if a person is physically present', icon: Activity },
+      { key: 'mobilePhoneDetection', label: 'Mobile Phone Detection', hint: 'Detect and flag mobile phones in the frame', icon: Smartphone },
+      { key: 'prohibitedObjectDetection', label: 'Prohibited Object Detection', hint: 'Detect books, notes, or unauthorized devices', icon: BookOpen },
+    ],
+  },
+  {
+    label: 'Audio Monitoring',
+    desc: 'Detect suspicious noises, conversations, or multiple speakers',
+    icon: Mic,
+    color: 'violet',
+    fields: [
+      { key: 'audioMonitoring', label: 'Audio Monitoring', hint: 'Detect suspicious noises, voices, or multiple speakers', icon: Mic },
+      { key: 'microphoneRequired', label: 'Microphone Required', hint: 'Require microphone access for audio monitoring', icon: Mic },
+    ],
+  },
+  {
+    label: 'Monitoring & Evidence',
+    desc: 'Configure real-time analysis, evidence capture, and instructor alerts',
+    icon: Sparkles,
+    color: 'sky',
+    fields: [
+      { key: 'realTimeMonitoring', label: 'Real-time AI Monitoring', hint: 'Continuous AI-powered frame analysis', icon: Sparkles },
+      { key: 'screenshotOnViolation', label: 'Screenshot on Violation', hint: 'Capture evidence when violations are detected', icon: CameraOff },
+      { key: 'captureEvidenceOnViolation', label: 'Capture Evidence', hint: 'Store captured evidence with violation records', icon: Image },
+      { key: 'liveNotifications', label: 'Live Notifications', hint: 'Send real-time alerts when violations occur', icon: BellRing },
+    ],
+  },
 ];
 
 const SECURITY_FIELDS = [
   { key: 'fullscreenRequired', label: 'Require Fullscreen', hint: 'Students must stay in fullscreen mode', icon: MaximizeIcon },
   { key: 'tabSwitchDetectionEnabled', label: 'Tab Switch Detection', hint: 'Detect when students leave the exam window', icon: SwitchIcon },
-  { key: 'multiTabDetectionEnabled', label: 'Multi-Tab Detection', hint: 'Detect duplicate exam tabs or windows', icon: Globe },
   { key: 'copyPasteAllowed', label: 'Allow Copy & Paste', hint: 'Allow clipboard operations during the exam', icon: ClipboardIcon },
   { key: 'pasteInAnswersAllowed', label: 'Paste in Answers', hint: 'Allow pasting content into answer fields', icon: ClipboardIcon },
-  { key: 'clipboardMonitoring', label: 'Clipboard Monitoring', hint: 'Track clipboard-related exam events', icon: ClipboardIcon },
-  { key: 'rightClickDisabled', label: 'Disable Right Click', hint: 'Block context menu interactions', icon: Lock },
-  { key: 'keyboardBlockingEnabled', label: 'Block Keyboard Shortcuts', hint: 'Block restricted key combinations', icon: Lock },
-  { key: 'textSelectionDisabled', label: 'Disable Text Selection', hint: 'Prevent selecting question text', icon: Lock },
+];
+
+const MEDIA_FIELDS = [
+  { key: 'screenSharingRequired', label: 'Require Screen Share', hint: 'Students must share their screen during the exam', icon: Monitor },
+  { key: 'screenMonitoring', label: 'Screen Monitoring', hint: 'Record and monitor the student\'s screen feed', icon: Monitor },
+  { key: 'webcamRequired', label: 'Require Webcam', hint: 'Students must enable their webcam during the exam', icon: Camera },
+  { key: 'webcamMonitoring', label: 'Webcam Monitoring', hint: 'Record and monitor the student\'s webcam feed', icon: Camera },
 ];
 
 function MaximizeIcon({ className }) { return <svg className={className} fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 8V4m0 0h4M4 4l5 5m11-1V4m0 0h-4m4 0l-5 5M4 16v4m0 0h4m-4 0l5-5m11 5l-5-5m5 5v-4m0 4h-4" /></svg>; }
@@ -379,10 +415,10 @@ export default function ExamSecuritySettingsPage() {
                 )}
               </div>
               <p className="mt-1 text-sm text-gray-500">
-                Full AI-powered monitoring with face detection, identity verification, phone detection, audio monitoring, and real-time violation alerts.
+                AI-powered proctoring with face detection, identity verification, object detection, audio monitoring, and real-time alerts.
               </p>
               <div className="mt-3 flex flex-wrap gap-1.5">
-                {['Face Detection', 'Identity Check', 'Phone Detection', 'Audio Monitoring', 'AI Alerts'].map((tag) => (
+                {['Face Detection', 'Identity Check', 'Object Detection', 'Audio', 'Alerts'].map((tag) => (
                   <span key={tag} className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${isAi ? 'bg-indigo-100 text-indigo-600' : 'bg-gray-100 text-gray-500'}`}>
                     {tag}
                   </span>
@@ -410,10 +446,10 @@ export default function ExamSecuritySettingsPage() {
                 )}
               </div>
               <p className="mt-1 text-sm text-gray-500">
-                Standard browser-based proctoring with webcam/screen monitoring options and security controls. No AI analysis or advanced detections.
+                Browser-based proctoring with webcam, screen sharing, fullscreen enforcement, and tab switch detection.
               </p>
               <div className="mt-3 flex flex-wrap gap-1.5">
-                {['Webcam Option', 'Screen Share', 'Fullscreen', 'Tab Detection', 'Browser Lock'].map((tag) => (
+                {['Webcam', 'Screen Share', 'Fullscreen', 'Tab Detection'].map((tag) => (
                   <span key={tag} className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${!isAi ? 'bg-emerald-100 text-emerald-600' : 'bg-gray-100 text-gray-500'}`}>
                     {tag}
                   </span>
@@ -427,47 +463,27 @@ export default function ExamSecuritySettingsPage() {
 
       <form onSubmit={submit} className="space-y-4">
         {/* ── AI-PROCTORED SECTION ── */}
-        {isAi && (
-          <SectionCard icon={Sparkles} color="indigo" label="AI Proctoring Configuration" desc="Advanced AI-powered monitoring and detection features" defaultOpen={true}>
-            <div className="space-y-3">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                {AI_FIELDS.slice(0, 8).map(renderToggleCard)}
-              </div>
-              <div className="border-t border-gray-100 pt-3">
-                <h4 className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-3">Advanced Detection</h4>
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                  {AI_FIELDS.slice(8).map(renderToggleCard)}
-                </div>
-              </div>
-            </div>
-          </SectionCard>
-        )}
-
-        {/* ── NON-AI-PROCTORED SECTION ── */}
-        {!isAi && (
-          <SectionCard icon={Shield} color="emerald" label="Non-AI Proctoring Configuration" desc="Standard monitoring options without AI analysis" defaultOpen={true}>
+        {isAi && AI_FIELD_GROUPS.map((group) => (
+          <SectionCard key={group.label} icon={group.icon} color={group.color} label={group.label} desc={group.desc}>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              {NON_AI_FIELDS.map(renderToggleCard)}
+              {group.fields.map(renderToggleCard)}
             </div>
           </SectionCard>
-        )}
+        ))}
 
         {/* ── SECURITY CONTROLS (shared) ── */}
         <SectionCard icon={Lock} color="blue" label="Security Controls" desc="Browser-level exam security enforcement">
-          <div className="space-y-3">
-            {isAi ? (
+          <div className="space-y-4">
+            <div>
+              <h4 className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-3">Browser & Clipboard</h4>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                {SECURITY_FIELDS.slice(0, 4).map((f) => renderToggleCard(f))}
+                {SECURITY_FIELDS.map((f) => renderToggleCard(f))}
               </div>
-            ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                {SECURITY_FIELDS.slice(0, 4).map((f) => renderToggleCard(f))}
-              </div>
-            )}
+            </div>
             <div className="border-t border-gray-100 pt-3">
-              <h4 className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-3">Clipboard & Input Controls</h4>
+              <h4 className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-3">Media & Screen Sharing</h4>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                {SECURITY_FIELDS.slice(4).map((f) => renderToggleCard(f))}
+                {MEDIA_FIELDS.filter((f) => isAi || f.key.startsWith('screen')).map((f) => renderToggleCard(f))}
               </div>
             </div>
             <div className="border-t border-gray-100 pt-3">

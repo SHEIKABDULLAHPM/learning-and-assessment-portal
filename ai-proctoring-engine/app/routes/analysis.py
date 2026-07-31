@@ -65,6 +65,11 @@ def _run_frame_analysis(session_id: str, b64_image: str, app) -> None:
             violations = current_app.analyzer.analyze_frame(session_id, frame)
             if not violations:
                 return
+            logger.warning(
+                "Violations for session %s: %s",
+                session_id,
+                [{"type": v.get("violationType"), "conf": round(float(v.get("confidence", 0)), 2), "details": v.get("details")} for v in violations],
+            )
             enriched = [_add_violation_metadata(session_id, v) for v in violations]
             _report_violations(session_id, enriched)
     except Exception:

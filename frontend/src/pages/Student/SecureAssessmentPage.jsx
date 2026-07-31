@@ -12,6 +12,7 @@ import {
   AlertTriangle,
   Maximize2,
   RefreshCw,
+  XCircle,
 } from "lucide-react";
 import Editor from "@monaco-editor/react";
 import { useAuth } from "../../hooks/useAuth";
@@ -91,6 +92,8 @@ export default function SecureAssessmentPage() {
 
   const [showFinishConfirm, setShowFinishConfirm] = useState(false);
   const [mediaWarning, setMediaWarning] = useState(null);
+  const [autoSubmitCountdown, setAutoSubmitCountdown] = useState(null);
+  const [violationBanner, setViolationBanner] = useState(null);
   const forcedExitHandledRef = useRef(false);
   const backNavBlockedToastAtRef = useRef(0);
   const sessionStartedRef = useRef(false);
@@ -135,15 +138,25 @@ export default function SecureAssessmentPage() {
     const now = Date.now();
     const last =
       JSON.parse(sessionStorage.getItem("toast-last") || "{}")[key] || 0;
-    if (now - last < 2000) return;
+    if (now - last < 5000) return;
     sessionStorage.setItem("toast-last", JSON.stringify({ [key]: now }));
     level === "error" ? toast.error(message) : toast(message);
   }, []);
 
+  const showBanner = useCallback((message, level = "warning") => {
+    setViolationBanner((prev) => ({ message, level, time: Date.now() }));
+    setTimeout(() => setViolationBanner((prev) => (prev?.message === message ? null : prev)), 4500);
+  }, []);
+
   const handleViolation = useCallback(
     (v) => {
+      const batch = v?.violations;
+      if (Array.isArray(batch) && batch.length > 0) {
+        batch.forEach((item) => handleViolation(item));
+        return;
+      }
       const raw = (v.violationType || v.type || "").toString().trim();
-      if (raw === "AI_SERVICE_UNAVAILABLE") return;
+      if (!raw || raw === "AI_SERVICE_UNAVAILABLE") return;
       const label =
         VIOLATION_TYPE_MAP[raw] ||
         VIOLATION_TYPE_MAP[raw.toUpperCase()] ||
@@ -152,19 +165,27 @@ export default function SecureAssessmentPage() {
           .toLowerCase()
           .replace(/^\w/, (c) => c.toUpperCase());
       const message = v.message || v.details || label;
-      showToast(`v-${raw}`, `${label}: ${message}`, "error");
+      const severity = String(v.severity || "").toUpperCase();
+      if (severity === "HIGH") {
+        showToast(`v-${raw}`, `${label}: ${message}`, "error");
+        showBanner(`${label}: ${message}`, "error");
+      } else {
+        showBanner(`${label}: ${message}`, "warning");
+      }
     },
-    [showToast],
+    [showToast, showBanner],
   );
 
   const handleWarning = useCallback(
     (payload) => {
-      if (payload?.message)
+      if (payload?.message) {
+        showBanner(payload.message, "warning");
         showToast(
           `w-${payload.warningType || payload.type}`,
           payload.message,
           "warning",
         );
+      }
       if (
         payload?.type === "termination-threshold-reached" ||
         payload?.policyReason
@@ -201,7 +222,7 @@ export default function SecureAssessmentPage() {
     secureContext,
     mediaSupport = { webcam: false, screen: false },
     mediaErrors = {},
-    videoRef: proctoringVideoRef,
+    attachVideoRef: proctoringVideoRef,
     canvasRef: proctoringCanvasRef,
     startExamSession,
     remainingMinutes: hookRemainingMinutes,
@@ -513,10 +534,31 @@ export default function SecureAssessmentPage() {
     setShowFinishConfirm(true);
   };
 
-  const handleTimeUp = () => {
-    toast.error("Time up! Submitting...");
-    finishMutation.mutate();
+  const handleLowTime = () => {
+    toast("5 minutes remaining. Your assessment will auto-submit when the timer reaches zero.");
   };
+
+  const handleCriticalTime = () => {
+    toast.error("1 minute remaining! Your assessment will auto-submit automatically.");
+  };
+
+  const handleTimeUp = () => {
+    if (autoSubmitHandledRef.current || finishMutation.isPending) return;
+    autoSubmitHandledRef.current = true;
+    setAutoSubmitCountdown(30);
+    toast.error("Time is up! Your assessment will be auto-submitted in 30 seconds...");
+  };
+
+  useEffect(() => {
+    if (autoSubmitCountdown == null) return;
+    if (autoSubmitCountdown <= 0) {
+      setAutoSubmitCountdown(null);
+      finishMutation.mutate();
+      return;
+    }
+    const t = setTimeout(() => setAutoSubmitCountdown((c) => c - 1), 1000);
+    return () => clearTimeout(t);
+  }, [autoSubmitCountdown, finishMutation]);
 
   const handleSplitDrag = useCallback((e) => {
     e.preventDefault();
@@ -560,7 +602,7 @@ export default function SecureAssessmentPage() {
         autoPlay
         playsInline
         muted
-        className="hidden"
+        className="absolute top-0 left-0 w-px h-px opacity-0 pointer-events-none"
       />
       <canvas ref={proctoringCanvasRef} className="hidden" />
 
@@ -648,6 +690,8 @@ export default function SecureAssessmentPage() {
               60
             }
             onTimeUp={handleTimeUp}
+            onLowTime={handleLowTime}
+            onCriticalTime={handleCriticalTime}
           />
           <button
             onClick={handleFinish}
@@ -658,6 +702,29 @@ export default function SecureAssessmentPage() {
           </button>
         </div>
       </header>
+
+      {autoSubmitCountdown != null && (
+        <div className="bg-red-600/25 border-b border-red-500 px-4 py-2.5 flex items-center justify-center gap-2 animate-pulse">
+          <AlertTriangle className="h-4 w-4 text-red-400" />
+          <span className="text-sm font-semibold text-red-300">
+            Time is up! Auto-submitting your assessment in {autoSubmitCountdown}{" "}
+            second{autoSubmitCountdown === 1 ? "" : "s"}...
+          </span>
+        </div>
+      )}
+
+      {violationBanner && (
+        <div
+          className={`shrink-0 px-4 py-2 flex items-center justify-center gap-2 text-xs font-semibold ${violationBanner.level === "error" ? "bg-red-600/25 border-b border-red-500 text-red-300" : "bg-amber-500/20 border-b border-amber-500/30 text-amber-200"}`}
+        >
+          {violationBanner.level === "error" ? (
+            <XCircle className="h-4 w-4 text-red-400" />
+          ) : (
+            <AlertTriangle className="h-4 w-4 text-amber-400" />
+          )}
+          {violationBanner.message}
+        </div>
+      )}
 
       <div className="flex-1 flex min-h-0">
         <div
@@ -711,12 +778,11 @@ export default function SecureAssessmentPage() {
                   );
                   if (lang) {
                     setLangMap((p) => ({ ...p, [currentQuestionId]: lang }));
-                    if (!codeMap[currentQuestionId]?.trim())
-                      setCodeMap((p) => ({
-                        ...p,
-                        [currentQuestionId]:
-                          DEFAULT_STARTER_CODE[lang.monacoId] || "",
-                      }));
+                    setCodeMap((p) => ({
+                      ...p,
+                      [currentQuestionId]:
+                        DEFAULT_STARTER_CODE[lang.monacoId] || "",
+                    }));
                   }
                 }}
                 className="bg-gray-700 border border-gray-600 rounded text-xs text-gray-300 px-2 py-1"

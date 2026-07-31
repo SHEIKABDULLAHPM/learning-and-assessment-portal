@@ -98,20 +98,18 @@ services:
       dockerfile: Dockerfile
     container_name: lap-ai-proctoring
     restart: unless-stopped
-    # GPU support: Uncomment the deploy block below if running on a machine with an NVIDIA GPU + nvidia-container-toolkit.
-    # The AI engine gracefully falls back to CPU when no GPU is detected.
-    # deploy:
-    #   resources:
-    #     reservations:
-    #       devices:
-    #         - driver: nvidia
-    #           count: 1
-    #           capabilities: [gpu]
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
     environment:
       BACKEND_URL: http://backend:${SERVER_PORT:-8081}
-      SECRET_KEY: ${SECRET_KEY:-change-me-secret-key}
-      AI_SERVICE_API_KEY: ${AI_SERVICE_API_KEY:-change-me-ai-service-key}
-      AI_CALLBACK_SECRET: ${AI_CALLBACK_SECRET:-change-me-ai-callback-secret}
+      SECRET_KEY: change-me-secret-key
+      AI_SERVICE_API_KEY: change-me-ai-service-key
+      AI_CALLBACK_SECRET: change-me-ai-callback-secret
       # BACKEND_URL: http://10.173.112.15:8081
       YOLO_CONFIDENCE: ${YOLO_CONFIDENCE:-0.35}
       YOLO_MODEL: yolov8n.pt

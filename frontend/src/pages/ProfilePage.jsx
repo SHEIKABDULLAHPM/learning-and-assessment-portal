@@ -3,20 +3,19 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   User, Mail, Shield, Calendar, Key, Camera, Phone, BookOpen, Award,
   GraduationCap, BarChart3, Github, Code2, BookMarked,
-  ExternalLink, RefreshCw, Trophy, Star, Brain, Flame, Zap, Book, ShieldCheck,
-  CheckCircle, XCircle, AlertTriangle, Clock, TrendingUp, Target,
-  LogOut, Settings, Bell, Monitor, Hash, Briefcase, Users, MapPin,
-  PenLine, X, Save, ChevronRight, Trash2,
-  Plus, ChevronDown, Check, Sparkles, CalendarDays
+  ExternalLink, RefreshCw, Trophy,
+  CheckCircle, Hash, Briefcase, Users, MapPin,
+  PenLine, Save, Trash2,
+  Plus, Check, CalendarDays, Bell, Monitor, LogOut, Settings, ShieldCheck, Brain
 } from 'lucide-react';
 import { useAuth } from '../hooks/useAuth';
 import {
   getProfile, updateProfile, changePassword, removeAvatar,
   getCodingProfile, updateCodingProfile, refreshLeetCode, refreshGitHub,
-  getLearningDashboard, getAssessmentDashboard, getProctoringDashboard, getAchievements
+  getActiveSessions, logoutAllSessions
 } from '../features/user/userService';
 import api from '../lib/axios';
-import { SkeletonCard, SkeletonStatsGrid } from '../components/common/SkeletonCard';
+import { SkeletonCard } from '../components/common/SkeletonCard';
 import EmptyState from '../components/common/EmptyState';
 import LoadingSpinner from '../components/common/LoadingSpinner';
 import Modal from '../components/ui/Modal';
@@ -26,10 +25,6 @@ import ConfirmDialog from '../components/common/ConfirmDialog';
 const TABS = [
   { id: 'info', label: 'Basic Info', roles: ['STUDENT', 'INSTRUCTOR', 'ADMIN'], icon: User },
   { id: 'coding', label: 'Coding Profiles', roles: ['STUDENT', 'INSTRUCTOR', 'ADMIN'], icon: Code2 },
-  { id: 'learning', label: 'Learning', roles: ['STUDENT'], icon: BookOpen },
-  { id: 'assessment', label: 'Assessments', roles: ['STUDENT'], icon: ShieldCheck },
-  { id: 'proctoring', label: 'AI Proctoring', roles: ['STUDENT'], icon: Monitor },
-  { id: 'achievements', label: 'Achievements', roles: ['STUDENT'], icon: Trophy },
   { id: 'settings', label: 'Settings', roles: ['STUDENT', 'INSTRUCTOR', 'ADMIN'], icon: Settings },
 ];
 
@@ -55,10 +50,7 @@ export default function ProfilePage() {
   const { data: profile, isLoading } = useQuery({ queryKey: ['profile'], queryFn: getProfile });
   useEffect(() => { setAvatarError(false); }, [profile?.avatarUrl]);
   const { data: coding, isLoading: codingLoading } = useQuery({ queryKey: ['coding-profile'], queryFn: getCodingProfile, enabled: !!profile });
-  const { data: learningDash, isLoading: learningLoading } = useQuery({ queryKey: ['learning-dash'], queryFn: getLearningDashboard, enabled: activeTab === 'learning' && profile?.role === 'STUDENT' });
-  const { data: assessmentDash, isLoading: assessmentLoading } = useQuery({ queryKey: ['assessment-dash'], queryFn: getAssessmentDashboard, enabled: activeTab === 'assessment' && profile?.role === 'STUDENT' });
-  const { data: proctoringDash, isLoading: proctoringLoading } = useQuery({ queryKey: ['proctoring-dash'], queryFn: getProctoringDashboard, enabled: activeTab === 'proctoring' && profile?.role === 'STUDENT' });
-  const { data: achievements, isLoading: achievementsLoading } = useQuery({ queryKey: ['achievements'], queryFn: getAchievements, enabled: activeTab === 'achievements' && profile?.role === 'STUDENT' });
+  const { data: sessionsData, isLoading: sessionsLoading } = useQuery({ queryKey: ['active-sessions'], queryFn: getActiveSessions, enabled: activeTab === 'settings' });
 
   const role = profile?.role || authUser?.role || '';
   const isStudent = role === 'STUDENT';
@@ -198,6 +190,41 @@ export default function ProfilePage() {
     setShowPasswordConfirm(true);
   };
 
+  const [notifState, setNotifState] = useState({ emailNotifications: true, assessmentReminders: true, courseUpdates: false });
+  useEffect(() => {
+    if (profile) {
+      setNotifState({
+        emailNotifications: profile.emailNotifications ?? true,
+        assessmentReminders: profile.assessmentReminders ?? true,
+        courseUpdates: profile.courseUpdates ?? false,
+      });
+    }
+  }, [profile]);
+
+  const notifMutation = useMutation({
+    mutationFn: (data) => updateProfile(data),
+    onSuccess: () => {
+      toast.success('Notification preferences saved');
+      queryClient.invalidateQueries({ queryKey: ['profile'] });
+    },
+    onError: (err) => toast.error(err.response?.data?.message || 'Failed to save preferences'),
+  });
+
+  const logoutAllMutation = useMutation({
+    mutationFn: logoutAllSessions,
+    onSuccess: () => {
+      toast.success('All other sessions logged out');
+      queryClient.invalidateQueries({ queryKey: ['active-sessions'] });
+    },
+    onError: (err) => toast.error(err.response?.data?.message || 'Failed to logout sessions'),
+  });
+
+  const toggleNotif = (key) => {
+    const next = { ...notifState, [key]: !notifState[key] };
+    setNotifState(next);
+    notifMutation.mutate(next);
+  };
+
   const openCodingEdit = () => {
     setCodingForm({ leetcodeUsername: coding?.leetcodeUsername || '', githubUsername: coding?.githubUsername || '' });
     setShowCodingEdit(true);
@@ -234,16 +261,6 @@ export default function ProfilePage() {
       <span className="text-sm text-gray-900">{value || '—'}</span>
     </div>
   );
-
-  const BadgeIcon = ({ icon }) => {
-    const icons = {
-      graduation: <GraduationCap className="h-5 w-5" />, trophy: <Trophy className="h-5 w-5" />,
-      star: <Star className="h-5 w-5" />, brain: <Brain className="h-5 w-5" />,
-      book: <Book className="h-5 w-5" />, flame: <Flame className="h-5 w-5" />,
-      zap: <Zap className="h-5 w-5" />, shield: <ShieldCheck className="h-5 w-5" />, award: <Award className="h-5 w-5" />,
-    };
-    return icons[icon] || <Award className="h-5 w-5" />;
-  };
 
   // ── Tab Navigation ─────────────────────────────────────────────
 
@@ -819,123 +836,6 @@ export default function ProfilePage() {
     </div>
   );
 
-  // ── Learning Dashboard ──────────────────────────────────────────
-
-  const renderLearningDashboard = () => (
-    <div className="animate-fadeIn space-y-6">
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
-        {learningLoading ? <SkeletonStatsGrid count={5} /> : (
-          <>
-            <StatCard label="Courses Enrolled" value={learningDash?.coursesEnrolled ?? 0} icon={BookOpen} color="from-blue-500 to-blue-600" />
-            <StatCard label="Courses Completed" value={learningDash?.coursesCompleted ?? 0} icon={GraduationCap} color="from-emerald-500 to-emerald-600" />
-            <StatCard label="Progress" value={`${learningDash?.learningProgress ?? 0}%`} icon={TrendingUp} color="from-purple-500 to-purple-600" progress={learningDash?.learningProgress ?? 0} />
-            <StatCard label="Practice Sessions" value={learningDash?.practiceSessions ?? 0} icon={Code2} color="from-orange-500 to-orange-600" />
-            <StatCard label="Certificates" value={learningDash?.certificatesEarned ?? 0} icon={Award} color="from-cyan-500 to-cyan-600" />
-          </>
-        )}
-      </div>
-      <div className="bg-white rounded-2xl border border-gray-200 p-6 shadow-sm">
-        <h3 className="text-sm font-semibold text-gray-900 mb-3">Course Completion</h3>
-        {learningLoading ? <div className="h-4 bg-gray-200 rounded-full animate-pulse" /> : (
-          <>
-            <div className="flex justify-between text-sm mb-2">
-              <span className="text-gray-600">{learningDash?.coursesCompleted ?? 0} of {learningDash?.coursesEnrolled ?? 0} completed</span>
-              <span className="font-semibold text-blue-600">{learningDash?.learningProgress ?? 0}%</span>
-            </div>
-            <div className="h-3 bg-gray-100 rounded-full overflow-hidden">
-              <div className="h-full rounded-full bg-gradient-to-r from-blue-500 to-blue-400 transition-all duration-700" style={{ width: `${Math.min(100, Math.max(0, learningDash?.learningProgress ?? 0))}%` }} />
-            </div>
-          </>
-        )}
-      </div>
-    </div>
-  );
-
-  // ── Assessment Dashboard ────────────────────────────────────────
-
-  const renderAssessmentDashboard = () => (
-    <div className="animate-fadeIn grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-      {assessmentLoading ? <SkeletonStatsGrid count={6} /> : (
-        <>
-          <StatCard label="Assessments Taken" value={assessmentDash?.assessmentsTaken ?? 0} icon={ShieldCheck} color="from-blue-500 to-blue-600" />
-          <StatCard label="Upcoming" value={assessmentDash?.upcomingAssessments ?? 0} icon={Clock} color="from-indigo-500 to-indigo-600" />
-          <StatCard label="Average Score" value={`${assessmentDash?.averageScore ?? 0}%`} icon={BarChart3} color="from-cyan-500 to-cyan-600" />
-          <StatCard label="Highest Score" value={`${assessmentDash?.highestScore ?? 0}%`} icon={Trophy} color="from-amber-500 to-amber-600" />
-          <StatCard label="Pass Rate" value={`${assessmentDash?.passRate ?? 0}%`} icon={Target} color="from-emerald-500 to-emerald-600" progress={assessmentDash?.passRate ?? 0} />
-          <StatCard label="Total Attempts" value={assessmentDash?.totalAttempts ?? 0} icon={Hash} color="from-purple-500 to-purple-600" />
-        </>
-      )}
-    </div>
-  );
-
-  // ── Proctoring Dashboard ────────────────────────────────────────
-
-  const renderProctoringDashboard = () => (
-    <div className="animate-fadeIn">
-      {proctoringLoading ? <SkeletonStatsGrid count={6} /> : proctoringDash && proctoringDash.totalProctored > 0 ? (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-          <StatCard label="AI-Proctored" value={proctoringDash.totalProctored} icon={Monitor} color="from-blue-500 to-blue-600" />
-          <StatCard label="Clean Assessments" value={proctoringDash.cleanAssessments} icon={CheckCircle} color="from-emerald-500 to-emerald-600" />
-          <StatCard label="Violations" value={proctoringDash.violationsDetected} icon={AlertTriangle} color="from-red-500 to-red-600" />
-          <StatCard label="Suspicious" value={proctoringDash.suspiciousAssessments} icon={XCircle} color="from-orange-500 to-orange-600" />
-          <StatCard label="Compliance Score" value={`${proctoringDash.complianceScore}%`} icon={ShieldCheck} color="from-purple-500 to-purple-600" progress={proctoringDash.complianceScore ?? 0} />
-          <StatCard label="Last Proctored" value={proctoringDash.lastProctored ? new Date(proctoringDash.lastProctored).toLocaleDateString() : '—'} icon={Clock} color="from-gray-500 to-gray-600" />
-        </div>
-      ) : (
-        <div className="bg-white rounded-2xl border border-gray-200 p-10 shadow-sm">
-          <EmptyState icon={Monitor} title="No AI-Proctored Assessments"
-            message="You haven't taken any AI-proctored assessments yet. When you do, your monitoring stats will appear here." />
-        </div>
-      )}
-    </div>
-  );
-
-  // ── Achievements ────────────────────────────────────────────────
-
-  const renderAchievements = () => (
-    <div className="animate-fadeIn space-y-6">
-      {achievementsLoading ? <SkeletonStatsGrid count={3} /> : achievements ? (
-        <>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-            <StatCard label="Learning Streak" value={`${achievements.learningStreak ?? 0} days`} icon={Flame} color="from-orange-500 to-orange-600" />
-            <StatCard label="Courses Completed" value={achievements.completedCourses ?? 0} icon={GraduationCap} color="from-emerald-500 to-emerald-600" />
-            <StatCard label="Quizzes Taken" value={achievements.totalQuizzes ?? 0} icon={Brain} color="from-purple-500 to-purple-600" />
-          </div>
-          <div className="bg-white rounded-2xl border border-gray-200 p-6 shadow-sm">
-            <h3 className="text-sm font-semibold text-gray-900 mb-5 flex items-center gap-2">
-              <Sparkles className="h-4 w-4 text-amber-500" /> Badges & Achievements
-            </h3>
-            {achievements.badges?.length > 0 ? (
-              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4">
-                {achievements.badges.map((badge, i) => (
-                  <div key={i} className={`flex flex-col items-center p-5 rounded-2xl border text-center transition-all duration-200 ${
-                    badge.earned ? 'bg-gradient-to-b from-amber-50 to-white border-amber-200 hover:shadow-md hover:-translate-y-0.5' : 'bg-gray-50 border-gray-200 opacity-50'
-                  }`}>
-                    <div className={`h-12 w-12 rounded-full flex items-center justify-center mb-3 transition-transform ${
-                      badge.earned ? 'bg-gradient-to-br from-amber-400 to-orange-500 text-white shadow-md' : 'bg-gray-300 text-gray-500'
-                    }`}>
-                      <BadgeIcon icon={badge.icon} />
-                    </div>
-                    <p className="text-xs font-semibold text-gray-800">{badge.name}</p>
-                    {badge.earned ? (
-                      <span className="text-[10px] text-amber-600 mt-1 flex items-center gap-0.5"><Check className="h-3 w-3" /> Earned</span>
-                    ) : (
-                      <span className="text-[10px] text-gray-400 mt-1">Locked</span>
-                    )}
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <EmptyState icon={Award} title="No badges yet" message="Complete courses, quizzes, and maintain streaks to earn badges." />
-            )}
-          </div>
-        </>
-      ) : (
-        <EmptyState icon={Trophy} title="No achievements data" message="Your achievements will appear here as you progress." />
-      )}
-    </div>
-  );
-
   // ── Account Settings ────────────────────────────────────────────
 
   const renderAccountSettings = () => (
@@ -956,12 +856,19 @@ export default function ProfilePage() {
           <h3 className="font-semibold text-gray-900">Notifications</h3>
         </div>
         <div className="space-y-3">
-          {['Email notifications', 'Assessment reminders', 'Course updates'].map((label, i) => (
-            <label key={i} className="flex items-center justify-between text-sm py-1">
+          {[
+            { key: 'emailNotifications', label: 'Email notifications' },
+            { key: 'assessmentReminders', label: 'Assessment reminders' },
+            { key: 'courseUpdates', label: 'Course updates' },
+          ].map(({ key, label }) => (
+            <label key={key} className="flex items-center justify-between text-sm py-1">
               <span className="text-gray-700">{label}</span>
-              <input type="checkbox" defaultChecked={i < 2} className="rounded border-gray-300 text-blue-600 focus:ring-blue-500" />
+              <input type="checkbox" checked={notifState[key]}
+                onChange={() => toggleNotif(key)}
+                className="rounded border-gray-300 text-blue-600 focus:ring-blue-500" />
             </label>
           ))}
+          {notifMutation.isPending && <p className="text-xs text-gray-400">Saving...</p>}
         </div>
       </div>
       <div className="lg:col-span-2 bg-white rounded-2xl border border-gray-200 p-6 shadow-sm">
@@ -969,15 +876,34 @@ export default function ProfilePage() {
           <div className="h-8 w-8 rounded-lg bg-gradient-to-br from-gray-500 to-gray-600 flex items-center justify-center"><Monitor className="h-4 w-4 text-white" /></div>
           <h3 className="font-semibold text-gray-900">Active Sessions</h3>
         </div>
-        <div className="flex items-center justify-between p-4 bg-gray-50 rounded-xl mb-4">
-          <div className="flex items-center gap-3">
-            <Monitor className="h-5 w-5 text-gray-400" />
-            <div><p className="text-sm font-medium text-gray-900">Current Session</p><p className="text-xs text-gray-500">Active now</p></div>
+        {sessionsLoading ? (
+          <div className="h-12 bg-gray-100 rounded-xl animate-pulse" />
+        ) : (
+          <div className="space-y-3 mb-4">
+            {(sessionsData?.sessions || []).map((s) => (
+              <div key={s.id} className="flex items-center justify-between p-4 bg-gray-50 rounded-xl">
+                <div className="flex items-center gap-3 min-w-0">
+                  <Monitor className="h-5 w-5 text-gray-400 shrink-0" />
+                  <div className="min-w-0">
+                    <p className="text-sm font-medium text-gray-900">
+                      {s.isCurrent ? 'Current Session' : 'Other Session'}
+                    </p>
+                    <p className="text-xs text-gray-500 truncate">{s.userAgent || 'Unknown device'}</p>
+                  </div>
+                </div>
+                <span className={`text-xs shrink-0 px-2.5 py-1 rounded-full font-medium ${
+                  s.isCurrent ? 'bg-emerald-100 text-emerald-700' : 'bg-gray-200 text-gray-500'
+                }`}>{s.isCurrent ? 'Active' : 'Idle'}</span>
+              </div>
+            ))}
+            {(!sessionsData?.sessions || sessionsData.sessions.length === 0) && (
+              <p className="text-sm text-gray-400 text-center py-4">No active sessions</p>
+            )}
           </div>
-          <span className="text-xs bg-emerald-100 text-emerald-700 px-2.5 py-1 rounded-full font-medium">Active</span>
-        </div>
-        <button className="w-full flex items-center justify-center gap-2 px-4 py-3 border border-red-200 text-red-600 rounded-xl hover:bg-red-50 text-sm font-medium transition-colors">
-          <LogOut className="h-4 w-4" /> Logout From All Devices
+        )}
+        <button onClick={() => logoutAllMutation.mutate()} disabled={logoutAllMutation.isPending}
+          className="w-full flex items-center justify-center gap-2 px-4 py-3 border border-red-200 text-red-600 rounded-xl hover:bg-red-50 text-sm font-medium transition-colors disabled:opacity-50">
+          <LogOut className="h-4 w-4" /> {logoutAllMutation.isPending ? 'Logging out...' : 'Logout From All Devices'}
         </button>
       </div>
     </div>
@@ -1179,10 +1105,6 @@ export default function ProfilePage() {
       <div className="transition-opacity duration-200">
         {activeTab === 'info' && renderBasicInfo()}
         {activeTab === 'coding' && renderCodingProfiles()}
-        {activeTab === 'learning' && renderLearningDashboard()}
-        {activeTab === 'assessment' && renderAssessmentDashboard()}
-        {activeTab === 'proctoring' && renderProctoringDashboard()}
-        {activeTab === 'achievements' && renderAchievements()}
         {activeTab === 'settings' && renderAccountSettings()}
       </div>
 

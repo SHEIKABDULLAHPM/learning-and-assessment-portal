@@ -37,7 +37,12 @@ api.interceptors.response.use(
         if (!refreshInFlight) {
           refreshInFlight = api.post('/auth/refresh');
         }
-        await refreshInFlight;
+        await Promise.race([
+          refreshInFlight,
+          new Promise((_, reject) =>
+            setTimeout(() => reject(new Error('refresh-timeout')), 15000),
+          ),
+        ]);
         return api(originalRequest);
       } catch (refreshError) {
         // Fall through to normalized auth error below.

@@ -51,17 +51,17 @@ YOLO_DEVICE = os.getenv("YOLO_DEVICE", "auto")
 YOLO_IMGSZ = int(os.getenv("YOLO_IMGSZ", "640"))
 YOLO_USE_FP16 = os.getenv("YOLO_USE_FP16", "true").lower() == "true"
 FACE_MATCH_THRESHOLD = float(os.getenv("FACE_MATCH_THRESHOLD", "0.55"))
-HEAD_POSE_THRESHOLD = float(os.getenv("HEAD_POSE_THRESHOLD", "20.0"))
+HEAD_POSE_THRESHOLD = float(os.getenv("HEAD_POSE_THRESHOLD", "40.0"))
 EYE_CLOSED_THRESHOLD = float(os.getenv("EYE_CLOSED_THRESHOLD", "0.25"))
-EYE_CLOSED_CONSECUTIVE_FRAMES = int(os.getenv("EYE_CLOSED_CONSECUTIVE_FRAMES", "4"))
+EYE_CLOSED_CONSECUTIVE_FRAMES = int(os.getenv("EYE_CLOSED_CONSECUTIVE_FRAMES", "6"))
 NOISE_THRESHOLD = float(os.getenv("NOISE_THRESHOLD", "0.5"))
 
 # Frame processing
-FRAME_SKIP = int(os.getenv("FRAME_SKIP", "3"))
+FRAME_SKIP = int(os.getenv("FRAME_SKIP", "4"))
 MAX_SESSIONS = int(os.getenv("MAX_SESSIONS", "50"))
 MAX_PROCESSING_WIDTH = int(os.getenv("MAX_PROCESSING_WIDTH", "640"))
-FACE_VERIFY_INTERVAL = int(os.getenv("FACE_VERIFY_INTERVAL", "10"))
-HEAD_POSE_INTERVAL = int(os.getenv("HEAD_POSE_INTERVAL", "2"))
+FACE_VERIFY_INTERVAL = int(os.getenv("FACE_VERIFY_INTERVAL", "0"))
+HEAD_POSE_INTERVAL = int(os.getenv("HEAD_POSE_INTERVAL", "5"))
 MAX_VIOLATIONS_PER_SESSION = int(os.getenv("MAX_VIOLATIONS_PER_SESSION", "500"))
 REST_ANALYSIS_WORKERS = int(os.getenv("REST_ANALYSIS_WORKERS", "4"))
 MAX_FRAME_BASE64_CHARS = int(os.getenv("MAX_FRAME_BASE64_CHARS", "6000000"))
@@ -80,7 +80,7 @@ FACE_EMBEDDINGS_DIR = os.getenv("FACE_EMBEDDINGS_DIR", "/app/face_embeddings")
 # DeepFace model management
 DEEPFACE_HOME = os.getenv("DEEPFACE_HOME", os.path.expanduser("~/.deepface"))
 FACE_MODEL_NAME = os.getenv("FACE_MODEL_NAME", "Facenet")
-FACE_DETECTOR_BACKEND = os.getenv("FACE_DETECTOR_BACKEND", "mediapipe")
+FACE_DETECTOR_BACKEND = os.getenv("FACE_DETECTOR_BACKEND", "opencv")
 DEEPFACE_FACENET_WEIGHTS_URL = os.getenv(
     "DEEPFACE_FACENET_WEIGHTS_URL",
     "https://github.com/serengil/deepface_models/releases/download/v1.0/facenet_weights.h5",
