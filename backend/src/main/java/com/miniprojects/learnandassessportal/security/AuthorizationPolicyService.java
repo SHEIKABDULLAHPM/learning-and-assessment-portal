@@ -8,6 +8,7 @@ import com.miniprojects.learnandassessportal.model.Lesson;
 import com.miniprojects.learnandassessportal.model.User;
 import com.miniprojects.learnandassessportal.repository.AssessmentRepository;
 import com.miniprojects.learnandassessportal.repository.CourseRepository;
+import com.miniprojects.learnandassessportal.repository.CourseEnrollmentRepository;
 import com.miniprojects.learnandassessportal.repository.LessonRepository;
 import com.miniprojects.learnandassessportal.repository.ModuleRepository;
 import com.miniprojects.learnandassessportal.repository.QuizRepository;
@@ -25,6 +26,7 @@ public class AuthorizationPolicyService {
     private final LessonRepository lessonRepository;
     private final QuizRepository quizRepository;
     private final AssessmentRepository assessmentRepository;
+    private final CourseEnrollmentRepository courseEnrollmentRepository;
 
     public AuthorizationPolicyService(
             UserRepository userRepository,
@@ -32,13 +34,15 @@ public class AuthorizationPolicyService {
             ModuleRepository moduleRepository,
             LessonRepository lessonRepository,
             QuizRepository quizRepository,
-            AssessmentRepository assessmentRepository) {
+            AssessmentRepository assessmentRepository,
+            CourseEnrollmentRepository courseEnrollmentRepository) {
         this.userRepository = userRepository;
         this.courseRepository = courseRepository;
         this.moduleRepository = moduleRepository;
         this.lessonRepository = lessonRepository;
         this.quizRepository = quizRepository;
         this.assessmentRepository = assessmentRepository;
+        this.courseEnrollmentRepository = courseEnrollmentRepository;
     }
 
     public User requireUser(String email) {
@@ -52,6 +56,35 @@ public class AuthorizationPolicyService {
     public void assertInstructorOrAdmin(User user) {
         if (user.getRole() != User.Role.INSTRUCTOR && user.getRole() != User.Role.ADMIN) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Instructor or admin role required");
+        }
+    }
+
+    public void assertCourseAccess(Integer courseId, String email) {
+        User user = requireUser(email);
+        if (user.getRole() == User.Role.ADMIN) {
+            return;
+        }
+        // Instructors with content-management on this course may always read it.
+        Course course = courseRepository.findById(courseId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Course not found"));
+        if (course.getInstructor() != null && email.equalsIgnoreCase(course.getInstructor().getEmail())) {
+            return;
+        }
+        // Otherwise the caller must be an enrolled student.
+        if (user.getRole() == User.Role.STUDENT
+                && courseEnrollmentRepository.existsByCourse_CourseIdAndStudent_UserId(courseId, user.getUserId())) {
+            return;
+        }
+        throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                "You are not enrolled in this course");
+    }
+
+    /** Grants content access by moduleId: owner/instructor/admin or enrolled student. */
+    public void assertModuleAccess(Integer moduleId, String email) {
+        Module module = moduleRepository.findById(moduleId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Module not found"));
+        if (module.getCourse() != null) {
+            assertCourseAccess(module.getCourse().getCourseId(), email);
         }
     }
 

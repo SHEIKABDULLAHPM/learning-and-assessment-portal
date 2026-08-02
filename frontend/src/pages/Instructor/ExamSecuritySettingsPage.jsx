@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+﻿import { useEffect, useMemo, useRef, useState } from 'react';
+import { useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  ArrowLeft, Shield, AlertTriangle, Save, RotateCcw, Eye,
+  Shield, AlertTriangle, Save, RotateCcw, Eye,
   Wifi, Lock, FileCode, ChevronDown, ChevronUp, Clock,
   Sliders, Loader2, Sparkles, CheckCircle2, Gavel,
   ScanFace, Camera, UserCheck, Image, Repeat, Activity,
@@ -12,6 +12,7 @@ import {
 import toast from 'react-hot-toast';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
 import ConfirmDialog from '../../components/common/ConfirmDialog';
+import PageHeader from '../../components/common/PageHeader';
 import {
   getAssessment, getAssessmentProctoringPolicy, getAssessmentProctoringPolicyState,
   previewAssessmentProctoringPolicy, resetAssessmentProctoringPolicy,
@@ -136,7 +137,7 @@ function ToggleField({ label, hint, checked, onChange, disabled }) {
       </div>
       <button type="button" onClick={onChange} disabled={disabled}
         className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-all ${
-          checked ? 'bg-blue-600' : 'bg-gray-300'
+          checked ? 'bg-indigo-600' : 'bg-gray-300'
         } ${disabled ? 'opacity-50 cursor-not-allowed' : ''}`}
       >
         <span className={`inline-block h-5 w-5 transform rounded-full bg-white shadow-sm transition ${
@@ -177,7 +178,7 @@ function ToggleCard({ icon: Icon, label, hint, checked, onChange, disabled, acce
           </div>
           <button type="button" onClick={onChange} disabled={disabled}
             className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-all ${
-              checked ? 'bg-blue-600' : 'bg-gray-300'
+              checked ? 'bg-indigo-600' : 'bg-gray-300'
             } ${disabled ? 'opacity-50 cursor-not-allowed' : ''}`}
           >
             <span className={`inline-block h-5 w-5 transform rounded-full bg-white shadow-sm transition ${
@@ -204,7 +205,7 @@ function NumericField({ label, hint, value, min, onChange, disabled, icon: Icon 
           {hint && <p className="mt-0.5 text-xs text-gray-500">{hint}</p>}
           <input type="number" min={min} value={value} disabled={disabled}
             onChange={(e) => onChange(e.target.value)}
-            className="mt-2 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-blue-500 focus:ring-2 focus:ring-blue-500 outline-none disabled:bg-gray-100 disabled:cursor-not-allowed"
+            className="mt-2 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500 outline-none disabled:bg-gray-100 disabled:cursor-not-allowed"
           />
         </div>
       </div>
@@ -377,24 +378,26 @@ export default function ExamSecuritySettingsPage() {
 
   return (
     <div className="mx-auto max-w-5xl space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-        <div>
-          <Link to="/instructor/assessments" className="inline-flex items-center text-sm text-gray-500 hover:text-gray-900 mb-2">
-            <ArrowLeft className="mr-1 h-4 w-4" /> Back to Assessments
-          </Link>
-          <h1 className="text-2xl font-bold text-gray-900">Proctored Exam Setup</h1>
-          <p className="mt-1 text-sm text-gray-500">
-            Configure proctoring and security policies for <span className="font-medium text-gray-700">{assessment?.title || 'this assessment'}</span>
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2 text-xs">
-          <span className={`inline-flex items-center rounded-full px-2.5 py-1 font-semibold ${isEditable ? 'bg-emerald-100 text-emerald-700' : 'bg-red-100 text-red-700'}`}>
-            {isEditable ? 'Editable' : 'Locked'}
-          </span>
-          {lastSyncAt && <span className="text-gray-500 flex items-center gap-1"><Clock className="h-3 w-3" /> {lastSyncAt.toLocaleTimeString()}</span>}
-          {hasUnsavedChanges && <span className="text-amber-600 flex items-center gap-1"><Sliders className="h-3 w-3 animate-pulse" /> Syncing...</span>}
-        </div>
-      </div>
+      <PageHeader
+        title="Proctored Exam Setup"
+        backTo="/instructor/assessments"
+        backLabel="Back to Assessments"
+        subtitle={
+          <>
+            Configure proctoring and security policies for{' '}
+            <span className="font-medium text-gray-700">{assessment?.title || 'this assessment'}</span>
+          </>
+        }
+        actions={
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <span className={`inline-flex items-center rounded-full px-2.5 py-1 font-semibold ${isEditable ? 'bg-emerald-100 text-emerald-700' : 'bg-red-100 text-red-700'}`}>
+              {isEditable ? 'Editable' : 'Locked'}
+            </span>
+            {lastSyncAt && <span className="text-gray-500 flex items-center gap-1"><Clock className="h-3 w-3" /> {lastSyncAt.toLocaleTimeString()}</span>}
+            {hasUnsavedChanges && <span className="text-amber-600 flex items-center gap-1"><Sliders className="h-3 w-3 animate-pulse" /> Syncing...</span>}
+          </div>
+        }
+      />
 
       {/* Mode Selection Tabs */}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -530,7 +533,7 @@ export default function ExamSecuritySettingsPage() {
           </h3>
           <div className="flex flex-wrap items-center gap-3">
             <button type="submit" disabled={!isEditable || saveMutation.isPending}
-              className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-5 py-2.5 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-60 transition shadow-sm">
+              className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-5 py-2.5 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-60 transition shadow-sm">
               {saveMutation.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
               {saveMutation.isPending ? 'Saving...' : 'Save Policy'}
             </button>

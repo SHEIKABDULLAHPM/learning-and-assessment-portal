@@ -56,19 +56,36 @@ const emitChange = () => listeners.forEach((fn) => { try { fn(state); } catch { 
 })();
 
 // ─── Track lifecycle (mute / unmute / ended) ───────────────────
+// Use addEventListener (not the single-slot onended/onmute/onunmute props) so that
+// other consumers (e.g. useProctoring) can attach their own handlers on the same
+// track without clobbering this manager's lifecycle tracking.
+const trackLifecycleCleanup = new WeakMap();
+
 function bindTrackLifecycle(track, kind) {
-  track.onended = () => {
-    if (state[kind]?.stream) {
-      state[kind].stream.getTracks().forEach((t) => t.stop());
-    }
-    updateStreamState(kind, {
-      stream: null,
-      status: 'ended',
-      error: { code: 'TRACK_ENDED', message: `${kind} stream ended`, recoverable: true },
-    });
-  };
-  track.onmute = () => updateStreamState(kind, { status: 'muted' });
-  track.onunmute = () => updateStreamState(kind, { status: 'ready' });
+  const handlers = [
+    ['ended', () => {
+      if (state[kind]?.stream) {
+        state[kind].stream.getTracks().forEach((t) => t.stop());
+      }
+      updateStreamState(kind, {
+        stream: null,
+        status: 'ended',
+        error: { code: 'TRACK_ENDED', message: `${kind} stream ended`, recoverable: true },
+      });
+    }],
+    ['mute', () => updateStreamState(kind, { status: 'muted' })],
+    ['unmute', () => updateStreamState(kind, { status: 'ready' })],
+  ];
+  for (const [type, handler] of handlers) track.addEventListener(type, handler);
+  trackLifecycleCleanup.set(track, handlers);
+}
+
+function unbindTrackLifecycle(track) {
+  const handlers = trackLifecycleCleanup.get(track);
+  if (handlers) {
+    for (const [type, handler] of handlers) track.removeEventListener(type, handler);
+  }
+  trackLifecycleCleanup.delete(track);
 }
 
 // ─── Stop stream helper ────────────────────────────────────────
@@ -76,9 +93,7 @@ function stopStream(kind) {
   const current = state[kind];
   if (current?.stream) {
     current.stream.getTracks().forEach((t) => {
-      t.onended = null;
-      t.onmute = null;
-      t.onunmute = null;
+      unbindTrackLifecycle(t);
       t.stop();
     });
   }
@@ -123,7 +138,7 @@ async function refreshPermission(kind) {
   }
 }
 
-async function requestWebcam() {
+export async function requestWebcam({ withAudio = false } = {}) {
   updateState({ secureContext: isSecureRuntime() });
   if (!state.secureContext) {
     const err = { code: 'INSECURE_CONTEXT', permission: 'denied', recoverable: false, message: 'Camera requires HTTPS or localhost.' };
@@ -142,17 +157,19 @@ async function requestWebcam() {
     return { ok: true, stream: state.webcam.stream };
   }
 
+  const videoConstraints = { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 12 } };
+
   try {
     let stream;
     try {
       stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 12 } },
-        audio: true,
+        video: videoConstraints,
+        // Only request the microphone when audio monitoring is actually enabled.
+        ...(withAudio ? { audio: true } : {}),
       });
     } catch {
-      stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 12 } },
-      });
+      // Fall back to video-only if the requested audio is denied/unavailable.
+      stream = await navigator.mediaDevices.getUserMedia({ video: videoConstraints });
     }
 
     state.webcam.stream?.getTracks().forEach((t) => t.stop());

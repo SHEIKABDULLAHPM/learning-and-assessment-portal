@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+﻿import { useMemo, useState } from 'react';
 import { X, Plus, Trash2 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { addQuestion, updateAssessmentQuestion } from '../../features/assessment/assessmentService';
@@ -329,7 +329,7 @@ export default function AssessmentQuestionModal({ assessmentId, question, onClos
             type="button"
             onClick={submit}
             disabled={saving}
-            className="px-4 py-2 text-sm bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50"
+            className="px-4 py-2 text-sm bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 disabled:opacity-50"
           >
             {saving ? 'Saving...' : isEditing ? 'Update Question' : 'Add Question'}
           </button>

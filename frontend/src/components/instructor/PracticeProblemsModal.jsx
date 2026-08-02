@@ -1,4 +1,4 @@
-import { useState } from 'react';
+﻿import { useState } from 'react';
 import toast from 'react-hot-toast';
 import { X, Plus, Trash2 } from 'lucide-react';
 import { createPracticeProblem, updatePracticeProblem, DIFFICULTY_CONFIG, PLATFORM_CONFIG } from '../../features/coding/practice';
@@ -238,7 +238,7 @@ export default function PracticeProblemsModal({ problem, onClose, onSuccess }) {
               <button
                 type="button"
                 onClick={addExample}
-                className="inline-flex items-center gap-1 text-xs text-blue-600 hover:text-blue-700 font-medium"
+                className="inline-flex items-center gap-1 text-xs text-indigo-600 hover:text-indigo-700 font-medium"
               >
                 <Plus className="h-3.5 w-3.5" /> Add Example
               </button>
@@ -303,7 +303,7 @@ export default function PracticeProblemsModal({ problem, onClose, onSuccess }) {
                     onClick={() => setActiveCodeTab(lang.key)}
                     className={`px-4 py-2 text-xs font-medium transition-colors ${
                       activeCodeTab === lang.key
-                        ? 'bg-white text-blue-600 border-b-2 border-blue-600'
+                        ? 'bg-white text-indigo-600 border-b-2 border-indigo-600'
                         : 'text-gray-500 hover:text-gray-700'
                     }`}
                   >
@@ -335,7 +335,7 @@ export default function PracticeProblemsModal({ problem, onClose, onSuccess }) {
           <button
             onClick={handleSubmit}
             disabled={saving}
-            className="px-5 py-2 text-sm font-medium bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed"
+            className="px-5 py-2 text-sm font-medium bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 disabled:opacity-50 disabled:cursor-not-allowed"
           >
             {saving ? 'Saving...' : isEditing ? 'Update Problem' : 'Add Problem'}
           </button>

@@ -58,6 +58,10 @@ public class AssessmentResult {
     @Builder.Default
     private ReviewStatus reviewStatus = ReviewStatus.PENDING;
 
+    @Column(nullable = false)
+    @Builder.Default
+    private Boolean published = true;
+
     @Builder.Default
     private LocalDateTime completedAt = LocalDateTime.now();
 

@@ -1,5 +1,7 @@
 import { useState } from 'react';
+import { AlertTriangle } from 'lucide-react';
 import Modal from '../ui/Modal';
+import Button from '../ui/Button';
 
 /**
  * Reusable confirmation dialog built on top of Modal.
@@ -37,42 +39,43 @@ export default function ConfirmDialog({
     }
   };
 
-  const btnClasses =
-    variant === 'danger'
-      ? 'bg-red-600 text-white hover:bg-red-700'
-      : 'bg-blue-600 text-white hover:bg-blue-700';
+  const icon = variant === 'danger' ? 'bg-red-100 text-red-600' : 'bg-indigo-100 text-indigo-600';
 
   return (
-    <Modal isOpen={isOpen} onClose={onClose} title={title}>
-      <div className="text-gray-600 mb-6">{message}</div>
-      {inputLabel && (
-        <div className="mb-4">
-          <label className="block text-sm font-medium text-gray-700 mb-1">{inputLabel}</label>
-          <input
-            type="text"
-            value={inputValue || ''}
-            onChange={(e) => onInputChange?.(e.target.value)}
-            placeholder={inputPlaceholder || ''}
-            className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-blue-500 focus:ring-1 focus:ring-blue-500 outline-none"
-            autoFocus
-          />
+    <Modal isOpen={isOpen} onClose={onClose} title={title} size="sm">
+      <div className="flex items-start gap-4">
+        <div className={`h-10 w-10 rounded-xl flex items-center justify-center shrink-0 ${icon}`}>
+          <AlertTriangle className="h-5 w-5" />
         </div>
-      )}
-      <div className="flex justify-end gap-3">
-        <button
-          onClick={onClose}
-          disabled={loading}
-          className="px-4 py-2 text-gray-700 hover:bg-gray-100 rounded-lg"
-        >
+        <div className="flex-1">
+          <div className="text-gray-600 leading-relaxed">{message}</div>
+          {inputLabel && (
+            <div className="mt-4">
+              <label className="block text-sm font-medium text-gray-700 mb-1.5">{inputLabel}</label>
+              <input
+                type="text"
+                value={inputValue || ''}
+                onChange={(e) => onInputChange?.(e.target.value)}
+                placeholder={inputPlaceholder || ''}
+                className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 outline-none transition-all"
+                autoFocus
+              />
+            </div>
+          )}
+        </div>
+      </div>
+      <div className="flex justify-end gap-3 mt-6 pt-5 border-t border-gray-100">
+        <Button variant="ghost" onClick={onClose} disabled={loading}>
           Cancel
-        </button>
-        <button
+        </Button>
+        <Button
+          variant={variant === 'danger' ? 'danger' : 'primary'}
           onClick={handleConfirm}
           disabled={loading}
-          className={`px-4 py-2 rounded-lg disabled:opacity-50 ${btnClasses}`}
+          loading={loading}
         >
           {loading ? confirmingLabel : confirmLabel}
-        </button>
+        </Button>
       </div>
     </Modal>
   );

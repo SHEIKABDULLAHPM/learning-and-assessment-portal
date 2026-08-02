@@ -30,5 +30,18 @@ class SessionState:
     recent_violation_frames: int = 0
     behavior_cooldown_frames: int = 0
     last_face_location: Optional[tuple] = None
+    # Embedding of the live webcam frame captured at exam start. This is the
+    # person who actually sat down and passed the profile-photo registration.
+    registration_embedding: Optional[np.ndarray] = None
+    # Embedding of the student's profile photo — the authoritative identity the
+    # registered person was matched against. Kept so continuous verification can
+    # re-confirm against the real identity, not only the registered capture.
+    profile_embedding: Optional[np.ndarray] = None
+    # Backward-compatible alias kept for callers that only track one reference.
     reference_embedding: Optional[np.ndarray] = None
+    identity_verified: bool = False
+    identity_confidence: float = 0.0
+    identity_mismatch_streak: int = 0
     yolo_person_miss_streak: int = 0
+    multiple_face_streak: int = 0
+    no_face_streak: int = 0

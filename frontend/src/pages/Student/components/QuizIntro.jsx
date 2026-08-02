@@ -81,7 +81,7 @@ export default function QuizIntro({ courseId, quiz, previousAttempts, onStart })
               </ul>
             </div>
 
-            <div className="flex gap-3 pt-2">
+            <div className="flex flex-wrap gap-3 pt-2">
               <Link
                 to={`/student/courses/${courseId}/learn`}
                 className="flex-1 px-4 py-3 border border-gray-200 text-gray-700 rounded-xl hover:bg-gray-50 font-medium text-center text-sm transition-colors"

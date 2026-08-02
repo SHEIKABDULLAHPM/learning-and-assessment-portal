@@ -2,8 +2,8 @@ import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient, useQueries } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import {
-  Calendar, Clock, MapPin, Users, BookOpen, CheckCircle2,
-  AlertCircle, ArrowRight, Lock, Unlock
+  Calendar, Clock, MapPin, CheckCircle2,
+  AlertCircle, ArrowRight, Lock, Unlock, ShieldCheck,
 } from 'lucide-react';
 import { useAuth } from '../../hooks/useAuth';
 import {
@@ -13,6 +13,10 @@ import {
 import SlotCalendar from '../../components/student/SlotCalendar';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
 import ConfirmDialog from '../../components/common/ConfirmDialog';
+import PageHeader from '../../components/common/PageHeader';
+import Button, { buttonVariants } from '../../components/ui/Button';
+import Badge from '../../components/ui/Badge';
+import { cn } from '../../lib/utils';
 import toast from 'react-hot-toast';
 
 export default function AssessmentSlotsPage() {
@@ -105,44 +109,53 @@ export default function AssessmentSlotsPage() {
     return <LoadingSpinner message="Loading assessments..." className="h-64" />;
   }
 
+  const tabs = [
+    { key: 'available', label: 'Available Assessments' },
+    { key: 'booked', label: 'My Bookings' },
+  ];
+
   return (
-    <div>
-      <div className="mb-8">
-        <h1 className="text-3xl font-bold text-gray-900">Assessment Slots</h1>
-        <p className="mt-1 text-gray-500">View available assessments and manage your bookings.</p>
-      </div>
+    <div className="animate-fadeIn">
+      <PageHeader
+        title="Assessment Slots"
+        subtitle="View available assessments and manage your bookings."
+      />
 
       {/* Tabs */}
-      <div className="flex border-b border-gray-200 mb-6">
-        <button
-          onClick={() => setActiveTab('available')}
-          className={`px-6 py-3 text-sm font-medium border-b-2 transition-colors ${
-            activeTab === 'available'
-              ? 'border-green-500 text-green-600'
-              : 'border-transparent text-gray-500 hover:text-gray-700'
-          }`}
-        >
-          Available Assessments
-        </button>
-        <button
-          onClick={() => setActiveTab('booked')}
-          className={`px-6 py-3 text-sm font-medium border-b-2 transition-colors ${
-            activeTab === 'booked'
-              ? 'border-green-500 text-green-600'
-              : 'border-transparent text-gray-500 hover:text-gray-700'
-          }`}
-        >
-          My Bookings ({mySlots.length})
-        </button>
+      <div className="inline-flex items-center gap-1 p-1 bg-slate-100 rounded-xl mb-6">
+        {tabs.map((tab) => (
+          <button
+            key={tab.key}
+            onClick={() => setActiveTab(tab.key)}
+            className={cn(
+              'px-4 py-2 text-sm font-medium rounded-lg transition-all duration-200',
+              activeTab === tab.key
+                ? 'bg-white text-indigo-700 shadow-sm'
+                : 'text-gray-500 hover:text-gray-700'
+            )}
+          >
+            {tab.label}
+            {tab.key === 'booked' && (
+              <span className={cn(
+                'ml-1.5 inline-flex items-center justify-center min-w-5 h-5 px-1 rounded-full text-[11px] font-bold',
+                activeTab === tab.key ? 'bg-indigo-100 text-indigo-700' : 'bg-slate-200 text-gray-500'
+              )}>
+                {mySlots.length}
+              </span>
+            )}
+          </button>
+        ))}
       </div>
 
       {/* Available Assessments */}
       {activeTab === 'available' && (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
           {availableAssessments.length === 0 ? (
             <div className="col-span-2 text-center py-16">
-              <Calendar className="h-12 w-12 mx-auto text-gray-300 mb-4" />
-              <p className="text-gray-500">No assessments available at the moment.</p>
+              <div className="mx-auto h-16 w-16 rounded-2xl bg-indigo-50 flex items-center justify-center mb-4">
+                <Calendar className="h-8 w-8 text-indigo-300" />
+              </div>
+              <p className="text-gray-500 font-medium">No assessments available at the moment.</p>
             </div>
           ) : (
             availableAssessments.map((assessment) => {
@@ -159,138 +172,158 @@ export default function AssessmentSlotsPage() {
               return (
                 <div
                   key={assessment.assessmentId}
-                  className={`bg-white rounded-xl shadow-sm border overflow-hidden hover:shadow-md transition-shadow ${
-                    !isUnlocked ? 'border-yellow-200 opacity-90' : 'border-gray-200'
-                  }`}
+                  className={cn(
+                    'bg-white rounded-2xl border shadow-sm px-5 py-4 transition-all duration-300',
+                    !isUnlocked ? 'border-amber-200' : 'border-gray-200 hover:shadow-md hover:border-indigo-200'
+                  )}
                 >
-                  <div className="p-6">
-                    <div className="flex items-start justify-between mb-3">
-                      <h3 className="text-lg font-semibold text-gray-900">{assessment.title}</h3>
-                      <div className="flex items-center gap-2">
-                        {isUnlocked ? (
-                          <span className="flex items-center gap-1 px-2 py-0.5 text-xs font-medium text-green-700 bg-green-50 rounded-full">
-                            <Unlock className="h-3 w-3" /> Unlocked
-                          </span>
-                        ) : (
-                          <span className="flex items-center gap-1 px-2 py-0.5 text-xs font-medium text-yellow-700 bg-yellow-50 rounded-full">
-                            <Lock className="h-3 w-3" /> Locked
-                          </span>
-                        )}
-                        <span className={`px-2.5 py-0.5 text-xs font-medium rounded-full ${
-                          ASSESSMENT_STATUS[assessment.status]?.bg || 'bg-gray-100'
-                        } ${ASSESSMENT_STATUS[assessment.status]?.color || 'text-gray-500'}`}>
-                          {ASSESSMENT_STATUS[assessment.status]?.label || assessment.status}
-                        </span>
-                      </div>
+                  {/* Header row */}
+                  <div className="flex items-center gap-2 mb-2">
+                    <div className="min-w-0 flex-1">
+                      <h3 className="text-[15px] font-semibold text-gray-900 leading-snug truncate">
+                        {assessment.title}
+                      </h3>
+                      <p className="text-xs text-gray-400 truncate mt-0.5">
+                        {assessment.course?.title || 'Course'} ·{' '}
+                        {assessment.instructor?.fullName || 'Instructor'} ·{' '}
+                        {assessment.durationMinutes} min
+                      </p>
                     </div>
-
-                    {assessment.description && (
-                      <p className="text-sm text-gray-500 mb-4 line-clamp-2">{assessment.description}</p>
-                    )}
-
-                    <div className="space-y-2 text-sm text-gray-600">
-                      <div className="flex items-center gap-2">
-                        <BookOpen className="h-4 w-4 text-gray-400" />
-                        <span>{assessment.course?.title || 'Course'}</span>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <Users className="h-4 w-4 text-gray-400" />
-                        <span>{assessment.instructor?.fullName || 'Instructor'}</span>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <Calendar className="h-4 w-4 text-gray-400" />
-                        <span>{formatDate(assessment.scheduledAt)}</span>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <Clock className="h-4 w-4 text-gray-400" />
-                        <span>{formatTime(assessment.scheduledAt)} · {assessment.durationMinutes} min</span>
-                      </div>
-                      {assessment.venue && (
-                        <div className="flex items-center gap-2">
-                          <MapPin className="h-4 w-4 text-gray-400" />
-                          <span>{assessment.venue}</span>
-                        </div>
+                    <span
+                      className={cn(
+                        'shrink-0 inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold rounded-full border',
+                        isUnlocked
+                          ? 'text-emerald-700 bg-emerald-50 border-emerald-200'
+                          : 'text-amber-700 bg-amber-50 border-amber-200'
                       )}
-                    </div>
-
-                    {/* Lock reason */}
-                    {!isUnlocked && unlockStatus.reason && (
-                      <div className="mt-3 flex items-start gap-2 p-3 bg-yellow-50 border border-yellow-200 rounded-lg">
-                        <Lock className="h-4 w-4 text-yellow-600 mt-0.5 flex-shrink-0" />
-                        <p className="text-xs text-yellow-700">{unlockStatus.reason}</p>
-                      </div>
-                    )}
-
-                    {/* Booking UI - only show if unlocked */}
-                    {isUnlocked && (
-                      <div className="mt-4 space-y-2">
-                        <label className="block text-xs font-semibold text-gray-500 uppercase">Select Date</label>
-                        <SlotCalendar
-                          schedule={schedule}
-                          selectedDate={selected.slotDate}
-                          onSelect={(date) => setSelectedSlots((prev) => ({
-                            ...prev,
-                            [assessment.assessmentId]: { slotDate: date, slotIndex: '' },
-                          }))}
-                          disabled={isBooked}
-                        />
-
-                        <label className="block text-xs font-semibold text-gray-500 uppercase">Select Time Slot</label>
-                        <select
-                          value={selected.slotIndex || ''}
-                          onChange={(e) => setSelectedSlots((prev) => ({
-                            ...prev,
-                            [assessment.assessmentId]: {
-                              ...(prev[assessment.assessmentId] || {}),
-                              slotIndex: e.target.value,
-                            },
-                          }))}
-                          className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm"
-                          disabled={!selected.slotDate || isBooked}
-                        >
-                          <option value="">Choose slot</option>
-                          {(dateSchedule?.slots || [])
-                            .filter((slot) => slot.available)
-                            .map((slot) => (
-                              <option key={slot.slotIndex} value={slot.slotIndex}>
-                                {slot.label}
-                              </option>
-                            ))}
-                        </select>
-                      </div>
-                    )}
-
-                    <div className="mt-4 flex items-center justify-between">
-                      <span className={`text-xs font-medium ${
-                        slotsLeft > 5 ? 'text-green-600' : slotsLeft > 0 ? 'text-yellow-600' : 'text-red-600'
-                      }`}>
-                        {slotsLeft > 0 ? `${slotsLeft} slots available` : 'No slots left'}
-                      </span>
-
-                      {isBooked ? (
-                        <span className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium text-green-700 bg-green-50 rounded-lg">
-                          <CheckCircle2 className="h-4 w-4" />
-                          Booked
-                        </span>
-                      ) : isUnlocked ? (
-                        <button
-                          onClick={() => setConfirmBooking({
-                            assessmentId: assessment.assessmentId,
-                            payload: {
-                              slotDate: selected.slotDate,
-                              slotIndex: Number(selected.slotIndex),
-                            },
-                          })}
-                          disabled={slotsLeft <= 0 || bookMutation.isPending || !selected.slotDate || !selected.slotIndex || !slotSchedule?.available}
-                          className="px-4 py-1.5 text-sm font-medium text-white bg-green-600 hover:bg-green-700 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-                        >
-                          {bookMutation.isPending ? 'Booking...' : 'Book Slot'}
-                        </button>
-                      ) : (
-                        <span className="text-xs text-yellow-600 font-medium">Complete prerequisites to unlock</span>
-                      )}
-                    </div>
+                    >
+                      {isUnlocked ? <Unlock className="h-3 w-3" /> : <Lock className="h-3 w-3" />}
+                      {isUnlocked ? 'Unlocked' : 'Locked'}
+                    </span>
                   </div>
+
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 mb-3 text-xs text-gray-500">
+                    <Badge variant={assessment.status === 'SCHEDULED' ? 'blue' : 'gray'}>
+                      {ASSESSMENT_STATUS[assessment.status]?.label || assessment.status}
+                    </Badge>
+                    {assessment.venue && (
+                      <span className="inline-flex items-center gap-1">
+                        <MapPin className="h-3 w-3 text-gray-400" />
+                        <span className="font-medium text-gray-600">{assessment.venue}</span>
+                      </span>
+                    )}
+                    <span className={cn(
+                      'inline-flex items-center gap-1 font-semibold',
+                      slotsLeft > 5 ? 'text-emerald-600' : slotsLeft > 0 ? 'text-amber-600' : 'text-red-600'
+                    )}>
+                      <Clock className="h-3 w-3" />
+                      {slotsLeft > 0 ? `${slotsLeft} slots left` : 'No slots'}
+                    </span>
+                  </div>
+
+                  {assessment.description && (
+                    <p className="text-xs text-gray-500 leading-relaxed mb-3 line-clamp-1">
+                      {assessment.description}
+                    </p>
+                  )}
+
+                  {/* Lock reason */}
+                  {!isUnlocked && unlockStatus.reason && (
+                    <div className="flex items-start gap-1.5 p-2.5 bg-amber-50 border border-amber-200 rounded-lg mb-3">
+                      <Lock className="h-3.5 w-3.5 text-amber-600 mt-0.5 shrink-0" />
+                      <p className="text-[11px] text-amber-700 leading-relaxed">{unlockStatus.reason}</p>
+                    </div>
+                  )}
+
+                  {/* Booking UI - only show if unlocked */}
+                  {isUnlocked && (
+                    <div className="rounded-xl border border-gray-200 bg-slate-50/60 p-3.5 mb-3 space-y-3.5">
+                      <div>
+                        <label
+                          htmlFor={`date-step-${assessment.assessmentId}`}
+                          className="flex items-center gap-2 text-[11px] font-semibold text-gray-500 uppercase tracking-wide mb-2"
+                        >
+                          <span className="inline-flex h-4 w-4 items-center justify-center rounded-full bg-indigo-600 text-[10px] font-bold text-white">1</span>
+                          Select Date
+                        </label>
+                        <div id={`date-step-${assessment.assessmentId}`} aria-live="polite">
+                          <SlotCalendar
+                            schedule={schedule}
+                            selectedDate={selected.slotDate}
+                            onSelect={(date) => setSelectedSlots((prev) => ({
+                              ...prev,
+                              [assessment.assessmentId]: { slotDate: date, slotIndex: '' },
+                            }))}
+                            disabled={isBooked}
+                          />
+                          {selected.slotDate && !isBooked && (
+                            <p className="mt-1.5 text-[11px] text-gray-500 font-medium">
+                              Picked: <span className="text-indigo-600 font-semibold">{formatDate(`${selected.slotDate}T00:00:00`)}</span>
+                            </p>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="flex flex-col sm:flex-row sm:items-end gap-2.5">
+                        <div className="flex-1">
+                          <label htmlFor={`slot-select-${assessment.assessmentId}`} className="flex items-center gap-2 text-[11px] font-semibold text-gray-500 uppercase tracking-wide mb-2">
+                            <span className="inline-flex h-4 w-4 items-center justify-center rounded-full bg-indigo-600 text-[10px] font-bold text-white">2</span>
+                            Select Time Slot
+                          </label>
+                          <select
+                            id={`slot-select-${assessment.assessmentId}`}
+                            value={selected.slotIndex || ''}
+                            onChange={(e) => setSelectedSlots((prev) => ({
+                              ...prev,
+                              [assessment.assessmentId]: {
+                                ...(prev[assessment.assessmentId] || {}),
+                                slotIndex: e.target.value,
+                              },
+                            }))}
+                            className="w-full border border-gray-300 rounded-lg px-3 py-2.5 text-sm bg-white focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 outline-none transition-all"
+                            disabled={!selected.slotDate || isBooked}
+                          >
+                            <option value="">Choose slot</option>
+                            {(dateSchedule?.slots || [])
+                              .filter((slot) => slot.available)
+                              .map((slot) => (
+                                <option key={slot.slotIndex} value={slot.slotIndex}>
+                                  {slot.label}
+                                </option>
+                              ))}
+                          </select>
+                        </div>
+                        <div className="shrink-0">
+                          {isBooked ? (
+                            <span className="inline-flex items-center gap-1.5 px-4 py-2.5 text-sm font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg whitespace-nowrap">
+                              <CheckCircle2 className="h-4 w-4" />
+                              Booked
+                            </span>
+                          ) : (
+                            <Button
+                              onClick={() => setConfirmBooking({
+                                assessmentId: assessment.assessmentId,
+                                payload: {
+                                  slotDate: selected.slotDate,
+                                  slotIndex: Number(selected.slotIndex),
+                                },
+                              })}
+                              disabled={slotsLeft <= 0 || bookMutation.isPending || !selected.slotDate || !selected.slotIndex || !slotSchedule?.available}
+                              loading={bookMutation.isPending}
+                            >
+                              {bookMutation.isPending ? 'Booking...' : 'Book Slot'}
+                            </Button>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {!isUnlocked && (
+                    <span className="text-[11px] text-amber-600 font-semibold">
+                      Complete prerequisites to unlock
+                    </span>
+                  )}
                 </div>
               );
             })
@@ -302,40 +335,43 @@ export default function AssessmentSlotsPage() {
       {activeTab === 'booked' && (
         <div className="space-y-4">
           {mySlots.length === 0 ? (
-            <div className="text-center py-16">
-              <AlertCircle className="h-12 w-12 mx-auto text-gray-300 mb-4" />
-              <p className="text-gray-500">You haven't booked any assessment slots yet.</p>
+            <div className="text-center py-16 bg-white rounded-2xl border border-dashed border-gray-300">
+              <div className="mx-auto h-16 w-16 rounded-2xl bg-indigo-50 flex items-center justify-center mb-4">
+                <AlertCircle className="h-8 w-8 text-indigo-300" />
+              </div>
+              <p className="text-gray-500 font-medium">You haven&apos;t booked any assessment slots yet.</p>
             </div>
           ) : (
             mySlots.map((slot) => (
               <div
                 key={slot.slotId}
-                className="bg-white rounded-xl shadow-sm border border-gray-200 p-6 flex items-center justify-between"
+                className="bg-white rounded-2xl border border-gray-200 p-6 flex items-center justify-between gap-4 shadow-sm hover:shadow-md transition-shadow"
               >
-                <div className="flex-1">
-                  <div className="flex items-center gap-3 mb-2">
+                <div className="flex-1 min-w-0">
+                  <div className="flex items-center gap-3 mb-2 flex-wrap">
+                    <div className="h-10 w-10 rounded-xl bg-gradient-to-br from-indigo-50 to-violet-100 flex items-center justify-center shrink-0">
+                      <ShieldCheck className="h-5 w-5 text-indigo-600" />
+                    </div>
                     <h3 className="text-lg font-semibold text-gray-900">
                       {slot.assessment?.title || 'Assessment'}
                     </h3>
-                    <span className={`px-2.5 py-0.5 text-xs font-medium rounded-full ${
-                      SLOT_STATUS[slot.status]?.bg || 'bg-gray-100'
-                    } ${SLOT_STATUS[slot.status]?.color || 'text-gray-500'}`}>
+                    <Badge variant={slot.status === 'COMPLETED' ? 'gray' : slot.status === 'CANCELLED' ? 'red' : 'indigo'}>
                       {SLOT_STATUS[slot.status]?.label || slot.status}
-                    </span>
+                    </Badge>
                   </div>
-                  <div className="flex items-center gap-6 text-sm text-gray-500">
+                  <div className="flex flex-wrap items-center gap-5 text-sm text-gray-500 ml-12">
                     <div className="flex items-center gap-1.5">
-                      <Calendar className="h-3.5 w-3.5" />
-                      {slot.slotDate ? formatDate(`${slot.slotDate}T00:00:00`) : formatDate(slot.assessment?.scheduledAt)}
+                      <Calendar className="h-3.5 w-3.5 text-gray-400" />
+                      <span className="font-medium">{slot.slotDate ? formatDate(`${slot.slotDate}T00:00:00`) : formatDate(slot.assessment?.scheduledAt)}</span>
                     </div>
                     <div className="flex items-center gap-1.5">
-                      <Clock className="h-3.5 w-3.5" />
-                      {slot.slotTime ? formatSlotTime(slot.slotTime) : formatTime(slot.assessment?.scheduledAt)}
+                      <Clock className="h-3.5 w-3.5 text-gray-400" />
+                      <span className="font-medium">{slot.slotTime ? formatSlotTime(slot.slotTime) : formatTime(slot.assessment?.scheduledAt)}</span>
                     </div>
                     {slot.assessment?.venue && (
                       <div className="flex items-center gap-1.5">
-                        <MapPin className="h-3.5 w-3.5" />
-                        {slot.assessment.venue}
+                        <MapPin className="h-3.5 w-3.5 text-gray-400" />
+                        <span className="font-medium">{slot.assessment.venue}</span>
                       </div>
                     )}
                   </div>
@@ -344,7 +380,7 @@ export default function AssessmentSlotsPage() {
                 {slot.status === 'BOOKED' || slot.status === 'CONFIRMED' ? (
                   <Link
                     to={`/student/assessment/${slot.assessment?.assessmentId}/guidelines`}
-                    className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-green-600 hover:bg-green-700 rounded-lg transition-colors"
+                    className={cn(buttonVariants({ variant: 'primary' }), 'shrink-0')}
                   >
                     Start Assessment
                     <ArrowRight className="h-4 w-4" />
@@ -352,7 +388,7 @@ export default function AssessmentSlotsPage() {
                 ) : slot.status === 'COMPLETED' ? (
                   <Link
                     to={`/student/assessment/${slot.assessment?.assessmentId}/result`}
-                    className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-green-700 bg-green-50 hover:bg-green-100 rounded-lg transition-colors"
+                    className={cn(buttonVariants({ variant: 'secondary' }), 'shrink-0')}
                   >
                     View Result
                     <ArrowRight className="h-4 w-4" />

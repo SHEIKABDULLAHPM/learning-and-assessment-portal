@@ -50,7 +50,7 @@ export default function AdminDashboard() {
           <div className="p-6 space-y-3">
             <Link to="/admin/courses-assessments" className="flex items-center px-4 py-3 bg-blue-50 text-blue-700 rounded-lg hover:bg-blue-100 transition-colors">
               <BookOpen className="h-5 w-5 mr-3" />
-              <span className="font-medium">Courses &amp; Assessments</span>
+              <span className="font-medium">Assign Courses &amp; Assessments</span>
             </Link>
             <Link to="/admin/users" className="flex items-center px-4 py-3 bg-purple-50 text-purple-700 rounded-lg hover:bg-purple-100 transition-colors">
               <Users className="h-5 w-5 mr-3" />

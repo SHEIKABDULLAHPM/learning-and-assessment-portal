@@ -4,7 +4,7 @@ import com.miniprojects.learnandassessportal.model.AssessmentSlot;
 import org.springframework.data.jpa.repository.JpaRepository;
 
 import java.time.LocalDate;
-import java.time.LocalDateTime;
+import java.time.LocalTime;
 import java.util.List;
 import java.util.Optional;
 import java.util.Collection;
@@ -13,14 +13,19 @@ public interface AssessmentSlotRepository extends JpaRepository<AssessmentSlot, 
     List<AssessmentSlot> findByStudent_UserIdOrderByBookedAtDesc(Integer userId);
     List<AssessmentSlot> findByAssessment_AssessmentIdOrderByBookedAtDesc(Long assessmentId);
     Optional<AssessmentSlot> findTopByAssessment_AssessmentIdAndStudent_UserIdOrderByBookedAtDesc(Long assessmentId, Integer userId);
-    boolean existsByAssessment_AssessmentIdAndStudent_UserId(Long assessmentId, Integer userId);
     boolean existsByAssessment_AssessmentIdAndStudent_UserIdAndStatusIn(Long assessmentId, Integer userId, Collection<AssessmentSlot.SlotStatus> statuses);
-    boolean existsByAssessment_AssessmentIdAndSlotDateAndSlotIndex(Long assessmentId, LocalDate slotDate, Integer slotIndex);
+    Optional<AssessmentSlot> findFirstByAssessment_AssessmentIdAndSlotDateAndSlotIndex(
+            Long assessmentId, LocalDate slotDate, Integer slotIndex);
     Optional<AssessmentSlot> findTopByAssessment_AssessmentIdAndStudent_UserIdAndSlotDateAndStatusIn(
             Long assessmentId, Integer userId, LocalDate slotDate, Collection<AssessmentSlot.SlotStatus> statuses);
-    List<AssessmentSlot> findByBookedAtBefore(LocalDateTime cutoff);
-    long countByAssessment_AssessmentId(Long assessmentId);
-    long countByAssessment_AssessmentIdAndSlotDateAndSlotIndex(Long assessmentId, LocalDate slotDate, Integer slotIndex);
+    List<AssessmentSlot> findByAssessment_AssessmentIdAndStatusIn(
+            Long assessmentId, Collection<AssessmentSlot.SlotStatus> statuses);
+    List<AssessmentSlot> findByStatusInAndSlotDateBefore(
+            Collection<AssessmentSlot.SlotStatus> statuses, LocalDate date);
+    List<AssessmentSlot> findByStatusInAndSlotDateAndSlotTimeBefore(
+            Collection<AssessmentSlot.SlotStatus> statuses, LocalDate date, LocalTime time);
+    long countByAssessment_AssessmentIdAndStatusIn(
+            Long assessmentId, Collection<AssessmentSlot.SlotStatus> statuses);
     void deleteByAssessment_Course_CourseId(Integer courseId);
     void deleteByStudent_UserId(Integer userId);
 }

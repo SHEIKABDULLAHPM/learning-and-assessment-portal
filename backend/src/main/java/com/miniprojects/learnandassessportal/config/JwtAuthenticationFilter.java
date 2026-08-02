@@ -1,5 +1,6 @@
 package com.miniprojects.learnandassessportal.config;
 
+import com.miniprojects.learnandassessportal.security.ActiveSessionRegistry;
 import com.miniprojects.learnandassessportal.security.PermissionService;
 import com.miniprojects.learnandassessportal.security.Permission;
 import com.miniprojects.learnandassessportal.utils.JwtUtils;
@@ -26,10 +27,13 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
     private final JwtUtils jwtUtils;
     private final PermissionService permissionService;
+    private final ActiveSessionRegistry activeSessionRegistry;
 
-    public JwtAuthenticationFilter(JwtUtils jwtUtils, PermissionService permissionService) {
+    public JwtAuthenticationFilter(JwtUtils jwtUtils, PermissionService permissionService,
+            ActiveSessionRegistry activeSessionRegistry) {
         this.jwtUtils = jwtUtils;
         this.permissionService = permissionService;
+        this.activeSessionRegistry = activeSessionRegistry;
     }
 
     @Override
@@ -51,6 +55,15 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         if (token != null && jwtUtils.validateToken(token)) {
             String email = jwtUtils.getEmailFromToken(token);
             String role = jwtUtils.getRoleFromToken(token);
+            Integer userId = jwtUtils.getUserIdFromToken(token);
+            Long sessionEpoch = jwtUtils.getSessionEpochFromToken(token);
+
+            // Single-session enforcement: reject access tokens that belong to a session
+            // that has since been replaced by a newer login of the same user.
+            if (!activeSessionRegistry.isValid(userId == null ? null : userId.longValue(), sessionEpoch)) {
+                filterChain.doFilter(request, response);
+                return;
+            }
 
             List<SimpleGrantedAuthority> authorities = new ArrayList<>();
             authorities.add(new SimpleGrantedAuthority("ROLE_" + role));

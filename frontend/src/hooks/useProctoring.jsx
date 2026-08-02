@@ -9,14 +9,16 @@ import {
   getSessionStatus,
   getMyActiveSession,
   heartbeat,
+  updateMediaStatus,
 } from '../features/proctoring/proctoringService';
 import {
-  ensureCameraPermission,
   ensureScreenPermission,
   getMediaSessionSnapshot,
   releaseAllMediaStreams,
+  requestWebcam,
   subscribeToMediaSession,
 } from '../features/proctoring/mediaSessionManager';
+import { getProfile } from '../features/user/userService';
 import { isAiProctoringEnabled } from '../features/proctoring/proctoringPolicy';
 import useWebSocket from './useWebSocket';
 
@@ -24,8 +26,17 @@ const CAPTURE_INTERVAL_MS = 800;
 const HEARTBEAT_INTERVAL_MS = 10000;
 const AUDIO_ANALYSIS_INTERVAL_MS = 2000;
 const FACE_CAPTURE_STABILIZE_DELAY_MS = 800;
-const FACE_CAPTURE_BEST_OF = 6;
+const FACE_CAPTURE_BEST_OF = 5;
+const FACE_CAPTURE_SAMPLE_INTERVAL_MS = 220;
 const VIOLATION_COOLDOWN_MS = 10000;
+const SCREEN_STREAM_INTERVAL_MS = 3000;
+const WEBCAM_RECONNECT_ATTEMPTS = 3;
+const WEBCAM_RECONNECT_DELAY_MS = 2000;
+const WEBCAM_WATCHDOG_INTERVAL_MS = 3000;
+
+// Tracks we've already wired lifecycle handlers onto, so re-initialization never
+// stacks duplicate handlers on the same MediaStreamTrack.
+const boundWebcamTracks = typeof WeakSet !== 'undefined' ? new WeakSet() : null;
 
 export default function useProctoring({
   assessmentId,
@@ -55,9 +66,19 @@ export default function useProctoring({
     quality: null,
     errorCode: null,
     errorMessage: null,
+    profileSimilarity: null,
   });
   const [mediaErrors, setMediaErrors] = useState({ webcam: null, screen: null });
   const [remainingMinutes, setRemainingMinutes] = useState(null);
+  const [capturing, setCapturing] = useState(false);
+  const [profilePhotoUrl, setProfilePhotoUrl] = useState(null);
+  // Continuous identity verification status from the AI engine's per-frame
+  // analysis (live webcam matched against the profile photo / registration).
+  const [identityLive, setIdentityLive] = useState({
+    verified: null,
+    confidence: null,
+    lastCheckAt: null,
+  });
 
   const videoRef = useRef(null);
   const captureVideoRef = useRef(null);
@@ -65,20 +86,34 @@ export default function useProctoring({
   const canvasRef = useRef(null);
   const streamRef = useRef(null);
   const screenStreamRef = useRef(null);
+  const screenCaptureVideoRef = useRef(null);
+  const screenCaptureCanvasRef = useRef(null);
   const analysisIntervalRef = useRef(null);
   const heartbeatIntervalRef = useRef(null);
   const audioIntervalRef = useRef(null);
+  const screenStreamingRef = useRef(null);
   const audioContextRef = useRef(null);
   const frameCounterRef = useRef(0);
   const analysisInFlightRef = useRef(false);
   const audioInFlightRef = useRef(false);
   const lastViolationAtRef = useRef({});
   const sessionIdRef = useRef(session?.sessionId);
+  const sessionTokenRef = useRef(existingSessionToken || null);
+  const webcamTrackRef = useRef(null);
+  const webcamReadyRef = useRef(
+    Boolean(initialShared?.webcam?.stream && initialShared.webcam.status === 'ready')
+  );
+  const webcamWatchdogRef = useRef(null);
+  const webcamRetryCountRef = useRef(0);
+  const webcamDownRef = useRef(false);
+  const initWebcamRef = useRef(null);
 
   if (initialShared?.webcam?.stream) streamRef.current = initialShared.webcam.stream;
   if (initialShared?.screen?.stream) screenStreamRef.current = initialShared.screen.stream;
 
   useEffect(() => { sessionIdRef.current = session?.sessionId; }, [session]);
+  useEffect(() => { sessionTokenRef.current = sessionToken; }, [sessionToken]);
+  useEffect(() => { webcamReadyRef.current = webcamReady; }, [webcamReady]);
 
   const attachVideoRef = useCallback((node) => {
     videoRef.current = node;
@@ -129,6 +164,48 @@ export default function useProctoring({
     video.play().catch(() => {});
   }, [webcamReady]);
 
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const profile = await getProfile();
+        if (!cancelled && profile?.avatarUrl) setProfilePhotoUrl(profile.avatarUrl);
+      } catch { /* profile photo is optional */ }
+    })();
+    return () => { cancelled = true; };
+  }, []);
+
+  const ensureScreenCaptureElements = useCallback(() => {
+    if (!screenCaptureVideoRef.current) {
+      const v = document.createElement('video');
+      v.setAttribute('autoplay', '');
+      v.setAttribute('playsinline', '');
+      v.muted = true;
+      v.style.position = 'fixed';
+      v.style.top = '0';
+      v.style.left = '0';
+      v.style.width = '2px';
+      v.style.height = '2px';
+      v.style.opacity = '0';
+      v.style.pointerEvents = 'none';
+      document.body.appendChild(v);
+      screenCaptureVideoRef.current = v;
+    }
+    if (!screenCaptureCanvasRef.current) {
+      const c = document.createElement('canvas');
+      c.style.display = 'none';
+      document.body.appendChild(c);
+      screenCaptureCanvasRef.current = c;
+    }
+    const v = screenCaptureVideoRef.current;
+    const stream = screenStreamRef.current;
+    if (stream && v.srcObject !== stream) {
+      v.srcObject = stream;
+      v.play().catch(() => {});
+    }
+    return { video: screenCaptureVideoRef.current, canvas: screenCaptureCanvasRef.current };
+  }, []);
+
   const effectivePolicy = useMemo(
     () => ({ aiProctoring: true, audioMonitoring: true, ...(policy || {}) }),
     [policy]
@@ -156,9 +233,11 @@ export default function useProctoring({
   }, [onViolation]);
 
   const captureFrame = useCallback(() => {
-    const video = captureVideoRef.current || videoRef.current;
-    const canvas = captureCanvasRef.current || canvasRef.current;
+    const video = videoRef.current;
+    const canvas = canvasRef.current || captureCanvasRef.current;
     if (!video || !canvas || video.readyState < 2) return null;
+    const track = webcamTrackRef.current;
+    if (track && (track.readyState === 'ended' || track.muted)) return null;
     canvas.width = video.videoWidth;
     canvas.height = video.videoHeight;
     const ctx = canvas.getContext('2d');
@@ -166,48 +245,83 @@ export default function useProctoring({
     return canvas.toDataURL('image/jpeg', 0.85).split(',')[1];
   }, []);
 
-  const assessFrameQuality = useCallback(() => {
-    const video = captureVideoRef.current || videoRef.current;
-    const canvas = captureCanvasRef.current || canvasRef.current;
-    if (!video || !canvas || video.readyState < 2) {
-      return { ok: false, brightness: 0, issues: [{ code: 'FRAME_PROCESSING_ERROR', message: 'Camera not ready.' }] };
-    }
-    canvas.width = video.videoWidth;
-    canvas.height = video.videoHeight;
-    const ctx = canvas.getContext('2d');
-    ctx.drawImage(video, 0, 0);
-    const data = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
-    let totalBrightness = 0;
-    let samples = 0;
-    for (let i = 0; i < data.length; i += 8) {
-      totalBrightness += (data[i] + data[i + 1] + data[i + 2]) / 3;
-      samples++;
-    }
-    const avgBrightness = totalBrightness / Math.max(1, samples);
-    const issues = [];
-    if (avgBrightness < 15) issues.push({ code: 'POOR_LIGHTING', message: 'Lighting too dark.' });
-    return { ok: avgBrightness >= 15, brightness: avgBrightness, issues };
-  }, []);
-
+  // Samples several frames and returns the sharpest, best-exposed one. Unlike a
+  // single capture, this tolerates brief motion blur / auto-exposure settling so
+  // the AI identity engine gets a usable face — reducing false "no face detected".
   const captureBestFaceFrame = useCallback(async () => {
-    let bestFrame = null;
-    let bestScore = -1;
-    for (let i = 0; i < FACE_CAPTURE_BEST_OF; i++) {
-      const quality = assessFrameQuality();
-      const frame = captureFrame();
-      if (frame) {
-        const score = quality.brightness;
-        if (score > bestScore) {
-          bestScore = score;
-          bestFrame = frame;
+    const video = videoRef.current;
+    const canvas = canvasRef.current || captureCanvasRef.current;
+    if (!video || !canvas || video.readyState < 2) return null;
+    const track = webcamTrackRef.current;
+    if (track && (track.readyState === 'ended' || track.muted)) return null;
+
+    const w = video.videoWidth;
+    const h = video.videoHeight;
+    if (!w || !h) return null;
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d');
+
+    const scoreFrame = () => {
+      ctx.drawImage(video, 0, 0);
+      let data;
+      try {
+        data = ctx.getImageData(0, 0, w, h).data;
+      } catch (err) {
+        return { score: 0, dataUrl: null };
+      }
+      const x0 = Math.floor(w * 0.3);
+      const x1 = Math.floor(w * 0.7);
+      const y0 = Math.floor(h * 0.2);
+      const y1 = Math.floor(h * 0.8);
+      let sum = 0;
+      let sumSq = 0;
+      let n = 0;
+      for (let y = y0; y < y1; y += 4) {
+        for (let x = x0; x < x1; x += 4) {
+          const idx = (y * w + x) * 4;
+          const lum = 0.299 * data[idx] + 0.587 * data[idx + 1] + 0.114 * data[idx + 2];
+          sum += lum;
+          sumSq += lum * lum;
+          n++;
         }
       }
-      if (i < FACE_CAPTURE_BEST_OF - 1) {
-        await new Promise((r) => setTimeout(r, 200));
-      }
+      if (!n) return { score: 0, dataUrl: null };
+      const mean = sum / n;
+      const variance = Math.max(0, sumSq / n - mean * mean);
+      // Prefer sharp (high center variance) AND reasonably lit frames; never a
+      // hard gate — just picks the best sample.
+      return { score: variance + mean * 0.15, dataUrl: canvas.toDataURL('image/jpeg', 0.85).split(',')[1] };
+    };
+
+    let best = null;
+    for (let i = 0; i < FACE_CAPTURE_BEST_OF; i++) {
+      if (track && (track.readyState === 'ended' || track.muted)) return best ? best.dataUrl : null;
+      const sample = scoreFrame();
+      if (sample.dataUrl && (!best || sample.score > best.score)) best = sample;
+      await new Promise((resolve) => setTimeout(resolve, FACE_CAPTURE_SAMPLE_INTERVAL_MS));
     }
-    return bestFrame;
-  }, [captureFrame, assessFrameQuality]);
+    return best ? best.dataUrl : null;
+  }, []);
+
+  const captureScreenFrame = useCallback(() => {
+    let video = screenCaptureVideoRef.current;
+    let canvas = screenCaptureCanvasRef.current;
+    if (!video || !canvas) {
+      const els = ensureScreenCaptureElements();
+      video = els.video;
+      canvas = els.canvas;
+    }
+    if (!video || !canvas || video.readyState < 2) return null;
+
+    const maxW = 1280;
+    const scale = Math.min(1, maxW / (video.videoWidth || 1));
+    canvas.width = Math.max(1, Math.round((video.videoWidth || 0) * scale));
+    canvas.height = Math.max(1, Math.round((video.videoHeight || 0) * scale));
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+    return canvas.toDataURL('image/jpeg', 0.8).split(',')[1];
+  }, [ensureScreenCaptureElements]);
 
   const stopAudioMonitor = useCallback(() => {
     if (audioIntervalRef.current) clearInterval(audioIntervalRef.current);
@@ -242,7 +356,10 @@ export default function useProctoring({
           int16[i] = s < 0 ? s * 32768 : s * 32767;
         }
         const bytes = new Uint8Array(int16.buffer);
-        const binary = String.fromCharCode(...bytes);
+        let binary = '';
+        for (let i = 0; i < bytes.length; i++) {
+          binary += String.fromCharCode(bytes[i]);
+        }
         const audioBase64 = btoa(binary);
         audioInFlightRef.current = true;
         try {
@@ -260,11 +377,77 @@ export default function useProctoring({
     } catch { /* best-effort */ }
   }, [emitViolation, stopAudioMonitor]);
 
+  const reportWebcamState = useCallback(async (ready, reason) => {
+    const sid = sessionIdRef.current;
+    const token = sessionTokenRef.current;
+    if (!sid || !token) return;
+    try {
+      await updateMediaStatus(
+        sid,
+        { webcamReady: ready, ...(reason ? { reason } : {}) },
+        token
+      );
+    } catch { /* best-effort webcam state report */ }
+  }, []);
+
+  const handleWebcamTrackDown = useCallback((why) => {
+    if (webcamDownRef.current) return;
+    webcamDownRef.current = true;
+    webcamTrackRef.current = null;
+    streamRef.current = null;
+    setWebcamReady(false);
+    setMediaErrors((p) => ({
+      ...p,
+      webcam: { message: 'Camera disconnected. Keep your face visible.', code: 'WEBCAM_DISCONNECTED' },
+    }));
+    emitViolation(
+      'camera-disconnected',
+      why === 'mute'
+        ? 'Camera interrupted by the system. Keep your face visible.'
+        : 'Camera disconnected. Keep your face visible.'
+    );
+    reportWebcamState(false, 'CAMERA_DISCONNECTED');
+    webcamRetryCountRef.current += 1;
+    if (webcamRetryCountRef.current <= WEBCAM_RECONNECT_ATTEMPTS) {
+      setTimeout(async () => {
+        const ok = await (initWebcamRef.current || initWebcam)();
+        if (ok) {
+          webcamDownRef.current = false;
+          webcamRetryCountRef.current = 0;
+          setMediaErrors((p) => ({ ...p, webcam: null }));
+          reportWebcamState(true, 'CAMERA_RECONNECTED');
+        }
+      }, WEBCAM_RECONNECT_DELAY_MS);
+    }
+  }, [emitViolation, reportWebcamState]);
+
+  const attachWebcamTrackHandlers = useCallback((stream) => {
+    if (!stream) return;
+    const [track] = stream.getVideoTracks();
+    webcamTrackRef.current = track || null;
+    if (track && boundWebcamTracks) {
+      if (boundWebcamTracks.has(track)) return;
+      boundWebcamTracks.add(track);
+      // addEventListener so these coexist with mediaSessionManager's own lifecycle
+      // tracking instead of clobbering it (single-slot onended/onmute vs listeners).
+      track.addEventListener('ended', () => handleWebcamTrackDown('ended'));
+      track.addEventListener('mute', () => handleWebcamTrackDown('mute'));
+track.addEventListener('unmute', () => {
+        setWebcamReady(true);
+        reportWebcamState(true, 'CAMERA_RECONNECTED');
+      });
+    }
+  }, [handleWebcamTrackDown, reportWebcamState]);
+
   const initWebcam = useCallback(async () => {
     try {
       const shared = getMediaSessionSnapshot();
-      if (shared?.webcam?.stream) {
+      const sharedTrack = shared?.webcam?.stream?.getVideoTracks?.()?.find(
+        (t) => t.readyState === 'live' && !t.muted
+      );
+      if (shared?.webcam?.stream && sharedTrack) {
       streamRef.current = shared.webcam.stream;
+      attachWebcamTrackHandlers(shared.webcam.stream);
       const captureVideo = ensureCaptureElements().video;
       captureVideo.srcObject = shared.webcam.stream;
       captureVideo.play().catch(() => {});
@@ -273,14 +456,17 @@ export default function useProctoring({
         videoRef.current.play().catch(() => {});
       }
       setWebcamReady(true);
+      webcamDownRef.current = false;
+      webcamRetryCountRef.current = 0;
         return true;
       }
-      const result = await ensureCameraPermission();
+      const result = await requestWebcam({ withAudio: !!effectivePolicy.audioMonitoring });
       if (!result.ok || !result.stream) {
         setMediaErrors((p) => ({ ...p, webcam: result.error || { message: 'Camera access denied.', code: 'WEBCAM_ERROR' } }));
         return false;
       }
       streamRef.current = result.stream;
+      attachWebcamTrackHandlers(result.stream);
       const captureVideo = ensureCaptureElements().video;
       captureVideo.srcObject = result.stream;
       captureVideo.play().catch(() => {});
@@ -289,18 +475,42 @@ export default function useProctoring({
         videoRef.current.play().catch(() => {});
       }
       setWebcamReady(true);
+      webcamDownRef.current = false;
+      webcamRetryCountRef.current = 0;
       return true;
     } catch (err) {
       setMediaErrors((p) => ({ ...p, webcam: { message: err.message || 'Camera error.', code: 'WEBCAM_ERROR' } }));
       return false;
     }
-  }, [ensureCaptureElements]);
+  }, [ensureCaptureElements, attachWebcamTrackHandlers]);
+
+  initWebcamRef.current = initWebcam;
+
+  const handleScreenTrackEnded = useCallback(() => {
+    screenStreamRef.current = null;
+    setScreenReady(false);
+    emitViolation('screen-share-ended', 'Screen sharing stopped.');
+    const sid = sessionIdRef.current;
+    const token = sessionTokenRef.current;
+    if (sid && token) {
+      updateMediaStatus(sid, { reason: 'SCREEN_SHARE_ENDED' }, token).catch(() => {});
+    }
+  }, [emitViolation]);
 
   const initScreenShare = useCallback(async () => {
     try {
       const shared = getMediaSessionSnapshot();
       if (shared?.screen?.stream) {
         screenStreamRef.current = shared.screen.stream;
+        const captureScreenVideo = ensureScreenCaptureElements().video;
+        if (captureScreenVideo.srcObject !== shared.screen.stream) {
+          captureScreenVideo.srcObject = shared.screen.stream;
+          captureScreenVideo.play().catch(() => {});
+        }
+        const [track] = shared.screen.stream.getVideoTracks();
+        if (track) {
+          track.onended = handleScreenTrackEnded;
+        }
         setScreenReady(true);
         return true;
       }
@@ -311,20 +521,19 @@ export default function useProctoring({
       }
       const [track] = result.stream.getVideoTracks();
       if (track) {
-        track.onended = () => {
-          screenStreamRef.current = null;
-          setScreenReady(false);
-          emitViolation('screen-share-ended', 'Screen sharing stopped.');
-        };
+        track.onended = handleScreenTrackEnded;
       }
       screenStreamRef.current = result.stream;
+      const captureScreenVideo = ensureScreenCaptureElements().video;
+      captureScreenVideo.srcObject = result.stream;
+      captureScreenVideo.play().catch(() => {});
       setScreenReady(true);
       return true;
     } catch (err) {
       setMediaErrors((p) => ({ ...p, screen: { message: err.message || 'Screen share error.', code: 'SCREEN_ERROR' } }));
       return false;
     }
-  }, [emitViolation]);
+  }, [ensureScreenCaptureElements, handleScreenTrackEnded]);
 
   const startHeartbeat = useCallback((sid, token) => {
     if (heartbeatIntervalRef.current) clearInterval(heartbeatIntervalRef.current);
@@ -342,9 +551,20 @@ export default function useProctoring({
     }, HEARTBEAT_INTERVAL_MS);
   }, [onWarning]);
 
+  const startWebcamWatchdog = useCallback(() => {
+    if (webcamWatchdogRef.current) clearInterval(webcamWatchdogRef.current);
+    webcamWatchdogRef.current = setInterval(() => {
+      const track = webcamTrackRef.current;
+      if (webcamReadyRef.current && track && (track.readyState === 'ended' || track.muted)) {
+        handleWebcamTrackDown('watchdog');
+      }
+    }, WEBCAM_WATCHDOG_INTERVAL_MS);
+  }, [handleWebcamTrackDown]);
+
   const startAnalysisLoop = useCallback((sid, token) => {
     if (analysisIntervalRef.current) clearInterval(analysisIntervalRef.current);
     startHeartbeat(sid, token);
+    startWebcamWatchdog();
     analysisIntervalRef.current = setInterval(async () => {
       if (analysisInFlightRef.current || !aiProctoringEnabled) return;
       const frame = captureFrame();
@@ -353,6 +573,14 @@ export default function useProctoring({
       analysisInFlightRef.current = true;
       try {
         const result = await analyzeFrame(sid, token, frame, `frame-${frameCounterRef.current}`, Date.now());
+        if (typeof result?.identityVerified === 'boolean' || typeof result?.identityMatch === 'boolean') {
+          const verified = result.identityVerified === true || result.identityMatch === true;
+          setIdentityLive({
+            verified,
+            confidence: result.identityConfidence != null ? Number(result.identityConfidence) : null,
+            lastCheckAt: Date.now(),
+          });
+        }
         (result?.violations || []).forEach((v) => {
           emitViolation(
             v.violationType || v.violation || 'UNKNOWN_VIOLATION',
@@ -363,15 +591,29 @@ export default function useProctoring({
       } catch { /* ignore */ }
       finally { analysisInFlightRef.current = false; }
     }, CAPTURE_INTERVAL_MS);
-    if (aiProctoringEnabled) startAudioMonitor(sid, token);
-  }, [captureFrame, emitViolation, startAudioMonitor, startHeartbeat]);
+
+    if (screenStreamingRef.current) clearInterval(screenStreamingRef.current);
+    screenStreamingRef.current = setInterval(async () => {
+      const frame = captureScreenFrame();
+      if (!frame) return;
+      try {
+        await updateMediaStatus(sid, { screenFrameBase64: frame, screenReady: true }, token);
+      } catch { /* best-effort screen frame streaming */ }
+    }, SCREEN_STREAM_INTERVAL_MS);
+
+    if (aiProctoringEnabled && effectivePolicy.audioMonitoring) startAudioMonitor(sid, token);
+  }, [captureFrame, captureScreenFrame, emitViolation, startAudioMonitor, startHeartbeat, startWebcamWatchdog]);
 
   const stopAnalysisLoop = useCallback(() => {
     if (analysisIntervalRef.current) clearInterval(analysisIntervalRef.current);
     if (heartbeatIntervalRef.current) clearInterval(heartbeatIntervalRef.current);
+    if (screenStreamingRef.current) clearInterval(screenStreamingRef.current);
+    if (webcamWatchdogRef.current) clearInterval(webcamWatchdogRef.current);
     stopAudioMonitor();
     analysisIntervalRef.current = null;
     heartbeatIntervalRef.current = null;
+    screenStreamingRef.current = null;
+    webcamWatchdogRef.current = null;
   }, [stopAudioMonitor]);
 
   const buildDeviceContext = useCallback(() => {
@@ -406,14 +648,21 @@ export default function useProctoring({
   const startSession = useCallback(async () => {
     if (!assessmentId) return false;
     setStatus('STARTING');
-    setIdentityVerification({ verified: null, confidence: null, threshold: null, quality: null, errorCode: null, errorMessage: null });
+    setIdentityVerification({ verified: null, confidence: null, threshold: null, quality: null, errorCode: null, errorMessage: null, profileSimilarity: null });
     try {
+      const screenShareEnabled = policy?.screenSharingRequired === true
+        || policy?.screenMonitoring === true
+        || policy?.optionalScreenSharingRequired === true;
       console.debug('[LAP:startSession] begin, aiProctoringEnabled=', aiProctoringEnabled);
       if (aiProctoringEnabled) {
         if (!await initWebcam()) { setStatus('WEBCAM_DENIED'); console.debug('[LAP:startSession] WEBCAM_DENIED'); return false; }
         console.debug('[LAP:startSession] webcam ok, stream=', !!streamRef.current);
         if (!await initScreenShare()) { releaseAllMediaStreams(); setStatus('MEDIA_SETUP_REQUIRED'); console.debug('[LAP:startSession] SCREEN_DENIED'); return false; }
         console.debug('[LAP:startSession] screen ok, screenStream=', !!screenStreamRef.current);
+      } else if (screenShareEnabled) {
+        // Non-AI mode: only initialize screen share when the instructor enabled it.
+        if (!await initScreenShare()) { setStatus('MEDIA_SETUP_REQUIRED'); return false; }
+        console.debug('[LAP:startSession] non-AI screen ok, screenStream=', !!screenStreamRef.current);
       }
 
       console.debug('[LAP:startSession] calling startProctoringSession...');
@@ -427,53 +676,99 @@ export default function useProctoring({
       setSession(data);
       setStatus(data.status || 'PENDING_APPROVAL');
 
+      // Persist the running session so a page refresh resumes the exam instead of
+      // losing the in-flight proctoring session + timer (M15).
+      try {
+        const payload = {
+          sessionId: data.sessionId ?? data.id,
+          sessionToken: data.sessionToken,
+          remainingMinutes: data.remainingMinutes ?? null,
+        };
+        sessionStorage.setItem("proctoring_session", JSON.stringify(payload));
+        if (data.sessionToken) {
+          sessionStorage.setItem("proctoring_session_token", data.sessionToken);
+        }
+      } catch { /* storage unavailable — non-fatal */ }
+
       if (!aiProctoringEnabled) return true;
 
       setStatus('VERIFYING_IDENTITY');
-      console.debug('[LAP:startSession] VERIFYING_IDENTITY, waiting stabilize');
+      console.debug('[LAP:startSession] VERIFYING_IDENTITY, awaiting manual face capture');
       await new Promise((r) => setTimeout(r, FACE_CAPTURE_STABILIZE_DELAY_MS));
-      console.debug('[LAP:startSession] capturing best face, videoReady=', (captureVideoRef.current || videoRef.current)?.readyState);
-      const bestFace = await captureBestFaceFrame();
-      console.debug('[LAP:startSession] bestFace len=', bestFace ? bestFace.length : null);
-      if (!bestFace) {
-        setStatus('IDENTITY_CHECK_FAILED');
-        console.debug('[LAP:startSession] IDENTITY_CHECK_FAILED (no frame)');
-        return false;
-      }
-      console.debug('[LAP:startSession] calling registerFace...');
-      const registration = await Promise.race([
-        registerFace(data.sessionId, bestFace),
-        new Promise((_, reject) =>
-          setTimeout(
-            () => reject(new Error('Identity verification timed out. Please retry.')),
-            25000,
-          ),
-        ),
-      ]);
-      console.debug('[LAP:startSession] registerFace result=', registration);
-      const confidence = Number(registration?.faceConfidence ?? registration?.confidence ?? 0);
-      const threshold = Number(registration?.confidenceThreshold ?? registration?.threshold ?? 0.55);
-      const errorCode = registration?.errorCode ?? null;
-      const errorMessage = registration?.message ?? null;
-      const verified = Boolean(registration?.identityVerified) || (confidence >= threshold && confidence > 0);
-      setIdentityVerification({ verified, confidence, threshold, quality: null, errorCode, errorMessage });
-      if (!verified) { setStatus('IDENTITY_CHECK_FAILED'); console.debug('[LAP:startSession] IDENTITY_CHECK_FAILED (not verified)'); return false; }
-      setStatus(data.status || 'PENDING_APPROVAL');
-      console.debug('[LAP:startSession] DONE, verified=true');
       return true;
     } catch (err) {
       console.debug('[LAP:startSession] CATCH error=', err?.message, err?.response?.data);
       setStatus('IDENTITY_CHECK_FAILED');
       return false;
     }
-  }, [assessmentId, studentId, aiProctoringEnabled, initWebcam, initScreenShare, captureBestFaceFrame, buildDeviceContext]);
+  }, [assessmentId, studentId, aiProctoringEnabled, policy, initWebcam, initScreenShare, buildDeviceContext]);
+
+  const captureAndVerifyIdentity = useCallback(async () => {
+    const sid = session?.sessionId;
+    if (!sid || capturing) return false;
+    setCapturing(true);
+    try {
+      let frame = await captureBestFaceFrame();
+      if (!frame) frame = captureFrame();
+      if (!frame) {
+        setIdentityVerification({ verified: false, confidence: null, threshold: null, quality: null, errorCode: 'FACE_CAPTURE_FAILED', errorMessage: 'No frame could be captured from the camera. Please retry.' });
+        setStatus('IDENTITY_CHECK_FAILED');
+        return false;
+      }
+      const registration = await Promise.race([
+        registerFace(sid, frame),
+        new Promise((_, reject) =>
+          setTimeout(() => reject(new Error('Identity verification timed out. Please retry.')), 25000),
+        ),
+      ]);
+      const confidence = Number(registration?.faceConfidence ?? registration?.confidence ?? 0);
+      const threshold = Number(registration?.confidenceThreshold ?? registration?.threshold ?? 0.45);
+      const errorCode = registration?.errorCode ?? null;
+      const errorMessage = registration?.message ?? null;
+      const profileSimilarity = registration?.profileSimilarity != null
+        ? Number(registration.profileSimilarity)
+        : null;
+      // Trust the backend's identity-verification decision when it is provided
+      // explicitly. Only fall back to a raw confidence check when the field is
+      // absent (legacy/non-AI path) — never let a high face-DETECTION confidence
+      // override an identity MISMATCH.
+      const verified = typeof registration?.identityVerified === 'boolean'
+        ? registration.identityVerified
+        : (confidence >= threshold && confidence > 0);
+      setIdentityVerification({ verified, confidence, threshold, quality: null, errorCode, errorMessage, profileSimilarity });
+      if (!verified) {
+        setStatus('IDENTITY_CHECK_FAILED');
+        return false;
+      }
+      setStatus(session?.status || 'PENDING_APPROVAL');
+      return true;
+    } catch (err) {
+      setIdentityVerification({ verified: false, confidence: null, threshold: null, quality: null, errorCode: 'RETRY_FAILED', errorMessage: err?.message || 'Identity verification failed. Please retry.' });
+      setStatus('IDENTITY_CHECK_FAILED');
+      return false;
+    } finally {
+      setCapturing(false);
+    }
+  }, [session, capturing, captureFrame, captureBestFaceFrame]);
 
   const startExamSession = useCallback(async () => {
     const targetId = existingSessionId || session?.sessionId;
     console.debug('[LAP:startExamSession] targetId=', targetId, 'existingSessionId=', existingSessionId, 'sessionToken=', sessionToken);
     if (!targetId) return startSession();
-    if (aiProctoringEnabled && !webcamReady) await initWebcam();
-    if (aiProctoringEnabled && !screenReady) await initScreenShare();
+    // Always (re)initialize the webcam for AI-proctored sessions so this hook
+    // instance attaches its own track handlers + capture elements even when it
+    // reuses the shared stream created on the setup page. initWebcam() is
+    // idempotent when a live shared stream exists, so this is safe to run even
+    // when webcamReady is already true.
+    if (aiProctoringEnabled) await initWebcam();
+    const screenShareEnabled = policy?.screenSharingRequired === true
+      || policy?.screenMonitoring === true
+      || policy?.optionalScreenSharingRequired === true;
+    if (screenShareEnabled && !screenReady) await initScreenShare();
+    if (screenShareEnabled && screenStreamRef.current) {
+      const [track] = screenStreamRef.current.getVideoTracks();
+      if (track) track.onended = handleScreenTrackEnded;
+    }
 
     if (!sessionToken) {
       const data = await startApprovedSession(targetId);
@@ -486,7 +781,7 @@ export default function useProctoring({
       startAnalysisLoop(targetId, sessionToken);
     }
     return true;
-  }, [existingSessionId, session, sessionToken, startSession, aiProctoringEnabled, webcamReady, screenReady, initWebcam, initScreenShare, startAnalysisLoop]);
+  }, [existingSessionId, session, sessionToken, startSession, aiProctoringEnabled, policy, webcamReady, screenReady, initWebcam, initScreenShare, handleScreenTrackEnded, startAnalysisLoop]);
 
   const endSession = useCallback(async () => {
     stopAnalysisLoop();
@@ -494,10 +789,15 @@ export default function useProctoring({
     if (session?.sessionId) {
       try { await endProctoringSession(session.sessionId); } catch { /* ignore */ }
     }
+    try {
+      sessionStorage.removeItem("proctoring_session");
+      sessionStorage.removeItem("proctoring_session_token");
+    } catch { /* storage unavailable */ }
     setStatus('ENDED');
     setSession(null);
     setSessionToken(null);
-    setIdentityVerification({ verified: null, confidence: null, threshold: null, quality: null, errorCode: null, errorMessage: null });
+    setIdentityVerification({ verified: null, confidence: null, threshold: null, quality: null, errorCode: null, errorMessage: null, profileSimilarity: null });
+    setIdentityLive({ verified: null, confidence: null, lastCheckAt: null });
   }, [session, stopAnalysisLoop]);
 
   useEffect(() => {
@@ -520,7 +820,10 @@ export default function useProctoring({
     (async () => {
       try {
         const data = await getSessionStatus(existingSessionId);
-        if (!cancelled) setStatus(data?.status || 'APPROVED');
+        if (!cancelled) {
+          setStatus(data?.status || 'APPROVED');
+          if (data?.remainingMinutes) setRemainingMinutes(data.remainingMinutes);
+        }
       } catch { if (!cancelled) setStatus('MEDIA_SETUP_REQUIRED'); }
     })();
     return () => { cancelled = true; };
@@ -531,9 +834,10 @@ export default function useProctoring({
   }, [stopAnalysisLoop]);
 
   const retryIdentityVerification = useCallback(async () => {
-    setIdentityVerification({ verified: null, confidence: null, threshold: null, quality: null, errorCode: null, errorMessage: null });
-    await startSession();
-  }, [startSession]);
+    setIdentityVerification({ verified: null, confidence: null, threshold: null, quality: null, errorCode: null, errorMessage: null, profileSimilarity: null });
+    setStatus('VERIFYING_IDENTITY');
+    return true;
+  }, []);
 
   const secureContext = typeof window === 'undefined' || window.isSecureContext ||
     ['localhost', '127.0.0.1', '::1'].includes(window.location?.hostname);
@@ -548,8 +852,9 @@ export default function useProctoring({
       webcam: typeof navigator !== 'undefined' && !!navigator.mediaDevices?.getUserMedia,
       screen: typeof navigator !== 'undefined' && !!navigator.mediaDevices?.getDisplayMedia,
     }), []),
-    mediaErrors, identityVerification, retryIdentityVerification,
+    mediaErrors, identityVerification, identityLive, retryIdentityVerification,
     remainingMinutes, startSession, startExamSession, endSession, videoRef, canvasRef,
-    attachVideoRef,
+    attachVideoRef, captureAndVerifyIdentity, capturing, profilePhotoUrl,
+    initScreenShare,
   };
 }

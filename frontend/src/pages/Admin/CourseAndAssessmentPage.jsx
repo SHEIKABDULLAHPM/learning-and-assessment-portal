@@ -182,12 +182,12 @@ export default function CourseAndAssessmentPage() {
 
   return (
     <div>
-      <div className="flex items-center justify-between mb-6">
+      <div className="flex flex-col sm:flex-row items-center justify-between gap-3 mb-6">
         <div>
-          <h1 className="text-2xl font-bold text-gray-900">Courses & Assessments</h1>
-          <p className="text-gray-500 mt-1">Manage, create, edit, and assign resources</p>
+          <h1 className="text-2xl font-bold text-gray-900">Assign Courses &amp; Assessments</h1>
+          <p className="text-gray-500 mt-1">Create, edit, delete, and assign courses and assessments to instructors. Instructors manage the content of the resources assigned to them.</p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <button onClick={fetchData} className="flex items-center px-3 py-2 text-sm bg-gray-100 rounded-lg hover:bg-gray-200">
             <RefreshCw className="h-4 w-4 mr-2" /> Refresh
           </button>
@@ -201,12 +201,12 @@ export default function CourseAndAssessmentPage() {
       </div>
 
       {/* ─── Courses Table ─────────────────────────────────── */}
-      <div className="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden mb-8">
+      <div className="bg-white rounded-xl shadow-sm border border-gray-200 overflow-x-auto mb-8">
         <div className="px-6 py-4 border-b border-gray-100 flex items-center">
           <BookOpen className="h-5 w-5 text-blue-500 mr-2" />
           <h2 className="text-lg font-semibold text-gray-900">Courses</h2>
         </div>
-        <table className="w-full">
+        <table className="w-full min-w-[640px]">
           <thead className="bg-gray-50 border-b">
             <tr>
               <th className="text-left px-6 py-3 text-xs font-medium text-gray-500 uppercase">ID</th>
@@ -270,12 +270,12 @@ export default function CourseAndAssessmentPage() {
       </div>
 
       {/* ─── Assessments Table ─────────────────────────────── */}
-      <div className="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden">
+      <div className="bg-white rounded-xl shadow-sm border border-gray-200 overflow-x-auto">
         <div className="px-6 py-4 border-b border-gray-100 flex items-center">
           <ShieldCheck className="h-5 w-5 text-green-500 mr-2" />
           <h2 className="text-lg font-semibold text-gray-900">Assessments</h2>
         </div>
-        <table className="w-full">
+        <table className="w-full min-w-[640px]">
           <thead className="bg-gray-50 border-b">
             <tr>
               <th className="text-left px-6 py-3 text-xs font-medium text-gray-500 uppercase">ID</th>
@@ -410,7 +410,7 @@ export default function CourseAndAssessmentPage() {
                       {courses.map((c) => <option key={c.courseId} value={c.courseId}>{c.title}</option>)}
                     </select>
                   </div>
-                  <div className="grid grid-cols-3 gap-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                     <div>
                       <label className="block text-sm font-medium text-gray-700 mb-1">Duration (min)</label>
                       <input type="number" min={15} value={assessForm.durationMinutes}

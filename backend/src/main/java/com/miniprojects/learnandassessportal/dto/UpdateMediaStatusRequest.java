@@ -14,4 +14,5 @@ public class UpdateMediaStatusRequest {
     private Boolean screenReady;
     private String screenFrameBase64;
     private String reason;
+    private String sessionToken;
 }

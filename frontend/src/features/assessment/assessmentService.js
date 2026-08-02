@@ -270,6 +270,32 @@ export const getAssessmentResults = async (assessmentId) => {
   return response.data;
 };
 
+export const getAssessmentReport = async (assessmentId, userId) => {
+  const response = await api.get(`/assessments/${assessmentId}/report`, {
+    params: { userId },
+  });
+  return response.data;
+};
+
+// ─── Result Settings (Instructor) ─────────────────────────────
+
+export const getAssessmentResultSettings = async (assessmentId) => {
+  const response = await api.get(`/assessments/${assessmentId}/result-settings`);
+  return response.data;
+};
+
+export const updateAssessmentResultSettings = async (assessmentId, data) => {
+  const response = await api.put(`/assessments/${assessmentId}/result-settings`, data);
+  return response.data;
+};
+
+export const publishAssessmentResult = async (assessmentId, userId, published = true) => {
+  const response = await api.post(`/assessments/${assessmentId}/result/publish`, null, {
+    params: { userId, published },
+  });
+  return response.data;
+};
+
 // ─── Code Review ──────────────────────────────────────────────
 
 export const requestCodeReview = async (resultId, studentComment) => {

@@ -19,6 +19,7 @@ import com.miniprojects.learnandassessportal.repository.ProctoringActionApproval
 import com.miniprojects.learnandassessportal.security.AuthorizationPolicyService;
 import com.miniprojects.learnandassessportal.model.ProctoringActionApproval;
 import com.miniprojects.learnandassessportal.service.ai.AiProctoringGateway;
+import com.miniprojects.learnandassessportal.util.UserAgentParser;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
@@ -37,6 +38,9 @@ import org.springframework.dao.PessimisticLockingFailureException;
 import java.sql.SQLException;
 
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.time.LocalDate;
@@ -71,8 +75,18 @@ public class ProctoringService {
     @Value("${proctoring.heartbeat-timeout-seconds:45}")
     private long heartbeatTimeoutSeconds;
 
-    @Value("${proctoring.identity-confidence-threshold:0.55}")
+    @Value("${app.file.storage-dir:/app/uploads/}")
+    private String fileStorageDir;
+
+    @Value("${proctoring.identity-confidence-threshold:0.45}")
     private double identityConfidenceThreshold;
+
+    // Low floor for raw face DETECTION confidence (mediapipe). Kept separate from
+    // the identity-match threshold so distant/small faces are still accepted as
+    // "present" even when their detection confidence is modest, while identity
+    // verification still requires a strong match (identityConfidenceThreshold).
+    @Value("${proctoring.face-detection-min-confidence:0.05}")
+    private double faceDetectionMinConfidence;
 
     @Value("${proctoring.session-token-ttl-minutes:20}")
     private long sessionTokenTtlMinutes;
@@ -124,7 +138,10 @@ public class ProctoringService {
             "MANUAL_EXIT",
             "INACTIVITY_TIMEOUT",
             "SESSION_LEFT");
-    private static final Set<String> SECURITY_TERMINATION_REASONS = BASE_SECURITY_TERMINATION_REASONS;
+    private static final Set<String> SECURITY_TERMINATION_REASONS = mergeTerminationReasons(
+            BASE_SECURITY_TERMINATION_REASONS,
+            "SCREEN_SHARE_ENDED",
+            "SCREEN_TRACK_ENDED");
     private static final Set<String> REJOIN_BLOCK_TERMINATION_REASONS = mergeTerminationReasons(
             BASE_SECURITY_TERMINATION_REASONS,
             "SCREEN_SHARE_ENDED",
@@ -160,10 +177,12 @@ public class ProctoringService {
     private static final int DEFAULT_MAX_VIOLATION_LIMIT = 15;
     private static final int DEFAULT_HEARTBEAT_TIMEOUT_SECONDS = 30;
     private static final double RISK_TERMINATION_THRESHOLD = 100.0;
+    private static final long WEBCAM_STALE_THRESHOLD_SECONDS = 6;
     private final Map<String, Long> aiUnavailableWarningAt = new ConcurrentHashMap<>();
     private final Map<String, Long> identityMismatchCooldownAt = new ConcurrentHashMap<>();
     private final Map<String, Boolean> warningThresholdNotified = new ConcurrentHashMap<>();
     private final Map<String, AiCircuitBreakerState> aiCircuitBreakers = new ConcurrentHashMap<>();
+    private final Map<String, LocalDateTime> lastWebcamDisconnectAt = new ConcurrentHashMap<>();
 
     private static class AiCircuitBreakerState {
         volatile boolean open;
@@ -360,7 +379,9 @@ public class ProctoringService {
                         "No active slot booking for today. Please book a slot first."));
 
         LocalTime slotStart = bookedSlot.getSlotTime();
-        LocalTime slotEnd = slotStart.plusHours(1);
+        int slotMinutes = assessment.getDurationMinutes() != null && assessment.getDurationMinutes() > 0
+                ? assessment.getDurationMinutes() : 60;
+        LocalTime slotEnd = slotStart.plusMinutes(slotMinutes);
         LocalTime now = LocalTime.now();
         if (now.isBefore(slotStart) || now.isAfter(slotEnd)) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN,
@@ -370,7 +391,7 @@ public class ProctoringService {
 
         long remainingSlotMinutes = Duration.between(now, slotEnd).toMinutes();
         int cappedDuration = Math.min(
-                assessment.getDurationMinutes() != null ? assessment.getDurationMinutes() : 60,
+                slotMinutes,
                 Math.max(1, (int) remainingSlotMinutes));
 
         Map<String, Object> assessmentPolicy = resolveAssessmentPolicy(assessment);
@@ -481,11 +502,11 @@ public class ProctoringService {
         }
 
         ProctoringSession session = findOwnedSessionForStudent(sessionId, studentEmail);
-        session.setReferenceEmbedding(request.getFrameBase64());
         session.setWebcamReady(true);
         session = sessionRepository.save(session);
 
         Double faceConfidence = null;
+        Double profileSimilarity = null;
         Double aiThreshold = null;
         double effectiveThreshold = validateConfidenceThreshold(identityConfidenceThreshold);
         boolean identityVerified = false;
@@ -493,44 +514,99 @@ public class ProctoringService {
         String errorMessage = null;
 
         if (isAiMonitoringEnabled(session)) {
-            startAiSession(session, request.getFrameBase64());
-            Map<String, Object> aiFaceResult = registerFaceInAi(session.getSessionId(), request.getFrameBase64());
-            faceConfidence = toDouble(aiFaceResult.get("faceConfidence"));
-            aiThreshold = toDouble(aiFaceResult.get("confidenceThreshold"));
-            effectiveThreshold = aiThreshold != null
-                    ? validateConfidenceThreshold(aiThreshold)
-                    : validateConfidenceThreshold(identityConfidenceThreshold);
-            identityVerified = Boolean.TRUE.equals(aiFaceResult.get("identityVerified"));
-
-            if (faceConfidence != null) {
-                identityVerified = identityVerified && faceConfidence >= effectiveThreshold;
+            try {
+                startAiSession(session, request.getFrameBase64());
+            } catch (Exception ex) {
+                log.warn("AI session start failed for {}: {}", session.getSessionId(), ex.getMessage());
             }
+            // Identity verification is a HARD gate: the live capture must be
+            // matched against the student's profile photo. Without a profile
+            // photo there is no authoritative reference, so identity CANNOT be
+            // verified and the exam must not proceed.
+            String profilePhotoBase64 = loadProfilePhotoBase64(session.getStudent());
+            if (profilePhotoBase64 == null || profilePhotoBase64.isBlank()) {
+                identityVerified = false;
+                errorCode = "PROFILE_PHOTO_REQUIRED";
+                errorMessage = "A profile photo is required for identity verification. "
+                        + "Please upload a clear photo of your face in your profile and retry.";
+            } else {
+                Map<String, Object> aiFaceResult;
+                try {
+                    aiFaceResult = registerFaceInAi(session.getSessionId(), request.getFrameBase64(), profilePhotoBase64);
+                } catch (Exception ex) {
+                    log.warn("AI face registration failed for {}: {}", session.getSessionId(), ex.getMessage());
+                    aiFaceResult = Map.of("identityVerified", false, "errorCode", "AI_SERVICE_UNAVAILABLE",
+                            "message", "Face registration service is currently unavailable.");
+                }
+                faceConfidence = toDouble(aiFaceResult.get("faceConfidence"));
+                profileSimilarity = toDouble(aiFaceResult.get("profileSimilarity"));
+                aiThreshold = toDouble(aiFaceResult.get("confidenceThreshold"));
+                effectiveThreshold = aiThreshold != null
+                        ? validateConfidenceThreshold(aiThreshold)
+                        : validateConfidenceThreshold(identityConfidenceThreshold);
+                identityVerified = Boolean.TRUE.equals(aiFaceResult.get("identityVerified"));
 
-            Object rawCode = aiFaceResult.get("errorCode");
-            errorCode = rawCode != null ? String.valueOf(rawCode) : null;
-            Object rawMsg = aiFaceResult.get("message");
-            errorMessage = rawMsg != null ? String.valueOf(rawMsg) : null;
+                // The AI engine already enforces identity via cosine similarity
+                // against the profile photo (FACE_REGISTRATION_CONFIDENCE_THRESHOLD).
+                // Only require a minimal raw face-DETECTION confidence here (distant
+                // faces have modest detection confidence but can still be validly
+                // matched), instead of re-gating identity verification on the
+                // identity threshold.
+                if (faceConfidence != null) {
+                    identityVerified = identityVerified && faceConfidence >= validateConfidenceThreshold(faceDetectionMinConfidence);
+                }
+
+                Object rawCode = aiFaceResult.get("errorCode");
+                errorCode = rawCode != null ? String.valueOf(rawCode) : null;
+                Object rawMsg = aiFaceResult.get("message");
+                errorMessage = rawMsg != null ? String.valueOf(rawMsg) : null;
+            }
         } else {
             identityVerified = true;
         }
 
-        publishSessionState(session, "FACE_REGISTERED");
+        // Persist the reference face frame only when identity was actually
+        // verified. Failed verifications (no profile photo, face not detected,
+        // profile mismatch, AI unavailable) must NOT mark the session as
+        // identity-verified, and their frames are not used for re-seeding.
+        if (identityVerified) {
+            session.setReferenceEmbedding(request.getFrameBase64());
+            session = sessionRepository.save(session);
+        }
+
+        try {
+            publishSessionState(session, "FACE_REGISTERED");
+        } catch (Exception ex) {
+            log.warn("Failed to publish FACE_REGISTERED state for session {}: {}",
+                    session.getSessionId(), ex.getMessage());
+        }
 
         Map<String, Object> payload = new HashMap<>();
         payload.put("sessionId", session.getSessionId());
         payload.put("status", "FACE_REGISTERED");
         payload.put("webcamReady", session.getWebcamReady());
         payload.put("faceConfidence", faceConfidence);
+        payload.put("profileSimilarity", profileSimilarity);
         payload.put("confidenceThreshold", effectiveThreshold);
         payload.put("identityVerified", identityVerified);
-        payload.put("policy", buildMonitoringPolicyPayload(session));
+        try {
+            payload.put("policy", buildMonitoringPolicyPayload(session));
+        } catch (Exception ex) {
+            log.warn("Failed to build monitoring policy for session {}: {}",
+                    session.getSessionId(), ex.getMessage());
+            payload.put("policy", Map.of());
+        }
         if (!identityVerified) {
+            // Show the value that actually caused the rejection: the profile-photo
+            // similarity when it was evaluated, otherwise the raw detection confidence.
+            double shownScore = profileSimilarity != null ? profileSimilarity
+                    : (faceConfidence != null ? faceConfidence : 0.0);
+            String scoreLabel = profileSimilarity != null ? "profile match similarity" : "face detection confidence";
             payload.put("errorCode", errorCode != null ? errorCode : "IDENTITY_MISMATCH");
             payload.put("message", errorMessage != null ? errorMessage :
                     String.format(
-                            "Identity verification confidence %.2f is below threshold %.2f. Please retry face capture.",
-                            faceConfidence == null ? 0.0 : faceConfidence,
-                            effectiveThreshold));
+                            "Identity verification %s %.2f is below threshold %.2f. Please retry face capture.",
+                            scoreLabel, shownScore, effectiveThreshold));
         }
         return payload;
     }
@@ -550,8 +626,13 @@ public class ProctoringService {
         }
 
         ProctoringSession session;
-        if (sessionToken != null && !sessionToken.isBlank()) {
-            session = findAnalyzableSession(sessionId, sessionToken, studentEmail);
+        String effectiveToken = (sessionToken != null && !sessionToken.isBlank())
+                ? sessionToken
+                : (request.getSessionToken() != null && !request.getSessionToken().isBlank()
+                        ? request.getSessionToken()
+                        : null);
+        if (effectiveToken != null) {
+            session = findAnalyzableSession(sessionId, effectiveToken, studentEmail);
         } else {
             session = findOwnedSessionForStudent(sessionId, studentEmail);
             if (session.getSessionTokenHash() != null) {
@@ -681,7 +762,9 @@ public class ProctoringService {
                             LocalDate.now(), activeSlotStatuses)
                     .orElse(null);
             if (bookedSlot != null) {
-                LocalTime slotEnd = bookedSlot.getSlotTime().plusHours(1);
+                int slotMinutes = assessment.getDurationMinutes() != null && assessment.getDurationMinutes() > 0
+                        ? assessment.getDurationMinutes() : 60;
+                LocalTime slotEnd = bookedSlot.getSlotTime().plusMinutes(slotMinutes);
                 long remainingSlotMinutes = Duration.between(LocalTime.now(), slotEnd).toMinutes();
                 cappedDuration = Math.min(cappedDuration, Math.max(1, (int) remainingSlotMinutes));
             }
@@ -828,7 +911,8 @@ public class ProctoringService {
 
         return deduplicated.stream()
                 .map(s -> {
-                    Map<String, Object> payload = toSessionPayload(s, "LIVE");
+                    ProctoringSession refreshed = enforceWebcamStaleness(s);
+                    Map<String, Object> payload = toSessionPayload(refreshed, "LIVE");
                     ProctoringViolation latestViolation = latestViolations.get(s.getSessionId());
                     if (latestViolation != null) {
                         payload.put("latestViolationType", latestViolation.getViolationType());
@@ -903,6 +987,8 @@ public class ProctoringService {
             String details = detailsObj == null ? "" : String.valueOf(detailsObj);
             String frameId = request.getFrameId();
 
+            String screenshotData = captureViolationScreenshot(session);
+
             ProctoringViolation violation = ProctoringViolation.builder()
                     .session(session)
                     .violationType(violationType)
@@ -910,6 +996,7 @@ public class ProctoringService {
                     .confidence(confidence)
                     .details(details)
                     .frameId(frameId)
+                    .screenshotData(screenshotData)
                     .build();
 
             violation = violationRepository.save(violation);
@@ -920,6 +1007,7 @@ public class ProctoringService {
                     .confidence(violation.getConfidence())
                     .details(violation.getDetails())
                     .frameId(violation.getFrameId())
+                    .screenshotData(screenshotData)
                     .timestamp(violation.getDetectedAt() == null ? LocalDateTime.now() : violation.getDetectedAt())
                     .build());
 
@@ -936,40 +1024,42 @@ public class ProctoringService {
                 Object identityVerifiedObj = aiResponse.get("identityVerified");
                 boolean identityMismatch = Boolean.FALSE.equals(identityMatchObj)
                         || Boolean.FALSE.equals(identityVerifiedObj);
-                  if (identityMismatch) {
-                      long now = System.currentTimeMillis();
-                      Long lastMismatchAt = identityMismatchCooldownAt.get(session.getSessionId());
-                      if (lastMismatchAt == null || (now - lastMismatchAt) >= IDENTITY_MISMATCH_COOLDOWN_MS) {
-                          identityMismatchCooldownAt.put(session.getSessionId(), now);
-                          String mismatchDetails = "Continuous identity verification detected face mismatch";
-                          Double mismatchConfidence = toDouble(aiResponse.get("identityConfidence"));
-                          if (mismatchConfidence != null) {
-                              mismatchConfidence = Math.max(0.0, Math.min(1.0, mismatchConfidence));
-                              mismatchDetails += String.format(" (confidence: %.2f)", mismatchConfidence);
-                          }
-                          ProctoringViolation mismatchViolation = ProctoringViolation.builder()
-                                  .session(session)
-                                  .violationType("IDENTITY_MISMATCH")
-                                  .severity("MEDIUM")
-                                  .confidence(mismatchConfidence)
-                                  .details(mismatchDetails)
-                                  .frameId(request.getFrameId())
-                                  .build();
-                          mismatchViolation = violationRepository.save(mismatchViolation);
-                          ProctoringViolationDto mismatchDto = ProctoringViolationDto.builder()
-                                  .violationType(mismatchViolation.getViolationType())
-                                  .severity(mismatchViolation.getSeverity())
-                                  .confidence(mismatchViolation.getConfidence())
-                                  .details(mismatchViolation.getDetails())
-                                  .frameId(mismatchViolation.getFrameId())
-                                  .timestamp(mismatchViolation.getDetectedAt() == null
-                                          ? LocalDateTime.now()
-                                          : mismatchViolation.getDetectedAt())
-                                  .build();
-                          violationDtos.add(mismatchDto);
-                          applyRiskAndCounters(session, "IDENTITY_MISMATCH", "MEDIUM");
-                      }
-                  }
+                if (identityMismatch) {
+                    long now = System.currentTimeMillis();
+                    Long lastMismatchAt = identityMismatchCooldownAt.get(session.getSessionId());
+                    if (lastMismatchAt == null || (now - lastMismatchAt) >= IDENTITY_MISMATCH_COOLDOWN_MS) {
+                        identityMismatchCooldownAt.put(session.getSessionId(), now);
+                        String mismatchDetails = "Continuous identity verification detected face mismatch";
+                        Double mismatchConfidence = toDouble(aiResponse.get("identityConfidence"));
+                        if (mismatchConfidence != null) {
+                            mismatchConfidence = Math.max(0.0, Math.min(1.0, mismatchConfidence));
+                            mismatchDetails += String.format(" (confidence: %.2f)", mismatchConfidence);
+                        }
+                        ProctoringViolation mismatchViolation = ProctoringViolation.builder()
+                                .session(session)
+                                .violationType("IDENTITY_MISMATCH")
+                                .severity("MEDIUM")
+                                .confidence(mismatchConfidence)
+                                .details(mismatchDetails)
+                                .frameId(request.getFrameId())
+                                .screenshotData(captureViolationScreenshot(session))
+                                .build();
+                        mismatchViolation = violationRepository.save(mismatchViolation);
+                        ProctoringViolationDto mismatchDto = ProctoringViolationDto.builder()
+                                .violationType(mismatchViolation.getViolationType())
+                                .severity(mismatchViolation.getSeverity())
+                                .confidence(mismatchViolation.getConfidence())
+                                .details(mismatchViolation.getDetails())
+                                .frameId(mismatchViolation.getFrameId())
+                                .screenshotData(mismatchViolation.getScreenshotData())
+                                .timestamp(mismatchViolation.getDetectedAt() == null
+                                        ? LocalDateTime.now()
+                                        : mismatchViolation.getDetectedAt())
+                                .build();
+                        violationDtos.add(mismatchDto);
+                        applyRiskAndCounters(session, "IDENTITY_MISMATCH", "MEDIUM");
+                    }
+                }
             }
         }
 
@@ -1004,6 +1094,9 @@ public class ProctoringService {
                 .processingMs(processingMs)
                 .totalViolations(session.getTotalViolations())
                 .violations(violationDtos)
+                .identityVerified(boolOrNull(aiResponse.get("identityVerified")))
+                .identityMatch(boolOrNull(aiResponse.get("identityMatch")))
+                .identityConfidence(toDouble(aiResponse.get("identityConfidence")))
                 .build();
     }
 
@@ -1074,6 +1167,7 @@ public class ProctoringService {
                     .confidence(confidence)
                     .details(details)
                     .frameId(request.getChunkId())
+                    .screenshotData(captureViolationScreenshot(session))
                     .build();
 
             violation = violationRepository.save(violation);
@@ -1084,6 +1178,7 @@ public class ProctoringService {
                     .confidence(violation.getConfidence())
                     .details(violation.getDetails())
                     .frameId(violation.getFrameId())
+                    .screenshotData(violation.getScreenshotData())
                     .timestamp(violation.getDetectedAt() == null ? LocalDateTime.now() : violation.getDetectedAt())
                     .build());
 
@@ -1236,6 +1331,54 @@ public class ProctoringService {
         payload.put("message", "Rejoin has been allowed for this student");
         payload.put("timestamp", now.toString());
         return payload;
+    }
+
+    @Transactional(readOnly = true)
+
+    /** Proctoring summary for a student's latest session on an assessment (result screen). */
+    public ProctoringDetailsDto getStudentProctoringDetails(Long assessmentId, Integer userId) {        return sessionRepository
+                .findTopByAssessment_AssessmentIdAndStudent_UserIdOrderByStartedAtDesc(assessmentId, userId)
+                .map(this::toProctoringDetailsDto)
+                .orElse(null);
+    }
+
+    private ProctoringDetailsDto toProctoringDetailsDto(ProctoringSession session) {
+        List<ProctoringViolationDto> events = violationRepository
+                .findBySession_SessionIdOrderByDetectedAtDesc(session.getSessionId())
+                .stream()
+                .map(this::toDto)
+                .toList();
+
+        long fullscreenExits = events.stream()
+                .filter(e -> "FULLSCREEN_EXIT_DETECTED".equalsIgnoreCase(e.getViolationType())
+                        || "FULLSCREEN_EXIT".equalsIgnoreCase(e.getViolationType()))
+                .count();
+
+        long duration = session.getStartedAt() == null ? 0L
+                : java.time.Duration.between(session.getStartedAt(),
+                        session.getEndedAt() != null ? session.getEndedAt() : session.getLastFrameAt())
+                        .getSeconds();
+        if (duration < 0) duration = 0;
+
+        return ProctoringDetailsDto.builder()
+                .sessionId(session.getSessionId())
+                .status(session.getStatus().name())
+                .ipAddress(session.getIpAddress())
+                .os(UserAgentParser.parseOs(session.getUserAgent()))
+                .browser(UserAgentParser.parseBrowser(session.getUserAgent()))
+                .device(UserAgentParser.parseDevice(session.getUserAgent()))
+                .devicePlatform(session.getDevicePlatform())
+                .screenResolution(session.getScreenResolution())
+                .timezone(session.getTimezone())
+                .startedAt(session.getStartedAt())
+                .endedAt(session.getEndedAt())
+                .durationSeconds(duration)
+                .tabSwitchCount(session.getTabSwitchCount())
+                .fullscreenExitCount((int) fullscreenExits)
+                .totalViolations(session.getTotalViolations())
+                .totalWarnings(session.getTotalWarnings())
+                .events(events)
+                .build();
     }
 
     @Transactional(readOnly = true)
@@ -1421,6 +1564,8 @@ public class ProctoringService {
                 .confidence(request.getConfidence())
                 .details(request.getDetails())
                 .frameId(request.getFrameId())
+                .screenshotData(request.getScreenshotData() != null ? request.getScreenshotData()
+                        : captureViolationScreenshot(session))
                 .build();
 
         violation = violationRepository.save(violation);
@@ -1489,6 +1634,8 @@ public class ProctoringService {
                 .confidence(request.getConfidence())
                 .details(request.getDetails())
                 .frameId(request.getFrameId())
+                .screenshotData(request.getScreenshotData() != null ? request.getScreenshotData()
+                        : captureViolationScreenshot(session))
                 .build();
 
         violation = violationRepository.save(violation);
@@ -1588,6 +1735,7 @@ public class ProctoringService {
                     .severity("LOW")
                     .confidence(1.0)
                     .details(reason == null || reason.isBlank() ? "Faculty allowed reattempt" : reason)
+                    .screenshotData(captureViolationScreenshot(session))
                     .build();
             violationRepository.save(audit);
 
@@ -1665,6 +1813,7 @@ public class ProctoringService {
                 .severity("MEDIUM")
                 .confidence(1.0)
                 .details(reason == null || reason.isBlank() ? "Instructor retained block" : reason)
+                .screenshotData(captureViolationScreenshot(session))
                 .build();
         violationRepository.save(audit);
 
@@ -1696,11 +1845,13 @@ public class ProctoringService {
 
     // ─── Frame Cache Methods (Faculty Live Feed) ──────────────────────
 
+    @Transactional
     public Map<String, String> getLatestWebcamFrame(String sessionId, String reviewerEmail) {
         findFacultyByEmail(reviewerEmail);
         ProctoringSession session = sessionRepository.findBySessionId(sessionId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Session not found"));
         assertFacultyAccessToAssessment(session.getAssessment().getAssessmentId(), reviewerEmail);
+        session = enforceWebcamStaleness(session);
         String frame = frameCacheService.getWebcamFrame(sessionId);
         String screenFrame = frameCacheService.getScreenFrame(sessionId);
         if (frame == null && screenFrame == null)
@@ -1739,6 +1890,7 @@ public class ProctoringService {
                 .severity("LOW")
                 .confidence(1.0)
                 .details(message)
+                .screenshotData(captureViolationScreenshot(session))
                 .build();
         warning = violationRepository.save(warning);
         applyRiskAndCounters(session, warning.getViolationType(), warning.getSeverity());
@@ -1833,10 +1985,69 @@ public class ProctoringService {
                 .confidence(violation.getConfidence())
                 .details(violation.getDetails())
                 .frameId(violation.getFrameId())
+                .screenshotData(violation.getScreenshotData())
                 .timestamp(violation.getDetectedAt())
                 .studentId(violation.getSession().getStudent().getUserId())
                 .studentName(violation.getSession().getStudent().getFullName())
                 .build();
+    }
+
+    /**
+     * Safety-net webcam health check. Marks a session's webcam as disconnected
+     * when no AI frame has been received for {@value #WEBCAM_STALE_THRESHOLD_SECONDS}s,
+     * and recovers automatically when frames resume. Records a single
+     * CAMERA_DISCONNECTED violation per disconnect episode.
+     */
+    @Transactional
+    public ProctoringSession enforceWebcamStaleness(ProctoringSession session) {
+        if (session == null
+                || (session.getStatus() != ProctoringSession.SessionStatus.IN_PROGRESS
+                        && session.getStatus() != ProctoringSession.SessionStatus.RECONNECTED)) {
+            return session;
+        }
+        Map<String, Object> policy = resolveSessionPolicy(session);
+        boolean webcamMonitoring = policyFlag(policy, "webcamMonitoring", true);
+        boolean aiProctoring = policyFlag(policy, "aiProctoring", true);
+        if (!webcamMonitoring || !aiProctoring) {
+            return session;
+        }
+        LocalDateTime lastFrameAt = session.getLastFrameAt();
+        if (lastFrameAt == null) {
+            return session;
+        }
+        LocalDateTime now = LocalDateTime.now();
+        long staleSeconds = java.time.Duration.between(lastFrameAt, now).getSeconds();
+        boolean stale = staleSeconds > WEBCAM_STALE_THRESHOLD_SECONDS;
+
+        if (stale && Boolean.TRUE.equals(session.getWebcamReady())) {
+            if (lastWebcamDisconnectAt.putIfAbsent(session.getSessionId(), now) == null) {
+                session.setWebcamReady(false);
+                session = recordMediaViolation(session, "CAMERA_DISCONNECTED", "Camera feed stopped updating");
+                publishSessionState(session, "MEDIA_UPDATED");
+            }
+        } else if (!stale && !Boolean.TRUE.equals(session.getWebcamReady())) {
+            lastWebcamDisconnectAt.remove(session.getSessionId());
+            session.setWebcamReady(true);
+            session = sessionRepository.save(session);
+            publishSessionState(session, "MEDIA_UPDATED");
+        }
+        return session;
+    }
+
+    private ProctoringSession recordMediaViolation(ProctoringSession session, String violationType, String details) {
+        ProctoringViolation violation = ProctoringViolation.builder()
+                .session(session)
+                .violationType(violationType)
+                .severity("MEDIUM")
+                .confidence(1.0)
+                .details(details)
+                .screenshotData(captureViolationScreenshot(session))
+                .build();
+        violation = violationRepository.save(violation);
+        ProctoringViolationDto dto = toDto(violation);
+        applyRiskAndCounters(session, violationType, "MEDIUM");
+        enforceImmediateTerminationOnDetectedViolations(session, List.of(dto), "CLIENT_VIOLATION_REPORTED");
+        return sessionRepository.save(session);
     }
 
     private ProctoringSession findAnalyzableSession(String sessionId, String sessionToken, String studentEmail) {
@@ -2160,6 +2371,7 @@ public class ProctoringService {
                 .severity("HIGH")
                 .confidence(1.0)
                 .details("Session terminated due to violation: " + normalizedReason)
+                .screenshotData(captureViolationScreenshot(session))
                 .build();
 
         violationRepository.save(violation);
@@ -2275,6 +2487,12 @@ public class ProctoringService {
                 session.getApprovalStatus() == null ? "UNKNOWN" : session.getApprovalStatus().name());
         payload.put("webcamReady", Boolean.TRUE.equals(session.getWebcamReady()));
         payload.put("screenReady", Boolean.TRUE.equals(session.getScreenReady()));
+        // Identity verification completed at exam start (a reference face was
+        // registered against the student's profile photo). Only meaningful for
+        // AI-proctored sessions; non-AI sessions do not perform face matching.
+        payload.put("identityVerified", isAiMonitoringEnabled(session)
+                && session.getReferenceEmbedding() != null
+                && !session.getReferenceEmbedding().isBlank());
         payload.put("totalViolations", session.getTotalViolations() == null ? 0 : session.getTotalViolations());
         payload.put("totalWarnings", session.getTotalWarnings() == null ? 0 : session.getTotalWarnings());
         payload.put("riskScore", session.getRiskScore() == null ? 0.0 : session.getRiskScore());
@@ -2308,17 +2526,21 @@ public class ProctoringService {
 
     private void publishSessionState(ProctoringSession session, String event) {
         Map<String, Object> payload = toSessionPayload(session, event);
-        Long assessmentId = session.getAssessment().getAssessmentId();
+        Long assessmentId = session.getAssessment() != null
+                ? session.getAssessment().getAssessmentId()
+                : null;
         try {
             messagingTemplate.convertAndSend(
                     "/topic/proctoring/session/" + session.getSessionId() + "/status",
                     payload);
-            messagingTemplate.convertAndSend(
-                    "/topic/proctoring/assessment/" + assessmentId + "/pending",
-                    payload);
-            messagingTemplate.convertAndSend(
-                    "/topic/proctoring/assessment/" + assessmentId + "/live",
-                    payload);
+            if (assessmentId != null) {
+                messagingTemplate.convertAndSend(
+                        "/topic/proctoring/assessment/" + assessmentId + "/pending",
+                        payload);
+                messagingTemplate.convertAndSend(
+                        "/topic/proctoring/assessment/" + assessmentId + "/live",
+                        payload);
+            }
         } catch (RuntimeException ex) {
             log.warn(
                     "Failed to publish proctoring event '{}' for session {} (assessment {}): {}",
@@ -2373,12 +2595,8 @@ public class ProctoringService {
                         || aiSessionMissing;
 
                 if (aiSessionMissing && !aiReseeded) {
-                    try {
-                        startAiSession(session);
-                        aiReseeded = true;
-                    } catch (Exception ignored) {
-                        // Ignore re-seed failures and continue with retries.
-                    }
+                    reseedAiSession(session);
+                    aiReseeded = true;
                 }
 
                 if (!transientError || attempt == AI_ANALYZE_MAX_RETRIES) {
@@ -2441,11 +2659,8 @@ public class ProctoringService {
                         || aiSessionMissing;
 
                 if (aiSessionMissing && !aiReseeded) {
-                    try {
-                        startAiSession(session);
-                        aiReseeded = true;
-                    } catch (Exception ignored) {
-                    }
+                    reseedAiSession(session);
+                    aiReseeded = true;
                 }
 
                 if (!transientError || attempt == AI_ANALYZE_MAX_RETRIES) {
@@ -2722,6 +2937,55 @@ public class ProctoringService {
         return defaultValue;
     }
 
+    /**
+     * Snapshots the latest cached webcam + screen frames for a session when the
+     * proctoring policy enables evidence capture, returning a JSON document like
+     * {@code {"webcam": "data:image/...", "screen": "data:image/..."}}. Returns
+     * {@code null} when capture is disabled or no frames are cached.
+     */
+    private String captureViolationScreenshot(ProctoringSession session) {
+        try {
+            if (session == null || session.getSessionId() == null) {
+                return null;
+            }
+            Map<String, Object> policy = resolveSessionPolicy(session);
+            if (!policyFlag(policy, "screenshotOnViolation", true)
+                    || !policyFlag(policy, "captureEvidenceOnViolation", true)) {
+                return null;
+            }
+            String webcam = frameCacheService.getWebcamFrame(session.getSessionId());
+            String screen = frameCacheService.getScreenFrame(session.getSessionId());
+            if (webcam == null && screen == null) {
+                return null;
+            }
+            Map<String, String> evidence = new HashMap<>();
+            if (webcam != null) {
+                evidence.put("webcam", toDataUri(webcam));
+            }
+            if (screen != null) {
+                evidence.put("screen", toDataUri(screen));
+            }
+            return objectMapper.writeValueAsString(evidence);
+        } catch (Exception ex) {
+            log.warn("Failed to capture violation screenshot for session {}: {}", session == null ? "null"
+                    : session.getSessionId(), ex.getMessage());
+            return null;
+        }
+    }
+
+    /**
+     * Ensures an evidence frame is rendered as a data URI. The webcam/screen
+     * capture pipeline strips the MIME prefix (raw base64 from a canvas
+     * toDataURL split), so it is re-added here so the stored JSON can be fed
+     * straight into an <img> src by the report UI.
+     */
+    private String toDataUri(String frame) {
+        if (frame == null || frame.startsWith("data:")) {
+            return frame;
+        }
+        return "data:image/jpeg;base64," + frame;
+    }
+
     private boolean shouldTrackViolation(ProctoringSession session, String violationType) {
         String normalized = normalizePolicyReason(violationType);
         if (normalized == null)
@@ -2798,15 +3062,18 @@ public class ProctoringService {
         // V007 specific detection toggles
         if (normalized.contains("FACE_NOT_VISIBLE") && !faceVisibilityCheck) return false;
         if (normalized.contains("NO_PERSON") && !personDetection) return false;
-        if (normalized.contains("PHONE") && !mobilePhoneDetection) return false;
-        if ((normalized.contains("BOOK") || normalized.contains("OBJECT")) && !prohibitedObjectDetection) return false;
+        if ((normalized.contains("PHONE") || normalized.contains("MOBILE")) && !mobilePhoneDetection) return false;
+        if ((normalized.contains("BOOK") || normalized.contains("OBJECT")
+                || normalized.contains("UNAUTHORIZED") || normalized.contains("MATERIAL")) && !prohibitedObjectDetection) return false;
         if (normalized.contains("LOOKING_AWAY") && !lookingAwayDetectionFlag) return false;
         if ((normalized.contains("WINDOW_BLUR") || normalized.contains("BROWSER_FOCUS")) && !browserFocusDetection) return false;
         if (normalized.contains("EVIDENCE") && !captureEvidenceOnViolation) return false;
 
         boolean aiOnlyViolation = normalized.contains("PHONE")
+                || normalized.contains("MOBILE")
                 || normalized.contains("BOOK")
                 || normalized.contains("OBJECT")
+                || normalized.contains("UNAUTHORIZED")
                 || normalized.contains("FACE")
                 || normalized.contains("LOOKING")
                 || normalized.contains("SUSPICIOUS");
@@ -2939,8 +3206,7 @@ public class ProctoringService {
             return;
         }
 
-        if ((session.getTotalViolations() == null ? 0 : session.getTotalViolations()) >= maxViolationLimit
-                && severity != null && isHighOrCriticalSeverity(severity)) {
+        if ((session.getTotalViolations() == null ? 0 : session.getTotalViolations()) >= maxViolationLimit) {
             terminateSessionWithReason(session, "POLICY_MAX_VIOLATIONS_REACHED", "TERMINATED_POLICY_MAX_VIOLATIONS");
             return;
         }
@@ -2954,12 +3220,6 @@ public class ProctoringService {
                 && (session.getTotalWarnings() == null ? 0 : session.getTotalWarnings()) >= warningThreshold) {
             terminateSessionWithReason(session, "INACTIVITY_TIMEOUT", "TERMINATED_POLICY_WARNING_THRESHOLD");
         }
-    }
-
-    private boolean isHighOrCriticalSeverity(String severity) {
-        if (severity == null) return false;
-        String s = severity.trim().toUpperCase(Locale.ROOT);
-        return "HIGH".equals(s) || "CRITICAL".equals(s);
     }
 
     private Double toDouble(Object value) {
@@ -2984,6 +3244,14 @@ public class ProctoringService {
         } catch (Exception ex) {
             return 0L;
         }
+    }
+
+    private Boolean boolOrNull(Object value) {
+        if (value == null)
+            return null;
+        if (value instanceof Boolean b)
+            return b;
+        return Boolean.parseBoolean(value.toString());
     }
 
     private double validateConfidenceThreshold(double threshold) {
@@ -3111,10 +3379,32 @@ public class ProctoringService {
         }
     }
 
-    private Map<String, Object> registerFaceInAi(String sessionId, String frameBase64) {
+    private void reseedAiSession(ProctoringSession session) {
+        try {
+            startAiSession(session);
+        } catch (Exception ex) {
+            log.warn("AI session re-seed failed for {}: {}", session.getSessionId(), ex.getMessage());
+            return;
+        }
+        // The AI engine stores the reference face embedding in memory, so an engine
+        // restart / session loss silently disables continuous identity verification.
+        // Re-register the captured face frame so verification resumes after re-seed.
+        String frame = session.getReferenceEmbedding();
+        if (frame != null && !frame.isBlank()) {
+            try {
+                registerFaceInAi(session.getSessionId(), frame, loadProfilePhotoBase64(session.getStudent()));
+            } catch (Exception ex) {
+                log.warn("AI face re-registration after re-seed failed for {}: {}", session.getSessionId(), ex.getMessage());
+            }
+        }
+    }
+
+    private Map<String, Object> registerFaceInAi(String sessionId, String frameBase64, String referenceImageData) {
         for (int attempt = 1; attempt <= AI_ANALYZE_MAX_RETRIES; attempt++) {
             try {
-                Map<String, Object> result = aiProctoringGateway.registerFace(sessionId, frameBase64);
+                Map<String, Object> result = referenceImageData != null && !referenceImageData.isBlank()
+                        ? aiProctoringGateway.registerFace(sessionId, frameBase64, referenceImageData)
+                        : aiProctoringGateway.registerFace(sessionId, frameBase64);
 
                 String errorCode = null;
                 if (result.containsKey("errorCode")) {
@@ -3159,6 +3449,26 @@ public class ProctoringService {
         fallback.put("message", "AI identity service is currently unavailable. Please ensure the AI service is running and try again.");
         log.warn("AI face registration failed after {} retries for session {}", AI_ANALYZE_MAX_RETRIES, sessionId);
         return fallback;
+    }
+
+    private String loadProfilePhotoBase64(User student) {
+        if (student == null || student.getAvatarUrl() == null || student.getAvatarUrl().isBlank()) {
+            return null;
+        }
+        try {
+            String avatarUrl = student.getAvatarUrl();
+            String filename = avatarUrl.substring(avatarUrl.lastIndexOf("/") + 1);
+            Path filePath = Paths.get(fileStorageDir, "avatars", filename);
+            if (!Files.exists(filePath)) {
+                log.warn("Profile photo not found on disk for user {}: {}", student.getUserId(), filePath);
+                return null;
+            }
+            byte[] bytes = Files.readAllBytes(filePath);
+            return Base64.getEncoder().encodeToString(bytes);
+        } catch (Exception ex) {
+            log.warn("Failed to load profile photo for user {}: {}", student.getUserId(), ex.getMessage());
+            return null;
+        }
     }
 
     private ProctoringSession validateSessionOwnership(String sessionId, String studentEmail) {
@@ -3268,6 +3578,7 @@ public class ProctoringService {
                     .severity("HIGH")
                     .confidence(1.0)
                     .details(details)
+                    .screenshotData(captureViolationScreenshot(session))
                     .build();
 
             violation = violationRepository.save(violation);
@@ -3314,7 +3625,7 @@ public class ProctoringService {
             session.setTotalViolations((session.getTotalViolations() == null ? 0 : session.getTotalViolations()) + 1);
         }
 
-        if (type.contains("TAB") || type.contains("WINDOW_BLUR") || type.contains("MULTI_TAB")) {
+        if (type.contains("TAB")) {
             session.setTabSwitchCount((session.getTabSwitchCount() == null ? 0 : session.getTabSwitchCount()) + 1);
         }
 
@@ -3334,8 +3645,41 @@ public class ProctoringService {
     }
 
     private double calculateRiskDelta(String violationType, String severity, boolean warning) {
+        String type = violationType == null ? "UNKNOWN" : violationType.trim().toUpperCase(Locale.ROOT);
+
         if (warning) {
+            if (type.contains("WINDOW_BLUR")) {
+                return 8.0;
+            }
+            if (type.contains("FULLSCREEN")) {
+                return 10.0;
+            }
+            if (type.contains("DEVTOOLS")) {
+                return 10.0;
+            }
             return 2.0;
+        }
+
+        if (type.contains("MULTI_TAB")) {
+            return 28.0;
+        }
+        if (type.contains("TAB")) {
+            return 14.0;
+        }
+        if (type.contains("DEVTOOLS")) {
+            return 24.0;
+        }
+        if (type.contains("DRAG") || type.contains("DROP")) {
+            return 22.0;
+        }
+        if (type.contains("RECORDING")) {
+            return 20.0;
+        }
+        if (type.contains("UNLOAD")) {
+            return 12.0;
+        }
+        if (type.contains("FULLSCREEN")) {
+            return 10.0;
         }
 
         if ("CRITICAL".equals(severity)) {
@@ -3344,25 +3688,17 @@ public class ProctoringService {
         if ("HIGH".equals(severity)) {
             return 18.0;
         }
-
-        if (violationType.contains("MULTIPLE") || violationType.contains("PHONE")) {
+        if (type.contains("MULTIPLE") || type.contains("PHONE")) {
             return 14.0;
         }
-        if (violationType.contains("BOOK") || violationType.contains("DEVICE") || violationType.contains("OBJECT")) {
+        if (type.contains("BOOK") || type.contains("DEVICE") || type.contains("OBJECT")) {
             return 12.0;
         }
-        if (violationType.contains("SUSPICIOUS_BEHAVIOR")) {
+        if (type.contains("SUSPICIOUS_BEHAVIOR")) {
             return 16.0;
         }
-        if (violationType.contains("SPEAKER") || violationType.contains("VOICE") || violationType.contains("NOISE")) {
+        if (type.contains("SPEAKER") || type.contains("VOICE") || type.contains("NOISE")) {
             return 10.0;
-        }
-        if (violationType.contains("TAB") || violationType.contains("FULLSCREEN")
-                || violationType.contains("WINDOW_BLUR")) {
-            return 10.0;
-        }
-        if (violationType.contains("DEVTOOLS") || violationType.contains("RECORDING")) {
-            return 12.0;
         }
         return 8.0;
     }

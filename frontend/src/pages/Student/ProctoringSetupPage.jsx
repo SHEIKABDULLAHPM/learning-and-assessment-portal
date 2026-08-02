@@ -27,6 +27,7 @@ import { useAuth } from "../../hooks/useAuth";
 import { isAiProctoringEnabled } from "../../features/proctoring/proctoringPolicy";
 import { getMediaStreams } from "../../features/proctoring/mediaSessionManager";
 import { startApprovedSession } from "../../features/proctoring/proctoringService";
+import DesktopOnlyGate from "../../components/common/DesktopOnlyGate";
 import toast from "react-hot-toast";
 
 function StepIndicator({ steps, currentStep }) {
@@ -332,6 +333,10 @@ export default function ProctoringSetupPage() {
     startExamSession,
     sessionToken,
     retryIdentityVerification,
+    captureAndVerifyIdentity,
+    capturing,
+    profilePhotoUrl,
+    initScreenShare,
   } = useProctoring({
     assessmentId,
     studentId: user?.userId,
@@ -423,9 +428,12 @@ export default function ProctoringSetupPage() {
     stepKeys.push("camera");
   }
 
-  // Screen step: show for AI mode always; for non-AI only when instructor explicitly enables it
+  // Screen step: show for AI mode always; for non-AI only when the instructor
+  // enabled screen sharing (required) or screen monitoring (optional).
   const showScreenStep =
     aiProctoringEnabled ||
+    proctoringPolicy?.screenSharingRequired === true ||
+    proctoringPolicy?.screenMonitoring === true ||
     proctoringPolicy?.optionalScreenSharingRequired === true;
   if (showScreenStep) {
     stepKeys.push("screen");
@@ -526,6 +534,25 @@ export default function ProctoringSetupPage() {
     advanceToStep("screen");
   };
 
+  const handleShareScreen = async () => {
+    if (startInFlight.current) return;
+    startInFlight.current = true;
+    setStartAttempted(true);
+    try {
+      const ok = await initScreenShare();
+      if (!ok) {
+        toast.error(
+          mediaErrors?.screen?.message ||
+            "Screen share could not be started. Please allow permission and retry.",
+        );
+      }
+    } catch {
+      toast.error("Screen share could not be started. Please retry.");
+    } finally {
+      startInFlight.current = false;
+    }
+  };
+
   // Fullscreen step
   const handleFullscreenDone = () => {
     advanceToStep("fullscreen");
@@ -550,8 +577,9 @@ export default function ProctoringSetupPage() {
     setStartingExam(true);
     try {
       if (aiProctoringEnabled) {
-        const retryResult = await retryIdentityVerification();
-        if (!retryResult) {
+        if (identityVerification.verified !== true) {
+          toast.error("Please complete identity verification first.");
+          setCurrentStep(findStepIndex("identity"));
           setStartingExam(false);
           return;
         }
@@ -629,10 +657,13 @@ export default function ProctoringSetupPage() {
   const isCameraRequired = aiProctoringEnabled;
   const isCameraOptional =
     !aiProctoringEnabled && proctoringPolicy?.optionalWebcamRequired === true;
-  const isScreenRequired = aiProctoringEnabled;
+  const isScreenRequired =
+    aiProctoringEnabled ||
+    (!aiProctoringEnabled && proctoringPolicy?.screenSharingRequired === true);
   const isScreenOptional =
     !aiProctoringEnabled &&
-    proctoringPolicy?.optionalScreenSharingRequired === true;
+    (proctoringPolicy?.screenMonitoring === true ||
+      proctoringPolicy?.optionalScreenSharingRequired === true);
   const isMicRequired = aiProctoringEnabled && proctoringPolicy?.microphoneRequired === true;
 
   const stepRequirementsMet = () => {
@@ -901,7 +932,9 @@ export default function ProctoringSetupPage() {
             <div className="rounded-lg bg-gray-50 border border-gray-200 p-6 text-center">
               <Monitor className="mx-auto h-16 w-16 text-gray-300 mb-3" />
               <p className="text-sm text-gray-600 mb-1">
-                Screen sharing is required to monitor your assessment activity.
+                {isScreenRequired
+                  ? "Screen sharing is required to monitor your assessment activity."
+                  : "Screen sharing helps the instructor monitor your assessment activity."}
               </p>
               <p className="text-xs text-gray-500">
                 You will be prompted to choose which screen or window to share.
@@ -919,13 +952,13 @@ export default function ProctoringSetupPage() {
                   ? "Screen is being shared"
                   : mediaErrors?.screen?.message || "Not started"
               }
-              onRetry={handleStartSetup}
+              onRetry={handleShareScreen}
             />
 
             {!screenReady && startAttempted && (
               <div className="flex justify-end">
                 <button
-                  onClick={handleStartSetup}
+                  onClick={handleShareScreen}
                   disabled={startInFlight.current}
                   className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-6 py-3 text-sm font-semibold text-white shadow-sm hover:bg-indigo-700 disabled:opacity-50 transition"
                 >
@@ -992,114 +1025,195 @@ export default function ProctoringSetupPage() {
       case "identity":
         return (
           <div className="space-y-5">
-            <h2 className="text-base font-semibold text-gray-800">
-              Identity Verification
-            </h2>
-            <p className="text-xs text-gray-500">
-              We need to verify your identity by matching your face with your
-              profile photo. Make sure your face is well-lit and centered.
-            </p>
-
-            <div className="rounded-xl bg-gray-900 aspect-video flex items-center justify-center overflow-hidden relative">
-              {webcamReady ? (
-                <>
-                  <video
-                    ref={attachVideoRef}
-                    autoPlay
-                    playsInline
-                    muted
-                    className="w-full h-full object-cover"
-                    style={{ transform: 'scaleX(-1)' }}
-                  />
-                  <div className="absolute top-2 left-2 flex items-center gap-1.5 rounded-full bg-black/60 px-2.5 py-1 text-[10px] text-white">
-                    <Camera className="h-3 w-3" /> Face Capture
-                  </div>
-                  {/* Face positioning guide overlay */}
-                  <div className="absolute inset-0 pointer-events-none flex items-center justify-center">
-                    <div className="w-48 h-64 rounded-2xl border-2 border-dashed border-white/40 opacity-70" />
-                  </div>
-                  <div className="absolute bottom-2 left-2 right-2 flex items-center gap-2 bg-black/60 rounded-lg px-3 py-2 text-[10px] text-white">
-                    <div className="flex items-center gap-1.5">
-                      <div
-                        className={`h-2 w-2 rounded-full ${identityVerification.verified === true ? "bg-emerald-400" : status === "VERIFYING_IDENTITY" ? "bg-amber-400 animate-pulse" : identityVerification.verified === false ? "bg-red-400" : "bg-gray-400"}`}
-                      />
-                      <span>
-                        {identityVerification.verified === true
-                          ? "Verified"
-                          : status === "VERIFYING_IDENTITY"
-                            ? "Verifying..."
-                            : identityVerification.verified === false
-                              ? "Failed"
-                              : "Ready"}
-                      </span>
-                    </div>
-                    <div className="text-white/60">•</div>
-                    <span>Center face in the dashed guide</span>
-                  </div>
-                </>
-              ) : (
-                <div className="text-center text-gray-400">
-                  <Camera className="mx-auto h-14 w-14 mb-2 opacity-50" />
-                  <p className="text-sm">Camera preview</p>
-                </div>
-              )}
+            <div className="flex items-center gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-indigo-100 text-indigo-600">
+                <Shield className="h-5 w-5" />
+              </div>
+              <div>
+                <h2 className="text-base font-semibold text-gray-800">
+                  Identity Verification
+                </h2>
+                <p className="text-xs text-gray-500">
+                  We'll match a live photo of your face against your profile
+                  photo before you begin. Keep your face visible and well-lit.
+                </p>
+              </div>
             </div>
 
-            {identityVerification.quality && (
-              <div className="grid grid-cols-3 gap-2 text-[10px]">
-                <div
-                  className={`rounded-lg p-2 text-center ${identityVerification.quality.brightness >= 30 ? "bg-emerald-50 text-emerald-700" : identityVerification.quality.brightness >= 15 ? "bg-amber-50 text-amber-700" : "bg-red-50 text-red-700"}`}
-                >
-                  <div className="font-semibold">Lighting</div>
-                  <div>
-                    {Math.round(identityVerification.quality.brightness)}/255
-                  </div>
-                </div>
-                <div
-                  className={`rounded-lg p-2 text-center ${identityVerification.quality.sharpness > 25 ? "bg-emerald-50 text-emerald-700" : "bg-red-50 text-red-700"}`}
-                >
-                  <div className="font-semibold">Sharpness</div>
-                  <div>
-                    {identityVerification.quality.sharpness > 25
-                      ? "Good"
-                      : "Blurry"}
-                  </div>
-                </div>
-                <div
-                  className={`rounded-lg p-2 text-center ${identityVerification.quality.centerBrightness >= 30 ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-700"}`}
-                >
-                  <div className="font-semibold">Face Area</div>
-                  <div>
-                    {Math.round(identityVerification.quality.centerBrightness)}
-                    /255
-                  </div>
+            {!profilePhotoUrl && identityVerification.verified !== true && (
+              <div className="rounded-lg bg-amber-50 border border-amber-200 p-3 flex items-start gap-2">
+                <AlertTriangle className="h-4 w-4 text-amber-600 mt-0.5 shrink-0" />
+                <div className="text-xs text-amber-700">
+                  <p className="font-semibold">
+                    No profile photo found
+                  </p>
+                  <p>
+                    A profile photo is required to verify your identity. Upload a
+                    clear photo of your face in your profile before proceeding.
+                  </p>
                 </div>
               </div>
             )}
 
-            {identityVerification.verified === null &&
-              identityVerification.confidence === null &&
-              !identityVerification.errorCode && (
-                <div className="rounded-lg bg-blue-50 border border-blue-200 p-3 flex items-start gap-2">
-                  <Camera className="h-4 w-4 text-blue-600 mt-0.5 shrink-0" />
-                  <div className="text-xs text-blue-700">
-                    <p className="font-semibold">Tips for best results:</p>
-                    <ul className="mt-1 space-y-0.5 list-disc list-inside">
-                      <li>
-                        Face a window or bright light source for even
-                        illumination
-                      </li>
-                      <li>Remove hats, masks, or sunglasses</li>
-                      <li>
-                        Position your face centered in the dashed guide above
-                      </li>
-                      <li>
-                        Ensure your full face is visible (not partially cut off)
-                      </li>
-                    </ul>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              {/* Live webcam */}
+              <div className="rounded-xl bg-gray-900 aspect-video flex items-center justify-center overflow-hidden relative">
+                {webcamReady ? (
+                  <>
+                    <video
+                      ref={attachVideoRef}
+                      autoPlay
+                      playsInline
+                      muted
+                      className="w-full h-full object-cover"
+                      style={{ transform: 'scaleX(-1)' }}
+                    />
+                    <div className="absolute top-2 left-2 flex items-center gap-1.5 rounded-full bg-black/60 px-2.5 py-1 text-[10px] text-white">
+                      <Camera className="h-3 w-3" /> You (live)
+                    </div>
+                    {/* Face positioning guide overlay */}
+                    <div className="absolute inset-0 pointer-events-none flex items-center justify-center">
+                      <div className="w-44 h-60 rounded-2xl border-2 border-dashed border-white/40 opacity-70" />
+                    </div>
+                    <div className="absolute bottom-2 left-2 right-2 flex items-center gap-2 bg-black/60 rounded-lg px-3 py-2 text-[10px] text-white">
+                      <div className="flex items-center gap-1.5">
+                        <div
+                          className={`h-2 w-2 rounded-full ${identityVerification.verified === true ? "bg-emerald-400" : capturing ? "bg-amber-400 animate-pulse" : identityVerification.verified === false ? "bg-red-400" : "bg-gray-400"}`}
+                        />
+                        <span>
+                          {identityVerification.verified === true
+                            ? "Verified"
+                            : capturing
+                              ? "Verifying..."
+                              : identityVerification.verified === false
+                                ? "Failed"
+                                : "Ready"}
+                        </span>
+                      </div>
+                      <div className="text-white/60">•</div>
+                      <span>Center face in the guide</span>
+                    </div>
+                  </>
+                ) : (
+                  <div className="text-center text-gray-400">
+                    <Camera className="mx-auto h-14 w-14 mb-2 opacity-50" />
+                    <p className="text-sm">Camera preview</p>
+                  </div>
+                )}
+              </div>
+
+              {/* Profile photo reference */}
+              <div className="rounded-xl bg-gray-100 border border-gray-200 aspect-video flex items-center justify-center overflow-hidden relative">
+                {profilePhotoUrl ? (
+                  <>
+                    <img
+                      src={profilePhotoUrl}
+                      alt="Profile"
+                      className="w-full h-full object-cover"
+                    />
+                    <div className="absolute top-2 left-2 rounded-full bg-black/60 px-2.5 py-1 text-[10px] text-white">
+                      Profile Photo
+                    </div>
+                    <div className="absolute bottom-2 right-2 rounded-full bg-black/60 px-2.5 py-1 text-[10px] text-white/90">
+                      Reference for face matching
+                    </div>
+                  </>
+                ) : (
+                  <div className="text-center text-gray-400">
+                    <Camera className="mx-auto h-14 w-14 mb-2 opacity-50" />
+                    <p className="text-sm">No profile photo set</p>
+                    <p className="text-xs mt-1">
+                      Add one in your profile for face matching
+                    </p>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Action + guidance card */}
+            <div className="rounded-2xl border border-gray-200 bg-white p-4 space-y-3">
+              <p className="text-xs font-semibold uppercase tracking-wide text-gray-400">
+                Before you capture
+              </p>
+              <ul className="space-y-1.5 text-xs text-gray-600">
+                <li className="flex items-start gap-2">
+                  <CheckCircle className="h-3.5 w-3.5 text-indigo-500 mt-0.5 shrink-0" />
+                  Face a window or bright light for even lighting (no backlight)
+                </li>
+                <li className="flex items-start gap-2">
+                  <CheckCircle className="h-3.5 w-3.5 text-indigo-500 mt-0.5 shrink-0" />
+                  Center your face inside the dashed guide on the camera preview
+                </li>
+                <li className="flex items-start gap-2">
+                  <CheckCircle className="h-3.5 w-3.5 text-indigo-500 mt-0.5 shrink-0" />
+                  Remove hats, masks, or sunglasses
+                </li>
+                <li className="flex items-start gap-2">
+                  <CheckCircle className="h-3.5 w-3.5 text-indigo-500 mt-0.5 shrink-0" />
+                  Hold still and look straight at the camera while capturing
+                </li>
+              </ul>
+
+              {identityVerification.quality && (
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-[10px]">
+                  <div
+                    className={`rounded-lg p-2 text-center ${identityVerification.quality.brightness >= 30 ? "bg-emerald-50 text-emerald-700" : identityVerification.quality.brightness >= 15 ? "bg-amber-50 text-amber-700" : "bg-red-50 text-red-700"}`}
+                  >
+                    <div className="font-semibold">Lighting</div>
+                    <div>
+                      {Math.round(identityVerification.quality.brightness)}/255
+                    </div>
+                  </div>
+                  <div
+                    className={`rounded-lg p-2 text-center ${identityVerification.quality.sharpness > 25 ? "bg-emerald-50 text-emerald-700" : "bg-red-50 text-red-700"}`}
+                  >
+                    <div className="font-semibold">Sharpness</div>
+                    <div>
+                      {identityVerification.quality.sharpness > 25
+                        ? "Good"
+                        : "Blurry"}
+                    </div>
+                  </div>
+                  <div
+                    className={`rounded-lg p-2 text-center ${identityVerification.quality.centerBrightness >= 30 ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-700"}`}
+                  >
+                    <div className="font-semibold">Face Area</div>
+                    <div>
+                      {Math.round(identityVerification.quality.centerBrightness)}
+                      /255
+                    </div>
                   </div>
                 </div>
               )}
+
+              {capturing && (
+                <div className="flex items-center gap-3 rounded-xl bg-blue-50 border border-blue-200 p-3">
+                  <Loader2 className="h-4 w-4 animate-spin text-blue-600 shrink-0" />
+                  <div>
+                    <p className="text-sm font-medium text-blue-800">
+                      Verifying identity…
+                    </p>
+                    <p className="text-xs text-blue-600">
+                      Matching your live photo with your profile photo. Please
+                      stay still and face the camera.
+                    </p>
+                  </div>
+                </div>
+              )}
+
+              {identityVerification.verified !== true && !capturing && (
+                <button
+                  onClick={captureAndVerifyIdentity}
+                  disabled={!webcamReady || startInFlight.current}
+                  className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 py-3 text-sm font-semibold text-white shadow-sm hover:bg-indigo-700 disabled:opacity-50 transition"
+                >
+                  <Camera className="h-4 w-4" />
+                  {webcamReady
+                    ? "Capture & Verify My Identity"
+                    : "Camera not available"}
+                </button>
+              )}
+            </div>
 
             {identityVerification.verified === true && (
               <div className="rounded-lg bg-emerald-50 border border-emerald-200 p-3 flex items-center gap-3">
@@ -1109,9 +1223,15 @@ export default function ProctoringSetupPage() {
                     Identity Verified
                   </p>
                   <p className="text-xs text-emerald-600">
-                    {identityVerification.confidence !== null
-                      ? `Confidence: ${(identityVerification.confidence * 100).toFixed(0)}%`
-                      : "Face matched successfully"}
+                    {identityVerification.profileSimilarity !== null
+                      ? `Profile match: ${(identityVerification.profileSimilarity * 100).toFixed(0)}%`
+                      : identityVerification.confidence !== null
+                        ? `Confidence: ${(identityVerification.confidence * 100).toFixed(0)}%`
+                        : "Face matched successfully"}
+                  </p>
+                  <p className="text-[11px] text-emerald-500 mt-0.5">
+                    Your identity will be re-checked continuously against your
+                    profile photo during the assessment.
                   </p>
                 </div>
               </div>
@@ -1140,6 +1260,11 @@ export default function ProctoringSetupPage() {
                       "Verification Service Error"}
                     {identityVerification.errorCode === "HTTP_503" &&
                       "Identity Service Unavailable"}
+                    {identityVerification.errorCode ===
+                      "PROFILE_PHOTO_REQUIRED" && "Profile Photo Required"}
+                    {identityVerification.errorCode ===
+                      "PROFILE_FACE_NOT_DETECTED" &&
+                      "No Face Found in Profile Photo"}
                     {(!identityVerification.errorCode ||
                       identityVerification.errorCode ===
                         "SETUP_START_FAILED") &&
@@ -1183,6 +1308,31 @@ export default function ProctoringSetupPage() {
                       <p>• Position yourself in the center of the frame</p>
                     </>
                   )}
+                  {identityVerification.errorCode === "PROFILE_PHOTO_REQUIRED" && (
+                    <>
+                      <p>
+                        • Upload a clear, recent photo of your face to your
+                        profile
+                      </p>
+                      <p>
+                        • Use good, even lighting so your face is clearly
+                        visible
+                      </p>
+                      <p>
+                        • Your live camera capture will be matched against this
+                        photo
+                      </p>
+                    </>
+                  )}
+                  {identityVerification.errorCode ===
+                    "PROFILE_FACE_NOT_DETECTED" && (
+                    <>
+                      <p>
+                        • Your profile photo does not contain a detectable face
+                      </p>
+                      <p>• Update your profile photo with a clear face photo</p>
+                    </>
+                  )}
                   {identityVerification.errorCode === "IDENTITY_CHECK_FAILED" &&
                     identityVerification.confidence !== null && (
                       <>
@@ -1194,15 +1344,25 @@ export default function ProctoringSetupPage() {
                           • Your profile photo may need to be updated if you
                           appearance has changed
                         </p>
-                        {identityVerification.threshold !== null && (
+                        {identityVerification.profileSimilarity !== null && (
                           <p className="mt-1 font-medium">
-                            Match confidence:{" "}
-                            {(identityVerification.confidence * 100).toFixed(0)}
+                            Profile match similarity:{" "}
+                            {(identityVerification.profileSimilarity * 100).toFixed(0)}
                             % (requires{" "}
                             {(identityVerification.threshold * 100).toFixed(0)}
                             %)
                           </p>
                         )}
+                        {identityVerification.profileSimilarity === null &&
+                          identityVerification.threshold !== null && (
+                            <p className="mt-1 font-medium">
+                              Match confidence:{" "}
+                              {(identityVerification.confidence * 100).toFixed(0)}
+                              % (requires{" "}
+                              {(identityVerification.threshold * 100).toFixed(0)}
+                              %)
+                            </p>
+                          )}
                       </>
                     )}
                   {(!identityVerification.errorCode ||
@@ -1233,20 +1393,6 @@ export default function ProctoringSetupPage() {
               </div>
             )}
 
-            {status === "VERIFYING_IDENTITY" && (
-              <div className="rounded-lg bg-blue-50 border border-blue-200 p-3 flex items-center gap-3">
-                <Loader2 className="h-4 w-4 animate-spin text-blue-600 shrink-0" />
-                <div>
-                  <p className="text-sm font-medium text-blue-800">
-                    Verifying identity...
-                  </p>
-                  <p className="text-xs text-blue-600">
-                    Capturing and analyzing your face. Please stay still and
-                    face the camera.
-                  </p>
-                </div>
-              </div>
-            )}
           </div>
         );
 
@@ -1369,7 +1515,8 @@ export default function ProctoringSetupPage() {
   };
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-slate-50 to-indigo-50/30 p-4 md:p-6">
+    <DesktopOnlyGate>
+      <div className="min-h-screen bg-gradient-to-br from-slate-50 to-indigo-50/30 p-4 md:p-6">
       <div className="mx-auto max-w-3xl">
         <div className="bg-white rounded-2xl shadow-lg border border-gray-100 overflow-hidden">
           <div
@@ -1429,7 +1576,7 @@ export default function ProctoringSetupPage() {
 
             {/* Navigation buttons */}
             {!isReadyStep && startAttempted && (
-              <div className="flex items-center justify-between mt-6 pt-4 border-t border-gray-100">
+              <div className="flex flex-wrap items-center justify-between mt-6 pt-4 border-t border-gray-100">
                 <button
                   onClick={() => setCurrentStep((p) => Math.max(0, p - 1))}
                   disabled={currentStep === 0}
@@ -1575,6 +1722,7 @@ export default function ProctoringSetupPage() {
           </div>
         </div>
       </div>
-    </div>
+      </div>
+    </DesktopOnlyGate>
   );
 }

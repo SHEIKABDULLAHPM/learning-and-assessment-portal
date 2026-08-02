@@ -14,9 +14,12 @@ import org.springframework.web.client.RestTemplate;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.time.LocalDateTime;
+import java.util.ArrayDeque;
+import java.util.Deque;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 @Service
 public class JDoodleService {
@@ -34,6 +37,12 @@ public class JDoodleService {
 
     @Value("${jdoodle.credit-url:https://api.jdoodle.com/v1/credit-spent}")
     private String creditUrl;
+
+    @Value("${jdoodle.rate-limit-per-minute:10}")
+    private int rateLimitPerMinute;
+
+    /** Sliding-window per-user execution tracking to bound credit burn / DoS. */
+    private final Map<Integer, Deque<Long>> recentExecutions = new ConcurrentHashMap<>();
 
     private final RestTemplate restTemplate;
     private final CodeExecutionRepository codeExecutionRepository;
@@ -81,6 +90,10 @@ public class JDoodleService {
         String langKey = request.getLanguage().toLowerCase().trim();
         String jdoodleLang = LANGUAGE_MAP.getOrDefault(langKey, langKey);
         String versionIndex = VERSION_MAP.getOrDefault(jdoodleLang, "0");
+
+        if (userId != null && rateLimitPerMinute > 0) {
+            enforceRateLimit(userId);
+        }
 
         // Build JDoodle request body
         Map<String, Object> body = new HashMap<>();
@@ -180,6 +193,23 @@ public class JDoodleService {
         }
 
         return response;
+    }
+
+    /** Sliding one-minute window rate limit per user; oldest timestamps are pruned. */
+    private void enforceRateLimit(Integer userId) {
+        long now = System.currentTimeMillis();
+        long windowMs = 60_000L;
+        Deque<Long> window = recentExecutions.computeIfAbsent(userId, k -> new ArrayDeque<>());
+        synchronized (window) {
+            while (!window.isEmpty() && now - window.peek() > windowMs) {
+                window.poll();
+            }
+            if (window.size() >= rateLimitPerMinute) {
+                throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS,
+                        "Code execution rate limit exceeded. Try again shortly.");
+            }
+            window.addLast(now);
+        }
     }
 
     /**

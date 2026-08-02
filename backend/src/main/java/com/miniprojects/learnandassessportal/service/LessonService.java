@@ -9,6 +9,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.util.List;
@@ -62,6 +63,7 @@ public class LessonService {
                     LESSON_NOT_FOUND + lessonId));
     }
 
+    @Transactional(readOnly = true)
     public List<Lesson> getLessonsByModule(Integer moduleId) {
         return lessonRepository.findByModule_ModuleIdOrderByLessonOrderAsc(moduleId);
     }

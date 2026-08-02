@@ -85,11 +85,28 @@ public class QuizService {
             randomizeOptions(q, RANDOM);
         }
 
+        // Never leak the correct-answer field to the student-facing quiz. Build
+        // detached copies with correctOption nulled so the student can attempt the
+        // quiz without reading the answer, and so we don't mutate managed entities.
+        List<Question> safeQuestions = new ArrayList<>();
+        for (Question q : selectedQuestions) {
+            Question copy = new Question();
+            copy.setQuestionId(q.getQuestionId());
+            copy.setQuestionText(q.getQuestionText());
+            copy.setCode(q.getCode());
+            copy.setOptionA(q.getOptionA());
+            copy.setOptionB(q.getOptionB());
+            copy.setOptionC(q.getOptionC());
+            copy.setOptionD(q.getOptionD());
+            copy.setCorrectOption(null);
+            safeQuestions.add(copy);
+        }
+
         Quiz randomQuiz = new Quiz();
         randomQuiz.setQuizId(quizzes.get(0).getQuizId());
         randomQuiz.setTitle("Module Quiz");
         randomQuiz.setDescription("Randomized quiz from uploaded question pool");
-        randomQuiz.setQuestions(selectedQuestions);
+        randomQuiz.setQuestions(safeQuestions);
 
         return randomQuiz;
     }
@@ -386,5 +403,10 @@ public class QuizService {
 
     public List<QuizAttempt> getAttemptsByQuiz(Long quizId) {
         return quizAttemptRepository.findByQuiz_QuizIdOrderByAttemptDateDesc(quizId);
+    }
+
+    public List<QuizAttempt> getAttemptsByQuiz(Long quizId, String instructorEmail) {
+        authorizationPolicyService.assertQuizOwner(quizId, instructorEmail);
+        return getAttemptsByQuiz(quizId);
     }
 }

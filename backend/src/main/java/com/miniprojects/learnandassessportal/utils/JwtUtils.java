@@ -20,6 +20,17 @@ public class JwtUtils {
     private final String issuer;
     private final String audience;
 
+    /**
+     * The secret value shipped as a default in application.properties /
+     * docker-compose.yml. It is public knowledge and MUST never be accepted, even
+     * if it meets the length check.
+     */
+    private static final String SHIPPED_DEFAULT_SECRET =
+            "a1b2c3d4e5f6g7h8i9j0k1l2m3n4o5p6q7r8s9t0u1v2w3x4y5z6a7b8c9d0e1f2";
+
+    /** Minimum number of distinct characters required to reject trivially weak secrets. */
+    private static final int MIN_DISTINCT_CHARS = 8;
+
     public JwtUtils(
             @Value("${jwt.secret:}") String jwtSecret,
             @Value("${jwt.access-minutes:15}") long accessMinutes,
@@ -29,8 +40,16 @@ public class JwtUtils {
             throw new IllegalStateException(
                     "JWT secret must be configured via jwt.secret and be at least 32 bytes long");
         }
-        if (jwtSecret.contains("change-me") || jwtSecret.contains("dev-only") || jwtSecret.contains("please-override")) {
+        if (SHIPPED_DEFAULT_SECRET.equals(jwtSecret)
+                || jwtSecret.contains("change-me") || jwtSecret.contains("dev-only")
+                || jwtSecret.contains("please-override")) {
             throw new IllegalStateException("The default/placeholder JWT secret must not be used");
+        }
+        long distinctChars = jwtSecret.chars().distinct().count();
+        if (distinctChars < MIN_DISTINCT_CHARS) {
+            throw new IllegalStateException(
+                    "JWT secret is too weak: expected at least " + MIN_DISTINCT_CHARS
+                            + " distinct characters (found " + distinctChars + ")");
         }
         this.jwtSecretKey = Keys.hmacShaKeyFor(jwtSecret.getBytes(StandardCharsets.UTF_8));
         this.accessTokenExpiryMs = accessMinutes * 60_000L;
@@ -39,6 +58,10 @@ public class JwtUtils {
     }
 
     public String generateAccessToken(User user) {
+        return generateAccessToken(user, null);
+    }
+
+    public String generateAccessToken(User user, Long sessionEpoch) {
         return Jwts.builder()
                 .id(UUID.randomUUID().toString())
                 .issuer(issuer)
@@ -47,10 +70,20 @@ public class JwtUtils {
                 .claim("role", user.getRole().toString())
                 .claim("userId", user.getUserId())
                 .claim("fullName", user.getFullName())
+                .claim("sessEpoch", sessionEpoch)
                 .issuedAt(new Date())
                 .expiration(new Date(System.currentTimeMillis() + accessTokenExpiryMs))
                 .signWith(jwtSecretKey)
                 .compact();
+    }
+
+    public Long getSessionEpochFromToken(String token) {
+        Claims claims = parseClaims(token);
+        Object epoch = claims.get("sessEpoch");
+        if (epoch instanceof Number number) {
+            return number.longValue();
+        }
+        return null;
     }
 
     public String getEmailFromToken(String token) {

@@ -17,7 +17,6 @@ import java.util.concurrent.ConcurrentHashMap;
 @Service
 public class AiIngestSecurityService {
 
-    private final String apiKey;
     private final String hmacKey;
     private final long maxSkewSeconds;
     private final long replayTtlSeconds;
@@ -25,24 +24,21 @@ public class AiIngestSecurityService {
     private final Map<String, Long> seenNonces = new ConcurrentHashMap<>();
 
     public AiIngestSecurityService(
-            @Value("${proctoring.ingest.api-key:}") String apiKey,
-            @Value("${proctoring.ingest.hmac-key:}") String hmacKey,
+            @Value("${proctoring.ai-callback-secret:}") String hmacKey,
             @Value("${proctoring.ingest.max-skew-seconds:300}") long maxSkewSeconds,
             @Value("${proctoring.ingest.replay-ttl-seconds:900}") long replayTtlSeconds) {
-        this.apiKey = apiKey;
+        if (hmacKey == null || hmacKey.isBlank() || isPlaceholder(hmacKey)) {
+            throw new IllegalStateException(
+                    "AI ingest HMAC key (proctoring.ai-callback-secret) must be configured with a strong, "
+                            + "deployment-specific secret (the default placeholder is not allowed).");
+        }
         this.hmacKey = hmacKey;
         this.maxSkewSeconds = maxSkewSeconds;
         this.replayTtlSeconds = replayTtlSeconds;
     }
 
-    public void validateOrThrow(String rawBody, String apiKeyHeader, String signatureHeader, String nonceHeader,
-            String timestampHeader) {
-        if (apiKeyHeader != null && !apiKeyHeader.isBlank() && apiKeyHeader.equals(apiKey)) {
-            return;
-        }
-        if (hmacKey == null || hmacKey.isBlank()) {
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "AI ingest not configured");
-        }
+    public void validateOrThrow(String rawBody, String signatureHeader, String nonceHeader, String timestampHeader) {
+        System.err.println("AI INGEST ENTRY ts=" + timestampHeader);
         if (signatureHeader == null || nonceHeader == null || timestampHeader == null) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Missing AI ingest signature headers");
         }
@@ -67,6 +63,12 @@ public class AiIngestSecurityService {
         String payload = timestampHeader + "." + nonceHeader + "." + rawBody;
         String expected = hmacSha256(payload, hmacKey);
         if (!constantTimeEquals(expected, signatureHeader)) {
+            System.err.println("AI INGEST SIGNATURE MISMATCH"
+                    + " | ts=" + timestamp + " now=" + now
+                    + " | nonce=" + nonceHeader
+                    + " | rawBody=" + rawBody
+                    + " | expected=" + expected
+                    + " | actual=" + signatureHeader);
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Invalid AI ingest signature");
         }
     }
@@ -75,6 +77,14 @@ public class AiIngestSecurityService {
     public void cleanupOldNonces() {
         long cutoff = Instant.now().getEpochSecond() - replayTtlSeconds;
         seenNonces.values().removeIf(v -> v < cutoff);
+    }
+
+    private boolean isPlaceholder(String value) {
+        String lower = value.toLowerCase();
+        return lower.contains("change-me")
+                || lower.contains("replace-with")
+                || lower.contains("placeholder")
+                || lower.contains("secret-key");
     }
 
     private String hmacSha256(String data, String key) {

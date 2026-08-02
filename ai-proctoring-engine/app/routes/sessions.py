@@ -80,6 +80,10 @@ def session_status(session_id: str):
         "startedAt": meta["startedAt"],
         "frameCount": meta["frameCount"],
         "violationCount": len(meta["violations"]),
+        "identityVerified": bool(meta.get("identityVerified", False)),
+        "identityConfidence": round(float(meta.get("identityConfidence", 0.0) or 0.0), 3),
+        "hasProfileReference": bool(meta.get("profileEmbedding")),
+        "hasRegistrationReference": bool(meta.get("registrationEmbedding")),
     })
 
 

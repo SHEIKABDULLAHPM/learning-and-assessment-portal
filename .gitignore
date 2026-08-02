@@ -3,6 +3,10 @@
 **/.env
 !.env.example
 
+# Plaintext session/auth tokens that must never be committed
+*cookies*.txt
+*cookies*_*.txt
+
 # OS files
 .DS_Store
 Thumbs.db

@@ -1,13 +1,14 @@
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
-import { PlusCircle, BookOpen, Edit, Trash2, Settings } from 'lucide-react';
+import { BookOpen, Edit, Trash2, Settings } from 'lucide-react';
 import toast from 'react-hot-toast';
 import api from '../../lib/axios';
 import EmptyState from '../../components/ui/EmptyState';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
 import ConfirmDialog from '../../components/common/ConfirmDialog';
 import CourseCard from '../../components/common/CourseCard';
+import PageHeader from '../../components/common/PageHeader';
 
 export default function MyCoursesPage() {
   const queryClient = useQueryClient();
@@ -53,35 +54,19 @@ export default function MyCoursesPage() {
 
   return (
     <div className="space-y-8">
-      {/* Page Header */}
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
-        <div>
-          <h1 className="text-2xl font-bold text-gray-900">My Courses</h1>
-          <p className="text-gray-500 mt-1">Manage your curriculum and content.</p>
-        </div>
-        <Link
-          to="/instructor/create-course"
-          className="inline-flex items-center px-5 py-2.5 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors font-medium text-sm shadow-sm"
-        >
-          <PlusCircle className="h-4 w-4 mr-2" />
-          Create New Course
-        </Link>
-      </div>
+      <PageHeader
+        variant="hero"
+        eyebrow="Curriculum"
+        icon={BookOpen}
+        title="My Courses"
+        subtitle="Manage the curriculum and content of the courses assigned to you."
+      />
 
       {courses?.length === 0 ? (
         <EmptyState
           icon={BookOpen}
-          title="No courses yet"
-          description="Get started by creating your first course."
-          action={
-            <Link
-              to="/instructor/create-course"
-              className="inline-flex items-center px-5 py-2.5 bg-blue-600 text-white rounded-lg hover:bg-blue-700 font-medium text-sm"
-            >
-              <PlusCircle className="h-4 w-4 mr-2" />
-              Create Course
-            </Link>
-          }
+          title="No courses assigned yet"
+          description="Courses are created and assigned to you by an administrator. Once assigned, you can manage their content here."
         />
       ) : (
         <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 xl:grid-cols-3">
@@ -98,7 +83,7 @@ export default function MyCoursesPage() {
                 <div className="flex items-center justify-between w-full">
                   <Link
                     to={`/instructor/courses/${course.courseId}`}
-                    className="inline-flex items-center text-sm font-medium text-blue-600 hover:text-blue-800 transition-colors"
+                    className="inline-flex items-center text-sm font-medium text-indigo-600 hover:text-indigo-800 transition-colors"
                   >
                     <Settings className="h-3.5 w-3.5 mr-1.5" />
                     Manage

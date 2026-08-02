@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect, useRef } from "react";
+import { useState, useCallback, useEffect, useRef, useMemo } from "react";
 import { useParams, useNavigate, useLocation } from "react-router-dom";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import {
@@ -11,8 +11,21 @@ import {
   Code2,
   AlertTriangle,
   Maximize2,
+  Minimize2,
   RefreshCw,
   XCircle,
+  Sun,
+  Moon,
+  Bookmark,
+  Eye,
+  Grid3x3,
+  Save,
+  CheckCircle2,
+  User,
+  GraduationCap,
+  ListChecks,
+  ShieldCheck,
+  Clock,
 } from "lucide-react";
 import Editor from "@monaco-editor/react";
 import { useAuth } from "../../hooks/useAuth";
@@ -27,6 +40,7 @@ import {
   submitAssessmentCode,
   finishAssessment,
 } from "../../features/assessment/assessmentService";
+import { getProfile } from "../../features/user/userService";
 import { POPULAR_LANGUAGES } from "../../features/coding/codeService";
 import { DEFAULT_STARTER_CODE } from "../../features/coding/practice";
 import { isAiProctoringEnabled } from "../../features/proctoring/proctoringPolicy";
@@ -34,12 +48,17 @@ import {
   releaseAllMediaStreams,
   ensureCameraPermission,
   ensureScreenPermission,
+  getMediaStreams,
 } from "../../features/proctoring/mediaSessionManager";
 import LoadingSpinner from "../../components/common/LoadingSpinner";
-import ConfirmDialog from "../../components/common/ConfirmDialog";
+import Modal from "../../components/ui/Modal";
 import ExamTimer from "../../components/assessment/ExamTimer";
 import AssessmentQuestionPanel from "../../components/assessment/AssessmentQuestionPanel";
+import AssessmentOutputPanel from "../../components/assessment/AssessmentOutputPanel";
+import QuestionNavigator from "../../components/assessment/QuestionNavigator";
 import toast from "react-hot-toast";
+import { cn } from "../../lib/utils";
+import DesktopOnlyGate from "../../components/common/DesktopOnlyGate";
 
 const VIOLATION_TYPE_MAP = {
   "tab-switch": "Tab switch",
@@ -62,8 +81,14 @@ const VIOLATION_TYPE_MAP = {
   NOISE_DETECTED: "Suspicious noise",
   VOICE_ACTIVITY_DETECTED: "Voice detected",
   MULTIPLE_SPEAKERS_DETECTED: "Multiple speakers",
+  FACE_MISMATCH: "Face mismatch",
   IDENTITY_MISMATCH: "Face mismatch",
+  "camera-disconnected": "Camera disconnected",
+  WEBCAM_DISCONNECTED: "Camera disconnected",
+  CAMERA_DISCONNECTED: "Camera disconnected",
 };
+
+const EDITOR_THEME_KEY = "assessment-editor-theme";
 
 export default function SecureAssessmentPage() {
   const { assessmentId } = useParams();
@@ -91,6 +116,7 @@ export default function SecureAssessmentPage() {
   const remainingMinutesFromState = location.state?.remainingMinutes;
 
   const [showFinishConfirm, setShowFinishConfirm] = useState(false);
+  const [finishConfirmText, setFinishConfirmText] = useState("");
   const [mediaWarning, setMediaWarning] = useState(null);
   const [autoSubmitCountdown, setAutoSubmitCountdown] = useState(null);
   const [violationBanner, setViolationBanner] = useState(null);
@@ -99,6 +125,61 @@ export default function SecureAssessmentPage() {
   const sessionStartedRef = useRef(false);
   const autoSubmitHandledRef = useRef(false);
   const autoFinishAssessmentRef = useRef(null);
+  const selfViewRef = useRef(null);
+
+  // ─── UI state (added in redesign) ──────────────────────────────
+  const [navigatorOpen, setNavigatorOpen] = useState(false);
+  const [bookmarkSet, setBookmarkSet] = useState(new Set());
+  const [reviewSet, setReviewSet] = useState(new Set());
+  const [editorTheme, setEditorTheme] = useState(() => {
+    try {
+      return localStorage.getItem(EDITOR_THEME_KEY) || "light";
+    } catch {
+      return "light";
+    }
+  });
+  const [isFullscreen, setIsFullscreen] = useState(
+    typeof document !== "undefined" && !!document.fullscreenElement,
+  );
+  const [saveStatus, setSaveStatus] = useState("idle"); // 'idle' | 'saving' | 'saved'
+  const saveTimerRef = useRef(null);
+  const lastActionRef = useRef("run"); // 'run' | 'submit' — decides output panel mode
+  const [examStarted, setExamStarted] = useState(false);
+  const outputDragRef = useRef(null);
+
+  // ─── Pre-exam 30s overview countdown (after setup, before exam UI) ──
+  const [preExamCountdown, setPreExamCountdown] = useState(30);
+  const [showPreExamOverview, setShowPreExamOverview] = useState(true);
+
+  const toggleEditorTheme = () => {
+    setEditorTheme((prev) => {
+      const next = prev === "dark" ? "light" : "dark";
+      try {
+        localStorage.setItem(EDITOR_THEME_KEY, next);
+      } catch {}
+      return next;
+    });
+  };
+
+  const toggleFullscreen = async () => {
+    if (fullscreenRequired) return; // enforced — cannot exit
+    try {
+      if (!document.fullscreenElement) {
+        await document.documentElement.requestFullscreen?.();
+      } else {
+        await document.exitFullscreen?.();
+      }
+    } catch {}
+  };
+
+  useEffect(() => {
+    const handler = () => setIsFullscreen(!!document.fullscreenElement);
+    document.addEventListener("fullscreenchange", handler);
+    return () => document.removeEventListener("fullscreenchange", handler);
+  }, []);
+
+  // ─── Auto-save draft to localStorage (debounced) ───────────────
+  // (effects live below the codeMap/langMap state declarations)
 
   useEffect(() => {
     return () => {
@@ -132,7 +213,31 @@ export default function SecureAssessmentPage() {
     enabled: !!assessmentId && !!user?.userId,
   });
 
+  // Student identity for the header (profile photo, name, roll number)
+  const { data: profile } = useQuery({
+    queryKey: ["profile-me", user?.userId],
+    queryFn: () => getProfile(),
+    enabled: !!user?.userId,
+  });
+
   const aiProctoringEnabled = isAiProctoringEnabled(proctoringPolicy);
+
+  const fullscreenRequired = proctoringPolicy?.fullscreenRequired !== false;
+
+  useEffect(() => {
+    if (!aiProctoringEnabled) return;
+    const bind = () => {
+      if (!selfViewRef.current) return;
+      const stream = getMediaStreams()?.webcam;
+      if (stream && selfViewRef.current.srcObject !== stream) {
+        selfViewRef.current.srcObject = stream;
+      }
+      if (stream) selfViewRef.current.play().catch(() => {});
+    };
+    bind();
+    const t = setInterval(bind, 2000);
+    return () => clearInterval(t);
+  }, [aiProctoringEnabled]);
 
   const showToast = useCallback((key, message, level = "warning") => {
     const now = Date.now();
@@ -213,20 +318,16 @@ export default function SecureAssessmentPage() {
   }, []);
 
   const {
-    status: proctoringStatus,
     sessionToken,
-    streamHealth,
     webcamReady,
     screenReady,
-    monitoringReady,
-    secureContext,
-    mediaSupport = { webcam: false, screen: false },
-    mediaErrors = {},
     attachVideoRef: proctoringVideoRef,
     canvasRef: proctoringCanvasRef,
     startExamSession,
     remainingMinutes: hookRemainingMinutes,
     endSession: endProctoringSession,
+    profilePhotoUrl,
+    identityLive,
   } = useProctoring({
     assessmentId,
     enabled: !!sessionId,
@@ -260,11 +361,15 @@ export default function SecureAssessmentPage() {
         "AI_VIOLATION_DETECTED",
         "AUDIO_VIOLATION_DETECTED",
       ].some((t) => reason.includes(t));
-      toast.error(
+      const humanReason =
+        (payload?.rejectionReason || payload?.reason || "").replace(/[_-]+/g, " ") || "terminated by faculty";
+      showBanner(
         autoSubmit
-          ? "Session interrupted. Auto-submitted."
-          : payload?.rejectionReason || "Session ended by faculty.",
+          ? `Assessment ended — ${humanReason}. Auto-submitted.`
+          : `Assessment ended — ${humanReason}.`,
+        "error",
       );
+      // Securely record the exit, then exit the session regardless of auto-submit status.
       endProctoringSession();
       navigate(
         autoSubmit
@@ -298,18 +403,39 @@ export default function SecureAssessmentPage() {
   }, [screenReady]);
 
   useEffect(() => {
-    if (!sessionStartedRef.current) return;
+    if (!examStarted) return;
     const handler = () => {
-      document.fullscreenElement
-        ? setMediaWarning((p) => (p?.type === "fullscreen" ? null : p))
-        : setMediaWarning({
-            type: "fullscreen",
-            message: "Stay in fullscreen mode.",
-          });
+      const inFullscreen = !!document.fullscreenElement;
+      setMediaWarning((p) =>
+        inFullscreen || !fullscreenRequired
+          ? p?.type === "fullscreen"
+            ? null
+            : p
+          : {
+              type: "fullscreen",
+              message: "Fullscreen mode is required. You cannot exit the exam view.",
+            },
+      );
+      // If the instructor enforces fullscreen, snap back immediately.
+      if (fullscreenRequired && !inFullscreen) {
+        document.documentElement.requestFullscreen?.().catch(() => {});
+      }
     };
     document.addEventListener("fullscreenchange", handler);
     return () => document.removeEventListener("fullscreenchange", handler);
-  }, []);
+  }, [examStarted, fullscreenRequired]);
+
+  // While the exam is active and fullscreen is enforced, watch for any
+  // exit attempt (Escape / OS shortcut) and restore fullscreen.
+  useEffect(() => {
+    if (!examStarted || !fullscreenRequired) return;
+    document.documentElement.requestFullscreen?.().catch(() => {});
+    const watcher = setInterval(() => {
+      if (document.fullscreenElement) return;
+      document.documentElement.requestFullscreen?.().catch(() => {});
+    }, 1000);
+    return () => clearInterval(watcher);
+  }, [examStarted, fullscreenRequired]);
 
   const secureExam = useSecureExam({
     enabled: !!sessionId && !loadingProctoringPolicy,
@@ -337,7 +463,10 @@ export default function SecureAssessmentPage() {
     }
     if (sessionStartedRef.current) return;
     sessionStartedRef.current = true;
+    setExamStarted(true);
     startExamSession();
+    setPreExamCountdown(30);
+    setShowPreExamOverview(true);
   }, [
     assessmentId,
     completedResult?.resultId,
@@ -347,6 +476,18 @@ export default function SecureAssessmentPage() {
     startExamSession,
   ]);
 
+  // Pre-exam 30-second overview countdown. Runs only on the desktop gate once the
+  // exam session has started; hides the overview when it reaches zero.
+  useEffect(() => {
+    if (!examStarted || !showPreExamOverview) return;
+    if (preExamCountdown === 0) {
+      setShowPreExamOverview(false);
+      return;
+    }
+    const t = setTimeout(() => setPreExamCountdown((c) => c - 1), 1000);
+    return () => clearTimeout(t);
+  }, [examStarted, showPreExamOverview, preExamCountdown]);
+
   const [activeQuestionIdx, setActiveQuestionIdx] = useState(0);
   const [maxReachedQuestionIdx, setMaxReachedQuestionIdx] = useState(0);
   const [codeMap, setCodeMap] = useState({});
@@ -354,7 +495,86 @@ export default function SecureAssessmentPage() {
   const [testResults, setTestResults] = useState({});
   const [submittedQuestions, setSubmittedQuestions] = useState(new Set());
   const [leftWidth, setLeftWidth] = useState(40);
-  const [outputHeight] = useState(30);
+  const [outputHeight, setOutputHeight] = useState(32);
+
+  // ─── Auto-save draft to localStorage (debounced) ───────────────
+  const draftKey = `assessment-draft-${assessmentId}-${user?.userId}`;
+
+  useEffect(() => {
+    setSaveStatus("saving");
+    if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    saveTimerRef.current = setTimeout(() => {
+      try {
+        localStorage.setItem(
+          draftKey,
+          JSON.stringify({
+            codeMap,
+            langMap: Object.fromEntries(
+              Object.entries(langMap).map(([k, v]) => [k, v?.id]),
+            ),
+            bookmarkSet: [...bookmarkSet],
+            reviewSet: [...reviewSet],
+            activeQuestionIdx,
+          }),
+        );
+        setSaveStatus("saved");
+      } catch {
+        setSaveStatus("idle");
+      }
+    }, 700);
+    return () => {
+      if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [codeMap, langMap, bookmarkSet, reviewSet, activeQuestionIdx]);
+
+  // Flush the in-memory draft synchronously if the tab is closed/refreshed so
+  // the debounced auto-save never loses the last keystrokes.
+  useEffect(() => {
+    const flush = () => {
+      try {
+        localStorage.setItem(
+          draftKey,
+          JSON.stringify({
+            codeMap,
+            langMap: Object.fromEntries(
+              Object.entries(langMap).map(([k, v]) => [k, v?.id]),
+            ),
+            bookmarkSet: [...bookmarkSet],
+            reviewSet: [...reviewSet],
+            activeQuestionIdx,
+          }),
+        );
+      } catch {}
+    };
+    window.addEventListener("beforeunload", flush);
+    return () => window.removeEventListener("beforeunload", flush);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [codeMap, langMap, bookmarkSet, reviewSet, activeQuestionIdx]);
+
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(draftKey);
+      if (!raw) return;
+      const draft = JSON.parse(raw);
+      if (draft.codeMap) setCodeMap(draft.codeMap);
+      if (draft.langMap) {
+        const restored = {};
+        Object.entries(draft.langMap).forEach(([qid, langId]) => {
+          restored[qid] =
+            POPULAR_LANGUAGES.find((l) => l.id === langId) || POPULAR_LANGUAGES[0];
+        });
+        setLangMap(restored);
+      }
+      if (Array.isArray(draft.bookmarkSet)) setBookmarkSet(new Set(draft.bookmarkSet));
+      if (Array.isArray(draft.reviewSet)) setReviewSet(new Set(draft.reviewSet));
+      if (typeof draft.activeQuestionIdx === "number") {
+        setActiveQuestionIdx(draft.activeQuestionIdx);
+        setMaxReachedQuestionIdx(draft.activeQuestionIdx);
+      }
+    } catch {}
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draftKey]);
 
   const { data: assessment, isLoading: loadingAssessment } = useQuery({
     queryKey: ["assessment", assessmentId],
@@ -453,8 +673,9 @@ export default function SecureAssessmentPage() {
   const runMutation = useMutation({
     mutationFn: (data) => runAssessmentCode(data),
     onSuccess: (r) => {
+      lastActionRef.current = "run";
       setTestResults((p) => ({ ...p, [currentQuestionId]: r }));
-      toast.success("Code executed");
+      toast.success("Sample test cases executed");
     },
     onError: (e) =>
       toast.error(e.response?.data?.message || "Execution failed"),
@@ -463,9 +684,10 @@ export default function SecureAssessmentPage() {
   const submitMutation = useMutation({
     mutationFn: (data) => submitAssessmentCode(data),
     onSuccess: (r) => {
+      lastActionRef.current = "submit";
       setTestResults((p) => ({ ...p, [currentQuestionId]: r }));
       setSubmittedQuestions((p) => new Set([...p, currentQuestionId]));
-      toast.success("Submitted!");
+      toast.success("Submitted against all test cases!");
     },
     onError: (e) =>
       toast.error(e.response?.data?.message || "Submission failed"),
@@ -475,6 +697,9 @@ export default function SecureAssessmentPage() {
     mutationFn: () => finishAssessment(assessmentId, user.userId),
     onSuccess: () => {
       endProctoringSession();
+      try {
+        localStorage.removeItem(draftKey);
+      } catch {}
       toast.success("Assessment completed!");
       navigate(`/student/assessment/${assessmentId}/result`);
     },
@@ -526,11 +751,34 @@ export default function SecureAssessmentPage() {
     });
   };
 
+  const toggleBookmark = () => {
+    if (!currentQuestionId) return;
+    setBookmarkSet((prev) => {
+      const next = new Set(prev);
+      next.has(currentQuestionId)
+        ? next.delete(currentQuestionId)
+        : next.add(currentQuestionId);
+      return next;
+    });
+  };
+
+  const toggleReview = () => {
+    if (!currentQuestionId) return;
+    setReviewSet((prev) => {
+      const next = new Set(prev);
+      next.has(currentQuestionId)
+        ? next.delete(currentQuestionId)
+        : next.add(currentQuestionId);
+      return next;
+    });
+  };
+
   const handleFinish = () => {
     if (submittedQuestions.size === 0) {
       toast.error("Submit at least one question first.");
       return;
     }
+    setFinishConfirmText("");
     setShowFinishConfirm(true);
   };
 
@@ -578,13 +826,43 @@ export default function SecureAssessmentPage() {
     window.addEventListener("mouseup", onUp);
   }, []);
 
+  // Vertical drag handle for the output panel (editor ↔ output).
+  const handleOutputDrag = useCallback((e) => {
+    e.preventDefault();
+    const parentRect = e.currentTarget.parentElement.getBoundingClientRect();
+    const onMove = (me) => {
+      const editorTop = parentRect.top;
+      const editorBottom = parentRect.bottom;
+      const heightPx = editorBottom - editorTop;
+      if (heightPx <= 0) return;
+      const pct = ((editorBottom - me.clientY) / heightPx) * 100;
+      setOutputHeight(Math.max(12, Math.min(60, pct)));
+    };
+    const onUp = () => {
+      document.body.style.cursor = "";
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+    };
+    document.body.style.cursor = "row-resize";
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+  }, []);
+
+  // ─── Derived status ───────────────────────────────────────────
+  const answeredSet = useMemo(() => {
+    const set = new Set(submittedQuestions);
+    Object.entries(codeMap).forEach(([qid, code]) => {
+      if (code && code.trim()) set.add(qid);
+    });
+    return set;
+  }, [codeMap, submittedQuestions]);
+
   if (loadingAssessment || loadingQuestions) {
     return (
-      <div className="h-screen bg-[#1e1e1e] flex items-center justify-center">
+      <div className="h-screen bg-slate-50 flex items-center justify-center">
         <LoadingSpinner
           message="Preparing assessment..."
           icon={Shield}
-          className="text-gray-300"
         />
       </div>
     );
@@ -594,9 +872,21 @@ export default function SecureAssessmentPage() {
   const currentCode = codeMap[currentQuestionId] || "";
   const currentResult = testResults[currentQuestionId];
   const isRunning = runMutation.isPending || submitMutation.isPending;
+  const isBookmarked = bookmarkSet.has(currentQuestionId);
+  const isReviewed = reviewSet.has(currentQuestionId);
+
+  const studentName = profile?.fullName || user?.fullName || "Student";
+  const studentRoll = profile?.rollNumber || user?.rollNumber || "—";
+  const studentDepartment = profile?.department || "—";
+  const avatarUrl = profilePhotoUrl || profile?.avatarUrl;
+
+  const unansweredCount = questions.filter(
+    (q) => !answeredSet.has(q.questionId),
+  ).length;
 
   return (
-    <div className="h-screen flex flex-col bg-[#1e1e1e] overflow-hidden select-none">
+    <DesktopOnlyGate>
+      <div className="h-screen flex flex-col bg-slate-50 overflow-hidden select-none">
       <video
         ref={proctoringVideoRef}
         autoPlay
@@ -606,16 +896,145 @@ export default function SecureAssessmentPage() {
       />
       <canvas ref={proctoringCanvasRef} className="hidden" />
 
+      {showPreExamOverview && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-900/70 backdrop-blur-sm p-4">
+          <div className="w-full max-w-2xl rounded-2xl bg-white shadow-2xl ring-1 ring-slate-200 animate-scaleIn overflow-hidden">
+            {/* Header band */}
+            <div className="px-6 py-5 bg-gradient-to-br from-indigo-600 via-indigo-600 to-violet-700 text-white">
+              <div className="flex items-center gap-3">
+                <div className="h-11 w-11 rounded-xl bg-white/20 flex items-center justify-center shadow-inner">
+                  <ShieldCheck className="h-6 w-6" />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-[10px] font-semibold uppercase tracking-widest text-indigo-200">
+                    Get Ready
+                  </p>
+                  <h2 className="text-lg font-bold truncate leading-tight">
+                    {assessment?.title || "Your Assessment"}
+                  </h2>
+                </div>
+              </div>
+
+              {/* Circular countdown */}
+              <div className="mt-5 flex items-center justify-center">
+                <div className="relative">
+                  <svg
+                    className="-rotate-90"
+                    width="120"
+                    height="120"
+                    viewBox="0 0 120 120"
+                  >
+                    <circle
+                      cx="60"
+                      cy="60"
+                      r="52"
+                      fill="none"
+                      stroke="rgba(255,255,255,0.25)"
+                      strokeWidth="8"
+                    />
+                    <circle
+                      cx="60"
+                      cy="60"
+                      r="52"
+                      fill="none"
+                      stroke="white"
+                      strokeWidth="8"
+                      strokeLinecap="round"
+                      strokeDasharray={2 * Math.PI * 52}
+                      strokeDashoffset={
+                        2 * Math.PI * 52 * (1 - preExamCountdown / 30)
+                      }
+                      className="transition-all duration-1000 ease-linear"
+                    />
+                  </svg>
+                  <div className="absolute inset-0 flex flex-col items-center justify-center">
+                    <span className="text-4xl font-black tabular-nums">
+                      {preExamCountdown}
+                    </span>
+                    <span className="text-[10px] font-medium uppercase tracking-widest text-indigo-200">
+                      seconds
+                    </span>
+                  </div>
+                </div>
+              </div>
+              <p className="mt-3 text-center text-xs text-indigo-200">
+                Review the assessment summary — it begins automatically.
+              </p>
+            </div>
+
+            {/* Body */}
+            <div className="px-6 py-5 space-y-4">
+              <div className="grid grid-cols-3 gap-3">
+                <div className="rounded-xl bg-slate-50 border border-gray-200 p-3 text-center">
+                  <ListChecks className="h-5 w-5 text-indigo-600 mx-auto mb-1" />
+                  <p className="text-xl font-black text-gray-900">{questions.length || assessment?.totalQuestions || "—"}</p>
+                  <p className="text-[11px] text-gray-500 font-medium">Questions</p>
+                </div>
+                <div className="rounded-xl bg-slate-50 border border-gray-200 p-3 text-center">
+                  <Clock className="h-5 w-5 text-indigo-600 mx-auto mb-1" />
+                  <p className="text-xl font-black text-gray-900">
+                    {remainingMinutesFromState ?? hookRemainingMinutes ?? assessment?.durationMinutes ?? 60}
+                  </p>
+                  <p className="text-[11px] text-gray-500 font-medium">Minutes</p>
+                </div>
+                <div className="rounded-xl bg-slate-50 border border-gray-200 p-3 text-center">
+                  <ShieldCheck className="h-5 w-5 text-indigo-600 mx-auto mb-1" />
+                  <p className="text-xl font-black text-gray-900">
+                    {aiProctoringEnabled ? "AI" : "Basic"}
+                  </p>
+                  <p className="text-[11px] text-gray-500 font-medium">Proctoring</p>
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-gray-200 bg-slate-50 p-3.5">
+                <h3 className="text-xs font-bold text-gray-700 uppercase tracking-wide mb-2.5 flex items-center gap-1.5">
+                  <ShieldCheck className="h-3.5 w-3.5 text-indigo-500" /> Assessment Rules
+                </h3>
+                <ul className="grid gap-1.5 text-xs text-gray-600">
+                  <li className="flex items-start gap-2">
+                    <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500 mt-0.5 shrink-0" />
+                    Keep your face clearly visible to the camera at all times.
+                  </li>
+                  <li className="flex items-start gap-2">
+                    <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500 mt-0.5 shrink-0" />
+                    Do not switch tabs, minimize the window, or exit fullscreen.
+                  </li>
+                  {aiProctoringEnabled ? (
+                    <li className="flex items-start gap-2">
+                      <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500 mt-0.5 shrink-0" />
+                      AI proctoring: webcam and screen activity are continuously monitored.
+                    </li>
+                  ) : (
+                    <li className="flex items-start gap-2">
+                      <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500 mt-0.5 shrink-0" />
+                      Standard monitoring is active for this assessment.
+                    </li>
+                  )}
+                  <li className="flex items-start gap-2">
+                    <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500 mt-0.5 shrink-0" />
+                    Unauthorized materials and secondary devices are prohibited.
+                  </li>
+                  <li className="flex items-start gap-2">
+                    <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500 mt-0.5 shrink-0" />
+                    Suspicious activity will be flagged, recorded, and reported.
+                  </li>
+                </ul>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
       {mediaWarning && (
-        <div className="shrink-0 bg-gradient-to-r from-amber-500/20 via-amber-500/10 to-transparent border-b border-amber-500/30 px-4 py-2 flex items-center gap-3">
-          <AlertTriangle className="h-4 w-4 text-amber-400 shrink-0" />
-          <p className="text-xs text-amber-200 flex-1">
+        <div className="shrink-0 bg-amber-50 border-b border-amber-200 px-4 py-2 flex items-center gap-3">
+          <AlertTriangle className="h-4 w-4 text-amber-500 shrink-0" />
+          <p className="text-xs text-amber-800 flex-1">
             {mediaWarning.message}
           </p>
           {mediaWarning.type === "camera" && (
             <button
               onClick={restoreCamera}
-              className="inline-flex items-center gap-1 text-xs font-medium text-amber-300 hover:text-amber-200 bg-amber-500/10 hover:bg-amber-500/20 px-2.5 py-1 rounded-md"
+              className="inline-flex items-center gap-1 text-xs font-medium text-amber-700 hover:text-amber-900 bg-amber-100 hover:bg-amber-200 px-2.5 py-1 rounded-md"
             >
               <RefreshCw className="h-3 w-3" /> Reconnect Camera
             </button>
@@ -623,7 +1042,7 @@ export default function SecureAssessmentPage() {
           {mediaWarning.type === "screen" && (
             <button
               onClick={restoreScreenShare}
-              className="inline-flex items-center gap-1 text-xs font-medium text-amber-300 hover:text-amber-200 bg-amber-500/10 hover:bg-amber-500/20 px-2.5 py-1 rounded-md"
+              className="inline-flex items-center gap-1 text-xs font-medium text-amber-700 hover:text-amber-900 bg-amber-100 hover:bg-amber-200 px-2.5 py-1 rounded-md"
             >
               <RefreshCw className="h-3 w-3" /> Re-share Screen
             </button>
@@ -634,7 +1053,7 @@ export default function SecureAssessmentPage() {
                 document.documentElement.requestFullscreen?.()?.catch(() => {});
                 setMediaWarning((p) => (p?.type === "fullscreen" ? null : p));
               }}
-              className="inline-flex items-center gap-1 text-xs font-medium text-amber-300 hover:text-amber-200 bg-amber-500/10 hover:bg-amber-500/20 px-2.5 py-1 rounded-md"
+              className="inline-flex items-center gap-1 text-xs font-medium text-amber-700 hover:text-amber-900 bg-amber-100 hover:bg-amber-200 px-2.5 py-1 rounded-md"
             >
               <Maximize2 className="h-3 w-3" /> Re-enter Fullscreen
             </button>
@@ -642,46 +1061,83 @@ export default function SecureAssessmentPage() {
         </div>
       )}
 
-      <header className="flex items-center justify-between px-4 py-2 bg-[#252526] border-b border-gray-700 shrink-0">
-        <div className="flex items-center gap-4">
-          <div className="flex items-center gap-2">
-            <Shield className="h-5 w-5 text-amber-400" />
-            <span className="text-sm font-semibold text-white">
-              {assessment?.title || "Secure Assessment"}
-            </span>
-            <span
-              className={`text-[10px] px-2 py-1 rounded border ${aiProctoringEnabled ? "text-emerald-300 border-emerald-500/40 bg-emerald-500/10" : "text-sky-300 border-sky-500/40 bg-sky-500/10"}`}
-            >
-              {aiProctoringEnabled
-                ? "AI Proctoring Enabled"
-                : "Basic Proctoring"}
-            </span>
+      <header className="flex items-center justify-between gap-3 px-4 py-2.5 bg-white border-b border-gray-200 shrink-0">
+        {/* Left: assessment title */}
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="h-9 w-9 rounded-xl bg-gradient-to-br from-indigo-600 to-violet-600 flex items-center justify-center shrink-0 shadow-sm shadow-indigo-600/25">
+            <Shield className="h-5 w-5 text-white" />
           </div>
-          <div className="flex items-center gap-1 ml-4">
-            {questions.map((q, idx) => (
-              <button
-                key={q.questionId}
-                onClick={() => navigateQuestion(idx)}
-                disabled={oneQuestionMode || !canNavigateToQuestion(idx)}
-                className={`px-3 py-1 text-xs font-medium rounded-md transition-colors ${
-                  idx === activeQuestionIdx
-                    ? "bg-blue-600 text-white"
-                    : submittedQuestions.has(q.questionId)
-                      ? "bg-green-600/20 text-green-400"
-                      : "bg-gray-700 text-gray-400"
-                } disabled:opacity-50`}
+          <div className="min-w-0">
+            <div className="flex items-center gap-2 flex-wrap">
+              <h1 className="text-sm font-semibold text-gray-900 truncate">
+                {assessment?.title || "Secure Assessment"}
+              </h1>
+              <span
+                className={cn(
+                  "text-[10px] px-2 py-0.5 rounded-full border font-medium",
+                  aiProctoringEnabled
+                    ? "text-emerald-700 border-emerald-300 bg-emerald-50"
+                    : "text-sky-700 border-sky-300 bg-sky-50",
+                )}
               >
-                Q{idx + 1} {submittedQuestions.has(q.questionId) && "✓"}
-              </button>
-            ))}
+                {aiProctoringEnabled ? "AI Proctoring" : "Basic Proctoring"}
+              </span>
+            </div>
+            <p className="text-[11px] text-gray-400 truncate">
+              {assessment?.course?.title || "Coding Assessment"} · {questions.length}{" "}
+              questions
+            </p>
           </div>
         </div>
-        <div className="flex items-center gap-3">
-          {streamHealth !== "HEALTHY" && (
-            <span className="text-xs text-amber-300 flex items-center gap-1">
-              <AlertTriangle className="h-3.5 w-3.5" /> Connection lost
-            </span>
-          )}
+
+        {/* Right: identity + timer + actions */}
+        <div className="flex items-center gap-2.5 shrink-0">
+          {/* Student identity */}
+          <div className="hidden md:flex items-center gap-3 pl-2.5 pr-3 py-1.5 rounded-xl bg-slate-50 border border-gray-200">
+            <div className="relative h-9 w-9 rounded-full overflow-hidden bg-indigo-100 flex items-center justify-center shrink-0">
+              {avatarUrl ? (
+                <img
+                  src={avatarUrl}
+                  alt={studentName}
+                  className="h-full w-full object-cover"
+                />
+              ) : (
+                <User className="h-5 w-5 text-indigo-600" />
+              )}
+            </div>
+            <div className="leading-tight">
+              <p className="text-xs font-semibold text-gray-900 max-w-36 truncate">
+                {studentName}
+              </p>
+              <p className="text-[10px] text-gray-500 flex items-center gap-1">
+                <GraduationCap className="h-3 w-3 text-indigo-500" />
+                {studentDepartment}
+              </p>
+            </div>
+            <div className="h-8 w-px bg-gray-200 mx-1" />
+            <div className="leading-tight text-right">
+              <p className="text-[10px] text-gray-400 uppercase tracking-wider font-medium">
+                Roll No
+              </p>
+              <p className="text-xs font-bold text-gray-800 font-mono">
+                {studentRoll}
+              </p>
+            </div>
+          </div>
+
+          <div className="hidden sm:block h-8 w-px bg-gray-200" />
+
+          {/* Save indicator */}
+          <div className="hidden lg:flex items-center gap-1.5 text-[11px] font-medium text-gray-400">
+            <Save
+              className={cn(
+                "h-3.5 w-3.5",
+                saveStatus === "saving" ? "text-amber-500 animate-pulse" : "text-emerald-500",
+              )}
+            />
+            {saveStatus === "saving" ? "Saving..." : saveStatus === "saved" ? "Saved" : "Auto-save"}
+          </div>
+
           <ExamTimer
             durationMinutes={
               remainingMinutesFromState ??
@@ -693,10 +1149,42 @@ export default function SecureAssessmentPage() {
             onLowTime={handleLowTime}
             onCriticalTime={handleCriticalTime}
           />
+
+          <button
+            onClick={toggleFullscreen}
+            className="p-2 rounded-lg text-gray-400 hover:text-indigo-600 hover:bg-indigo-50 transition-colors"
+            title={
+              fullscreenRequired
+                ? "Fullscreen is required for this assessment"
+                : isFullscreen
+                  ? "Exit fullscreen"
+                  : "Enter fullscreen"
+            }
+          >
+            {fullscreenRequired && isFullscreen ? (
+              <Shield className="h-4 w-4 text-emerald-500" />
+            ) : fullscreenRequired ? (
+              <Maximize2 className="h-4 w-4 text-amber-500" />
+            ) : isFullscreen ? (
+              <Minimize2 className="h-4 w-4" />
+            ) : (
+              <Maximize2 className="h-4 w-4" />
+            )}
+          </button>
+
+          <button
+            onClick={() => setNavigatorOpen(true)}
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-indigo-600 bg-indigo-50 hover:bg-indigo-100 rounded-lg transition-colors"
+            title="Open question navigator"
+          >
+            <Grid3x3 className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">Questions</span>
+          </button>
+
           <button
             onClick={handleFinish}
             disabled={finishMutation.isPending}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-red-600 hover:bg-red-700 text-white rounded-lg"
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold bg-red-600 hover:bg-red-700 text-white rounded-lg disabled:opacity-50"
           >
             <LogOut className="h-3.5 w-3.5" /> Finish
           </button>
@@ -704,9 +1192,9 @@ export default function SecureAssessmentPage() {
       </header>
 
       {autoSubmitCountdown != null && (
-        <div className="bg-red-600/25 border-b border-red-500 px-4 py-2.5 flex items-center justify-center gap-2 animate-pulse">
-          <AlertTriangle className="h-4 w-4 text-red-400" />
-          <span className="text-sm font-semibold text-red-300">
+        <div className="bg-red-600 text-white px-4 py-2.5 flex items-center justify-center gap-2">
+          <AlertTriangle className="h-4 w-4" />
+          <span className="text-sm font-semibold">
             Time is up! Auto-submitting your assessment in {autoSubmitCountdown}{" "}
             second{autoSubmitCountdown === 1 ? "" : "s"}...
           </span>
@@ -715,7 +1203,12 @@ export default function SecureAssessmentPage() {
 
       {violationBanner && (
         <div
-          className={`shrink-0 px-4 py-2 flex items-center justify-center gap-2 text-xs font-semibold ${violationBanner.level === "error" ? "bg-red-600/25 border-b border-red-500 text-red-300" : "bg-amber-500/20 border-b border-amber-500/30 text-amber-200"}`}
+          className={cn(
+            "shrink-0 px-4 py-2 flex items-center justify-center gap-2 text-xs font-semibold",
+            violationBanner.level === "error"
+              ? "bg-red-50 border-b border-red-200 text-red-600"
+              : "bg-amber-50 border-b border-amber-200 text-amber-700",
+          )}
         >
           {violationBanner.level === "error" ? (
             <XCircle className="h-4 w-4 text-red-400" />
@@ -726,20 +1219,98 @@ export default function SecureAssessmentPage() {
         </div>
       )}
 
+      {aiProctoringEnabled && webcamReady && (
+        <div className="fixed bottom-4 right-4 z-40 w-44 rounded-xl overflow-hidden bg-white border border-gray-200 shadow-xl pointer-events-none">
+          <video
+            ref={selfViewRef}
+            autoPlay
+            playsInline
+            muted
+            className="w-full aspect-video object-cover bg-slate-900"
+            style={{ transform: 'scaleX(-1)' }}
+          />
+          <div className="flex items-center gap-2 px-2 py-1.5 bg-white/95">
+            <span className={`h-2 w-2 rounded-full ${webcamReady ? "bg-emerald-400" : "bg-red-400"}`} />
+            <span className="text-[10px] text-gray-500">Cam</span>
+            <span className={`h-2 w-2 rounded-full ${screenReady ? "bg-emerald-400" : "bg-red-400"}`} />
+            <span className="text-[10px] text-gray-500">Screen</span>
+            {aiProctoringEnabled && (
+              <span
+                className={`ml-1 inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[9px] font-medium ${
+                  identityLive?.verified === false
+                    ? "bg-red-50 text-red-500"
+                    : identityLive?.verified === true
+                      ? "bg-emerald-50 text-emerald-600"
+                      : "bg-gray-100 text-gray-500"
+                }`}
+                title={
+                  identityLive?.verified === false
+                    ? "Identity mismatch detected — the person on camera no longer matches the verified student."
+                    : identityLive?.verified === true
+                      ? "Identity verified continuously against your profile photo"
+                      : "Identity verification status pending"
+                }
+              >
+                {identityLive?.verified === false
+                  ? "ID FAIL"
+                  : identityLive?.verified === true
+                    ? "ID OK"
+                    : "ID —"}
+              </span>
+            )}
+            {profilePhotoUrl && (
+              <img
+                src={profilePhotoUrl}
+                alt="Profile"
+                className="ml-auto h-6 w-6 rounded-full object-cover border border-gray-200"
+              />
+            )}
+          </div>
+        </div>
+      )}
+
       <div className="flex-1 flex min-h-0">
         <div
-          className="h-full overflow-hidden"
+          className="h-full overflow-hidden flex flex-col"
           style={{ width: `${leftWidth}%` }}
         >
-          <div className="px-3 py-2 bg-[#252526] border-b border-gray-700 flex items-center justify-between">
-            <span className="text-xs text-gray-300">
-              Question {activeQuestionIdx + 1} of {questions.length}
+          {/* Question toolbar */}
+          <div className="px-3 py-2 bg-white border-b border-gray-200 flex items-center justify-between shrink-0">
+            <span className="text-xs font-medium text-gray-500">
+              Question <span className="font-bold text-gray-900">{activeQuestionIdx + 1}</span> of {questions.length}
             </span>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1.5">
+              <button
+                onClick={toggleBookmark}
+                className={cn(
+                  "inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-[11px] font-medium transition-colors",
+                  isBookmarked
+                    ? "bg-amber-50 text-amber-600 border border-amber-200"
+                    : "text-gray-400 hover:text-amber-500 hover:bg-amber-50",
+                )}
+                title="Bookmark this question"
+              >
+                <Bookmark className={cn("h-3.5 w-3.5", isBookmarked && "fill-amber-500 text-amber-500")} />
+                <span className="hidden sm:inline">Bookmark</span>
+              </button>
+              <button
+                onClick={toggleReview}
+                className={cn(
+                  "inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-[11px] font-medium transition-colors",
+                  isReviewed
+                    ? "bg-violet-50 text-violet-600 border border-violet-200"
+                    : "text-gray-400 hover:text-violet-500 hover:bg-violet-50",
+                )}
+                title="Mark for review"
+              >
+                <Eye className={cn("h-3.5 w-3.5", isReviewed && "text-violet-500 fill-violet-500")} />
+                <span className="hidden sm:inline">Review</span>
+              </button>
+              <div className="h-5 w-px bg-gray-200 mx-1" />
               <button
                 onClick={() => navigateQuestion(activeQuestionIdx - 1)}
                 disabled={activeQuestionIdx === 0 || noBackNavigation}
-                className="inline-flex items-center gap-1 rounded bg-gray-700 px-2 py-1 text-[11px] text-gray-200 disabled:opacity-40"
+                className="inline-flex items-center gap-1 rounded-lg bg-white border border-gray-200 px-2 py-1.5 text-[11px] font-medium text-gray-600 hover:border-gray-300 hover:bg-gray-50 disabled:opacity-40"
               >
                 <ChevronLeft className="h-3 w-3" /> Prev
               </button>
@@ -749,17 +1320,20 @@ export default function SecureAssessmentPage() {
                   activeQuestionIdx >= questions.length - 1 ||
                   !canNavigateToQuestion(activeQuestionIdx + 1)
                 }
-                className="inline-flex items-center gap-1 rounded bg-gray-700 px-2 py-1 text-[11px] text-gray-200 disabled:opacity-40"
+                className="inline-flex items-center gap-1 rounded-lg bg-white border border-gray-200 px-2 py-1.5 text-[11px] font-medium text-gray-600 hover:border-gray-300 hover:bg-gray-50 disabled:opacity-40"
               >
                 Next <ChevronRight className="h-3 w-3" />
               </button>
             </div>
           </div>
-          <AssessmentQuestionPanel question={currentQuestion} />
+
+          <div className="flex-1 min-h-0 overflow-hidden">
+            <AssessmentQuestionPanel question={currentQuestion} />
+          </div>
         </div>
 
         <div
-          className="w-1 cursor-col-resize shrink-0 bg-[#333] hover:bg-blue-500/50"
+          className="w-1 cursor-col-resize shrink-0 bg-gray-200 hover:bg-indigo-400/60 transition-colors"
           onMouseDown={handleSplitDrag}
         />
 
@@ -767,48 +1341,78 @@ export default function SecureAssessmentPage() {
           className="h-full flex flex-col min-w-0"
           style={{ width: `${100 - leftWidth}%` }}
         >
-          <div className="flex items-center justify-between px-3 py-2 bg-[#252526] border-b border-gray-700 shrink-0">
-            <div className="flex items-center gap-3">
-              <Code2 className="h-4 w-4 text-gray-400" />
-              <select
-                value={currentLang.id}
-                onChange={(e) => {
-                  const lang = POPULAR_LANGUAGES.find(
-                    (l) => l.id === e.target.value,
-                  );
-                  if (lang) {
-                    setLangMap((p) => ({ ...p, [currentQuestionId]: lang }));
-                    setCodeMap((p) => ({
-                      ...p,
-                      [currentQuestionId]:
-                        DEFAULT_STARTER_CODE[lang.monacoId] || "",
-                    }));
-                  }
-                }}
-                className="bg-gray-700 border border-gray-600 rounded text-xs text-gray-300 px-2 py-1"
-              >
-                {POPULAR_LANGUAGES.map((l) => (
-                  <option key={l.id} value={l.id}>
-                    {l.name}
-                  </option>
-                ))}
-              </select>
+          {/* Editor toolbar */}
+          <div className="flex items-center justify-between px-3 py-2 bg-white border-b border-gray-200 shrink-0">
+            <div className="flex items-center gap-2.5">
+              <div className="flex items-center gap-2 text-gray-400">
+                <Code2 className="h-4 w-4" />
+              </div>
+              <div className="relative">
+                <select
+                  value={currentLang.id}
+                  onChange={(e) => {
+                    const lang = POPULAR_LANGUAGES.find(
+                      (l) => l.id === e.target.value,
+                    );
+                    if (lang) {
+                      setLangMap((p) => ({ ...p, [currentQuestionId]: lang }));
+                      if (!codeMap[currentQuestionId]?.trim()) {
+                        setCodeMap((p) => ({
+                          ...p,
+                          [currentQuestionId]:
+                            DEFAULT_STARTER_CODE[lang.monacoId] || "",
+                        }));
+                      }
+                    }
+                  }}
+                  className="appearance-none bg-slate-50 text-gray-700 text-xs font-semibold rounded-lg pl-3 pr-8 py-2 border border-gray-200 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 cursor-pointer"
+                >
+                  {POPULAR_LANGUAGES.map((l) => (
+                    <option key={l.id} value={l.id}>
+                      {l.name}
+                    </option>
+                  ))}
+                </select>
+                <svg
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 h-3 w-3 text-gray-400 pointer-events-none"
+                  viewBox="0 0 20 20"
+                  fill="currentColor"
+                >
+                  <path
+                    fillRule="evenodd"
+                    d="M5.23 7.21a.75.75 0 011.06.02L10 11.168l3.71-3.938a.75.75 0 111.08 1.04l-4.25 4.5a.75.75 0 01-1.08 0l-4.25-4.5a.75.75 0 01.02-1.06z"
+                    clipRule="evenodd"
+                  />
+                </svg>
+              </div>
             </div>
+
             <div className="flex items-center gap-2">
+              <button
+                onClick={toggleEditorTheme}
+                className="p-2 rounded-lg text-gray-400 hover:text-indigo-600 hover:bg-indigo-50 transition-colors"
+                title={editorTheme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
+              >
+                {editorTheme === "dark" ? (
+                  <Sun className="h-4 w-4" />
+                ) : (
+                  <Moon className="h-4 w-4" />
+                )}
+              </button>
               <button
                 onClick={handleRun}
                 disabled={isRunning}
-                className="inline-flex items-center gap-1.5 px-3 py-1 text-xs font-medium bg-gray-600 hover:bg-gray-500 text-white rounded-md disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium bg-white border border-gray-200 hover:border-indigo-300 hover:text-indigo-600 text-gray-700 rounded-lg disabled:opacity-50 transition-colors"
               >
-                <Play className="h-3 w-3" />{" "}
+                <Play className="h-3.5 w-3.5" />{" "}
                 {runMutation.isPending ? "Running..." : "Run"}
               </button>
               <button
                 onClick={handleSubmit}
                 disabled={isRunning}
-                className="inline-flex items-center gap-1.5 px-3 py-1 text-xs font-medium bg-green-600 hover:bg-green-700 text-white rounded-md disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg disabled:opacity-50"
               >
-                <Send className="h-3 w-3" />{" "}
+                <Send className="h-3.5 w-3.5" />{" "}
                 {submitMutation.isPending ? "Submitting..." : "Submit"}
               </button>
             </div>
@@ -816,11 +1420,11 @@ export default function SecureAssessmentPage() {
 
           <div
             className="flex-1 min-h-0"
-            style={{ height: `${100 - outputHeight}%` }}
+            style={{ height: `calc(${100 - outputHeight}% - 4px)` }}
           >
             <Editor
               language={currentLang.monacoId}
-              theme="vs-dark"
+              theme={editorTheme === "dark" ? "vs-dark" : "light"}
               value={currentCode}
               onChange={(v) =>
                 setCodeMap((p) => ({ ...p, [currentQuestionId]: v || "" }))
@@ -832,128 +1436,157 @@ export default function SecureAssessmentPage() {
                 automaticLayout: true,
                 tabSize: 4,
                 wordWrap: "on",
+                padding: { top: 12 },
+                fontLigatures: true,
+                scrollbar: { verticalScrollbarSize: 8, horizontalScrollbarSize: 8 },
               }}
             />
           </div>
 
+          {/* Output resize handle */}
           <div
-            className="border-t border-gray-700 bg-[#1e1e1e] overflow-auto shrink-0"
+            className="group h-1 cursor-row-resize shrink-0 bg-gray-100 hover:bg-indigo-400/60 active:bg-indigo-500/70 transition-colors relative"
+            onMouseDown={handleOutputDrag}
+            title="Drag to resize output"
+          >
+            <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+              <div className="h-1 w-8 rounded-full bg-indigo-400" />
+            </div>
+          </div>
+
+          <div
+            className="border-t border-gray-200 shrink-0 overflow-hidden"
             style={{ height: `${outputHeight}%` }}
           >
-            <div className="px-4 py-2 bg-[#252526] border-b border-gray-700 sticky top-0">
-              <span className="text-xs font-semibold text-gray-400 uppercase">
-                Output
-              </span>
-            </div>
-            <div className="p-4 text-sm font-mono">
-              {isRunning && (
-                <div className="flex items-center gap-2 text-blue-400">
-                  <div className="w-3 h-3 border-2 border-blue-400 border-t-transparent rounded-full animate-spin" />{" "}
-                  Running...
-                </div>
-              )}
-              {!isRunning && currentResult && (
-                <div className="space-y-3">
-                  <div
-                    className={`flex items-center gap-2 text-sm font-semibold ${
-                      currentResult.status === "PASSED"
-                        ? "text-green-400"
-                        : currentResult.status === "PARTIAL"
-                          ? "text-yellow-400"
-                          : "text-red-400"
-                    }`}
-                  >
-                    {currentResult.status === "PASSED"
-                      ? "✓"
-                      : currentResult.status === "PARTIAL"
-                        ? "◐"
-                        : "✗"}
-                    {currentResult.passedTests}/{currentResult.totalTests}{" "}
-                    passed
-                    {currentResult.score != null &&
-                      ` (${currentResult.score.toFixed(0)}%)`}
-                  </div>
-                  {currentResult.testResults
-                    ?.filter((tr) => !tr.isHidden)
-                    .map((tr, idx) => (
-                      <div
-                        key={tr.testCaseId || idx}
-                        className={`border rounded-lg p-3 ${tr.passed ? "border-green-500/30 bg-green-500/5" : "border-red-500/30 bg-red-500/5"}`}
-                      >
-                        <div className="flex items-center justify-between mb-1">
-                          <span className="text-xs text-gray-400">
-                            Test Case {tr.testCaseOrder || idx + 1}
-                          </span>
-                          <span
-                            className={`text-xs font-semibold ${tr.passed ? "text-green-400" : "text-red-400"}`}
-                          >
-                            {tr.passed ? "PASSED" : "FAILED"}
-                          </span>
-                        </div>
-                        <div className="grid grid-cols-2 gap-2 mt-2">
-                          <div>
-                            <span className="text-[10px] text-gray-500 uppercase">
-                              Expected
-                            </span>
-                            <pre className="text-xs text-gray-300 mt-0.5">
-                              {tr.expectedOutput}
-                            </pre>
-                          </div>
-                          <div>
-                            <span className="text-[10px] text-gray-500 uppercase">
-                              Actual
-                            </span>
-                            <pre
-                              className={`text-xs mt-0.5 ${tr.passed ? "text-green-400" : "text-red-400"}`}
-                            >
-                              {tr.actualOutput || "(empty)"}
-                            </pre>
-                          </div>
-                        </div>
-                      </div>
-                    ))}
-                  {currentResult.testResults?.filter((tr) => tr.isHidden)
-                    .length > 0 && (
-                    <div className="border border-gray-700 bg-gray-800/40 rounded-lg p-3">
-                      <p className="text-xs text-gray-400">
-                        Hidden test cases evaluated during submission.
-                      </p>
-                    </div>
-                  )}
-                  {currentResult.error && (
-                    <div className="border border-red-500/30 bg-red-500/5 rounded-lg p-3">
-                      <span className="text-xs text-red-400 font-semibold">
-                        Error
-                      </span>
-                      <pre className="text-xs text-red-300 mt-1 whitespace-pre-wrap">
-                        {currentResult.error}
-                      </pre>
-                    </div>
-                  )}
-                </div>
-              )}
-              {!isRunning && !currentResult && (
-                <p className="text-gray-500 italic text-xs">
-                  Run code to test, or Submit to evaluate all test cases.
-                </p>
-              )}
-            </div>
+            <AssessmentOutputPanel
+              result={currentResult}
+              error={currentResult?.error || null}
+              isRunning={isRunning}
+              onSubmitMode={lastActionRef.current === "submit"}
+            />
           </div>
         </div>
       </div>
 
-      <ConfirmDialog
+      <QuestionNavigator
+        open={navigatorOpen}
+        onClose={() => setNavigatorOpen(false)}
+        questions={questions}
+        activeQuestionIdx={activeQuestionIdx}
+        onSelect={(idx) => {
+          if (canNavigateToQuestion(idx)) {
+            setMaxReachedQuestionIdx((p) => Math.max(p, idx));
+            setActiveQuestionIdx(idx);
+          } else {
+            toast.error("Navigation restricted.");
+          }
+        }}
+        answeredSet={answeredSet}
+        bookmarkSet={bookmarkSet}
+        reviewSet={reviewSet}
+      />
+
+      <Modal
         isOpen={showFinishConfirm}
         onClose={() => setShowFinishConfirm(false)}
-        onConfirm={() => {
-          setShowFinishConfirm(false);
-          finishMutation.mutate();
-        }}
         title="Finish Assessment"
-        message="Are you sure you want to finish? This cannot be undone."
-        confirmLabel="Finish"
-        variant="primary"
-      />
+        subtitle="Confirm your submission"
+        icon={ShieldCheck}
+        size="lg"
+      >
+        <div className="space-y-5">
+          {/* Progress summary */}
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <div className="rounded-xl border border-gray-200 bg-slate-50 p-3 text-center">
+              <p className="text-2xl font-black text-gray-900">{questions.length}</p>
+              <p className="text-[11px] text-gray-500 font-medium mt-0.5">Total</p>
+            </div>
+            <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-center">
+              <p className="text-2xl font-black text-emerald-600">{answeredSet.size}</p>
+              <p className="text-[11px] text-emerald-600/70 font-medium mt-0.5">Answered</p>
+            </div>
+            <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-center">
+              <p className="text-2xl font-black text-red-500">{unansweredCount}</p>
+              <p className="text-[11px] text-red-500/70 font-medium mt-0.5">Not Answered</p>
+            </div>
+            <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-center">
+              <p className="text-2xl font-black text-amber-600">{bookmarkSet.size}</p>
+              <p className="text-[11px] text-amber-600/70 font-medium mt-0.5">Bookmarked</p>
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-gray-200 bg-slate-50 p-3.5 text-sm text-gray-600 flex items-start gap-2.5">
+            <AlertTriangle className="h-4 w-4 text-amber-500 shrink-0 mt-0.5" />
+            <p>
+              Submitting will end your session and you cannot make further changes.
+              {unansweredCount > 0 && (
+                <span className="font-medium text-amber-700">
+                  {" "}You still have {unansweredCount} unanswered question{unansweredCount === 1 ? "" : "s"}.
+                </span>
+              )}
+            </p>
+          </div>
+
+          {/* Type-to-confirm */}
+          <div className="rounded-xl border border-red-200 bg-red-50/70 p-4">
+            <label htmlFor="finish-confirm" className="block text-xs font-semibold text-red-700 mb-2">
+              To confirm, type{" "}
+              <span className="inline-flex items-center gap-1 rounded-md border border-red-300 bg-white px-1.5 py-0.5 font-black tracking-widest text-red-700">
+                END
+              </span>{" "}
+              in the box below
+            </label>
+            <input
+              id="finish-confirm"
+              type="text"
+              value={finishConfirmText}
+              onChange={(e) => setFinishConfirmText(e.target.value)}
+              autoFocus
+              autoComplete="off"
+              className="w-full rounded-lg border border-gray-300 bg-white px-3.5 py-2.5 text-base font-semibold uppercase tracking-widest text-gray-800 shadow-sm focus:outline-none focus:ring-2 focus:ring-red-500 focus:border-red-400"
+              placeholder="Type END"
+            />
+            {finishConfirmText.trim().toUpperCase() === "END" && (
+              <p className="mt-2 flex items-center gap-1.5 text-xs font-medium text-emerald-700">
+                <CheckCircle2 className="h-3.5 w-3.5" /> Confirmed — you can now submit.
+              </p>
+            )}
+          </div>
+
+          <div className="flex items-center justify-end gap-2.5 pt-1">
+            <button
+              onClick={() => setShowFinishConfirm(false)}
+              className="px-4 py-2.5 text-sm font-medium text-gray-600 hover:text-gray-900 hover:bg-gray-100 rounded-lg transition-colors"
+            >
+              Keep Working
+            </button>
+            <button
+              onClick={() => {
+                setShowFinishConfirm(false);
+                finishMutation.mutate();
+              }}
+              disabled={finishMutation.isPending || finishConfirmText.trim().toUpperCase() !== "END"}
+              className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-semibold bg-red-600 hover:bg-red-700 text-white rounded-lg shadow-sm shadow-red-600/20 disabled:opacity-50 disabled:cursor-not-allowed disabled:shadow-none"
+            >
+              {finishMutation.isPending ? (
+                <>
+                  <svg className="animate-spin h-4 w-4" viewBox="0 0 24 24">
+                    <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" fill="none" />
+                    <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
+                  </svg>
+                  Submitting...
+                </>
+              ) : (
+                <>
+                  <CheckCircle2 className="h-4 w-4" />
+                  Finish & Submit
+                </>
+              )}
+            </button>
+          </div>
+        </div>
+      </Modal>
     </div>
+    </DesktopOnlyGate>
   );
 }

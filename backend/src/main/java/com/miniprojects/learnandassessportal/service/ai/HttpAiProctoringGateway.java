@@ -234,6 +234,15 @@ public class HttpAiProctoringGateway implements AiProctoringGateway {
     }
 
     @Override
+    public Map<String, Object> registerFace(String sessionId, String imageData, String referenceImageData) {
+        Map<String, Object> payload = new HashMap<>();
+        payload.put("sessionId", sessionId);
+        payload.put("imageData", imageData);
+        payload.put("referenceImageData", referenceImageData);
+        return postWithFallback("/api/ai/register_face", payload);
+    }
+
+    @Override
     public Map<String, Object> analyzeFrame(Map<String, Object> payload) {
         return postWithFallback("/api/ai/analyze_frame", payload);
     }

@@ -14,7 +14,9 @@ let refreshInFlight = null;
 
 const shouldAttemptRefresh = (error) => {
   const status = error?.response?.status;
-  if (status !== 401 && status !== 403) return false;
+  // Only a 401 (expired/unauthenticated access token) is fixable by a token refresh.
+  // A 403 means "authenticated but forbidden" and will never be resolved by refreshing.
+  if (status !== 401) return false;
 
   const requestUrl = String(error?.config?.url || '');
   // Never recurse on auth endpoints themselves.
@@ -52,7 +54,7 @@ api.interceptors.response.use(
       }
     }
 
-    if (error.response?.status === 401 || error.response?.status === 403) {
+    if (error.response?.status === 401) {
       error.response.data = {
         message: error.response?.data?.message || error.response?.data?.error || 'Authentication failed. Please login again.',
       };

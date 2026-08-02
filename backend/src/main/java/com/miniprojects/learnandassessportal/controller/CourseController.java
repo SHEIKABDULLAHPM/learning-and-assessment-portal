@@ -75,7 +75,12 @@ public class CourseController {
     }
 
     @GetMapping("/{id}")
-    public ResponseEntity<Course> getCourseById(@PathVariable Integer id) {
+    public ResponseEntity<Course> getCourseById(@PathVariable Integer id,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        if (userDetails == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        }
+        authorizationPolicyService.assertCourseAccess(id, userDetails.getUsername());
         return ResponseEntity.ok(courseService.getCourseById(id));
     }
 

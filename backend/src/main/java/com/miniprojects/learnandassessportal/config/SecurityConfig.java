@@ -31,7 +31,7 @@ public class SecurityConfig {
     private final JwtAuthenticationFilter jwtAuthenticationFilter;
     private final com.miniprojects.learnandassessportal.security.AiIngestFilter aiIngestFilter;
 
-    @org.springframework.beans.factory.annotation.Value("${cors.allowed-origins:http://localhost:*,http://127.0.0.1:*,http://192.168.*.*:*,http://10.*.*.*:*,http://172.*.*.*:*}")
+    @org.springframework.beans.factory.annotation.Value("${cors.allowed-origins:http://localhost:*,http://127.0.0.1:*}")
     private String corsAllowedOrigins;
 
     public SecurityConfig(JwtAuthenticationFilter jwtAuthenticationFilter,
@@ -79,8 +79,11 @@ public class SecurityConfig {
                     .requestMatchers(HttpMethod.POST, "/api/practice-problems/**").hasAnyRole("INSTRUCTOR", "ADMIN")
                     .requestMatchers(HttpMethod.PUT, "/api/practice-problems/**").hasAnyRole("INSTRUCTOR", "ADMIN")
                     .requestMatchers(HttpMethod.DELETE, "/api/practice-problems/**").hasAnyRole("INSTRUCTOR", "ADMIN")
-                    .requestMatchers(HttpMethod.POST, "/api/assessments", "/api/assessments/ensure-for-course/**").hasRole("ADMIN")
+                    .requestMatchers(HttpMethod.POST, "/api/assessments", "/api/assessments/ensure-for-course/**").hasAnyRole("INSTRUCTOR", "ADMIN")
                     .requestMatchers(HttpMethod.PUT, "/api/assessments/*/settings", "/api/assessments/*/proctoring-policy", "/api/assessments/questions/**", "/api/assessments/slots/**").hasAnyRole("INSTRUCTOR", "ADMIN")
+                    .requestMatchers(HttpMethod.PUT, "/api/assessments/*/result-settings").hasAnyRole("INSTRUCTOR", "ADMIN")
+                    .requestMatchers(HttpMethod.POST, "/api/assessments/*/result/publish").hasAnyRole("INSTRUCTOR", "ADMIN")
+                    .requestMatchers(HttpMethod.GET, "/api/assessments/*/result-settings").hasAnyRole("INSTRUCTOR", "ADMIN")
                     .requestMatchers(HttpMethod.DELETE, "/api/assessments/**").hasAnyRole("INSTRUCTOR", "ADMIN")
                         .requestMatchers(
                             HttpMethod.POST,
@@ -93,7 +96,7 @@ public class SecurityConfig {
                     .requestMatchers(HttpMethod.GET, "/api/assessments/*/proctoring-policy/state").hasAnyRole("INSTRUCTOR", "ADMIN")
                     .requestMatchers(HttpMethod.GET, "/api/assessments/*/unlock-status").hasRole("STUDENT")
                     .requestMatchers(HttpMethod.GET, "/api/assessments/*/my-questions", "/api/assessments/my-slots", "/api/assessments/my-results").hasRole("STUDENT")
-                        .requestMatchers(HttpMethod.GET, "/api/courses/mine", "/api/assessments/mine", "/api/assessments/review/submissions", "/api/assessments/*/results").hasAnyRole("INSTRUCTOR", "ADMIN")
+                        .requestMatchers(HttpMethod.GET, "/api/courses/mine", "/api/assessments/mine", "/api/assessments/review/submissions", "/api/assessments/*/results", "/api/assessments/*/report").hasAnyRole("INSTRUCTOR", "ADMIN")
                         .requestMatchers(HttpMethod.GET, "/api/assessments/*/slots").hasAnyRole("INSTRUCTOR", "ADMIN")
                         .requestMatchers(HttpMethod.GET, "/api/modules/*/quizzes/*/attempts").hasAnyRole("INSTRUCTOR", "ADMIN")
                     .requestMatchers(
@@ -132,16 +135,31 @@ public class SecurityConfig {
                                      "/api/proctoring/assessments/*/summary")
                         .hasAnyRole("INSTRUCTOR", "ADMIN")
                     .requestMatchers("/api/admin/**").hasRole("ADMIN")
+                    .requestMatchers(HttpMethod.GET, "/api/instructor/**").hasAnyRole("INSTRUCTOR", "ADMIN")
                     .requestMatchers("/api/profile/**").authenticated()
                     .requestMatchers("/actuator/health").permitAll()
                     .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
+                        // ── Hidden-answer data (test cases / quiz answers) is instructor-only ──
+                        // Student-accessible quiz GETs must be listed first (specific beats wildcard).
+                        .requestMatchers(HttpMethod.GET,
+                            "/api/modules/*/quizzes/random",
+                            "/api/modules/*/quizzes/attempts",
+                            "/api/modules/*/quizzes/pass-status").hasRole("STUDENT")
+                        .requestMatchers(HttpMethod.GET,
+                            "/api/assessments/*/questions",
+                            "/api/modules/*/quizzes",
+                            "/api/modules/*/quizzes/*").hasAnyRole("INSTRUCTOR", "ADMIN")
                         .requestMatchers(HttpMethod.GET, "/api/courses/**", "/api/modules/**").authenticated()
-                        .requestMatchers(HttpMethod.GET, "/api/code/languages").permitAll()
-                        .requestMatchers(HttpMethod.GET, "/api/assessments/available").permitAll()
+.requestMatchers(HttpMethod.GET, "/api/code/languages").permitAll()
+                    .requestMatchers(HttpMethod.GET, "/api/assessments").hasAnyRole("INSTRUCTOR", "ADMIN")
+                    .requestMatchers(HttpMethod.GET, "/api/assessments/available").authenticated()
                         .anyRequest().authenticated()
                 )
-                .headers(headers -> headers.addHeaderWriter(
-                        new XFrameOptionsHeaderWriter(XFrameOptionsHeaderWriter.XFrameOptionsMode.SAMEORIGIN)))
+                .headers(headers -> headers
+                    .addHeaderWriter(
+                        new XFrameOptionsHeaderWriter(XFrameOptionsHeaderWriter.XFrameOptionsMode.SAMEORIGIN))
+                    .addHeaderWriter(
+                        (request, response) -> response.setHeader("X-Content-Type-Options", "nosniff")))
                 .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class)
                 .addFilterBefore(aiIngestFilter, JwtAuthenticationFilter.class);
 

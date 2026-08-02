@@ -1,4 +1,4 @@
-import { useForm } from 'react-hook-form';
+﻿import { useForm } from 'react-hook-form';
 import Modal from '../ui/Modal';
 import api from '../../lib/axios';
 import toast from 'react-hot-toast';
@@ -40,7 +40,7 @@ export default function EditModuleModal({ module, onClose, onSuccess }) {
           <button type="button" onClick={onClose} className="px-4 py-2 text-gray-700 hover:bg-gray-100 rounded-lg">
             Cancel
           </button>
-          <button type="submit" disabled={isSubmitting} className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50">
+          <button type="submit" disabled={isSubmitting} className="px-4 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 disabled:opacity-50">
             {isSubmitting ? 'Saving...' : 'Save Changes'}
           </button>
         </div>

@@ -3,6 +3,7 @@ package com.miniprojects.learnandassessportal.controller;
 import com.miniprojects.learnandassessportal.dto.ModuleRequest;
 import com.miniprojects.learnandassessportal.model.Module;
 import com.miniprojects.learnandassessportal.service.ModuleService;
+import com.miniprojects.learnandassessportal.security.AuthorizationPolicyService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.HttpStatus;
@@ -19,6 +20,8 @@ public class ModuleController {
 
     @Autowired
     private ModuleService moduleService;
+    @Autowired
+    private AuthorizationPolicyService authorizationPolicyService;
 
     @PostMapping("/courses/{courseId}/modules")
     public ResponseEntity<Module> createModule(
@@ -33,13 +36,23 @@ public class ModuleController {
     }
 
     @GetMapping("/courses/{courseId}/modules")
-    public ResponseEntity<List<Module>> getModulesByCourse(@PathVariable Integer courseId) {
+    public ResponseEntity<List<Module>> getModulesByCourse(@PathVariable Integer courseId,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        if (userDetails == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        }
+        authorizationPolicyService.assertCourseAccess(courseId, userDetails.getUsername());
         List<Module> modules = moduleService.getModulesByCourseId(courseId);
         return ResponseEntity.ok(modules);
     }
 
     @GetMapping("/modules/{moduleId}")
-    public ResponseEntity<Module> getModuleById(@PathVariable Integer moduleId) {
+    public ResponseEntity<Module> getModuleById(@PathVariable Integer moduleId,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        if (userDetails == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        }
+        authorizationPolicyService.assertModuleAccess(moduleId, userDetails.getUsername());
         Module module = moduleService.getModuleById(moduleId);
         return ResponseEntity.ok(module);
     }

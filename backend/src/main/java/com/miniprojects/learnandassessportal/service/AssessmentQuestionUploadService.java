@@ -6,6 +6,7 @@ import com.miniprojects.learnandassessportal.model.AssessmentTestCase;
 import com.miniprojects.learnandassessportal.repository.AssessmentQuestionRepository;
 import com.miniprojects.learnandassessportal.repository.AssessmentRepository;
 import com.miniprojects.learnandassessportal.repository.AssessmentTestCaseRepository;
+import com.miniprojects.learnandassessportal.security.AuthorizationPolicyService;
 import org.apache.commons.csv.CSVFormat;
 import org.apache.commons.csv.CSVParser;
 import org.apache.commons.csv.CSVRecord;
@@ -37,6 +38,7 @@ public class AssessmentQuestionUploadService {
     @Autowired private AssessmentRepository assessmentRepository;
     @Autowired private AssessmentQuestionRepository questionRepository;
     @Autowired private AssessmentTestCaseRepository testCaseRepository;
+    @Autowired private AuthorizationPolicyService authorizationPolicyService;
 
     private static final Set<String> VALID_DIFFICULTIES = Set.of("EASY", "MEDIUM", "HARD");
 
@@ -128,7 +130,8 @@ public class AssessmentQuestionUploadService {
      * Returns a result map with counts and error details.
      */
     @Transactional
-    public Map<String, Object> uploadQuestions(Long assessmentId, MultipartFile file) throws Exception {
+    public Map<String, Object> uploadQuestions(Long assessmentId, MultipartFile file, String instructorEmail) throws Exception {
+        authorizationPolicyService.assertAssessmentOwner(assessmentId, instructorEmail);
         Assessment assessment = assessmentRepository.findById(assessmentId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Assessment not found"));
 

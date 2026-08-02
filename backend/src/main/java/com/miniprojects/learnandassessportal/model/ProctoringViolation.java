@@ -36,6 +36,11 @@ public class ProctoringViolation {
     @Convert(converter = EncryptedStringConverter.class)
     private String details;
 
+    /** Evidence screenshot captured at violation time (JSON: {"webcam": "...", "screen": "..."}). */
+    @Column(name = "screenshot_data", columnDefinition = "LONGTEXT")
+    @Convert(converter = EncryptedStringConverter.class)
+    private String screenshotData;
+
     private String frameId;
 
     @Builder.Default

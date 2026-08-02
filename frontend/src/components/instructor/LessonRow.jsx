@@ -1,10 +1,10 @@
-import { PlayCircle, File, FileText, Eye, Edit2, Trash2, GripVertical } from 'lucide-react';
+﻿import { PlayCircle, File, FileText, Eye, Edit2, Trash2, GripVertical } from 'lucide-react';
 import { cn } from '../../lib/utils';
 import Badge from '../ui/Badge';
 import { getYouTubeThumbnail } from '../ui/youtubeUtils';
 
 const typeConfig = {
-  VIDEO: { icon: PlayCircle, bg: 'bg-blue-50', text: 'text-blue-600', label: 'Video' },
+  VIDEO: { icon: PlayCircle, bg: 'bg-blue-50', text: 'text-indigo-600', label: 'Video' },
   PDF:   { icon: File,       bg: 'bg-orange-50', text: 'text-orange-600', label: 'PDF' },
   TEXT:  { icon: FileText,   bg: 'bg-green-50', text: 'text-green-600', label: 'Note' },
 };
@@ -51,7 +51,7 @@ export default function LessonRow({ lesson, onPreview, onEdit, onDelete }) {
       </Badge>
 
       <div className="flex items-center gap-1 shrink-0 opacity-0 group-hover:opacity-100 transition-opacity">
-        <button onClick={onPreview} className="p-1.5 rounded-md hover:bg-blue-50 text-gray-400 hover:text-blue-600" title="Preview">
+        <button onClick={onPreview} className="p-1.5 rounded-md hover:bg-indigo-50 text-gray-400 hover:text-indigo-600" title="Preview">
           <Eye className="h-4 w-4" />
         </button>
         <button onClick={onEdit} className="p-1.5 rounded-md hover:bg-gray-100 text-gray-400 hover:text-gray-700" title="Edit">

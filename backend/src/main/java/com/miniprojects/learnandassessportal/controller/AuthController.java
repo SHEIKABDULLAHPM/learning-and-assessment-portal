@@ -7,6 +7,7 @@ import com.miniprojects.learnandassessportal.service.AuditLogService;
 import com.miniprojects.learnandassessportal.service.ProctoringService;
 import com.miniprojects.learnandassessportal.service.RateLimiterService;
 import com.miniprojects.learnandassessportal.service.RefreshTokenService;
+import com.miniprojects.learnandassessportal.security.ActiveSessionRegistry;
 import com.miniprojects.learnandassessportal.utils.JwtUtils;
 import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletRequest;
@@ -36,6 +37,9 @@ public class AuthController {
     private AuditLogService auditLogService;
     @Autowired
     private RateLimiterService rateLimiterService;
+
+    @Autowired
+    private ActiveSessionRegistry activeSessionRegistry;
 
     @Value("${jwt.access-minutes:15}")
     private long accessMinutes;
@@ -292,6 +296,7 @@ public class AuthController {
         }
         Integer userId = jwtUtils.getUserIdFromToken(token);
         int revoked = refreshTokenService.revokeAllSessions(userId);
+        activeSessionRegistry.clear(userId == null ? null : userId.longValue());
         clearCookie(httpResponse, "access_token", "/");
         clearCookie(httpResponse, "refresh_token", "/assessment/api/auth");
         clearCookie(httpResponse, "jwt", "/");
@@ -306,6 +311,10 @@ public class AuthController {
         String token = extractTokenFromCookies(request);
         String email = token != null && jwtUtils.validateToken(token) ? jwtUtils.getEmailFromToken(token) : null;
         String role = token != null && jwtUtils.validateToken(token) ? jwtUtils.getRoleFromToken(token) : null;
+        Integer userId = token != null && jwtUtils.validateToken(token) ? jwtUtils.getUserIdFromToken(token) : null;
+        if (userId != null) {
+            activeSessionRegistry.clear(userId.longValue());
+        }
         clearCookie(httpResponse, "access_token", "/");
         clearCookie(httpResponse, "refresh_token", "/assessment/api/auth");
         clearCookie(httpResponse, "jwt", "/");

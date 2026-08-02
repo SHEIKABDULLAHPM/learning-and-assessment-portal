@@ -1,13 +1,14 @@
-import { useState } from 'react';
+﻿import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQuery, useMutation } from '@tanstack/react-query';
 import {
-  PlusCircle, Trash2, ChevronDown, ChevronUp, ArrowLeft,
+  PlusCircle, Trash2, ChevronDown, ChevronUp,
   Calendar, Clock, MapPin, Users, Save, Code2
 } from 'lucide-react';
 import { createAssessment } from '../../features/assessment/assessmentService';
 import api from '../../lib/axios';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
+import PageHeader from '../../components/common/PageHeader';
 import toast from 'react-hot-toast';
 
 const emptyTestCase = { input: '', expectedOutput: '', isHidden: false };
@@ -142,17 +143,12 @@ export default function CreateAssessmentPage() {
 
   return (
     <div className="max-w-4xl mx-auto">
-      {/* Header */}
-      <div className="mb-8">
-        <button
-          onClick={() => navigate('/instructor/assessments')}
-          className="inline-flex items-center text-sm text-gray-500 hover:text-gray-900 mb-4"
-        >
-          <ArrowLeft className="h-4 w-4 mr-1" /> Back to Assessments
-        </button>
-        <h1 className="text-3xl font-bold text-gray-900">Create Assessment</h1>
-        <p className="mt-1 text-gray-500">Set up a secure coding assessment for your course.</p>
-      </div>
+      <PageHeader
+        title="Create Assessment"
+        backTo="/instructor/assessments"
+        backLabel="Back to Assessments"
+        subtitle="Set up a secure coding assessment for your course."
+      />
 
       <form onSubmit={handleSubmit} className="space-y-8">
         {/* Assessment Details */}
@@ -167,7 +163,7 @@ export default function CreateAssessmentPage() {
                 type="text"
                 value={form.title}
                 onChange={(e) => setForm({ ...form, title: e.target.value })}
-                className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
                 placeholder="e.g., Java Midterm Assessment"
                 required
               />
@@ -177,7 +173,7 @@ export default function CreateAssessmentPage() {
               <textarea
                 value={form.description}
                 onChange={(e) => setForm({ ...form, description: e.target.value })}
-                className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-blue-500 focus:border-transparent h-20 resize-none"
+                className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-500 focus:border-transparent h-20 resize-none"
                 placeholder="Brief description of the assessment"
               />
             </div>
@@ -186,7 +182,7 @@ export default function CreateAssessmentPage() {
               <select
                 value={form.courseId}
                 onChange={(e) => setForm({ ...form, courseId: e.target.value })}
-                className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
                 required
               >
                 <option value="">Select a course</option>
@@ -204,7 +200,7 @@ export default function CreateAssessmentPage() {
                 type="datetime-local"
                 value={form.scheduledAt}
                 onChange={(e) => setForm({ ...form, scheduledAt: e.target.value })}
-                className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
                 required
               />
             </div>
@@ -217,7 +213,7 @@ export default function CreateAssessmentPage() {
                 type="number"
                 value={form.durationMinutes}
                 onChange={(e) => setForm({ ...form, durationMinutes: Number(e.target.value) })}
-                className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
                 min="15"
                 max="300"
               />
@@ -231,7 +227,7 @@ export default function CreateAssessmentPage() {
                 type="text"
                 value={form.venue}
                 onChange={(e) => setForm({ ...form, venue: e.target.value })}
-                className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
                 placeholder="e.g., Lab 201"
               />
             </div>
@@ -244,7 +240,7 @@ export default function CreateAssessmentPage() {
                 type="number"
                 value={form.totalSlots}
                 onChange={(e) => setForm({ ...form, totalSlots: Number(e.target.value) })}
-                className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
                 min="1"
                 max="500"
               />
@@ -262,7 +258,7 @@ export default function CreateAssessmentPage() {
             <button
               type="button"
               onClick={addQuestion}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium text-blue-600 bg-blue-50 hover:bg-blue-100 rounded-lg transition-colors"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium text-indigo-600 bg-indigo-50 hover:bg-indigo-100 rounded-lg transition-colors"
             >
               <PlusCircle className="h-4 w-4" />
               Add Question
@@ -320,7 +316,7 @@ export default function CreateAssessmentPage() {
                         type="text"
                         value={q.title}
                         onChange={(e) => updateQuestion(qIdx, 'title', e.target.value)}
-                        className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                        className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
                         placeholder="e.g., Two Sum"
                       />
                     </div>
@@ -329,7 +325,7 @@ export default function CreateAssessmentPage() {
                       <select
                         value={q.difficulty}
                         onChange={(e) => updateQuestion(qIdx, 'difficulty', e.target.value)}
-                        className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                        className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
                       >
                         <option value="EASY">Easy</option>
                         <option value="MEDIUM">Medium</option>
@@ -343,7 +339,7 @@ export default function CreateAssessmentPage() {
                     <textarea
                       value={q.description}
                       onChange={(e) => updateQuestion(qIdx, 'description', e.target.value)}
-                      className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-blue-500 focus:border-transparent h-24 resize-none"
+                      className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-500 focus:border-transparent h-24 resize-none"
                       placeholder="Describe the problem..."
                     />
                   </div>
@@ -354,7 +350,7 @@ export default function CreateAssessmentPage() {
                       <textarea
                         value={q.inputFormat}
                         onChange={(e) => updateQuestion(qIdx, 'inputFormat', e.target.value)}
-                        className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-blue-500 focus:border-transparent h-16 resize-none"
+                        className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-500 focus:border-transparent h-16 resize-none"
                       />
                     </div>
                     <div>
@@ -362,7 +358,7 @@ export default function CreateAssessmentPage() {
                       <textarea
                         value={q.outputFormat}
                         onChange={(e) => updateQuestion(qIdx, 'outputFormat', e.target.value)}
-                        className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-blue-500 focus:border-transparent h-16 resize-none"
+                        className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-500 focus:border-transparent h-16 resize-none"
                       />
                     </div>
                   </div>
@@ -372,7 +368,7 @@ export default function CreateAssessmentPage() {
                     <textarea
                       value={q.constraints}
                       onChange={(e) => updateQuestion(qIdx, 'constraints', e.target.value)}
-                      className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-blue-500 focus:border-transparent h-16 resize-none"
+                      className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-500 focus:border-transparent h-16 resize-none"
                     />
                   </div>
 
@@ -382,7 +378,7 @@ export default function CreateAssessmentPage() {
                       <textarea
                         value={q.sampleInput}
                         onChange={(e) => updateQuestion(qIdx, 'sampleInput', e.target.value)}
-                        className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm font-mono focus:ring-2 focus:ring-blue-500 focus:border-transparent h-16 resize-none"
+                        className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm font-mono focus:ring-2 focus:ring-indigo-500 focus:border-transparent h-16 resize-none"
                       />
                     </div>
                     <div>
@@ -390,7 +386,7 @@ export default function CreateAssessmentPage() {
                       <textarea
                         value={q.sampleOutput}
                         onChange={(e) => updateQuestion(qIdx, 'sampleOutput', e.target.value)}
-                        className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm font-mono focus:ring-2 focus:ring-blue-500 focus:border-transparent h-16 resize-none"
+                        className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm font-mono focus:ring-2 focus:ring-indigo-500 focus:border-transparent h-16 resize-none"
                       />
                     </div>
                   </div>
@@ -400,7 +396,7 @@ export default function CreateAssessmentPage() {
                     <textarea
                       value={q.starterCode}
                       onChange={(e) => updateQuestion(qIdx, 'starterCode', e.target.value)}
-                      className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm font-mono focus:ring-2 focus:ring-blue-500 focus:border-transparent h-24 resize-none bg-gray-50"
+                      className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm font-mono focus:ring-2 focus:ring-indigo-500 focus:border-transparent h-24 resize-none bg-gray-50"
                       placeholder="Optional: provide starter code template"
                     />
                   </div>
@@ -450,13 +446,13 @@ export default function CreateAssessmentPage() {
                               <Trash2 className="h-3.5 w-3.5" />
                             </button>
                           </div>
-                          <div className="grid grid-cols-2 gap-3">
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                             <div>
                               <label className="block text-xs text-gray-500 mb-1">Input</label>
                               <textarea
                                 value={tc.input}
                                 onChange={(e) => updateTestCase(qIdx, tcIdx, 'input', e.target.value)}
-                                className="w-full border border-gray-300 rounded px-2 py-1.5 text-xs font-mono focus:ring-1 focus:ring-blue-500 h-16 resize-none"
+                                className="w-full border border-gray-300 rounded px-2 py-1.5 text-xs font-mono focus:ring-1 focus:ring-indigo-500 h-16 resize-none"
                               />
                             </div>
                             <div>
@@ -464,7 +460,7 @@ export default function CreateAssessmentPage() {
                               <textarea
                                 value={tc.expectedOutput}
                                 onChange={(e) => updateTestCase(qIdx, tcIdx, 'expectedOutput', e.target.value)}
-                                className="w-full border border-gray-300 rounded px-2 py-1.5 text-xs font-mono focus:ring-1 focus:ring-blue-500 h-16 resize-none"
+                                className="w-full border border-gray-300 rounded px-2 py-1.5 text-xs font-mono focus:ring-1 focus:ring-indigo-500 h-16 resize-none"
                               />
                             </div>
                           </div>
@@ -490,7 +486,7 @@ export default function CreateAssessmentPage() {
           <button
             type="submit"
             disabled={createMutation.isPending}
-            className="inline-flex items-center gap-2 px-6 py-2 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors disabled:opacity-50"
+            className="inline-flex items-center gap-2 px-6 py-2 text-sm font-medium text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg transition-colors disabled:opacity-50"
           >
             <Save className="h-4 w-4" />
             {createMutation.isPending ? 'Creating...' : 'Create Assessment'}

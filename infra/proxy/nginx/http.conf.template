@@ -39,4 +39,10 @@ server {
     location /assessment/api/ai/ {
         return 403;
     }
+
+    # The AI-violation ingest endpoint is internal-only (engine -> backend over
+    # the Docker network). Never expose it to external clients through the proxy.
+    location /assessment/api/proctoring/violations/ingest {
+        return 403;
+    }
 }

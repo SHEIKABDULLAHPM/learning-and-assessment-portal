@@ -2,12 +2,15 @@ import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   MessageSquare, Send, ChevronDown, ChevronUp, Star,
-  Code2, User, CheckCircle2
+  Code2, User, CheckCircle2, ClipboardList, CheckCheck, ListChecks
 } from 'lucide-react';
 import {
   getReviewableSubmissions, submitInstructorFeedback,
 } from '../../features/assessment/assessmentService';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
+import StatCard from '../../components/common/StatCard';
+import PageHeader from '../../components/common/PageHeader';
+import EmptyState from '../../components/ui/EmptyState';
 import toast from 'react-hot-toast';
 
 export default function ReviewSubmissionsPage() {
@@ -49,42 +52,54 @@ export default function ReviewSubmissionsPage() {
     return <LoadingSpinner message="Loading submissions for review..." className="h-64" />;
   }
 
+  const awaitingCount = results.filter((r) => r.reviewStatus === 'REVIEW_REQUESTED').length;
+  const reviewedCount = results.filter((r) => r.reviewStatus === 'REVIEWED').length;
+
   return (
     <div className="space-y-6">
-      {/* Header */}
-      <div>
-        <h1 className="text-3xl font-bold text-gray-900">Code Reviews</h1>
-        <p className="text-gray-500 mt-1">
-          Review submissions from students who scored 90% or above.
-        </p>
-      </div>
+      <PageHeader
+        variant="hero"
+        eyebrow="Mentoring"
+        icon={MessageSquare}
+        title="Code Reviews"
+        subtitle="Review submissions from students who scored 90% or above."
+      />
 
       {/* Stats */}
-      <div className="grid grid-cols-3 gap-4">
-        <div className="bg-white rounded-lg border border-gray-200 p-4 text-center">
-          <p className="text-2xl font-bold text-amber-600">
-            {results.filter((r) => r.reviewStatus === 'REVIEW_REQUESTED').length}
-          </p>
-          <p className="text-xs text-gray-500">Awaiting Review</p>
-        </div>
-        <div className="bg-white rounded-lg border border-gray-200 p-4 text-center">
-          <p className="text-2xl font-bold text-green-600">
-            {results.filter((r) => r.reviewStatus === 'REVIEWED').length}
-          </p>
-          <p className="text-xs text-gray-500">Reviewed</p>
-        </div>
-        <div className="bg-white rounded-lg border border-gray-200 p-4 text-center">
-          <p className="text-2xl font-bold text-gray-600">{results.length}</p>
-          <p className="text-xs text-gray-500">Total Eligible</p>
-        </div>
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+        <StatCard
+          label="Awaiting Review"
+          value={awaitingCount}
+          icon={ClipboardList}
+          color="amber"
+          colorSoft="bg-amber-50 text-amber-600"
+          accent="from-amber-500 to-orange-500"
+        />
+        <StatCard
+          label="Reviewed"
+          value={reviewedCount}
+          icon={CheckCheck}
+          color="green"
+          colorSoft="bg-emerald-50 text-emerald-600"
+          accent="from-emerald-500 to-teal-500"
+        />
+        <StatCard
+          label="Total Eligible"
+          value={results.length}
+          icon={ListChecks}
+          color="indigo"
+          colorSoft="bg-indigo-50 text-indigo-600"
+          accent="from-indigo-500 to-violet-600"
+        />
       </div>
 
       {/* Submissions */}
       {results.length === 0 ? (
-        <div className="text-center py-16 bg-white rounded-xl border border-gray-200">
-          <Star className="h-10 w-10 text-gray-300 mx-auto mb-3" />
-          <p className="text-gray-500">No submissions eligible for code review yet.</p>
-        </div>
+        <EmptyState
+          icon={Star}
+          title="No submissions eligible for code review yet"
+          description="Submissions scoring 90% or above will appear here for your feedback."
+        />
       ) : (
         <div className="space-y-4">
           {results.map((result) => {
@@ -94,7 +109,7 @@ export default function ReviewSubmissionsPage() {
             return (
               <div
                 key={result.resultId}
-                className="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden"
+                className="bg-white rounded-2xl border border-gray-200 shadow-sm hover:shadow-md transition-shadow overflow-hidden"
               >
                 {/* Row header */}
                 <div
@@ -102,8 +117,8 @@ export default function ReviewSubmissionsPage() {
                   onClick={() => setExpandedResult(isExpanded ? null : result.resultId)}
                 >
                   <div className="flex items-center gap-4">
-                    <div className="h-10 w-10 rounded-full bg-blue-100 flex items-center justify-center">
-                      <User className="h-5 w-5 text-blue-600" />
+                    <div className="h-10 w-10 rounded-full bg-indigo-100 flex items-center justify-center">
+                      <User className="h-5 w-5 text-indigo-600" />
                     </div>
                     <div>
                       <p className="font-semibold text-gray-900">
@@ -135,11 +150,11 @@ export default function ReviewSubmissionsPage() {
                   <div className="border-t border-gray-100 p-5 space-y-5">
                     {/* Student comment */}
                     {result.studentComment && (
-                      <div className="bg-blue-50 rounded-lg p-4">
-                        <p className="text-xs font-semibold text-blue-600 mb-1 flex items-center gap-1">
+                      <div className="bg-indigo-50 rounded-lg p-4">
+                        <p className="text-xs font-semibold text-indigo-600 mb-1 flex items-center gap-1">
                           <MessageSquare className="h-3.5 w-3.5" /> Student Comment
                         </p>
-                        <p className="text-sm text-blue-800">{result.studentComment}</p>
+                        <p className="text-sm text-indigo-800">{result.studentComment}</p>
                       </div>
                     )}
 
@@ -183,14 +198,14 @@ export default function ReviewSubmissionsPage() {
                           onChange={(e) =>
                             setFeedbackMap((prev) => ({ ...prev, [result.resultId]: e.target.value }))
                           }
-                          className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-blue-500 focus:border-transparent h-28 resize-none"
+                          className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-500 focus:border-transparent h-28 resize-none"
                           placeholder="Write your code review feedback here... Include suggestions for improvement, best practices, etc."
                         />
                         <div className="flex justify-end">
                           <button
                             onClick={() => handleFeedback(result.resultId)}
                             disabled={feedbackMutation.isPending}
-                            className="inline-flex items-center gap-1.5 px-4 py-2 bg-blue-600 text-white text-sm font-medium rounded-lg hover:bg-blue-700 transition-colors disabled:opacity-50"
+                            className="inline-flex items-center gap-1.5 px-4 py-2 bg-indigo-600 text-white text-sm font-medium rounded-lg hover:bg-indigo-700 transition-colors disabled:opacity-50"
                           >
                             <Send className="h-4 w-4" />
                             {feedbackMutation.isPending ? 'Submitting...' : 'Submit Feedback'}

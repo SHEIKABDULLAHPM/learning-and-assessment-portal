@@ -47,10 +47,12 @@ public class ModuleService {
         return moduleRepository.save(module);
     }
 
+    @Transactional(readOnly = true)
     public List<Module> getModulesByCourseId(Integer courseId) {
         return moduleRepository.findByCourse_CourseIdOrderByModuleOrderAsc(courseId);
     }
 
+    @Transactional(readOnly = true)
     public Module getModuleById(Integer moduleId) {
         return moduleRepository.findById(moduleId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,

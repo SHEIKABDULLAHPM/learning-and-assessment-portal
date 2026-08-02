@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import api from '../../lib/axios';
+import { queryClient } from '../../lib/queryClient';
 import { AuthContext } from '../../hooks/useAuth';
 
 /**
@@ -28,12 +29,11 @@ export default function AuthProvider({ children }) {
         }
       }
       setUser(null);
+      queryClient.clear(); // no valid session: drop any cached data from a prior user
     } finally {
       setLoading(false);
     }
   }, []);
-
-  // On mount, check if we already have a valid session cookie
   useEffect(() => {
     refresh();
   }, [refresh]);
@@ -43,13 +43,14 @@ export default function AuthProvider({ children }) {
     setUser(userData);
   }, []);
 
-  /** Logout – clears the cookie server-side, then resets local state */
+  /** Logout – clears the cookie server-side, clears React Query cache, then resets local state */
   const logout = useCallback(async () => {
     try {
       await api.post('/auth/logout');
     } catch {
       // even if the call fails we clear client state
     }
+    queryClient.clear(); // drop any cached pages/data belonging to the previous user
     setUser(null);
   }, []);
 

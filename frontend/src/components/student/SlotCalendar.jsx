@@ -1,5 +1,6 @@
 import { useState, useMemo, useEffect } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
+import { cn } from "../../lib/utils";
 
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const MONTHS = [
@@ -18,6 +19,10 @@ function parseLocalDate(str) {
   const parts = str.split("-");
   if (parts.length !== 3) return null;
   return new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]));
+}
+
+function monthLabel(year, month) {
+  return `${MONTHS[month]} ${year}`;
 }
 
 export default function SlotCalendar({ schedule, selectedDate, onSelect, disabled }) {
@@ -128,80 +133,111 @@ export default function SlotCalendar({ schedule, selectedDate, onSelect, disable
     }
   };
 
+  const headerBtn =
+    "inline-flex items-center justify-center h-7 w-7 rounded-lg text-gray-600 hover:bg-white hover:text-gray-900 hover:shadow-sm disabled:opacity-30 disabled:cursor-not-allowed focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 transition-all aria-disabled:hover:bg-transparent cursor-pointer disabled:hover:bg-transparent";
+
   return (
-    <div className="border border-gray-200 rounded-lg overflow-hidden">
-      <div className="flex items-center justify-between px-3 py-2 bg-gray-50 border-b border-gray-200">
+    <div className="border border-gray-200 rounded-xl overflow-hidden shadow-sm bg-white">
+      <div className="flex items-center justify-between px-3 py-2 bg-slate-50 border-b border-gray-200">
         <button
           type="button"
           onClick={goPrev}
           disabled={!canGoPrev}
-          className="p-1 rounded hover:bg-gray-200 disabled:opacity-30 disabled:cursor-not-allowed"
+          aria-label="Previous month"
+          aria-disabled={!canGoPrev}
+          className={headerBtn}
         >
           <ChevronLeft className="h-4 w-4" />
         </button>
-        <span className="text-sm font-semibold text-gray-700">
-          {MONTHS[viewMonth]} {viewYear}
+        <span className="text-sm font-semibold text-gray-800 select-none">
+          {monthLabel(viewYear, viewMonth)}
         </span>
         <button
           type="button"
           onClick={goNext}
           disabled={!canGoNext}
-          className="p-1 rounded hover:bg-gray-200 disabled:opacity-30 disabled:cursor-not-allowed"
+          aria-label="Next month"
+          aria-disabled={!canGoNext}
+          className={headerBtn}
         >
           <ChevronRight className="h-4 w-4" />
         </button>
       </div>
 
-      <div className="grid grid-cols-7 text-center text-xs font-medium text-gray-500 bg-gray-50 border-b border-gray-200">
-        {DAYS.map((d) => (
-          <div key={d} className="py-1.5">{d}</div>
+      <div
+        role="grid"
+        aria-label={`Calendar for ${monthLabel(viewYear, viewMonth)}`}
+        aria-multiselectable="false"
+        className="px-3 pt-2 pb-3"
+      >
+        <div
+          role="row"
+          className="grid grid-cols-7 text-center"
+          aria-label="Day names, Sunday through Saturday"
+        >
+          {DAYS.map((d) => (
+            <div
+              key={d}
+              role="columnheader"
+              className="py-1.5 text-[11px] font-semibold uppercase tracking-wide text-gray-400"
+            >
+              {d}
+            </div>
+          ))}
+        </div>
+
+        {weeks.map((week, wi) => (
+          <div key={wi} role="row" className="grid grid-cols-7 text-center">
+            {week.map((cell, ci) => {
+              if (!cell) return <div key={ci} role="gridcell" />;
+              return (
+                <button
+                  key={ci}
+                  type="button"
+                  role="gridcell"
+                  aria-label={`${DAYS[(new Date(viewYear, viewMonth, cell.day)).getDay()]} ${cell.day} ${monthLabel(viewYear, viewMonth)}`}
+                  aria-pressed={cell.isSelected}
+                  aria-current={cell.isToday ? "date" : undefined}
+                  aria-disabled={cell.disabled}
+                  onClick={() => {
+                    if (!cell.disabled) onSelect(cell.dateStr);
+                  }}
+                  disabled={cell.disabled}
+                  className={cn(
+                    "mx-auto my-0.5 flex h-8 w-8 items-center justify-center rounded-full text-[13px] transition-colors",
+                    "focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40",
+                    cell.disabled
+                      ? "text-gray-300 cursor-not-allowed"
+                      : "cursor-pointer hover:bg-indigo-50",
+                    cell.isSelected
+                      ? "bg-indigo-600 text-white font-semibold hover:bg-indigo-700 shadow-sm"
+                      : cell.isToday
+                        ? "text-indigo-700 font-bold relative"
+                        : cell.isInSchedule
+                          ? "font-medium text-gray-700 ring-1 ring-inset ring-indigo-200 bg-indigo-50/60"
+                          : "text-gray-500"
+                  )}
+                >
+                  {cell.day}
+                  {cell.isToday && !cell.isSelected && (
+                    <span className="absolute bottom-1 left-1/2 -translate-x-1/2 h-1 w-1 rounded-full bg-indigo-500" />
+                  )}
+                </button>
+              );
+            })}
+          </div>
         ))}
       </div>
 
-      {weeks.map((week, wi) => (
-        <div key={wi} className="grid grid-cols-7 text-center">
-          {week.map((cell, ci) => {
-            if (!cell) return <div key={ci} />;
-            return (
-              <button
-                key={ci}
-                type="button"
-                onClick={() => {
-                  if (!cell.disabled) onSelect(cell.dateStr);
-                }}
-                disabled={cell.disabled}
-                className={`
-                  py-2 text-sm relative transition-colors
-                  ${cell.disabled ? "text-gray-300 cursor-not-allowed" : "hover:bg-green-50 cursor-pointer"}
-                  ${cell.isSelected ? "bg-green-600 text-white hover:bg-green-700 font-semibold" : ""}
-                  ${cell.isToday && !cell.isSelected ? "text-green-600 font-bold" : ""}
-                `}
-              >
-                {cell.day}
-                {cell.isToday && !cell.isSelected && (
-                  <span className="absolute bottom-0.5 left-1/2 -translate-x-1/2 w-1 h-1 bg-green-500 rounded-full" />
-                )}
-                {cell.isSelected && (
-                  <span className="absolute bottom-0.5 left-1/2 -translate-x-1/2 w-1 h-1 bg-white rounded-full" />
-                )}
-              </button>
-            );
-          })}
-        </div>
-      ))}
-
-      <div className="px-3 py-2 border-t border-gray-200 bg-gray-50 flex gap-4 text-xs text-gray-500">
-        <span className="flex items-center gap-1">
-          <span className="w-3 h-3 rounded-sm bg-green-600 inline-block" /> Selected
+      <div className="px-3 py-2 border-t border-gray-200 bg-slate-50 flex flex-wrap gap-x-4 gap-y-1.5 text-[11px] text-gray-500">
+        <span className="flex items-center gap-1.5">
+          <span className="h-3 w-3 rounded-md bg-indigo-600 inline-block" /> Selected
         </span>
-        <span className="flex items-center gap-1">
-          <span className="w-3 h-3 rounded-sm border border-green-300 bg-green-50 inline-block" /> Available
+        <span className="flex items-center gap-1.5">
+          <span className="h-3 w-3 rounded-md ring-1 ring-inset ring-indigo-300 bg-indigo-50 inline-block" /> Available
         </span>
-        <span className="flex items-center gap-1">
-          <span className="w-3 h-3 rounded-sm bg-gray-100 inline-block" /> Unavailable
-        </span>
-        <span className="flex items-center gap-1">
-          <span className="w-3 h-3 rounded-sm bg-green-100 border border-green-300 inline-block" /> Today
+        <span className="flex items-center gap-1.5">
+          <span className="h-3 w-3 rounded-md bg-gray-100 border border-gray-200 inline-block" /> Unavailable
         </span>
       </div>
     </div>

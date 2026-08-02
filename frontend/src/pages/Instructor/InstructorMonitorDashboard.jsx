@@ -28,6 +28,13 @@ import {
   Ban,
   Play,
   BarChart3,
+  ShieldCheck,
+  ShieldAlert,
+  Bot,
+  Search,
+  Radio,
+  History,
+  ChevronDown,
 } from "lucide-react";
 import toast from "react-hot-toast";
 import {
@@ -51,9 +58,13 @@ import {
   updateAssessmentProctoringPolicy,
 } from "../../features/assessment/assessmentService";
 import useWebSocket from "../../hooks/useWebSocket";
-import PageHeader from "../../components/common/PageHeader";
 import LoadingSpinner from "../../components/common/LoadingSpinner";
 import ConfirmDialog from "../../components/common/ConfirmDialog";
+import PageHeader from "../../components/common/PageHeader";
+import StatCard from "../../components/common/StatCard";
+import EmptyState from "../../components/ui/EmptyState";
+import Badge from "../../components/ui/Badge";
+import Button from "../../components/ui/Button";
 
 const FRAME_POLL_INTERVAL = 1800; // poll frames every 1.8 seconds
 const ACTIVE_MONITOR_STATUSES = new Set([
@@ -235,6 +246,7 @@ export default function InstructorMonitorDashboard() {
   const [timelineSession, setTimelineSession] = useState(null);
   const [confirmDialog, setConfirmDialog] = useState(null);
   const [overrideDialog, setOverrideDialog] = useState(null);
+  const [refreshing, setRefreshing] = useState(false);
 
   // ── Fetch this instructor's assessments for dropdown ────────
   const { data: assessments = [] } = useQuery({
@@ -495,7 +507,46 @@ export default function InstructorMonitorDashboard() {
     queryClient.invalidateQueries({ queryKey: ["monitor-sessions"] });
     queryClient.invalidateQueries({ queryKey: ["assessment-summary"] });
     queryClient.invalidateQueries({ queryKey: ["assessment-logs"] });
+    queryClient.invalidateQueries({
+      queryKey: ["assessment-proctoring-policy"],
+    });
+    queryClient.invalidateQueries({ queryKey: ["webcam-frame"] });
   };
+
+  const handleRefresh = useCallback(async () => {
+    if (refreshing) return;
+    setRefreshing(true);
+    try {
+      await Promise.all([
+        queryClient.invalidateQueries({
+          queryKey: ["pending-sessions"],
+          refetchType: "all",
+        }),
+        queryClient.invalidateQueries({
+          queryKey: ["monitor-sessions"],
+          refetchType: "all",
+        }),
+        queryClient.invalidateQueries({
+          queryKey: ["assessment-summary"],
+          refetchType: "all",
+        }),
+        queryClient.invalidateQueries({
+          queryKey: ["assessment-logs"],
+          refetchType: "all",
+        }),
+        queryClient.invalidateQueries({
+          queryKey: ["assessment-proctoring-policy"],
+          refetchType: "all",
+        }),
+        queryClient.invalidateQueries({
+          queryKey: ["webcam-frame"],
+          refetchType: "active",
+        }),
+      ]);
+    } finally {
+      setTimeout(() => setRefreshing(false), 400);
+    }
+  }, [queryClient, refreshing]);
 
   const approveMut = useMutation({
     mutationFn: approveSession,
@@ -703,102 +754,134 @@ export default function InstructorMonitorDashboard() {
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Faculty Monitoring Dashboard"
-        subtitle="Monitor all students in real time during assessments"
+        variant="hero"
+        eyebrow="Live Proctoring Center"
         icon={Shield}
-      />
-
-      {/* Assessment Selector + Stats */}
-      <div className="flex flex-wrap items-center gap-4">
-        <select
-          className="rounded-lg border border-gray-300 bg-white px-4 py-2 text-sm shadow-sm focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"
-          value={selectedAssessmentId}
-          onChange={(e) => {
-            setSelectedAssessmentId(e.target.value);
-            setRealtimeAlerts([]);
-            setLiveSessionPatches({});
-          }}
-        >
-          <option value="">Select an assessment</option>
-          {assessments.map((a) => (
-            <option key={a.assessmentId} value={a.assessmentId}>
-              {a.title}
-            </option>
-          ))}
-        </select>
-
-        {selectedAssessmentId && (
-          <button
-            onClick={invalidateAll}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-gray-100 px-3 py-2 text-sm hover:bg-gray-200"
-          >
-            <RefreshCw className="h-4 w-4" /> Refresh
-          </button>
-        )}
-      </div>
+        title="Faculty Monitoring Dashboard"
+        subtitle="Monitor all students in real time during assessments."
+        actions={
+          selectedAssessmentId && (
+            <button
+              onClick={handleRefresh}
+              disabled={refreshing}
+              className="inline-flex shrink-0 items-center gap-2 rounded-lg bg-white/15 px-3.5 py-2 text-sm font-semibold text-white backdrop-blur-sm ring-1 ring-white/25 hover:bg-white/25 disabled:opacity-70 transition-colors"
+            >
+              <RefreshCw
+                className={`h-4 w-4 ${refreshing ? "animate-spin" : ""}`}
+              />
+              {refreshing ? "Refreshing..." : "Refresh"}
+            </button>
+          )
+        }
+      >
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:gap-5">
+          <div className="w-full max-w-xl">
+            <label className="mb-1.5 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-widest text-indigo-200">
+              <Monitor className="h-3.5 w-3.5" />
+              Assessment
+            </label>
+            <div className="relative">
+              <select
+                className="w-full appearance-none rounded-lg border border-white/20 bg-white/10 py-2 pl-3.5 pr-9 text-sm text-white backdrop-blur-sm focus:border-indigo-300 focus:outline-none focus:ring-2 focus:ring-indigo-300/40 [&>option]:text-gray-900"
+                value={selectedAssessmentId}
+                onChange={(e) => {
+                  setSelectedAssessmentId(e.target.value);
+                  setRealtimeAlerts([]);
+                  setLiveSessionPatches({});
+                }}
+              >
+                <option value="">Select an assessment</option>
+                {assessments.map((a) => (
+                  <option key={a.assessmentId} value={a.assessmentId}>
+                    {a.title}
+                  </option>
+                ))}
+              </select>
+              <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-indigo-200" />
+            </div>
+          </div>
+          {selectedAssessmentId && (
+            <div className="hidden pb-0.5 sm:flex sm:items-center">
+              <span className="inline-flex items-center gap-2 rounded-full bg-white/10 px-3 py-1 text-xs font-semibold text-indigo-100 ring-1 ring-inset ring-white/25">
+                <span className="h-1.5 w-1.5 rounded-full bg-indigo-300" />
+                Live
+              </span>
+            </div>
+          )}
+        </div>
+      </PageHeader>
 
       {!selectedAssessmentId && (
-        <div className="text-center py-20 text-gray-500">
-          <Shield className="mx-auto h-12 w-12 mb-4 text-gray-300" />
-          <p>Select an assessment to begin monitoring.</p>
-        </div>
+        <EmptyState
+          icon={Shield}
+          title="Select an assessment to begin monitoring"
+          description="Choose an assessment from the dropdown above to view live student sessions, violations, and proctoring controls."
+        />
       )}
 
       {selectedAssessmentId && (
         <>
-          <div className="rounded-xl border border-gray-200 bg-white p-4 shadow-sm">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <h3 className="text-sm font-semibold text-gray-900">
-                  AI Monitoring Controls
-                </h3>
-                <p className="text-xs text-gray-500">
-                  Instructor changes are synced to active sessions in real time.
-                </p>
+          {/* AI Monitoring Controls */}
+          <div className="rounded-2xl border border-gray-200 bg-white p-5 shadow-sm">
+            <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex items-start gap-3.5">
+                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-violet-500 to-indigo-600 text-white shadow-sm shadow-violet-500/20">
+                  <Bot className="h-5 w-5" />
+                </div>
+                <div className="min-w-0">
+                  <h3 className="text-sm font-semibold text-gray-900">
+                    AI Monitoring Controls
+                  </h3>
+                  <p className="mt-0.5 text-xs leading-relaxed text-gray-500">
+                    Instructor changes are synced to active sessions in real
+                    time.
+                  </p>
+                </div>
               </div>
-              <div className="flex items-center gap-2">
-                <span
-                  className={`rounded-full px-2.5 py-1 text-xs font-semibold ${proctoringPolicy?.aiProctoring ? "bg-emerald-100 text-emerald-700" : "bg-amber-100 text-amber-700"}`}
-                >
-                  {proctoringPolicy?.aiProctoring ? "ACTIVE" : "DISABLED"}
-                </span>
-                <button
+              <div className="flex items-center gap-2.5">
+                <Button
+                  variant="success"
+                  size="sm"
                   onClick={() => aiToggleMut.mutate({ aiProctoring: true })}
                   disabled={
                     aiToggleMut.isPending || !!proctoringPolicy?.aiProctoring
                   }
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-2 text-xs font-medium text-white hover:bg-emerald-700 disabled:opacity-50"
                 >
-                  <Play className="h-3.5 w-3.5" /> Activate AI Monitoring
-                </button>
-                <button
+                  <Play className="h-3.5 w-3.5" /> Activate
+                </Button>
+                <Button
+                  variant="secondary"
+                  size="sm"
                   onClick={() => aiToggleMut.mutate({ aiProctoring: false })}
                   disabled={
                     aiToggleMut.isPending || !proctoringPolicy?.aiProctoring
                   }
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-gray-700 px-3 py-2 text-xs font-medium text-white hover:bg-gray-800 disabled:opacity-50"
                 >
-                  <MonitorOff className="h-3.5 w-3.5" /> Disable AI Monitoring
-                </button>
+                  <MonitorOff className="h-3.5 w-3.5" /> Disable
+                </Button>
               </div>
             </div>
           </div>
 
           {/* Summary Stats */}
           <div
-            className={`grid gap-4 ${isAiProctored ? "grid-cols-2 md:grid-cols-5" : "grid-cols-2 md:grid-cols-2"}`}
+            className={`grid gap-4 ${isAiProctored ? "grid-cols-2 lg:grid-cols-5" : "grid-cols-1 sm:grid-cols-2"}`}
           >
             <StatCard
               icon={Users}
               label="Active Sessions"
               value={totalActive}
               color="indigo"
+              colorSoft="bg-indigo-50 text-indigo-600"
+              accent="from-indigo-500 to-violet-600"
             />
             <StatCard
               icon={Activity}
               label="In Progress"
               value={inProgress}
               color="blue"
+              colorSoft="bg-blue-50 text-blue-600"
+              accent="from-blue-500 to-cyan-500"
             />
             {isAiProctored && (
               <StatCard
@@ -806,6 +889,8 @@ export default function InstructorMonitorDashboard() {
                 label="High Risk"
                 value={highRisk}
                 color="red"
+                colorSoft="bg-red-50 text-red-600"
+                accent="from-red-500 to-rose-500"
               />
             )}
             {isAiProctored && (
@@ -814,14 +899,18 @@ export default function InstructorMonitorDashboard() {
                 label="Total Violations"
                 value={totalViolations}
                 color="yellow"
+                colorSoft="bg-amber-50 text-amber-600"
+                accent="from-amber-500 to-orange-500"
               />
             )}
             {isAiProctored && (
               <StatCard
-                icon={AlertTriangle}
+                icon={ShieldAlert}
                 label="Total Warnings"
                 value={totalWarnings}
                 color="green"
+                colorSoft="bg-emerald-50 text-emerald-600"
+                accent="from-emerald-500 to-teal-500"
               />
             )}
           </div>
@@ -835,8 +924,8 @@ export default function InstructorMonitorDashboard() {
           )}
 
           {/* Tabs */}
-          <div className="border-b border-gray-200">
-            <nav className="flex -mb-px space-x-8">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="inline-flex flex-wrap items-center gap-1 rounded-2xl border border-gray-200 bg-white p-1 shadow-sm">
               {[
                 {
                   key: "live",
@@ -856,46 +945,71 @@ export default function InstructorMonitorDashboard() {
                   icon: Shield,
                   count: blockedCandidates.length,
                 },
-                { key: "logs", label: "Violation Logs", icon: AlertTriangle },
+                { key: "logs", label: "Violation Logs", icon: History },
               ].map(({ key, label, icon, count }) => (
                 <button
                   key={key}
                   onClick={() => setTab(key)}
-                  className={`inline-flex items-center gap-2 py-3 px-1 border-b-2 text-sm font-medium ${
+                  className={`inline-flex items-center gap-2 rounded-xl px-3.5 py-2 text-sm font-medium whitespace-nowrap transition-all ${
                     tab === key
-                      ? "border-indigo-500 text-indigo-600"
-                      : "border-transparent text-gray-500 hover:border-gray-300 hover:text-gray-700"
+                      ? "bg-indigo-600 text-white shadow-sm shadow-indigo-600/20"
+                      : "text-gray-500 hover:bg-gray-50 hover:text-gray-900"
                   }`}
                 >
                   {createElement(icon, { className: "h-4 w-4" })}
                   {label}
                   {count !== undefined && (
-                    <span className="ml-1 rounded-full bg-gray-100 px-2 py-0.5 text-xs font-medium text-gray-600">
+                    <span
+                      className={`rounded-full px-2 py-0.5 text-xs font-semibold ${
+                        tab === key
+                          ? "bg-white/20 text-white"
+                          : "bg-gray-100 text-gray-600"
+                      }`}
+                    >
                       {count}
                     </span>
                   )}
                 </button>
               ))}
-            </nav>
+            </div>
+            {selectedAssessmentId && (
+              <span
+                className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold ring-1 ring-inset ${
+                  proctoringPolicy?.aiProctoring
+                    ? "bg-emerald-50 text-emerald-700 ring-emerald-200"
+                    : "bg-gray-100 text-gray-600 ring-gray-200"
+                }`}
+              >
+                <Radio
+                  className={`h-3.5 w-3.5 ${proctoringPolicy?.aiProctoring ? "text-emerald-500 animate-pulse" : "text-gray-400"}`}
+                />
+                {proctoringPolicy?.aiProctoring
+                  ? "AI Proctoring Active"
+                  : "Standard Monitoring"}
+              </span>
+            )}
           </div>
 
           {/* Tab Content */}
           {tab === "live" && (
             <>
-              <div className="rounded-xl border border-gray-200 bg-white p-3 shadow-sm">
-                <div className="flex flex-wrap items-center gap-2">
-                  <input
-                    type="text"
-                    value={candidateSearch}
-                    onChange={(e) => setCandidateSearch(e.target.value)}
-                    placeholder="Search student, email, ID, or session"
-                    className="min-w-64 flex-1 rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"
-                  />
+              <div className="rounded-2xl border border-gray-200 bg-white p-4 shadow-sm">
+                <div className="flex flex-wrap items-center gap-3">
+                  <div className="relative min-w-64 flex-1">
+                    <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
+                    <input
+                      type="text"
+                      value={candidateSearch}
+                      onChange={(e) => setCandidateSearch(e.target.value)}
+                      placeholder="Search student, email, ID, or session"
+                      className="w-full rounded-lg border border-gray-300 py-2.5 pl-9 pr-3 text-sm focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                    />
+                  </div>
 
                   <select
                     value={statusFilter}
                     onChange={(e) => setStatusFilter(e.target.value)}
-                    className="rounded-lg border border-gray-300 px-3 py-2 text-sm"
+                    className="rounded-lg border border-gray-300 px-3.5 py-2.5 text-sm focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"
                   >
                     <option value="all">All status</option>
                     <option value="IN_PROGRESS">In progress</option>
@@ -908,7 +1022,7 @@ export default function InstructorMonitorDashboard() {
                     <select
                       value={riskFilter}
                       onChange={(e) => setRiskFilter(e.target.value)}
-                      className="rounded-lg border border-gray-300 px-3 py-2 text-sm"
+                      className="rounded-lg border border-gray-300 px-3.5 py-2.5 text-sm focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"
                     >
                       <option value="all">All risk</option>
                       <option value="high">High risk (&gt;70%)</option>
@@ -918,19 +1032,27 @@ export default function InstructorMonitorDashboard() {
                   )}
 
                   {isAiProctored && (
-                    <label className="inline-flex items-center gap-2 rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-700">
+                    <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-gray-300 px-3.5 py-2.5 text-sm text-gray-700 hover:bg-gray-50 transition-colors">
                       <input
                         type="checkbox"
                         checked={suspiciousOnly}
                         onChange={(e) => setSuspiciousOnly(e.target.checked)}
+                        className="rounded border-gray-300 text-indigo-600 focus:ring-indigo-500"
                       />
                       Suspicious only
                     </label>
                   )}
                 </div>
-                <p className="mt-2 text-xs text-gray-500">
-                  Showing {filteredLiveSessions.length} of{" "}
-                  {mergedLiveSessions.length} candidates.
+                <p className="mt-3 border-t border-gray-100 pt-3 text-xs text-gray-500">
+                  Showing{" "}
+                  <span className="font-semibold text-gray-700">
+                    {filteredLiveSessions.length}
+                  </span>{" "}
+                  of{" "}
+                  <span className="font-semibold text-gray-700">
+                    {mergedLiveSessions.length}
+                  </span>{" "}
+                  candidates.
                 </p>
               </div>
 
@@ -997,15 +1119,20 @@ export default function InstructorMonitorDashboard() {
 
           {tab === "blocked" && (
             <div className="space-y-4">
-              <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3">
-                <h3 className="text-sm font-semibold text-red-800">
-                  Reattempt & Override Management Panel
-                </h3>
-                <p className="mt-1 text-xs text-red-700">
-                  Review blocked or completed students, inspect violation
-                  timeline, and apply instructor override decisions (e.g.
-                  allow reattempt).
-                </p>
+              <div className="flex items-start gap-3 rounded-2xl border border-red-200 bg-gradient-to-r from-red-50 to-orange-50 px-5 py-4">
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-red-100">
+                  <ShieldAlert className="h-4.5 w-4.5 text-red-600" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-semibold text-red-800">
+                    Reattempt & Override Management Panel
+                  </h3>
+                  <p className="mt-1 text-xs text-red-700">
+                    Review blocked or completed students, inspect violation
+                    timeline, and apply instructor override decisions (e.g.
+                    allow reattempt).
+                  </p>
+                </div>
               </div>
               <BlockedTab
                 sessions={blockedCandidates}
@@ -1204,31 +1331,30 @@ function LiveMonitorTab({
   terminating,
   rejoining,
 }) {
-  const isAiProctored = proctoringPolicy?.aiProctoring !== false;
   if (loading) return <LoadingSpinner />;
   if (!sessions.length)
-    return <EmptyState message="No active proctored sessions." />;
+    return (
+      <EmptyState
+        icon={Activity}
+        title="No active sessions"
+        description="Students have not started any proctored sessions for this assessment yet."
+      />
+    );
 
   return (
     <div className="space-y-3">
-      <div className="flex items-center justify-between">
+      <div className="flex items-center gap-2.5">
+        <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-700 ring-1 ring-inset ring-emerald-200">
+          <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
+          LIVE
+        </span>
         <p className="text-sm text-gray-500">
           Monitoring{" "}
-          <span className="font-semibold text-gray-800">{sessions.length}</span>{" "}
+          <span className="font-semibold text-gray-800">
+            {sessions.length}
+          </span>{" "}
           active session{sessions.length !== 1 ? "s" : ""}
         </p>
-        <span
-          className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold ${
-            isAiProctored
-              ? "bg-emerald-50 text-emerald-700"
-              : "bg-gray-100 text-gray-600"
-          }`}
-        >
-          <span
-            className={`h-1.5 w-1.5 rounded-full ${isAiProctored ? "bg-emerald-500" : "bg-gray-400"}`}
-          />
-          {isAiProctored ? "AI Proctored" : "Standard Monitoring"}
-        </span>
       </div>
       <div className="grid gap-5 sm:grid-cols-1 lg:grid-cols-2">
         {sessions.map((s) => (
@@ -1347,11 +1473,11 @@ function StudentMonitorPanel({
 
   return (
     <div
-      className={`rounded-xl border bg-white shadow-sm overflow-hidden transition-shadow hover:shadow-md ${riskBorderColor}`}
+      className={`rounded-2xl border bg-white shadow-sm overflow-hidden transition-shadow hover:shadow-md ${riskBorderColor}`}
     >
       {/* Header: Gradient + Student Info */}
       <div
-        className={`relative px-4 py-3 ${isAiProctored && riskScore > 40 ? "bg-gradient-to-r from-red-50 to-orange-50" : "bg-gradient-to-r from-indigo-50 to-blue-50"} border-b border-gray-100`}
+        className={`relative px-4 py-3.5 ${isAiProctored && riskScore > 40 ? "bg-gradient-to-r from-red-50 to-orange-50" : "bg-gradient-to-r from-indigo-50 to-blue-50"} border-b border-gray-100`}
       >
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-3 min-w-0">
@@ -1382,6 +1508,27 @@ function StudentMonitorPanel({
         <div className="mt-2 flex flex-wrap items-center gap-1.5">
           <CandidateStatusBadge status={candidateStatus} />
           <RiskBadge score={riskScore} />
+          {isAiProctored && (
+            <span
+              className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-medium ${
+                s.identityVerified
+                  ? "bg-emerald-50 text-emerald-700"
+                  : "bg-amber-50 text-amber-700"
+              }`}
+              title={
+                s.identityVerified
+                  ? "Identity verified against profile photo at exam start"
+                  : "Identity not verified at exam start"
+              }
+            >
+              {s.identityVerified ? (
+                <ShieldCheck className="h-2.5 w-2.5" />
+              ) : (
+                <ShieldAlert className="h-2.5 w-2.5" />
+              )}
+              ID
+            </span>
+          )}
           {s.flagged && (
             <span className="inline-flex items-center gap-1 rounded-full bg-orange-100 px-2 py-0.5 text-[10px] font-semibold text-orange-700">
               <Flag className="h-2.5 w-2.5" /> Flagged
@@ -1477,7 +1624,7 @@ function StudentMonitorPanel({
                     <img
                       src={`data:image/jpeg;base64,${webcamData.screenFrame}`}
                       alt="Candidate screen"
-                      className="w-full h-full object-cover"
+                      className="w-full h-full object-contain bg-black"
                     />
                     <div className="absolute bottom-1 left-1 rounded bg-black/60 px-1.5 py-0.5 text-[10px] text-white/80 font-mono">
                       SCREEN
@@ -1586,7 +1733,7 @@ function StudentMonitorPanel({
       )}
 
       {/* Action Buttons */}
-      <div className="grid grid-cols-4 gap-1.5 px-3 py-2.5 bg-gray-50/80 border-t border-gray-100">
+      <div className="grid grid-cols-2 gap-1.5 px-3 py-3 bg-gray-50/80 border-t border-gray-100 sm:grid-cols-4">
         <button
           onClick={() => onWarn(s.sessionId)}
           className="inline-flex items-center justify-center gap-1 rounded-lg bg-yellow-500 px-2 py-1.5 text-[11px] font-medium text-white hover:bg-yellow-600 transition-colors"
@@ -1654,13 +1801,6 @@ function StudentMonitorPanel({
           }
         >
           <Play className="h-3 w-3" /> Playback
-        </button>
-        <button
-          disabled
-          className="inline-flex items-center justify-center gap-1 rounded-lg bg-gray-100 px-2 py-1.5 text-[11px] font-medium text-gray-400 cursor-not-allowed"
-        >
-          <Activity className="h-3 w-3" />{" "}
-          {webcamConnected && screenConnected ? "Live" : "Pending"}
         </button>
       </div>
 
@@ -1801,14 +1941,20 @@ function PendingTab({
 }) {
   if (loading) return <LoadingSpinner />;
   if (!sessions.length)
-    return <EmptyState message="No sessions pending approval." />;
+    return (
+      <EmptyState
+        icon={Clock}
+        title="No sessions pending approval"
+        description="There are no candidate sessions waiting for your approval right now."
+      />
+    );
 
   return (
     <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
       {sessions.map((s) => (
         <div
           key={s.sessionId}
-          className="rounded-xl border border-gray-200 bg-white p-5 shadow-sm"
+          className="rounded-2xl border border-gray-200 bg-white p-5 shadow-sm"
         >
           <div className="flex items-center gap-3 mb-3">
             <div className="flex h-10 w-10 items-center justify-center rounded-full bg-indigo-100 text-indigo-600 font-bold text-sm">
@@ -1825,24 +1971,30 @@ function PendingTab({
           <div className="flex items-center gap-2 mb-3">
             <StatusBadge status={s.approvalStatus} />
             {s.webcamReady && (
-              <span className="text-xs text-green-600">Webcam ✓</span>
+              <Badge variant="green" className="text-[10px]">
+                Webcam ready
+              </Badge>
             )}
           </div>
           <div className="flex gap-2">
-            <button
+            <Button
+              variant="success"
+              size="sm"
+              className="flex-1"
               onClick={() => onApprove(s.sessionId)}
               disabled={approving}
-              className="flex-1 inline-flex items-center justify-center gap-1 rounded-lg bg-green-500 px-3 py-2 text-xs font-medium text-white hover:bg-green-600 disabled:opacity-50"
             >
               <CheckCircle className="h-3.5 w-3.5" /> Approve
-            </button>
-            <button
+            </Button>
+            <Button
+              variant="danger"
+              size="sm"
+              className="flex-1"
               onClick={() => onReject(s.sessionId)}
               disabled={rejecting}
-              className="flex-1 inline-flex items-center justify-center gap-1 rounded-lg bg-red-500 px-3 py-2 text-xs font-medium text-white hover:bg-red-600 disabled:opacity-50"
             >
               <XCircle className="h-3.5 w-3.5" /> Reject
-            </button>
+            </Button>
           </div>
         </div>
       ))}
@@ -1859,14 +2011,20 @@ function BlockedTab({
   onViewTimeline,
 }) {
   if (!sessions.length)
-    return <EmptyState message="No blocked students for this assessment." />;
+    return (
+      <EmptyState
+        icon={Shield}
+        title="No blocked students"
+        description="There are no blocked, terminated, or completed candidates awaiting an override decision."
+      />
+    );
 
   return (
     <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
       {sessions.map((session) => (
         <div
           key={session.sessionId}
-          className="rounded-xl border border-red-200 bg-white p-5 shadow-sm"
+          className="rounded-2xl border border-red-200 bg-white p-5 shadow-sm"
         >
           <div className="mb-3 flex items-start justify-between gap-2">
             <div>
@@ -1910,28 +2068,31 @@ function BlockedTab({
           </div>
 
           <div className="grid grid-cols-1 gap-2">
-            <button
+            <Button
+              variant="outline"
+              size="sm"
               onClick={() => onViewTimeline(session)}
-              className="inline-flex items-center justify-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-2 text-xs font-medium text-indigo-700 hover:bg-indigo-100"
             >
               <BarChart3 className="h-3.5 w-3.5" /> View Violation Timeline
-            </button>
+            </Button>
 
             <div className="grid grid-cols-2 gap-2">
-              <button
+              <Button
+                variant="success"
+                size="sm"
                 onClick={() => onAllow(session.sessionId)}
                 disabled={actionPending}
-                className="inline-flex items-center justify-center gap-1 rounded-lg bg-green-600 px-3 py-2 text-xs font-medium text-white hover:bg-green-700 disabled:opacity-50"
               >
                 <CheckCircle className="h-3.5 w-3.5" /> Allow Reattempt
-              </button>
-              <button
+              </Button>
+              <Button
+                variant="danger"
+                size="sm"
                 onClick={() => onDeny(session.sessionId)}
                 disabled={actionPending}
-                className="inline-flex items-center justify-center gap-1 rounded-lg bg-red-600 px-3 py-2 text-xs font-medium text-white hover:bg-red-700 disabled:opacity-50"
               >
                 <XCircle className="h-3.5 w-3.5" /> Deny Permanently
-              </button>
+              </Button>
             </div>
           </div>
         </div>
@@ -2013,10 +2174,16 @@ function LogsTab({ logs, loading }) {
   if (loading) return <LoadingSpinner />;
   const violations = logs || [];
   if (!violations.length)
-    return <EmptyState message="No violation logs for this assessment." />;
+    return (
+      <EmptyState
+        icon={History}
+        title="No violation logs"
+        description="No violations have been recorded for this assessment."
+      />
+    );
 
   return (
-    <div className="rounded-xl border border-gray-200 bg-white overflow-hidden">
+    <div className="rounded-2xl border border-gray-200 bg-white overflow-hidden">
       <div className="overflow-auto max-h-150">
         <table className="min-w-full divide-y divide-gray-100">
           <thead className="bg-gray-50 sticky top-0">
@@ -2094,37 +2261,39 @@ function AlertBanner({ alerts, onClear }) {
   const latestAlerts = alerts.slice(0, 5);
 
   return (
-    <div className="rounded-xl border border-red-200 bg-red-50 overflow-hidden">
-      <div className="flex items-center justify-between px-4 py-2 bg-red-100 border-b border-red-200">
+    <div className="overflow-hidden rounded-2xl border border-red-200 bg-white shadow-sm">
+      <div className="flex items-center justify-between border-b border-red-100 bg-red-50 px-4 py-2.5">
         <div className="flex items-center gap-2 text-sm font-medium text-red-800">
-          <AlertTriangle className="h-4 w-4" />
+          <span className="flex h-6 w-6 items-center justify-center rounded-full bg-red-100">
+            <AlertTriangle className="h-3.5 w-3.5 text-red-600" />
+          </span>
           Real-time Alerts ({alerts.length})
         </div>
         <button
           onClick={onClear}
-          className="text-xs text-red-600 hover:text-red-800 underline"
+          className="text-xs font-medium text-red-600 hover:text-red-800 underline underline-offset-2"
         >
           Clear
         </button>
       </div>
-      <div className="divide-y divide-red-100 max-h-40 overflow-auto">
+      <div className="max-h-40 divide-y divide-gray-100 overflow-auto">
         {latestAlerts.map((alert) => (
           <div
             key={alert.id}
             className="flex items-center gap-3 px-4 py-2 text-xs"
           >
             <SeverityDot severity={alert.severity} />
-            <span className="font-medium text-red-800">
+            <span className="font-semibold text-gray-800">
               {alert.studentName}
             </span>
-            <span className="font-mono text-red-700">
+            <Badge variant="red" className="text-[10px]">
               {alert.violationLabel ||
                 prettifyViolationType(alert.violationType)}
-            </span>
-            <span className="text-red-500 truncate flex-1">
+            </Badge>
+            <span className="flex-1 truncate text-gray-500">
               {alert.details}
             </span>
-            <span className="text-red-400 whitespace-nowrap">
+            <span className="whitespace-nowrap text-gray-400">
               {alert.timestamp.toLocaleTimeString()}
             </span>
           </div>
@@ -2135,30 +2304,6 @@ function AlertBanner({ alerts, onClear }) {
 }
 
 // ─── Tiny UI Helpers ─────────────────────────────────────────
-
-function StatCard({ icon, label, value, color }) {
-  const colors = {
-    indigo: "bg-indigo-50 text-indigo-600",
-    blue: "bg-blue-50 text-blue-600",
-    red: "bg-red-50 text-red-600",
-    yellow: "bg-yellow-50 text-yellow-600",
-    green: "bg-green-50 text-green-600",
-  };
-
-  return (
-    <div className="rounded-xl border border-gray-200 bg-white p-4 shadow-sm">
-      <div className="flex items-center gap-3">
-        <div className={`rounded-lg p-2 ${colors[color]}`}>
-          {createElement(icon, { className: "h-5 w-5" })}
-        </div>
-        <div>
-          <p className="text-2xl font-bold text-gray-900">{value}</p>
-          <p className="text-xs text-gray-500">{label}</p>
-        </div>
-      </div>
-    </div>
-  );
-}
 
 function FeedPlaceholder({ label, icon }) {
   return (
@@ -2175,15 +2320,6 @@ function LiveDot() {
       <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-green-400 opacity-75" />
       <span className="relative inline-flex rounded-full h-2 w-2 bg-green-500" />
     </span>
-  );
-}
-
-function EmptyState({ message }) {
-  return (
-    <div className="text-center py-16 text-gray-500">
-      <Users className="mx-auto h-10 w-10 mb-3 text-gray-300" />
-      <p className="text-sm">{message}</p>
-    </div>
   );
 }
 

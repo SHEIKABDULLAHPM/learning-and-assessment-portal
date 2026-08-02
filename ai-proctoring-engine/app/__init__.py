@@ -32,6 +32,8 @@ def _configure_runtime_env() -> None:
     os.environ.setdefault("TF_FORCE_GPU_ALLOW_GROWTH", "true")
     os.environ.setdefault("CUDA_MODULE_LOADING", "LAZY")
     os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "max_split_size_mb:128")
+    os.environ.setdefault("FACE_DETECTOR_FALLBACK_BACKEND", config.FACE_DETECTOR_FALLBACK_BACKEND)
+    os.environ.setdefault("FACE_DETECTION_RETRY_ENHANCE", "true" if config.FACE_DETECTION_RETRY_ENHANCE else "false")
 
 
 def _log_gpu_diagnostics() -> None:
@@ -112,6 +114,9 @@ def create_app() -> Flask:
         "face_verify_interval": config.FACE_VERIFY_INTERVAL,
         "head_pose_interval": config.HEAD_POSE_INTERVAL,
         "face_match_threshold": config.FACE_MATCH_THRESHOLD,
+        "continuous_profile_match": config.CONTINUOUS_PROFILE_MATCH_ENABLED,
+        "identity_mismatch_consecutive_frames": config.IDENTITY_MISMATCH_CONSECUTIVE_FRAMES,
+        "identity_mismatch_severity": config.IDENTITY_MISMATCH_SEVERITY,
         "head_pose_threshold": config.HEAD_POSE_THRESHOLD,
         "eye_closed_threshold": config.EYE_CLOSED_THRESHOLD,
         "noise_threshold": config.NOISE_THRESHOLD,

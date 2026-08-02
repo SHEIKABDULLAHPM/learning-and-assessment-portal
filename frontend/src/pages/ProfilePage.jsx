@@ -16,7 +16,7 @@ import {
 } from '../features/user/userService';
 import api from '../lib/axios';
 import { SkeletonCard } from '../components/common/SkeletonCard';
-import EmptyState from '../components/common/EmptyState';
+import EmptyState from '../components/ui/EmptyState';
 import LoadingSpinner from '../components/common/LoadingSpinner';
 import Modal from '../components/ui/Modal';
 import { toast } from 'react-hot-toast';
@@ -24,7 +24,7 @@ import ConfirmDialog from '../components/common/ConfirmDialog';
 
 const TABS = [
   { id: 'info', label: 'Basic Info', roles: ['STUDENT', 'INSTRUCTOR', 'ADMIN'], icon: User },
-  { id: 'coding', label: 'Coding Profiles', roles: ['STUDENT', 'INSTRUCTOR', 'ADMIN'], icon: Code2 },
+  { id: 'coding', label: 'Coding Profiles', roles: ['STUDENT'], icon: Code2 },
   { id: 'settings', label: 'Settings', roles: ['STUDENT', 'INSTRUCTOR', 'ADMIN'], icon: Settings },
 ];
 
@@ -49,7 +49,7 @@ export default function ProfilePage() {
 
   const { data: profile, isLoading } = useQuery({ queryKey: ['profile'], queryFn: getProfile });
   useEffect(() => { setAvatarError(false); }, [profile?.avatarUrl]);
-  const { data: coding, isLoading: codingLoading } = useQuery({ queryKey: ['coding-profile'], queryFn: getCodingProfile, enabled: !!profile });
+  const { data: coding, isLoading: codingLoading } = useQuery({ queryKey: ['coding-profile'], queryFn: getCodingProfile, enabled: profile?.role === 'STUDENT' });
   const { data: sessionsData, isLoading: sessionsLoading } = useQuery({ queryKey: ['active-sessions'], queryFn: getActiveSessions, enabled: activeTab === 'settings' });
 
   const role = profile?.role || authUser?.role || '';
@@ -555,7 +555,7 @@ export default function ProfilePage() {
         ) : (
           <div className="p-6">
             <EmptyState icon={Code2} title="No LeetCode profile"
-              message="Connect your LeetCode account to display your problem-solving stats here."
+              description="Connect your LeetCode account to display your problem-solving stats here."
               action={<button onClick={openCodingEdit}
                 className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium bg-gray-900 text-white rounded-lg hover:bg-gray-800 transition-colors">
                 <Plus className="h-4 w-4" /> Connect LeetCode</button>} />
@@ -741,7 +741,7 @@ export default function ProfilePage() {
         ) : (
           <div className="p-6">
             <EmptyState icon={Github} title="No GitHub profile"
-              message="Connect your GitHub account to display your coding stats here."
+              description="Connect your GitHub account to display your coding stats here."
               action={<button onClick={openCodingEdit}
                 className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium bg-gray-900 text-white rounded-lg hover:bg-gray-800 transition-colors">
                 <Plus className="h-4 w-4" /> Connect GitHub</button>} />

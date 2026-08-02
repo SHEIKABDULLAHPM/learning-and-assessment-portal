@@ -19,11 +19,35 @@ public class AssessmentResultResponse {
     private Double totalScore;
     private Double maxScore;
     private Double percentage;
+    private Boolean passed;
+    private Integer passMarks;
+    private Integer attemptNumber;
+    private Integer attemptLimit;
+    private String resultVisibility;   // IMMEDIATE | MANUAL
+    private Boolean published;
     private Boolean codeReviewEligible;
     private String reviewStatus;
     private String instructorFeedback;
-    private LocalDateTime completedAt;
+    private LocalDateTime completedAt;   // submission time
+    private Long durationSeconds;
+    private ExecutionSummary executionSummary;
+    private ProctoringDetailsDto proctoring;
     private List<QuestionSubmissionDetail> questionDetails;
+
+    @Data
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class ExecutionSummary {
+        private Integer totalQuestions;
+        private Integer answeredQuestions;
+        private Integer totalTestCases;
+        private Integer passedTestCases;
+        private Integer fullyPassed;
+        private Integer partiallyPassed;
+        private Integer failed;
+        private Double accuracyPercent;
+    }
 
     @Data
     @Builder

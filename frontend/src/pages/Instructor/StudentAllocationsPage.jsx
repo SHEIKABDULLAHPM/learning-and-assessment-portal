@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
-import { useParams, Link } from 'react-router-dom';
+import { useParams } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, Users, Calendar, MapPin, Clock, UserCheck, UserX, Trash2, Save, Plus } from 'lucide-react';
+import { Users, Calendar, MapPin, Clock, UserCheck, UserX, Trash2, Save, Plus } from 'lucide-react';
 import {
   getAssessmentSlots,
   updateAssessmentSlot,
@@ -12,6 +12,7 @@ import {
 import api from '../../lib/axios';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
 import ConfirmDialog from '../../components/common/ConfirmDialog';
+import PageHeader from '../../components/common/PageHeader';
 import toast from 'react-hot-toast';
 
 export default function StudentAllocationsPage() {
@@ -108,18 +109,14 @@ export default function StudentAllocationsPage() {
 
   return (
     <div className="space-y-6">
-      {/* Header */}
-      <div>
-        <Link
-          to="/instructor/assessments"
-          className="inline-flex items-center text-sm text-gray-500 hover:text-gray-900 mb-4"
-        >
-          <ArrowLeft className="h-4 w-4 mr-1" /> Back to Assessments
-        </Link>
-        <h1 className="text-2xl font-bold text-gray-900">Student Allocations</h1>
+      <PageHeader
+        title="Student Allocations"
+        backTo="/instructor/assessments"
+        backLabel="Back to Assessments"
+      >
         {assessment && (
-          <div className="flex flex-wrap items-center gap-4 mt-2 text-sm text-gray-500">
-            <span className="font-medium text-gray-700">{assessment.title}</span>
+          <div className="flex flex-wrap items-center gap-4 mt-1 text-sm text-gray-600">
+            <span className="font-semibold text-gray-800">{assessment.title}</span>
             {assessment.scheduledAt && (
               <span className="inline-flex items-center gap-1">
                 <Calendar className="h-3.5 w-3.5" />
@@ -138,12 +135,12 @@ export default function StudentAllocationsPage() {
             )}
           </div>
         )}
-      </div>
+      </PageHeader>
 
       {/* Summary cards */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
         <div className="bg-white rounded-lg border border-gray-200 p-4 text-center">
-          <p className="text-2xl font-bold text-blue-600">{slots.length}</p>
+          <p className="text-2xl font-bold text-indigo-600">{slots.length}</p>
           <p className="text-xs text-gray-500">Total Booked</p>
         </div>
         <div className="bg-white rounded-lg border border-gray-200 p-4 text-center">
@@ -189,7 +186,7 @@ export default function StudentAllocationsPage() {
           <button
             onClick={handleCreateBooking}
             disabled={createMutation.isPending}
-            className="inline-flex items-center justify-center gap-1.5 px-3 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50 text-sm"
+            className="inline-flex items-center justify-center gap-1.5 px-3 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 disabled:opacity-50 text-sm"
           >
             <Plus className="h-4 w-4" /> Create
           </button>
@@ -231,8 +228,8 @@ export default function StudentAllocationsPage() {
           <p className="text-gray-500">No students have booked slots yet.</p>
         </div>
       ) : (
-        <div className="bg-white rounded-xl border border-gray-200 overflow-hidden">
-          <table className="w-full">
+        <div className="bg-white rounded-xl border border-gray-200 overflow-x-auto">
+          <table className="w-full min-w-[720px]">
             <thead className="bg-gray-50 border-b border-gray-200">
               <tr>
                 <th className="px-5 py-3 text-left text-xs font-semibold text-gray-500 uppercase">#</th>
@@ -252,8 +249,8 @@ export default function StudentAllocationsPage() {
                   <td className="px-5 py-3 text-sm text-gray-400">{idx + 1}</td>
                   <td className="px-5 py-3">
                     <div className="flex items-center gap-2">
-                      <div className="h-8 w-8 rounded-full bg-blue-100 flex items-center justify-center">
-                        <span className="text-xs font-semibold text-blue-600">
+                      <div className="h-8 w-8 rounded-full bg-indigo-100 flex items-center justify-center">
+                        <span className="text-xs font-semibold text-indigo-600">
                           {(slot.student?.fullName || slot.student?.email || 'S').charAt(0).toUpperCase()}
                         </span>
                       </div>

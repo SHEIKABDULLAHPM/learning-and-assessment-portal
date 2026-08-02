@@ -1,19 +1,20 @@
 import { Link } from 'react-router-dom';
 import {
-  CheckCircle, ArrowLeft, Loader2, Clock, ChevronLeft, ChevronRight, Code,
+  CheckCircle2, ArrowLeft, Loader2, Clock, ChevronLeft, ChevronRight, Code,
 } from 'lucide-react';
-import { formatTime } from '../../lib/utils';
+import { formatTime, cn } from '../../lib/utils';
+import Button from '../ui/Button';
 
 /** Code block component for displaying code snippets in questions */
 function CodeBlock({ code }) {
   if (!code) return null;
   return (
-    <div className="my-4 rounded-lg overflow-hidden border border-gray-700">
-      <div className="flex items-center gap-2 px-4 py-2 bg-gray-800 border-b border-gray-700">
-        <Code className="h-3.5 w-3.5 text-gray-400" />
-        <span className="text-xs font-medium text-gray-400">Code</span>
+    <div className="my-4 rounded-xl overflow-hidden border border-gray-200">
+      <div className="flex items-center gap-2 px-4 py-2 bg-slate-800 border-b border-slate-700">
+        <Code className="h-3.5 w-3.5 text-slate-400" />
+        <span className="text-xs font-medium text-slate-400">Code</span>
       </div>
-      <pre className="bg-gray-900 text-gray-100 p-4 overflow-x-auto text-sm leading-relaxed">
+      <pre className="bg-slate-900 text-slate-100 p-4 overflow-x-auto text-sm leading-relaxed">
         <code className="font-mono whitespace-pre">{code}</code>
       </pre>
     </div>
@@ -62,14 +63,14 @@ export default function QuizInProgress({
   };
 
   return (
-    <div className="min-h-screen bg-gray-50 flex flex-col">
+    <div className="min-h-screen bg-slate-50 flex flex-col">
       {/* Sticky top bar */}
       <div className="bg-white border-b border-gray-200 px-4 sm:px-6 py-3 sticky top-0 z-10 shadow-sm">
         <div className="max-w-2xl mx-auto flex items-center justify-between">
           <div className="flex items-center gap-3">
             <Link
               to={`/student/courses/${courseId}/learn`}
-              className="text-gray-400 hover:text-gray-600 transition-colors"
+              className="p-1.5 rounded-lg text-gray-400 hover:text-gray-700 hover:bg-gray-100 transition-colors"
             >
               <ArrowLeft className="h-5 w-5" />
             </Link>
@@ -80,12 +81,15 @@ export default function QuizInProgress({
               </p>
             </div>
           </div>
-          <div className="flex items-center gap-4">
-            <span className="text-xs font-medium text-gray-500 bg-gray-100 px-2.5 py-1 rounded-full">
+          <div className="flex items-center gap-3">
+            <span className={cn(
+              'text-xs font-semibold px-2.5 py-1 rounded-full',
+              answeredCount === questions.length ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-gray-600'
+            )}>
               {answeredCount}/{questions.length} answered
             </span>
-            <div className="text-sm text-gray-500 flex items-center gap-1">
-              <Clock className="h-4 w-4" /> {formatTime(timeElapsed)}
+            <div className="text-sm text-gray-500 flex items-center gap-1 font-medium">
+              <Clock className="h-4 w-4 text-indigo-500" /> {formatTime(timeElapsed)}
             </div>
           </div>
         </div>
@@ -93,7 +97,7 @@ export default function QuizInProgress({
         <div className="max-w-2xl mx-auto mt-2">
           <div className="h-1.5 bg-gray-100 rounded-full overflow-hidden">
             <div
-              className="h-full bg-gray-900 rounded-full transition-all duration-500 ease-out"
+              className="h-full bg-gradient-to-r from-indigo-500 to-violet-600 rounded-full transition-all duration-500 ease-out"
               style={{ width: `${progress}%` }}
             />
           </div>
@@ -103,21 +107,25 @@ export default function QuizInProgress({
       {/* Question dots navigation */}
       <div className="bg-white border-b border-gray-100 px-4 py-3">
         <div className="max-w-2xl mx-auto flex items-center justify-center gap-2 flex-wrap">
-          {questions.map((q, idx) => (
-            <button
-              key={q.questionId}
-              onClick={() => setCurrentQuestionIndex(idx)}
-              className={`w-8 h-8 rounded-full text-xs font-bold transition-all duration-200 ${
-                idx === currentQuestionIndex
-                  ? 'bg-gray-900 text-white scale-110 shadow-md'
-                  : selectedAnswers[q.questionId]
-                  ? 'bg-gray-300 text-gray-700 hover:bg-gray-400'
-                  : 'bg-gray-100 text-gray-400 hover:bg-gray-200'
-              }`}
-            >
-              {idx + 1}
-            </button>
-          ))}
+          {questions.map((q, idx) => {
+            const isAnswered = !!selectedAnswers[q.questionId];
+            return (
+              <button
+                key={q.questionId}
+                onClick={() => setCurrentQuestionIndex(idx)}
+                className={cn(
+                  'w-8 h-8 rounded-full text-xs font-bold transition-all duration-200',
+                  idx === currentQuestionIndex
+                    ? 'bg-indigo-600 text-white scale-110 shadow-md shadow-indigo-600/30'
+                    : isAnswered
+                    ? 'bg-indigo-100 text-indigo-700 hover:bg-indigo-200'
+                    : 'bg-gray-100 text-gray-400 hover:bg-gray-200'
+                )}
+              >
+                {idx + 1}
+              </button>
+            );
+          })}
         </div>
       </div>
 
@@ -126,11 +134,11 @@ export default function QuizInProgress({
         <div className="max-w-2xl w-full">
           <div
             key={currentQuestion.questionId}
-            className="bg-white rounded-2xl border-2 border-gray-200 p-8 shadow-sm transition-all duration-300"
+            className="bg-white rounded-2xl border border-gray-200 p-8 shadow-sm animate-fadeIn"
           >
             {/* Question header */}
             <div className="flex items-start gap-4 mb-2">
-              <span className="inline-flex items-center justify-center w-10 h-10 rounded-full text-sm font-bold shrink-0 bg-gray-200 text-gray-700">
+              <span className="inline-flex items-center justify-center w-10 h-10 rounded-xl text-sm font-bold shrink-0 bg-indigo-600 text-white shadow-md shadow-indigo-600/25">
                 {currentQuestionIndex + 1}
               </span>
               <p className="text-gray-800 font-semibold text-lg leading-relaxed pt-1">
@@ -155,21 +163,23 @@ export default function QuizInProgress({
                   <button
                     key={optKey}
                     onClick={() => onSelect(currentQuestion.questionId, optKey)}
-                    className={`w-full text-left px-5 py-4 rounded-xl border-2 transition-all duration-200 text-sm font-medium flex items-center gap-3 ${
+                    className={cn(
+                      'w-full text-left px-5 py-4 rounded-xl border-2 transition-all duration-200 text-sm font-medium flex items-center gap-3',
                       isSelected
-                        ? 'border-gray-900 bg-gray-50 text-gray-900 shadow-sm scale-[1.01]'
-                        : 'border-gray-200 hover:border-gray-400 hover:bg-gray-50 text-gray-700'
-                    }`}
+                        ? 'border-indigo-600 bg-indigo-50/50 text-gray-900 shadow-sm'
+                        : 'border-gray-200 hover:border-indigo-300 hover:bg-gray-50 text-gray-700'
+                    )}
                   >
                     <span
-                      className={`inline-flex items-center justify-center w-8 h-8 rounded-lg font-bold text-xs shrink-0 ${
-                        isSelected ? 'bg-gray-900 text-white' : 'bg-gray-100 text-gray-600'
-                      }`}
+                      className={cn(
+                        'inline-flex items-center justify-center w-8 h-8 rounded-lg font-bold text-xs shrink-0 transition-colors',
+                        isSelected ? 'bg-indigo-600 text-white' : 'bg-gray-100 text-gray-600'
+                      )}
                     >
                       {optKey}
                     </span>
                     <span className="flex-1">{value}</span>
-                    {isSelected && <CheckCircle className="h-5 w-5 text-gray-900 shrink-0" />}
+                    {isSelected && <CheckCircle2 className="h-5 w-5 text-indigo-600 shrink-0" />}
                   </button>
                 );
               })}
@@ -179,45 +189,37 @@ export default function QuizInProgress({
       </div>
 
       {/* Sticky bottom navigation bar */}
-      <div className="sticky bottom-0 bg-white border-t border-gray-200 px-4 sm:px-6 py-4 shadow-lg">
+      <div className="sticky bottom-0 bg-white border-t border-gray-200 px-4 sm:px-6 py-4 shadow-[0_-4px_12px_rgba(0,0,0,0.05)]">
         <div className="max-w-2xl mx-auto flex items-center justify-between">
-          <button
+          <Button
+            variant="secondary"
+            size="md"
             onClick={goToPrev}
             disabled={isFirstQuestion}
-            className="inline-flex items-center px-4 py-2.5 border border-gray-200 text-gray-600 rounded-xl hover:bg-gray-50 font-medium text-sm disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
           >
             <ChevronLeft className="h-4 w-4 mr-1" /> Previous
-          </button>
+          </Button>
 
           <p className="text-sm text-gray-400 font-medium">
             {currentQuestionIndex + 1} / {questions.length}
           </p>
 
           {isLastQuestion ? (
-            <button
+            <Button
               onClick={onSubmit}
               disabled={answeredCount === 0 || submitting}
-              className="inline-flex items-center px-6 py-2.5 bg-gray-900 text-white rounded-xl hover:bg-gray-800 font-semibold text-sm disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+              loading={submitting}
             >
-              {submitting ? (
+              {submitting ? 'Submitting...' : (
                 <>
-                  <Loader2 className="inline animate-spin h-4 w-4 mr-2" />
-                  Submitting...
-                </>
-              ) : (
-                <>
-                  Submit Quiz <CheckCircle className="h-4 w-4 ml-2" />
+                  Submit Quiz <CheckCircle2 className="h-4 w-4 ml-1" />
                 </>
               )}
-            </button>
+            </Button>
           ) : (
-            <button
-              onClick={goToNext}
-              disabled={!currentAnswered}
-              className="inline-flex items-center px-5 py-2.5 bg-gray-900 text-white rounded-xl hover:bg-gray-800 font-semibold text-sm disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
-            >
+            <Button onClick={goToNext} disabled={!currentAnswered}>
               Next <ChevronRight className="h-4 w-4 ml-1" />
-            </button>
+            </Button>
           )}
         </div>
       </div>

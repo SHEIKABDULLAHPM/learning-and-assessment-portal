@@ -20,9 +20,11 @@ import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.nio.file.StandardCopyOption;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.*;
@@ -201,16 +203,54 @@ public class ProfileController {
         }
     }
 
+    private static final long MAX_AVATAR_BYTES = 2L * 1024 * 1024;
+
+    /**
+     * Detect a safe raster image type from its magic bytes. We deliberately reject
+     * SVG and anything that can carry embedded HTML/scripts (stored-XSS when served
+     * under the permitAll /uploads/** path).
+     */
+    private String detectImageExtension(byte[] magic) {
+        if (magic.length >= 3 && (magic[0] & 0xff) == 0xFF && (magic[1] & 0xff) == 0xD8 && (magic[2] & 0xff) == 0xFF) {
+            return ".jpg";
+        }
+        if (magic.length >= 8 && (magic[0] & 0xff) == 0x89 && magic[1] == 'P' && magic[2] == 'N' && magic[3] == 'G'
+                && (magic[4] & 0xff) == 0x0D && (magic[5] & 0xff) == 0x0A && (magic[6] & 0xff) == 0x1A && (magic[7] & 0xff) == 0x0A) {
+            return ".png";
+        }
+        if (magic.length >= 6 && magic[0] == 'G' && magic[1] == 'I' && magic[2] == 'F'
+                && (magic[3] & 0xff) >= '0' && (magic[3] & 0xff) <= '9') {
+            return ".gif";
+        }
+        if (magic.length >= 12 && magic[0] == 'R' && magic[1] == 'I' && magic[2] == 'F' && magic[3] == 'F'
+                && magic[8] == 'W' && magic[9] == 'E' && magic[10] == 'B' && magic[11] == 'P') {
+            return ".webp";
+        }
+        return null;
+    }
+
     @PostMapping("/me/avatar")
     public ResponseEntity<?> uploadAvatar(@RequestParam("file") MultipartFile file,
                                            HttpServletRequest request) {
         if (file.isEmpty()) {
             return ResponseEntity.badRequest().body(Map.of("message", "File is required"));
         }
+        if (file.getSize() > MAX_AVATAR_BYTES) {
+            return ResponseEntity.badRequest().body(Map.of("message", "Image must be 2 MB or smaller"));
+        }
 
-        String contentType = file.getContentType();
-        if (contentType == null || !contentType.startsWith("image/")) {
-            return ResponseEntity.badRequest().body(Map.of("message", "Only image files are allowed"));
+        // Never trust the client-reported content type or filename for security
+        // decisions — verify the actual bytes.
+        byte[] magic;
+        try (InputStream in = file.getInputStream()) {
+            magic = in.readNBytes(16);
+        } catch (IOException e) {
+            return ResponseEntity.badRequest().body(Map.of("message", "Could not read the file"));
+        }
+        String extension = detectImageExtension(magic);
+        if (extension == null) {
+            return ResponseEntity.badRequest()
+                    .body(Map.of("message", "Unsupported image type. Allowed: JPEG, PNG, GIF, WebP."));
         }
 
         try {
@@ -220,14 +260,11 @@ public class ProfileController {
                 Files.createDirectories(uploadPath);
             }
 
-            String extension = "";
-            String originalName = file.getOriginalFilename();
-            if (originalName != null && originalName.contains(".")) {
-                extension = originalName.substring(originalName.lastIndexOf("."));
-            }
             String filename = "avatar_" + user.getUserId() + "_" + UUID.randomUUID() + extension;
             Path filePath = uploadPath.resolve(filename);
-            Files.copy(file.getInputStream(), filePath);
+            try (InputStream in = file.getInputStream()) {
+                Files.copy(in, filePath, StandardCopyOption.REPLACE_EXISTING);
+            }
 
             String avatarUrl = "/uploads/avatars/" + filename;
             user.setAvatarUrl(avatarUrl);
@@ -373,7 +410,13 @@ public class ProfileController {
         long totalTaken = results.size();
         double avgScore = results.stream().mapToDouble(AssessmentResult::getPercentage).average().orElse(0);
         double highestScore = results.stream().mapToDouble(AssessmentResult::getPercentage).max().orElse(0);
-        long passed = results.stream().filter(r -> r.getPercentage() >= 40).count();
+        // Each assessment defines its own passMarks; pass = score >= that assessment's passMarks.
+        long passed = results.stream()
+                .filter(r -> r.getAssessment() != null
+                        && r.getPercentage() != null
+                        && r.getPercentage() >= r.getAssessment().getPassMarks()
+                                .doubleValue())
+                .count();
         double passRate = totalTaken > 0 ? (passed * 100.0 / totalTaken) : 0;
         int totalAttempts = results.stream().mapToInt(AssessmentResult::getAttemptNumber).sum();
 
@@ -451,7 +494,9 @@ public class ProfileController {
         long completedCourses = enrollments.stream().filter(CourseEnrollment::getCompleted).count();
 
         List<QuizAttempt> quizAttempts = quizAttemptRepository.findByStudent_UserIdOrderByAttemptDateDesc(user.getUserId());
-        long passingQuizAttempts = quizAttempts.stream().filter(a -> a.getPercentage() != null && a.getPercentage() >= 40).count();
+        // Canonical quiz pass threshold — must match QuizService (percentage >= 50).
+        long passingQuizAttempts = quizAttempts.stream()
+                .filter(a -> a.getPercentage() != null && a.getPercentage() >= 50).count();
 
         Set<String> completedDates = quizAttempts.stream()
                 .filter(a -> a.getAttemptDate() != null)

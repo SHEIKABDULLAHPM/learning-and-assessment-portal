@@ -1,12 +1,23 @@
-export default function EmptyState({ icon: Icon, title, description, action }) {
+import { cn } from '../../lib/utils';
+
+export default function EmptyState({ icon: Icon, title, description, action, className }) {
   return (
-    <div className="text-center py-16 px-6 bg-white rounded-xl border-2 border-dashed border-gray-200">
-      {Icon && <Icon className="mx-auto h-14 w-14 text-gray-300 mb-4" />}
-      <h3 className="text-base font-semibold text-gray-900">{title}</h3>
-      {description && (
-        <p className="mt-1 text-sm text-gray-500 max-w-sm mx-auto">{description}</p>
+    <div
+      className={cn(
+        'text-center py-16 px-6 bg-white rounded-2xl border border-dashed border-gray-300 animate-fadeIn',
+        className
       )}
-      {action && <div className="mt-6">{action}</div>}
+    >
+      {Icon && (
+        <div className="mx-auto h-16 w-16 rounded-2xl bg-gradient-to-br from-indigo-50 to-violet-50 flex items-center justify-center mb-5">
+          <Icon className="h-8 w-8 text-indigo-400" />
+        </div>
+      )}
+      <h3 className="text-lg font-semibold text-gray-900">{title}</h3>
+      {description && (
+        <p className="mt-1.5 text-sm text-gray-500 max-w-sm mx-auto leading-relaxed">{description}</p>
+      )}
+      {action && <div className="mt-6 flex justify-center">{action}</div>}
     </div>
   );
 }

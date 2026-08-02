@@ -8,13 +8,14 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
-import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 @RestController
 @RequestMapping("/api/admin")
@@ -46,21 +47,6 @@ public class AdminController {
             "totalCourses", courseRepository.count(),
             "totalAssessments", assessmentRepository.count(),
             "totalEnrollments", courseEnrollmentRepository.count()
-        );
-    }
-
-    @GetMapping("/instructor/dashboard/stats")
-    public Map<String, Object> getInstructorDashboardStats(
-            @AuthenticationPrincipal org.springframework.security.core.userdetails.UserDetails userDetails) {
-        String email = userDetails.getUsername();
-        List<Course> myCourses = courseRepository.findByInstructor_Email(email);
-        long totalStudents = 0;
-        for (Course c : myCourses) {
-            totalStudents += courseEnrollmentRepository.countByCourse_CourseId(c.getCourseId());
-        }
-        return Map.of(
-            "totalCourses", myCourses.size(),
-            "totalStudents", totalStudents
         );
     }
 
@@ -142,7 +128,22 @@ public class AdminController {
         courseEnrollmentRepository.deleteByStudent_UserId(userId);
         assessmentSubmissionRepository.deleteByStudent_UserId(userId);
         assessmentResultRepository.deleteByStudent_UserId(userId);
+        Set<Long> affectedAssessmentIds = assessmentSlotRepository
+                .findByStudent_UserIdOrderByBookedAtDesc(userId)
+                .stream()
+                .map(slot -> slot.getAssessment().getAssessmentId())
+                .collect(Collectors.toSet());
         assessmentSlotRepository.deleteByStudent_UserId(userId);
+        for (Long assessmentId : affectedAssessmentIds) {
+            assessmentRepository.findById(assessmentId).ifPresent(assessment -> {
+                assessment.setBookedSlots(
+                        (int) assessmentSlotRepository.countByAssessment_AssessmentIdAndStatusIn(assessmentId,
+                                List.of(AssessmentSlot.SlotStatus.BOOKED,
+                                        AssessmentSlot.SlotStatus.CONFIRMED,
+                                        AssessmentSlot.SlotStatus.IN_PROGRESS)));
+                assessmentRepository.save(assessment);
+            });
+        }
         proctoringViolationRepository.deleteBySession_Student_UserId(userId);
         proctoringSessionRepository.deleteByStudent_UserId(userId);
         codingProfileRepository.deleteByUser_UserId(userId);

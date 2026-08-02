@@ -1,11 +1,12 @@
-import { useParams, Link } from 'react-router-dom';
+import { useParams } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, Code2, Trash2, PlusCircle, Eye, EyeOff, Edit2 } from 'lucide-react';
+import { Code2, Trash2, PlusCircle, Eye, EyeOff, Edit2 } from 'lucide-react';
 import { getAssessmentQuestions, deleteAssessmentQuestion } from '../../features/assessment/assessmentService';
 import AssessmentCSVUpload from '../../components/instructor/AssessmentCSVUpload';
 import AssessmentQuestionModal from '../../components/instructor/AssessmentQuestionModal';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
 import ConfirmDialog from '../../components/common/ConfirmDialog';
+import PageHeader from '../../components/common/PageHeader';
 import toast from 'react-hot-toast';
 import { useState } from 'react';
 
@@ -42,30 +43,23 @@ export default function ManageAssessmentQuestionsPage() {
 
   return (
     <div className="space-y-6">
-      {/* Header */}
-      <div>
-        <Link
-          to="/instructor/assessments"
-          className="inline-flex items-center text-sm text-gray-500 hover:text-gray-900 mb-4"
-        >
-          <ArrowLeft className="h-4 w-4 mr-1" /> Back to Assessments
-        </Link>
-        <div className="flex items-center justify-between">
-          <div>
-            <h1 className="text-2xl font-bold text-gray-900">Assessment Questions</h1>
-            <p className="text-gray-500 text-sm mt-1">{questions.length} question(s) configured</p>
-          </div>
+      <PageHeader
+        title="Assessment Questions"
+        backTo="/instructor/assessments"
+        backLabel="Back to Assessments"
+        subtitle={`${questions.length} question(s) configured`}
+        actions={
           <button
             onClick={() => {
               setEditingQuestion(null);
               setShowQuestionModal(true);
             }}
-            className="inline-flex items-center gap-1.5 px-4 py-2 bg-blue-600 text-white text-sm font-medium rounded-lg hover:bg-blue-700 transition-colors"
+            className="inline-flex items-center gap-1.5 px-4 py-2 bg-indigo-600 text-white text-sm font-medium rounded-lg hover:bg-indigo-700 transition-colors"
           >
             <PlusCircle className="h-4 w-4" /> Add Question
           </button>
-        </div>
-      </div>
+        }
+      />
 
       {/* CSV Bulk Upload */}
       <AssessmentCSVUpload
@@ -76,7 +70,7 @@ export default function ManageAssessmentQuestionsPage() {
       />
 
       {/* Statistics */}
-      <div className="grid grid-cols-3 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         {['EASY', 'MEDIUM', 'HARD'].map((d) => {
           const count = questions.filter((q) => q.difficulty === d).length;
           return (
@@ -113,7 +107,7 @@ export default function ManageAssessmentQuestionsPage() {
                         setEditingQuestion(q);
                         setShowQuestionModal(true);
                       }}
-                      className="p-1.5 text-gray-400 hover:text-blue-600 hover:bg-blue-50 rounded-lg"
+                      className="p-1.5 text-gray-400 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg"
                     >
                       <Edit2 className="h-4 w-4" />
                     </button>
@@ -189,7 +183,7 @@ export default function ManageAssessmentQuestionsPage() {
 
                 {/* Sample I/O Preview */}
                 {(q.sampleInput || q.sampleOutput) && (
-                  <div className="grid grid-cols-2 gap-3 mt-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-2">
                     {q.sampleInput && (
                       <div className="bg-gray-50 rounded-lg p-3">
                         <p className="text-xs font-medium text-gray-400 mb-1">Sample Input</p>

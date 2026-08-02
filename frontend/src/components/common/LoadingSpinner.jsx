@@ -23,8 +23,10 @@ export default function LoadingSpinner({
 
   return (
     <div className={cn('flex flex-col items-center justify-center', className)}>
-      {createElement(Icon, { className: cn(sizes[size], 'text-blue-600 animate-pulse mb-3') })}
-      {message && <p className="text-gray-500 text-sm">{message}</p>}
+      <div className="relative">
+        {createElement(Icon, { className: cn(sizes[size], 'text-indigo-600 animate-spin') })}
+      </div>
+      {message && <p className="mt-3 text-sm font-medium text-gray-500">{message}</p>}
     </div>
   );
 }

@@ -10,7 +10,6 @@ import CoursePlayerPage from '../pages/Student/CoursePlayerPage';
 import InstructorLayout from '../features/instructor/InstructorLayout';
 import InstructorDashboard from '../pages/Instructor/InstructorDashboard';
 import MyCoursesPage from '../pages/Instructor/MyCoursesPage';
-import CreateCourseForm from '../pages/Instructor/CreateCourseForm';
 import CourseManagerPage from '../pages/Instructor/CourseManagerPage';
 import EditCoursePage from '../pages/Instructor/EditCoursePage';
 import StudentQuizPage from '../pages/Student/StudentQuizPage';
@@ -32,6 +31,7 @@ import ExamSecuritySettingsPage from '../pages/Instructor/ExamSecuritySettingsPa
 import ManageAssessmentQuestionsPage from '../pages/Instructor/ManageAssessmentQuestionsPage';
 import StudentAllocationsPage from '../pages/Instructor/StudentAllocationsPage';
 import AssessmentResultsPage from '../pages/Instructor/AssessmentResultsPage';
+import AssessmentReportPage from '../pages/Instructor/AssessmentReportPage';
 import ReviewSubmissionsPage from '../pages/Instructor/ReviewSubmissionsPage';
 
 // Proctoring pages
@@ -100,7 +100,6 @@ export default function AppRoutes() {
           <Route path="dashboard" element={<InstructorDashboard />} />
           <Route path="courses" element={<MyCoursesPage />} />
           <Route path="courses/:courseId" element={<CourseManagerPage />} />
-          <Route path="create-course" element={<CreateCourseForm />} />
           <Route path="edit-course/:courseId" element={<EditCoursePage />} />
           <Route path="practice" element={<PracticeProblemsPage />} />
           <Route path="assessments" element={<ManageAssessmentsPage />} />
@@ -110,6 +109,7 @@ export default function AppRoutes() {
           <Route path="assessments/:assessmentId/questions" element={<ManageAssessmentQuestionsPage />} />
           <Route path="assessments/:assessmentId/students" element={<StudentAllocationsPage />} />
           <Route path="assessments/:assessmentId/results" element={<AssessmentResultsPage />} />
+          <Route path="assessments/:assessmentId/report/:userId" element={<AssessmentReportPage />} />
           <Route path="assessments/reviews" element={<ReviewSubmissionsPage />} />
           <Route path="monitoring" element={<InstructorMonitorDashboard />} />
           <Route path="monitoring/:assessmentId" element={<InstructorMonitorDashboard />} />

@@ -96,7 +96,7 @@ export default function CourseManagerPage() {
             <CSVUploadToolbar courseId={courseId} onUploadSuccess={invalidate} />
             <button
               onClick={() => setModuleModalOpen(true)}
-              className="inline-flex items-center px-5 py-2.5 bg-blue-600 text-white rounded-lg hover:bg-blue-700 font-medium text-sm shadow-sm"
+              className="inline-flex items-center px-5 py-2.5 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 font-medium text-sm shadow-sm"
             >
               <Plus className="h-4 w-4 mr-2" /> Add Module
             </button>
@@ -119,11 +119,11 @@ export default function CourseManagerPage() {
             title="No modules yet"
             description="Start building your curriculum by adding a module or uploading a CSV file."
             action={
-              <div className="flex gap-3">
+              <div className="flex flex-wrap gap-3">
                 <button onClick={downloadCSVTemplate} className="inline-flex items-center px-4 py-2 border border-gray-300 text-gray-700 rounded-lg text-sm hover:bg-gray-50">
                   <Download className="h-4 w-4 mr-2" /> Download CSV Template
                 </button>
-                <button onClick={() => setModuleModalOpen(true)} className="inline-flex items-center px-4 py-2 bg-blue-600 text-white rounded-lg text-sm hover:bg-blue-700">
+                <button onClick={() => setModuleModalOpen(true)} className="inline-flex items-center px-4 py-2 bg-indigo-600 text-white rounded-lg text-sm hover:bg-indigo-700">
                   <Plus className="h-4 w-4 mr-2" /> Add First Module
                 </button>
               </div>
@@ -148,7 +148,9 @@ export default function CourseManagerPage() {
       </div>
 
       {/* Practice Problems Section */}
-      <PracticeProblemsSection />
+      <div className="mt-8">
+        <PracticeProblemsSection />
+      </div>
 
       {/* ===== MODALS ===== */}
       {isModuleModalOpen && (

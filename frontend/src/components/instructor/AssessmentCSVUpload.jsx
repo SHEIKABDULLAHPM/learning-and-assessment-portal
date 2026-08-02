@@ -174,7 +174,7 @@ export default function AssessmentCSVUpload({ assessmentId, onUploadSuccess }) {
 
           <div className="p-5">
             {/* Summary */}
-            <div className="grid grid-cols-3 gap-4 mb-4">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-4">
               <div className="text-center p-3 rounded-lg bg-gray-50">
                 <p className="text-xl font-bold text-gray-900">{report.totalRows}</p>
                 <p className="text-xs text-gray-500">Total Rows</p>

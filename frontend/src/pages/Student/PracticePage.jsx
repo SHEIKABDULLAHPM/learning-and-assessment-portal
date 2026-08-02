@@ -1,6 +1,7 @@
 import { useState, useCallback, useEffect } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Code2, Menu } from 'lucide-react';
+import { Code2, Menu, ArrowLeft } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import { getPracticeProblems } from '../../features/coding/practice';
 import { POPULAR_LANGUAGES } from '../../features/coding/codeService';
 import { useCodeExecution } from '../../hooks/useCodeExecution';
@@ -68,11 +69,11 @@ export default function PracticePage() {
   };
 
   if (isLoading) {
-    return <LoadingSpinner message="Loading practice problems..." className="h-screen bg-[#1e1e1e]" icon={Code2} />;
+    return <LoadingSpinner message="Loading practice problems..." className="h-screen bg-slate-50" icon={Code2} />;
   }
 
   return (
-    <div className="flex h-screen bg-[#1e1e1e] overflow-hidden">
+    <div className="flex h-screen bg-white overflow-hidden">
       {/* Problem Sidebar */}
       <ProblemSidebar
         problems={problems}
@@ -84,13 +85,33 @@ export default function PracticePage() {
 
       {/* Main content */}
       <main className="flex-1 flex flex-col h-full relative min-w-0">
-        {/* Mobile menu button */}
-        <button
-          onClick={() => setSidebarOpen(!sidebarOpen)}
-          className="absolute top-2 left-2 z-20 bg-[#333] p-1.5 rounded-md shadow-lg md:hidden"
-        >
-          <Menu className="h-4 w-4 text-gray-300" />
-        </button>
+        {/* Top bar */}
+        <div className="h-14 bg-white border-b border-gray-200 px-4 flex items-center justify-between gap-3 shrink-0">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              onClick={() => setSidebarOpen(!sidebarOpen)}
+              className="p-2 rounded-lg hover:bg-gray-100 text-gray-500 md:hidden -ml-1"
+              aria-label="Toggle problem list"
+            >
+              <Menu className="h-4 w-4" />
+            </button>
+            <Link
+              to="/student/dashboard"
+              className="hidden sm:inline-flex items-center text-sm font-medium text-gray-500 hover:text-indigo-600 transition-colors"
+            >
+              <ArrowLeft className="h-4 w-4 mr-1.5" /> Dashboard
+            </Link>
+            <div className="hidden sm:block h-5 w-px bg-gray-200" />
+            <h1 className="text-sm font-semibold text-gray-900 truncate">
+              {activeProblem?.title || 'Practice'}
+            </h1>
+          </div>
+          <div className="flex items-center gap-2">
+            <span className="text-[11px] font-medium text-gray-400 hidden md:inline">
+              Practice makes perfect
+            </span>
+          </div>
+        </div>
 
         {/* Split pane: problem description | code editor */}
         <div className="flex-1 flex min-h-0">
@@ -105,7 +126,7 @@ export default function PracticePage() {
           {/* Drag handle */}
           <div
             className={`w-1 cursor-col-resize shrink-0 transition-colors ${
-              isDraggingSplit ? 'bg-blue-500' : 'bg-[#333] hover:bg-blue-500/50'
+              isDraggingSplit ? 'bg-indigo-500' : 'bg-gray-200 hover:bg-indigo-400/60'
             }`}
             onMouseDown={handleSplitDragStart}
           />

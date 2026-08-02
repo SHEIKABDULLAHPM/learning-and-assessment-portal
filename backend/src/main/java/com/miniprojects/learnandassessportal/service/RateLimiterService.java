@@ -20,6 +20,9 @@ public class RateLimiterService {
         }
     }
 
+    /** Upper bound on cached windows; when exceeded we prune stale entries. */
+    private static final int MAX_CACHED_WINDOWS = 10_000;
+
     private final ConcurrentHashMap<String, Window> windows = new ConcurrentHashMap<>();
 
     public void assertAllowed(String key, int limit, int windowSeconds) {
@@ -38,5 +41,19 @@ public class RateLimiterService {
         if (current.count > limit) {
             throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS, "Rate limit exceeded");
         }
+
+        // Opportunistic eviction so a long-lived instance never stores unbounded keys.
+        if (windows.size() > MAX_CACHED_WINDOWS) {
+            evictStale(now, windowSeconds);
+        }
+    }
+
+    private void evictStale(long now, int windowSeconds) {
+        int staleCutoff = windowSeconds * 2;
+        windows.forEach((k, w) -> {
+            if (now - w.windowStartEpochSec >= staleCutoff) {
+                windows.remove(k, w);
+            }
+        });
     }
 }

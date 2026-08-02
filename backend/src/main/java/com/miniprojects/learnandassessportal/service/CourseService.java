@@ -51,10 +51,12 @@ public class CourseService {
         return courseRepository.save(course);
     }
 
+    @Transactional(readOnly = true)
     public List<Course> getAllCourses() {
         return courseRepository.findAll();
     }
 
+    @Transactional(readOnly = true)
     public List<Course> getCoursesByInstructor(String instructorEmail) {
         return courseRepository.findByInstructor_Email(instructorEmail);
     }
@@ -94,6 +96,7 @@ public class CourseService {
         courseRepository.delete(existingCourse);
     }
 
+    @Transactional(readOnly = true)
     public Course getCourseById(Integer courseId) {
         return courseRepository.findById(courseId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, COURSE_NOT_FOUND));

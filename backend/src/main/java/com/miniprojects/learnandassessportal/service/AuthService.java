@@ -38,6 +38,7 @@ public class AuthService {
     private final PasswordEncoder passwordEncoder;
     private final JwtUtils jwtUtils;
     private final SystemSettingRepository systemSettingRepository;
+    private final com.miniprojects.learnandassessportal.security.ActiveSessionRegistry activeSessionRegistry;
 
     @Value("${auth.admin-emails:}")
     private String adminEmails;
@@ -121,7 +122,8 @@ public class AuthService {
     }
 
     public String generateAccessTokenForUser(User user) {
-        return jwtUtils.generateAccessToken(user);
+        long epoch = activeSessionRegistry.mint(user.getUserId().longValue());
+        return jwtUtils.generateAccessToken(user, epoch);
     }
 
     public User loadUserByEmail(String email) {
@@ -162,6 +164,10 @@ public class AuthService {
                 User user = userRepository.findByEmail(email).orElse(null);
 
                 if (user == null) {
+                    if (!isSelfRegistrationEnabled()) {
+                        throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                                "Self registration is currently disabled");
+                    }
                     user = new User();
                     user.setEmail(email);
                     user.setFullName(name);
@@ -175,7 +181,7 @@ public class AuthService {
                     userRepository.save(user);
                 }
 
-                String token = jwtUtils.generateAccessToken(user);
+                String token = jwtUtils.generateAccessToken(user, activeSessionRegistry.mint(user.getUserId().longValue()));
                 AuthResponse response = new AuthResponse("Login Successful", user.getRole().name(), token);
                 response.setUserId(user.getUserId());
                 return response;

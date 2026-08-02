@@ -26,22 +26,24 @@ services:
     container_name: lap-backend
     restart: unless-stopped
     ports:
-      - "0.0.0.0:${SERVER_PORT:-8081}:${SERVER_PORT:-8081}"
+      # Loopback only: the API must not be directly reachable from the LAN/public.
+      # In production it is only reachable through the TLS reverse proxy.
+      - "127.0.0.1:${SERVER_PORT:-8081}:${SERVER_PORT:-8081}"
     environment:
       TZ: Asia/Kolkata
       SERVER_PORT: ${SERVER_PORT:-8081}
       SPRING_DATASOURCE_URL: ${SPRING_DATASOURCE_URL:-jdbc:mysql://mysql:3306/learning_and_assessment_portal?createDatabaseIfNotExist=true&useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Kolkata}
       SPRING_DATASOURCE_USERNAME: ${SPRING_DATASOURCE_USERNAME:-root}
       SPRING_DATASOURCE_PASSWORD: ${SPRING_DATASOURCE_PASSWORD:-lap_dev_root}
-      SPRING_JPA_HIBERNATE_DDL_AUTO: ${SPRING_JPA_HIBERNATE_DDL_AUTO:-update}
+      SPRING_JPA_HIBERNATE_DDL_AUTO: ${SPRING_JPA_HIBERNATE_DDL_AUTO:-validate}
       APP_FILE_STORAGE_DIR: ${APP_FILE_STORAGE_DIR:-/app/uploads/}
       JDOODLE_CLIENT_ID: ${JDOODLE_CLIENT_ID:-}
       JDOODLE_CLIENT_SECRET: ${JDOODLE_CLIENT_SECRET:-}
-      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000,http://192.168.*.*:3000,http://10.*.*.*:3000,http://172.*.*.*:3000}
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
       AI_SERVICE_URL: ${AI_SERVICE_URL:-http://ai-proctoring-engine:5000}
-      AI_SERVICE_API_KEY: ${AI_SERVICE_API_KEY:-change-me-ai-service-key}
-      PROCTORING_AI_CALLBACK_SECRET: ${AI_CALLBACK_SECRET:-change-me-ai-callback-secret}
-      JWT_SECRET: ${JWT_SECRET:-a1b2c3d4e5f6g7h8i9j0k1l2m3n4o5p6q7r8s9t0u1v2w3x4y5z6a7b8c9d0e1f2}
+      AI_SERVICE_API_KEY: ${AI_SERVICE_API_KEY:?...Set AI_SERVICE_API_KEY}
+      PROCTORING_AI_CALLBACK_SECRET: ${AI_CALLBACK_SECRET:?...Set AI_CALLBACK_SECRET}
+      JWT_SECRET: ${JWT_SECRET:?...Set JWT_SECRET}
       JWT_ACCESS_MINUTES: ${JWT_ACCESS_MINUTES:-15}
       JWT_REFRESH_DAYS: ${JWT_REFRESH_DAYS:-14}
       JWT_ISSUER: ${JWT_ISSUER:-lap-auth}
@@ -53,7 +55,7 @@ services:
       AUTH_ADMIN_DOMAINS: ${AUTH_ADMIN_DOMAINS:-}
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-${VITE_GOOGLE_CLIENT_ID:-}}
       PROCTORING_HEARTBEAT_TIMEOUT_SECONDS: ${PROCTORING_HEARTBEAT_TIMEOUT_SECONDS:-45}
-      SECURITY_EVIDENCE_ENCRYPTION_KEY: ${SECURITY_EVIDENCE_ENCRYPTION_KEY:-MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=}
+      SECURITY_EVIDENCE_ENCRYPTION_KEY: ${SECURITY_EVIDENCE_ENCRYPTION_KEY:?...Set SECURITY_EVIDENCE_ENCRYPTION_KEY}
     volumes:
       - uploads_data:/app/uploads
     healthcheck:
@@ -79,7 +81,8 @@ services:
     container_name: lap-frontend
     restart: unless-stopped
     ports:
-      - "0.0.0.0:${FRONTEND_PORT:-3000}:80"
+      # Loopback only; exposed through the TLS reverse proxy in production.
+      - "127.0.0.1:${FRONTEND_PORT:-3000}:80"
     healthcheck:
       test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1/ || exit 1"]
       interval: 10s
@@ -107,21 +110,62 @@ services:
               capabilities: [gpu]
     environment:
       BACKEND_URL: http://backend:${SERVER_PORT:-8081}
-      SECRET_KEY: change-me-secret-key
-      AI_SERVICE_API_KEY: change-me-ai-service-key
-      AI_CALLBACK_SECRET: change-me-ai-callback-secret
+      SECRET_KEY: ${AI_SECRET_KEY:?...Set AI_SECRET_KEY}
+      AI_SERVICE_API_KEY: ${AI_SERVICE_API_KEY:?...Set AI_SERVICE_API_KEY}
+      AI_CALLBACK_SECRET: ${AI_CALLBACK_SECRET:?...Set AI_CALLBACK_SECRET}
       # BACKEND_URL: http://10.173.112.15:8081
-      YOLO_CONFIDENCE: ${YOLO_CONFIDENCE:-0.35}
+      YOLO_CONFIDENCE: ${YOLO_CONFIDENCE:-0.30}
       YOLO_MODEL: yolov8n.pt
       YOLO_DEVICE: ${YOLO_DEVICE:-auto}
       YOLO_USE_FP16: ${YOLO_USE_FP16:-true}
-      YOLO_IMGSZ: ${YOLO_IMGSZ:-640}
-      FRAME_SKIP: ${FRAME_SKIP:-3}
+      # Lower inference resolution speeds up YOLO object detection substantially
+      # on GPU while still catching person / suspicious-object boxes accurately.
+      YOLO_IMGSZ: ${YOLO_IMGSZ:-480}
+      FRAME_SKIP: ${FRAME_SKIP:-1}
       HEAD_POSE_INTERVAL: ${HEAD_POSE_INTERVAL:-2}
+      HEAD_POSE_THRESHOLD: ${HEAD_POSE_THRESHOLD:-30.0}
+      EYE_CLOSED_THRESHOLD: ${EYE_CLOSED_THRESHOLD:-0.25}
+      EYE_CLOSED_CONSECUTIVE_FRAMES: ${EYE_CLOSED_CONSECUTIVE_FRAMES:-6}
+      LOOK_AWAY_CONSECUTIVE_FRAMES: ${LOOK_AWAY_CONSECUTIVE_FRAMES:-15}
+      NOISE_THRESHOLD: ${NOISE_THRESHOLD:-0.5}
       FACE_VERIFY_INTERVAL: ${FACE_VERIFY_INTERVAL:-10}
+      MIN_PERSON_AREA: ${MIN_PERSON_AREA:-0.05}
+      PERSON_MISS_THRESHOLD: ${PERSON_MISS_THRESHOLD:-8}
+      FACE_PRESENCE_FALLBACK_ENABLED: ${FACE_PRESENCE_FALLBACK_ENABLED:-true}
+      FACE_PRESENCE_FALLBACK_INTERVAL: ${FACE_PRESENCE_FALLBACK_INTERVAL:-3}
+      MULTIPLE_FACE_ENABLED: ${MULTIPLE_FACE_ENABLED:-true}
+      MULTIPLE_FACE_MIN_SECONDARY_AREA: ${MULTIPLE_FACE_MIN_SECONDARY_AREA:-0.06}
+      PERSON_BOX_IOU_THRESHOLD: ${PERSON_BOX_IOU_THRESHOLD:-0.35}
+      MULTIPLE_FACE_CONSECUTIVE_FRAMES: ${MULTIPLE_FACE_CONSECUTIVE_FRAMES:-3}
+      SUSPICIOUS_OBJECTS: ${SUSPICIOUS_OBJECTS:-}
       MAX_PROCESSING_WIDTH: ${MAX_PROCESSING_WIDTH:-640}
       REST_ANALYSIS_WORKERS: ${REST_ANALYSIS_WORKERS:-4}
-      FACE_MATCH_THRESHOLD: ${FACE_MATCH_THRESHOLD:-0.55}
+      # Identity-match cosine similarity for continuous verification (0.45:
+      # well above FaceNet's operational floor of ~0.32, so clear impostors are
+      # rejected while genuine same-person matches pass under real-world lighting,
+      # angles, and camera distance). Detection confidence gate stays low via
+      # MIN_FACE_CONFIDENCE.
+      FACE_MATCH_THRESHOLD: ${FACE_MATCH_THRESHOLD:-0.45}
+      # Min raw face-DETECTION confidence; low so distant/medium faces are still
+      # recognized as present instead of "no face detected".
+      MIN_FACE_CONFIDENCE: ${MIN_FACE_CONFIDENCE:-0.05}
+      # Registration identity threshold (similarity vs profile photo).
+      FACE_REGISTRATION_CONFIDENCE_THRESHOLD: ${FACE_REGISTRATION_CONFIDENCE_THRESHOLD:-0.45}
+      FACE_DETECTOR_BACKEND: ${FACE_DETECTOR_BACKEND:-mediapipe}
+      # Secondary detector + enhancement/upscale retries reduce false "no face
+      # detected" for dim lighting and distant faces.
+      FACE_DETECTOR_FALLBACK_BACKEND: ${FACE_DETECTOR_FALLBACK_BACKEND:-opencv}
+      FACE_DETECTION_RETRY_ENHANCE: ${FACE_DETECTION_RETRY_ENHANCE:-true}
+      NO_FACE_CONSECUTIVE_FRAMES: ${NO_FACE_CONSECUTIVE_FRAMES:-3}
+      # Identity verification HARD requirement: a profile photo is mandatory for
+      # registration (no confidence-only fallback).
+      PROFILE_PHOTO_REQUIRED: ${PROFILE_PHOTO_REQUIRED:-true}
+      # Continuous verification matches every Nth frame against BOTH the profile
+      # photo and the start-of-exam registered capture.
+      CONTINUOUS_PROFILE_MATCH_ENABLED: ${CONTINUOUS_PROFILE_MATCH_ENABLED:-true}
+      # Consecutive frames matching neither reference before IDENTITY_MISMATCH.
+      IDENTITY_MISMATCH_CONSECUTIVE_FRAMES: ${IDENTITY_MISMATCH_CONSECUTIVE_FRAMES:-3}
+      IDENTITY_MISMATCH_SEVERITY: ${IDENTITY_MISMATCH_SEVERITY:-HIGH}
       MAX_SESSIONS: ${MAX_SESSIONS:-50}
       DEEPFACE_HOME: /app/models
       GPU_DIAGNOSTICS: "true"
@@ -145,10 +189,10 @@ services:
       TF_ENABLE_ONEDNN_OPTS: "0"
 
     volumes:
-      # Only mount the app source code directory — NOT the project root,
-      # to avoid overwriting model weights (yolov8n.pt, facenet_weights.h5)
-      # that are baked into the Docker image.
-      - ./ai-proctoring-engine/app:/app/app
+      # NOTE: the app source bind-mount (./ai-proctoring-engine/app:/app/app) was removed
+      # here — it shipped the host's dev code and __pycache__ into the production image,
+      # overriding the baked-in build. For live dev iteration, add the bind-mount via an
+      # override file (docker-compose.override.yml), not the base compose file.
       - ultralytics_config:/tmp/Ultralytics
 
     healthcheck:

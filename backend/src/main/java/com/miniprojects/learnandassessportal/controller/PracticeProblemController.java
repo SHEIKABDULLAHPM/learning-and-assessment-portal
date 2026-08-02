@@ -40,13 +40,15 @@ public class PracticeProblemController {
     }
 
     @GetMapping
-    public List<PracticeProblem> getAllProblems() {
-        return practiceProblemService.getAllProblems();
+    public List<PracticeProblem> getAllProblems(@AuthenticationPrincipal UserDetails userDetails) {
+        return maskAnswers(practiceProblemService.getAllProblems(), role(userDetails));
     }
 
     @GetMapping("/{problemId}")
-    public ResponseEntity<PracticeProblem> getProblem(@PathVariable Long problemId) {
-        return ResponseEntity.ok(practiceProblemService.getProblemById(problemId));
+    public ResponseEntity<PracticeProblem> getProblem(@PathVariable Long problemId,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        PracticeProblem problem = practiceProblemService.getProblemById(problemId);
+        return ResponseEntity.ok(maskAnswers(problem, role(userDetails)));
     }
 
     @PostMapping
@@ -134,5 +136,30 @@ public class PracticeProblemController {
         if (user.getRole() != User.Role.INSTRUCTOR && user.getRole() != User.Role.ADMIN) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Instructor or admin role required");
         }
+    }
+
+    /** True only for instructor/admin so student callers never see answer-bearing fields. */
+    private boolean role(UserDetails userDetails) {
+        if (userDetails == null) return false;
+        return userRepository.findByEmail(userDetails.getUsername())
+                .map(u -> u.getRole() == User.Role.INSTRUCTOR || u.getRole() == User.Role.ADMIN)
+                .orElse(false);
+    }
+
+    /** Strips sampleInput/expectedOutput/starterCode for student callers. */
+    private List<PracticeProblem> maskAnswers(List<PracticeProblem> problems, boolean priviliged) {
+        problems.forEach(p -> maskAnswers(p, priviliged));
+        return problems;
+    }
+
+    /** Strips answer-bearing fields unless the caller is instructor/admin. */
+    private PracticeProblem maskAnswers(PracticeProblem problem, boolean priviliged) {
+        if (problem == null || priviliged) {
+            return problem;
+        }
+        problem.setSampleInput(null);
+        problem.setExpectedOutput(null);
+        problem.setStarterCode(null);
+        return problem;
     }
 }

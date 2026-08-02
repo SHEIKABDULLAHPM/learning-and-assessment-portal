@@ -1,4 +1,4 @@
-import { useState } from 'react';
+﻿import { useState } from 'react';
 import Modal from '../ui/Modal';
 import YouTubeEmbed from '../ui/YouTubeEmbed';
 import api from '../../lib/axios';
@@ -108,7 +108,7 @@ export default function AddLessonModal({ moduleId, type, onClose, onSuccess }) {
           <button type="button" onClick={onClose} className="px-4 py-2 text-gray-700 hover:bg-gray-100 rounded-lg">
             Cancel
           </button>
-          <button type="submit" disabled={uploading} className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50">
+          <button type="submit" disabled={uploading} className="px-4 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 disabled:opacity-50">
             {uploading ? 'Saving...' : 'Add Lesson'}
           </button>
         </div>

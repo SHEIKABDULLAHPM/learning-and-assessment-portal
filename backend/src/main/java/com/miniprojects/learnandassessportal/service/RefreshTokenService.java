@@ -6,6 +6,7 @@ import com.miniprojects.learnandassessportal.model.User;
 import com.miniprojects.learnandassessportal.repository.RefreshTokenRepository;
 import com.miniprojects.learnandassessportal.utils.JwtUtils;
 import com.miniprojects.learnandassessportal.service.AuditLogService;
+import com.miniprojects.learnandassessportal.security.ActiveSessionRegistry;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
@@ -30,6 +31,7 @@ public class RefreshTokenService {
     private final RefreshTokenRepository refreshTokenRepository;
     private final JwtUtils jwtUtils;
     private final AuditLogService auditLogService;
+    private final ActiveSessionRegistry activeSessionRegistry;
 
     @Value("${jwt.refresh-days:14}")
     private long refreshDays;
@@ -113,7 +115,8 @@ public class RefreshTokenService {
 
         User user = existing.getUser();
         String newRefreshToken = issueRefreshToken(user, ip, userAgent);
-        String accessToken = jwtUtils.generateAccessToken(user);
+        long epoch = activeSessionRegistry.reuseOrMint(user.getUserId().longValue());
+        String accessToken = jwtUtils.generateAccessToken(user, epoch);
         auditLogService.logEvent(
             user.getEmail(),
             user.getRole() == null ? null : user.getRole().name(),

@@ -2,13 +2,14 @@ import { useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import {
-  Shield, AlertTriangle, CheckCircle2, ArrowRight, ArrowLeft
+  Shield, AlertTriangle, CheckCircle2, ArrowRight, ArrowLeft, Clock, ListChecks, MapPin,
 } from 'lucide-react';
 import {
   getAssessment,
   EXAM_GUIDELINES,
 } from '../../features/assessment/assessmentService';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
+import Button from '../../components/ui/Button';
 
 export default function AssessmentGuidelinesPage() {
   const { assessmentId } = useParams();
@@ -31,74 +32,80 @@ export default function AssessmentGuidelinesPage() {
   };
 
   return (
-    <div className="min-h-screen bg-linear-to-br from-gray-900 via-gray-800 to-gray-900 flex items-center justify-center p-4">
-      <div className="w-full max-w-2xl">
+    <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4 py-10">
+      <div className="w-full max-w-2xl animate-fadeIn">
         {/* Header */}
         <div className="text-center mb-8">
-          <div className="inline-flex items-center justify-center w-16 h-16 rounded-full bg-amber-500/10 mb-4">
-            <Shield className="h-8 w-8 text-amber-400" />
+          <div className="inline-flex items-center justify-center h-16 w-16 rounded-2xl bg-gradient-to-br from-indigo-600 to-violet-600 shadow-lg shadow-indigo-600/25 mb-4">
+            <Shield className="h-8 w-8 text-white" />
           </div>
-          <h1 className="text-3xl font-bold text-white mb-2">Secure Assessment Mode</h1>
-          <p className="text-gray-400">
+          <h1 className="text-3xl font-bold text-gray-900 mb-2 tracking-tight">Secure Assessment</h1>
+          <p className="text-gray-500 font-medium">
             {assessment?.title || 'Assessment'} · {assessment?.durationMinutes} minutes
           </p>
         </div>
 
         {/* Guidelines Card */}
-        <div className="bg-gray-800/80 backdrop-blur-sm rounded-2xl border border-gray-700 shadow-xl overflow-hidden">
-          <div className="px-6 py-4 bg-amber-500/10 border-b border-amber-500/20">
-            <div className="flex items-center gap-2 text-amber-400">
+        <div className="bg-white rounded-2xl shadow-xl shadow-gray-200/60 border border-gray-200 overflow-hidden">
+          <div className="px-6 py-4 bg-gradient-to-r from-amber-50 to-orange-50 border-b border-amber-100">
+            <div className="flex items-center gap-2.5 text-amber-700">
               <AlertTriangle className="h-5 w-5" />
               <h2 className="font-semibold">Assessment Guidelines</h2>
             </div>
-            <p className="text-sm text-gray-400 mt-1">
+            <p className="text-sm text-amber-600/80 mt-1">
               Please read the following guidelines carefully before starting.
             </p>
           </div>
 
-          <div className="p-6 space-y-4">
+          <div className="p-6 space-y-3.5">
             {EXAM_GUIDELINES.map((guideline, index) => (
-              <div key={index} className="flex items-start gap-3">
+              <div key={index} className="flex items-start gap-3 p-3 rounded-xl hover:bg-slate-50 transition-colors">
                 <span className="text-xl shrink-0 mt-0.5">{guideline.icon}</span>
-                <p className="text-gray-300 text-sm leading-relaxed">{guideline.text}</p>
+                <p className="text-gray-600 text-sm leading-relaxed">{guideline.text}</p>
               </div>
             ))}
           </div>
 
           {/* Assessment Info */}
-          <div className="px-6 py-4 bg-gray-900/50 border-t border-gray-700">
-            <div className="grid grid-cols-2 gap-4 text-sm">
+          <div className="px-6 py-4 bg-slate-50 border-t border-gray-200">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 text-sm">
               <div>
-                <span className="text-gray-500">Course</span>
-                <p className="text-gray-300 font-medium">{assessment?.course?.title || '-'}</p>
+                <span className="text-xs text-gray-400 font-medium uppercase tracking-wide">Course</span>
+                <p className="text-gray-700 font-semibold mt-0.5 line-clamp-1">{assessment?.course?.title || '-'}</p>
               </div>
               <div>
-                <span className="text-gray-500">Duration</span>
-                <p className="text-gray-300 font-medium">{assessment?.durationMinutes} minutes</p>
+                <span className="text-xs text-gray-400 font-medium uppercase tracking-wide flex items-center gap-1">
+                  <Clock className="h-3 w-3" /> Duration
+                </span>
+                <p className="text-gray-700 font-semibold mt-0.5">{assessment?.durationMinutes} minutes</p>
               </div>
               <div>
-                <span className="text-gray-500">Questions</span>
-                <p className="text-gray-300 font-medium">2 (1 Easy + 1 Medium)</p>
+                <span className="text-xs text-gray-400 font-medium uppercase tracking-wide flex items-center gap-1">
+                  <ListChecks className="h-3 w-3" /> Questions
+                </span>
+                <p className="text-gray-700 font-semibold mt-0.5">2 (1 Easy + 1 Medium)</p>
               </div>
               {assessment?.venue && (
                 <div>
-                  <span className="text-gray-500">Venue</span>
-                  <p className="text-gray-300 font-medium">{assessment.venue}</p>
+                  <span className="text-xs text-gray-400 font-medium uppercase tracking-wide flex items-center gap-1">
+                    <MapPin className="h-3 w-3" /> Venue
+                  </span>
+                  <p className="text-gray-700 font-semibold mt-0.5 line-clamp-1">{assessment.venue}</p>
                 </div>
               )}
             </div>
           </div>
 
           {/* Acceptance */}
-          <div className="p-6 border-t border-gray-700">
+          <div className="p-6 border-t border-gray-200">
             <label className="flex items-start gap-3 cursor-pointer group">
               <input
                 type="checkbox"
                 checked={accepted}
                 onChange={(e) => setAccepted(e.target.checked)}
-                className="mt-1 h-4 w-4 rounded border-gray-600 text-amber-500 focus:ring-amber-500 bg-gray-700"
+                className="mt-0.5 h-5 w-5 rounded-md border-gray-300 text-indigo-600 focus:ring-indigo-500 focus:ring-offset-2 accent-indigo-600"
               />
-              <span className="text-sm text-gray-300 group-hover:text-white transition-colors">
+              <span className="text-sm text-gray-600 group-hover:text-gray-800 transition-colors leading-relaxed">
                 I have read and understood all the guidelines. I agree to follow the rules during
                 the assessment. I understand that any violation may result in disqualification.
               </span>
@@ -106,27 +113,22 @@ export default function AssessmentGuidelinesPage() {
           </div>
 
           {/* Actions */}
-          <div className="px-6 py-4 border-t border-gray-700 flex items-center justify-between">
-            <button
+          <div className="px-6 py-4 border-t border-gray-200 flex items-center justify-between bg-slate-50/60">
+            <Button
+              variant="ghost"
               onClick={() => navigate('/student/assessments')}
-              className="inline-flex items-center gap-2 px-4 py-2 text-sm text-gray-400 hover:text-white transition-colors"
             >
               <ArrowLeft className="h-4 w-4" />
               Back
-            </button>
-            <button
+            </Button>
+            <Button
               onClick={handleStart}
               disabled={!accepted}
-              className={`inline-flex items-center gap-2 px-6 py-2.5 text-sm font-medium rounded-lg transition-all ${
-                accepted
-                  ? 'bg-amber-500 hover:bg-amber-600 text-black shadow-lg shadow-amber-500/25'
-                  : 'bg-gray-700 text-gray-500 cursor-not-allowed'
-              }`}
             >
               <CheckCircle2 className="h-4 w-4" />
               Begin Setup
               <ArrowRight className="h-4 w-4" />
-            </button>
+            </Button>
           </div>
         </div>
       </div>

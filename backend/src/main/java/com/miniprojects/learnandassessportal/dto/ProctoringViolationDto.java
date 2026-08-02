@@ -14,6 +14,8 @@ public class ProctoringViolationDto {
     private Double confidence;
     private String details;
     private String frameId;
+    /** Evidence screenshot JSON: {"webcam": "data:image/...", "screen": "data:image/..."} */
+    private String screenshotData;
     private LocalDateTime timestamp;
     private Integer studentId;
     private String studentName;

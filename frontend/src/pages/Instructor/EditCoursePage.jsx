@@ -1,12 +1,13 @@
-import { useEffect } from 'react';
+﻿import { useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useForm, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { courseSchema } from '../../features/instructor/schemas';
 import api from '../../lib/axios';
 import toast from 'react-hot-toast';
-import { Save, Loader2, ArrowLeft, Image } from 'lucide-react';
+import { Save, Loader2, Image } from 'lucide-react';
 import Input from '../../components/ui/Input';
+import PageHeader from '../../components/common/PageHeader';
 
 export default function EditCoursePage() {
   const { courseId } = useParams();
@@ -53,18 +54,13 @@ export default function EditCoursePage() {
 
   return (
     <div className="max-w-3xl mx-auto">
-      <button
-        onClick={() => navigate('/instructor/courses')}
-        className="mb-6 inline-flex items-center text-sm text-gray-500 hover:text-gray-700"
-      >
-        <ArrowLeft className="h-4 w-4 mr-1" /> Back to Courses
-      </button>
+      <PageHeader
+        title="Edit Course Settings"
+        backTo="/instructor/courses"
+        backLabel="Back to Courses"
+      />
 
-      <div className="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden">
-        <div className="px-6 py-5 border-b border-gray-100">
-          <h1 className="text-2xl font-bold text-gray-900">Edit Course Settings</h1>
-        </div>
-
+      <div className="bg-white rounded-2xl shadow-sm border border-gray-200 overflow-hidden">
         <form onSubmit={handleSubmit(onSubmit)} className="p-6 space-y-6">
           {/* Thumbnail */}
           <div>
@@ -72,7 +68,7 @@ export default function EditCoursePage() {
             <input
               {...register('thumbnail')}
               placeholder="https://example.com/thumbnail.jpg"
-              className="block w-full rounded-lg border border-gray-300 shadow-sm p-2.5 focus:border-blue-500 focus:ring-2 focus:ring-blue-500 outline-none text-sm"
+              className="block w-full rounded-lg border border-gray-300 shadow-sm p-2.5 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500 outline-none text-sm"
             />
             <div className="mt-3 h-40 rounded-lg border-2 border-dashed border-gray-200 overflow-hidden bg-gray-50 flex items-center justify-center">
               {thumbnailUrl ? (
@@ -92,7 +88,7 @@ export default function EditCoursePage() {
             <label className="block text-sm font-medium text-gray-700">Category</label>
             <select
               {...register('category')}
-              className="block w-full rounded-lg border border-gray-300 shadow-sm p-2.5 focus:border-blue-500 focus:ring-2 focus:ring-blue-500 text-sm"
+              className="block w-full rounded-lg border border-gray-300 shadow-sm p-2.5 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500 text-sm"
             >
               <option value="Programming">Programming</option>
               <option value="Data Science">Data Science</option>
@@ -108,7 +104,7 @@ export default function EditCoursePage() {
             <textarea
               rows={4}
               {...register('description')}
-              className="block w-full rounded-lg border border-gray-300 shadow-sm p-2.5 focus:border-blue-500 focus:ring-2 focus:ring-blue-500 text-sm resize-y outline-none"
+              className="block w-full rounded-lg border border-gray-300 shadow-sm p-2.5 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500 text-sm resize-y outline-none"
             />
           </div>
 
@@ -123,7 +119,7 @@ export default function EditCoursePage() {
             <button
               type="submit"
               disabled={isSubmitting}
-              className="inline-flex items-center px-5 py-2.5 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50 text-sm font-medium"
+              className="inline-flex items-center px-5 py-2.5 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 disabled:opacity-50 text-sm font-medium"
             >
               {isSubmitting ? <Loader2 className="animate-spin mr-2 h-4 w-4" /> : <Save className="mr-2 h-4 w-4" />}
               Save Changes

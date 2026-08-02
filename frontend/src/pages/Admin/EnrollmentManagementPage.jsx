@@ -120,13 +120,13 @@ export default function EnrollmentManagementPage() {
       </div>
 
       {selectedCourse && (
-        <div className="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden">
+        <div className="bg-white rounded-xl shadow-sm border border-gray-200 overflow-x-auto">
           <div className="px-6 py-4 border-b border-gray-100">
             <h2 className="text-lg font-semibold text-gray-900">
               Enrolled Students — {courses.find(c => c.courseId === Number(selectedCourse))?.title}
             </h2>
           </div>
-          <table className="w-full">
+          <table className="w-full min-w-[640px]">
             <thead className="bg-gray-50 border-b">
               <tr>
                 <th className="text-left px-6 py-3 text-xs font-medium text-gray-500 uppercase">Name</th>

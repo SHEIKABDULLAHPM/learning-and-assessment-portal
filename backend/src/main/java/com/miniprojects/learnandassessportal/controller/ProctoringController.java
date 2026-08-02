@@ -27,9 +27,6 @@ public class ProctoringController {
     private final RateLimiterService rateLimiterService;
     private final ObjectMapper objectMapper;
 
-    @Value("${proctoring.ai-callback-secret:}")
-    private String aiCallbackSecret;
-
     @Value("${proctoring.rate-limit.frame-per-minute:120}")
     private int framePerMinute;
 
@@ -66,6 +63,7 @@ public class ProctoringController {
         if (userDetails == null) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
         }
+        requireDesktop(httpRequest);
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(proctoringService.startSession(request, userDetails.getUsername(), httpRequest.getRemoteAddr()));
     }
@@ -99,10 +97,12 @@ public class ProctoringController {
     @PostMapping("/sessions/{sessionId}/start-exam")
     public ResponseEntity<StartApprovedSessionResponse> startApprovedSession(
             @PathVariable String sessionId,
-            @AuthenticationPrincipal UserDetails userDetails) {
+            @AuthenticationPrincipal UserDetails userDetails,
+            HttpServletRequest httpRequest) {
         if (userDetails == null) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
         }
+        requireDesktop(httpRequest);
         return ResponseEntity.ok(proctoringService.startApprovedSession(sessionId, userDetails.getUsername()));
     }
 
@@ -261,19 +261,10 @@ public class ProctoringController {
     }
 
     @PostMapping("/violations/ingest")
-    public ResponseEntity<ProctoringViolationDto> ingestViolationFromAi(
-            @RequestBody String rawBody,
-            @RequestHeader(value = "X-AI-Callback-Secret", required = false) String callbackSecret,
-            @RequestHeader(value = "X-AI-Api-Key", required = false) String apiKey,
-            @RequestHeader(value = "X-AI-Signature", required = false) String signature,
-            @RequestHeader(value = "X-AI-Nonce", required = false) String nonce,
-            @RequestHeader(value = "X-AI-Timestamp", required = false) String timestamp) {
-        if (callbackSecret != null && callbackSecret.equals(aiCallbackSecret)) {
-            // Legacy secret accepted for backward compatibility.
-        } else {
-            aiIngestSecurityService.validateOrThrow(rawBody, apiKey, signature, nonce, timestamp);
-        }
-
+    public ResponseEntity<ProctoringViolationDto> ingestViolationFromAi(@RequestBody String rawBody) {
+        // HMAC validation already performed once in AiIngestFilter (records the nonce for
+        // replay protection and sets the AI-engine principal). Re-validating here would
+        // trigger a false "replay detected" because the nonce is recorded on the first pass.
         ReportViolationRequest request;
         try {
             request = objectMapper.readValue(rawBody, ReportViolationRequest.class);
@@ -380,6 +371,14 @@ public class ProctoringController {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
         }
         return ResponseEntity.ok(proctoringService.reviewBlockedSession(sessionId, request, userDetails.getUsername()));
+    }
+
+    private void requireDesktop(HttpServletRequest httpRequest) {
+        String userAgent = httpRequest.getHeader("User-Agent");
+        if (!com.miniprojects.learnandassessportal.util.DeviceDetector.isDesktop(userAgent)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                    "The secure assessment can only be attempted on a desktop or laptop computer");
+        }
     }
 
 }

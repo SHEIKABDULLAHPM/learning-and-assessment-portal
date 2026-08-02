@@ -8,8 +8,10 @@ logger = logging.getLogger(__name__)
 class NoiseDetector:
     """Detect suspicious audio patterns using adaptive noise floor and spectral analysis."""
 
-    def __init__(self, threshold: float = 0.3) -> None:
-        # Lowered threshold: 0.7 is too loud. 0.3 is a strong 'shout' level.
+    def __init__(self, threshold: float = 0.5) -> None:
+        # Normalised [-1,1] RMS above this triggers EXCESSIVE_NOISE. 0.5 is a very
+        # loud sound (shout); the separate VOICE_ACTIVITY check (voice-band ratio
+        # + spectral entropy) catches speech without needing this high RMS gate.
         self.threshold = threshold
         # Simple tracking of background noise to avoid false positives in loud rooms
         self.background_rms = 0.01 

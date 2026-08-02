@@ -9,6 +9,10 @@ public interface AiProctoringGateway {
 
     Map<String, Object> registerFace(String sessionId, String imageData);
 
+    default Map<String, Object> registerFace(String sessionId, String imageData, String referenceImageData) {
+        return registerFace(sessionId, imageData);
+    }
+
     Map<String, Object> analyzeFrame(Map<String, Object> payload);
 
     Map<String, Object> analyzeAudio(Map<String, Object> payload);

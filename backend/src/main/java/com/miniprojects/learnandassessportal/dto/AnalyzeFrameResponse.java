@@ -13,4 +13,9 @@ public class AnalyzeFrameResponse {
     private Long processingMs;
     private Integer totalViolations;
     private List<ProctoringViolationDto> violations;
+    // Continuous identity verification status reported by the AI engine
+    // (live webcam matched against the profile photo / registered capture).
+    private Boolean identityVerified;
+    private Boolean identityMatch;
+    private Double identityConfidence;
 }

@@ -1,14 +1,15 @@
 import { useState, useEffect, useMemo, useCallback } from 'react';
-import { useParams } from 'react-router-dom';
+import { useParams, Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { BookOpen, Menu, ChevronLeft, ChevronRight, FileText } from 'lucide-react';
+import { BookOpen, Menu, ChevronLeft, ChevronRight, FileText, ArrowLeft } from 'lucide-react';
 import api from '../../lib/axios';
-import { getCompletedLessonsKey } from '../../lib/utils';
+import { getCompletedLessonsKey, cn } from '../../lib/utils';
 import { useAuth } from '../../hooks/useAuth';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
 import ContentRenderer from '../../components/student/ContentRenderer';
 import NotesDownloadModal from '../../components/student/NotesDownloadModal';
 import CourseSidebar from '../../components/student/CourseSidebar';
+import Button from '../../components/ui/Button';
 
 export default function CoursePlayerPage() {
   const { courseId } = useParams();
@@ -153,12 +154,16 @@ export default function CoursePlayerPage() {
     setActiveLesson(target);
   };
 
+  const overallProgress = allLessons.length > 0
+    ? Math.round((completedLessons.size / allLessons.length) * 100)
+    : 0;
+
   if (isLoading) {
-    return <LoadingSpinner message="Loading course content..." className="h-screen" icon={BookOpen} />;
+    return <LoadingSpinner message="Loading course content..." className="h-screen bg-slate-50" icon={BookOpen} />;
   }
 
   return (
-    <div className="flex h-screen bg-gray-100 overflow-hidden">
+    <div className="flex h-screen bg-slate-50 overflow-hidden">
       {/* Sidebar */}
       <CourseSidebar
         course={course}
@@ -178,22 +183,49 @@ export default function CoursePlayerPage() {
 
       {/* Main Content */}
       <main className="flex-1 flex flex-col h-full relative min-w-0">
-        {/* Mobile toggle */}
-        <button
-          onClick={() => setSidebarOpen(!sidebarOpen)}
-          className="absolute top-3 left-3 z-20 bg-white p-2 rounded-lg shadow-md border border-gray-200 md:hidden"
-        >
-          <Menu className="h-5 w-5 text-gray-700" />
-        </button>
+        {/* Top bar */}
+        <div className="h-16 bg-white border-b border-gray-200 px-4 sm:px-6 flex items-center justify-between gap-4 shrink-0">
+          <div className="flex items-center gap-3 min-w-0">
+            <Button
+              variant="ghost"
+              size="sm"
+              className="md:hidden -ml-1"
+              onClick={() => setSidebarOpen(!sidebarOpen)}
+            >
+              <Menu className="h-5 w-5" />
+            </Button>
+            <Link
+              to="/student/courses"
+              className="hidden sm:inline-flex items-center text-sm font-medium text-gray-500 hover:text-indigo-600 transition-colors"
+            >
+              <ArrowLeft className="h-4 w-4 mr-1.5" /> All Courses
+            </Link>
+            <div className="hidden sm:block h-5 w-px bg-gray-200" />
+            <div className="min-w-0">
+              <h1 className="text-sm font-semibold text-gray-900 truncate">{course?.title}</h1>
+              <div className="flex items-center gap-2 mt-0.5">
+                <div className="h-1.5 w-28 bg-gray-100 rounded-full overflow-hidden">
+                  <div
+                    className="h-full bg-indigo-600 rounded-full transition-all duration-500"
+                    style={{ width: `${overallProgress}%` }}
+                  />
+                </div>
+                <span className="text-[11px] font-medium text-gray-400">{overallProgress}% complete</span>
+              </div>
+            </div>
+          </div>
+        </div>
 
         {/* Content area */}
-        <div className="flex-1 overflow-auto bg-gray-900">
+        <div className="flex-1 overflow-hidden bg-slate-900">
           {activeLesson ? (
             <ContentRenderer lesson={activeLesson} />
           ) : (
-            <div className="flex flex-col items-center justify-center h-full text-gray-400">
-              <BookOpen className="h-12 w-12 mb-2" />
-              <p>Select a lesson to begin</p>
+            <div className="flex flex-col items-center justify-center h-full text-slate-400">
+              <div className="h-16 w-16 rounded-2xl bg-slate-800 flex items-center justify-center mb-4">
+                <BookOpen className="h-8 w-8 text-slate-500" />
+              </div>
+              <p className="font-medium">Select a lesson to begin</p>
             </div>
           )}
         </div>
@@ -202,34 +234,39 @@ export default function CoursePlayerPage() {
         {activeLesson && (
           <div className="bg-white border-t border-gray-200 px-4 sm:px-6 py-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shrink-0">
             <div className="min-w-0">
-              <h2 className="text-lg font-bold text-gray-900 truncate">{activeLesson.title}</h2>
+              <h2 className="text-base font-semibold text-gray-900 truncate">{activeLesson.title}</h2>
               <p className="text-sm text-gray-400">{activeLesson.moduleName}</p>
             </div>
 
-            <div className="flex items-center gap-2 shrink-0">
-              {(activeLesson.contentType === 'TEXT' || activeLesson.contentType === 'PDF') && (
-                <button
-                  onClick={() => setNotesModalOpen(true)}
-                  className="inline-flex items-center px-3 py-2 text-sm border border-gray-200 rounded-lg hover:bg-gray-50 text-gray-700"
-                >
-                  <FileText className="h-4 w-4 mr-1.5" />
-                  {activeLesson.contentType === 'PDF' ? 'View PDF' : 'View Notes'}
-                </button>
-              )}
-              <button
+            <div className="flex items-center gap-2 shrink-0 w-full sm:w-auto">
+              <div className="flex-1 sm:flex-initial">
+                {(activeLesson.contentType === 'TEXT' || activeLesson.contentType === 'PDF') && (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    className="w-full sm:w-auto"
+                    onClick={() => setNotesModalOpen(true)}
+                  >
+                    <FileText className="h-4 w-4" />
+                    {activeLesson.contentType === 'PDF' ? 'View PDF' : 'View Notes'}
+                  </Button>
+                )}
+              </div>
+              <Button
+                variant="secondary"
+                size="sm"
                 onClick={() => navigateLesson(-1)}
                 disabled={currentIndex <= 0 || isNextLessonLocked(-1)}
-                className="inline-flex items-center px-3 py-2 text-sm border border-gray-200 rounded-lg hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed text-gray-700"
               >
-                <ChevronLeft className="h-4 w-4 mr-1" /> Prev
-              </button>
-              <button
+                <ChevronLeft className="h-4 w-4" /> Prev
+              </Button>
+              <Button
+                size="sm"
                 onClick={() => navigateLesson(1)}
                 disabled={currentIndex >= allLessons.length - 1 || isNextLessonLocked(1)}
-                className="inline-flex items-center px-3 py-2 text-sm bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-40 disabled:cursor-not-allowed"
               >
-                Next <ChevronRight className="h-4 w-4 ml-1" />
-              </button>
+                Next <ChevronRight className="h-4 w-4" />
+              </Button>
             </div>
           </div>
         )}

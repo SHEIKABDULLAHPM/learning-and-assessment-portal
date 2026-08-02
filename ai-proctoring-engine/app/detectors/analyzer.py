@@ -6,7 +6,7 @@ import cv2
 import numpy as np
 
 import config
-from app.detectors.face_verifier import FaceVerifier
+from app.detectors.face_verifier import FaceVerifier, _MIN_FACE_CONFIDENCE
 from app.detectors.head_pose_tracker import HeadPoseTracker
 from app.detectors.models import DetectionResult, SessionState
 from app.detectors.noise_detector import NoiseDetector
@@ -20,7 +20,15 @@ class ProctoringAnalyzer:
         self.face_verify_interval = int(cfg.get("face_verify_interval", config.FACE_VERIFY_INTERVAL))
         self.head_pose_interval = int(cfg.get("head_pose_interval", config.HEAD_POSE_INTERVAL))
         self.max_processing_width = int(cfg.get("max_processing_width", config.MAX_PROCESSING_WIDTH))
-        self.person_miss_threshold = 3
+        self.person_miss_threshold = int(cfg.get("person_miss_threshold", config.PERSON_MISS_THRESHOLD))
+        self.face_presence_fallback = bool(cfg.get("face_presence_fallback", config.FACE_PRESENCE_FALLBACK_ENABLED))
+        self.face_presence_fallback_interval = int(cfg.get("face_presence_fallback_interval", config.FACE_PRESENCE_FALLBACK_INTERVAL))
+        self.multiple_face_consecutive_frames = int(cfg.get("multiple_face_consecutive_frames", config.MULTIPLE_FACE_CONSECUTIVE_FRAMES))
+        self.no_face_consecutive_frames = int(cfg.get("no_face_consecutive_frames", config.NO_FACE_CONSECUTIVE_FRAMES))
+        self.look_away_consecutive_frames = int(cfg.get("look_away_consecutive_frames", config.LOOK_AWAY_CONSECUTIVE_FRAMES))
+        self.continuous_profile_match = bool(cfg.get("continuous_profile_match", config.CONTINUOUS_PROFILE_MATCH_ENABLED))
+        self.identity_mismatch_consecutive_frames = int(cfg.get("identity_mismatch_consecutive_frames", config.IDENTITY_MISMATCH_CONSECUTIVE_FRAMES))
+        self.identity_mismatch_severity = str(cfg.get("identity_mismatch_severity", config.IDENTITY_MISMATCH_SEVERITY))
 
         self.yolo = YOLODetector(
             confidence=cfg.get("yolo_confidence", config.YOLO_CONFIDENCE),
@@ -34,7 +42,7 @@ class ProctoringAnalyzer:
         self.head_tracker = HeadPoseTracker(
             pose_threshold=cfg.get("head_pose_threshold", config.HEAD_POSE_THRESHOLD),
             eye_threshold=cfg.get("eye_closed_threshold", config.EYE_CLOSED_THRESHOLD),
-            look_away_limit=15,
+            look_away_limit=self.look_away_consecutive_frames,
             eye_closed_limit=cfg.get("eye_closed_consecutive_frames", config.EYE_CLOSED_CONSECUTIVE_FRAMES)
         )
         self.noise_detector = NoiseDetector(
@@ -91,11 +99,30 @@ class ProctoringAnalyzer:
         return cv2.resize(frame, (self.max_processing_width, target_h), interpolation=cv2.INTER_AREA)
 
     def set_reference_embedding(self, session_id: str, embedding: np.ndarray) -> None:
-        """Set the reference embedding for a session."""
+        """Set the registration (live-capture) reference embedding for a session."""
         with self._session_lock:
             session = self.get_or_create_session(session_id)
             session.reference_embedding = embedding
-            logger.info("Reference embedding set for session %s", session_id)
+            session.registration_embedding = embedding
+            logger.info("Registration embedding set for session %s", session_id)
+
+    def set_profile_embedding(self, session_id: str, embedding: np.ndarray) -> None:
+        """Set the authoritative profile-photo embedding for a session."""
+        with self._session_lock:
+            session = self.get_or_create_session(session_id)
+            session.profile_embedding = embedding
+            logger.info("Profile embedding set for session %s", session_id)
+
+    def identity_status(self, session_id: str):
+        """Return the latest continuous identity verification status."""
+        with self._session_lock:
+            session = self._sessions.get(session_id)
+            if session is None:
+                return {"identityVerified": False, "identityConfidence": 0.0}
+            return {
+                "identityVerified": bool(session.identity_verified),
+                "identityConfidence": round(float(session.identity_confidence or 0.0), 3),
+            }
 
     def analyze_frame(self, session_id: str, frame: np.ndarray) -> List[dict]:
         if frame is None or frame.size == 0:
@@ -108,11 +135,40 @@ class ProctoringAnalyzer:
         processing_frame = self._resize_for_processing(frame)
 
         yolo_results, person_count = self.yolo.detect(processing_frame)
-        for result in yolo_results:
-            if result.detected:
-                violations.append(self._to_dict(result))
 
-        if person_count == 0:
+        # Debounce multiple-face alerts: require several consecutive frames with
+        # more than one person so a single-frame YOLO glitch cannot fire an alert.
+        multiple_face_present = any(r.violation_type == "MULTIPLE_FACE_DETECTED" for r in yolo_results)
+        if multiple_face_present:
+            state.multiple_face_streak += 1
+        else:
+            state.multiple_face_streak = 0
+
+        for result in yolo_results:
+            if not result.detected:
+                continue
+            if (
+                result.violation_type == "MULTIPLE_FACE_DETECTED"
+                and state.multiple_face_streak < self.multiple_face_consecutive_frames
+            ):
+                continue
+            violations.append(self._to_dict(result))
+
+        has_person = person_count > 0
+
+        # Face-presence fallback: when YOLO misses a person but the candidate's
+        # face is clearly visible, treat the candidate as present so brief
+        # detection flicker or distant seating does not trigger absence alerts.
+        if (
+            not has_person
+            and self.face_presence_fallback
+            and state.frame_count % self.face_presence_fallback_interval == 0
+        ):
+            _, face_conf = self.face_verifier.get_embedding_with_confidence(processing_frame)
+            if (face_conf or 0.0) >= _MIN_FACE_CONFIDENCE:
+                has_person = True
+
+        if not has_person:
             state.yolo_person_miss_streak += 1
             if state.yolo_person_miss_streak >= self.person_miss_threshold:
                 violations.append(
@@ -129,17 +185,74 @@ class ProctoringAnalyzer:
         else:
             state.yolo_person_miss_streak = 0
 
-        has_person = person_count > 0
-
         if (
             has_person
-            and state.reference_embedding is not None
+            and (state.reference_embedding is not None or state.profile_embedding is not None)
             and self.face_verify_interval > 0
             and state.frame_count % self.face_verify_interval == 0
         ):
-            face_result = self.face_verifier.verify(processing_frame, state.reference_embedding)
-            if face_result.detected:
-                violations.append(self._to_dict(face_result))
+            # Continuous identity verification. The current frame is compared
+            # against BOTH the start-of-exam registered capture and the student's
+            # authoritative profile photo. Matching either proves the SAME person
+            # who passed registration (and therefore matches the profile) is still
+            # in front of the camera.
+            references = [("registration", state.reference_embedding)]
+            if self.continuous_profile_match and state.profile_embedding is not None:
+                references.append(("profile", state.profile_embedding))
+
+            matched_name, best_similarity, face_conf = self.face_verifier.verify_multi(
+                processing_frame, references
+            )
+
+            if matched_name is None and face_conf is None:
+                # No face detectable on this frame — a single missed frame (motion
+                # blur, brief head turn, lighting change) must not fire an alert.
+                state.no_face_streak += 1
+                state.identity_mismatch_streak = 0
+                if state.no_face_streak >= self.no_face_consecutive_frames:
+                    violations.append(
+                        self._to_dict(
+                            DetectionResult(
+                                violation_type="NO_FACE_DETECTED",
+                                confidence=0.0,
+                                severity="MEDIUM",
+                                details="Face not clearly visible to the AI engine",
+                                detected=True,
+                            )
+                        )
+                    )
+            elif matched_name is None:
+                # A face is present but no reference embedding exists yet, so an
+                # identity judgement is not possible. Leave the last verified
+                # state untouched rather than reporting a false mismatch.
+                pass
+            elif best_similarity < self.face_verifier.threshold:
+                # Face present but it matches NEITHER the registered capture NOR
+                # the profile photo. Only report after several consecutive frames
+                # so a single glitch does not falsely accuse the candidate.
+                state.identity_mismatch_streak += 1
+                state.identity_verified = False
+                state.identity_confidence = float(best_similarity)
+                if state.identity_mismatch_streak >= self.identity_mismatch_consecutive_frames:
+                    violations.append(
+                        self._to_dict(
+                            DetectionResult(
+                                violation_type="IDENTITY_MISMATCH",
+                                confidence=round(max(0.0, min(1.0, 1.0 - best_similarity)), 3),
+                                severity=self.identity_mismatch_severity,
+                                details=(
+                                    "Face does not match the registered student or profile photo "
+                                    f"(best similarity: {best_similarity:.2f})"
+                                ),
+                                detected=True,
+                            )
+                        )
+                    )
+            else:
+                state.identity_mismatch_streak = 0
+                state.no_face_streak = 0
+                state.identity_verified = True
+                state.identity_confidence = float(best_similarity)
 
         if (
             has_person
@@ -162,7 +275,7 @@ class ProctoringAnalyzer:
     ) -> Optional[DetectionResult]:
         v_types = {v["violationType"] for v in violations}
 
-        if "NO_PERSON_DETECTED" in v_types or "FACE_MISMATCH" in v_types:
+        if "NO_PERSON_DETECTED" in v_types or "FACE_MISMATCH" in v_types or "IDENTITY_MISMATCH" in v_types:
             state.no_person_streak += 1
         else:
             state.no_person_streak = max(0, state.no_person_streak - 1)

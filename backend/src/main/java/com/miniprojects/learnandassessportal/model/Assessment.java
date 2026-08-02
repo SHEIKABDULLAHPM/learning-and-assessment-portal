@@ -78,7 +78,33 @@ public class Assessment {
     @JsonIgnoreProperties({"assessment"})
     private ProctoringPolicy proctoringPolicy;
 
+    // ─── Result settings (instructor-controlled) ────────────────
+
+    @Column(nullable = false)
+    @Builder.Default
+    private Integer passMarks = 100;
+
+    @Column(nullable = true)
+    private Integer attemptLimit;
+
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false)
+    @Builder.Default
+    private ResultVisibility resultVisibility = ResultVisibility.IMMEDIATE;
+
+    @Column(nullable = false)
+    @Builder.Default
+    private Boolean showProctoringInfo = true;
+
+    @Column(nullable = false)
+    @Builder.Default
+    private Boolean showDetailedResult = true;
+
     public enum AssessmentStatus {
         DRAFT, SCHEDULED, IN_PROGRESS, COMPLETED, CANCELLED
+    }
+
+    public enum ResultVisibility {
+        IMMEDIATE, MANUAL
     }
 }

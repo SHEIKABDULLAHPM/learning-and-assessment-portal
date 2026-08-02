@@ -539,7 +539,7 @@ export default function useSecureExam({
       if (!sid) return;
 
       const endpoint = buildApiUrl(`/proctoring/sessions/${encodeURIComponent(sid)}/media-status`);
-      const body = JSON.stringify({ reason: 'BROWSER_CLOSED' });
+      const body = JSON.stringify({ reason: 'BROWSER_CLOSED', sessionToken: sessionTokenRef.current });
       if (navigator.sendBeacon) {
         const blob = new Blob([body], { type: 'application/json' });
         navigator.sendBeacon(endpoint, blob);

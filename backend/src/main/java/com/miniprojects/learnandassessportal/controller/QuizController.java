@@ -197,8 +197,12 @@ public class QuizController {
     @GetMapping("/{quizId}/attempts")
     public ResponseEntity<List<QuizAttempt>> getAttemptsByQuiz(
             @PathVariable Integer moduleId,
-            @PathVariable Long quizId) {
-        List<QuizAttempt> attempts = quizService.getAttemptsByQuiz(quizId);
+            @PathVariable Long quizId,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        if (userDetails == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        }
+        List<QuizAttempt> attempts = quizService.getAttemptsByQuiz(quizId, userDetails.getUsername());
         return ResponseEntity.ok(attempts);
     }
 

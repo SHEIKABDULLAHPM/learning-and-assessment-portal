@@ -14,7 +14,7 @@ const Input = React.forwardRef(({ label, error, icon: Icon, className, ...props 
         <input
           ref={ref}
           className={cn(
-            "block w-full rounded-md border border-gray-300 bg-white py-2 px-3 text-sm placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition duration-200",
+            "block w-full rounded-lg border border-gray-300 bg-white py-2 px-3 text-sm placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-500 transition duration-200",
             Icon && "pl-10",
             error && "border-red-500 focus:ring-red-500",
             className

@@ -1,7 +1,7 @@
 import { Link } from 'react-router-dom';
 import {
-  PlayCircle, FileText, File, CheckCircle, X, ChevronDown,
-  ArrowLeft, Video, HelpCircle, Circle, Lock,
+  PlayCircle, FileText, File, CheckCircle2, X, ChevronDown,
+  ArrowLeft, Video, HelpCircle, Circle, Lock, BookOpen, ClipboardCheck,
 } from 'lucide-react';
 import { cn } from '../../lib/utils';
 
@@ -40,23 +40,42 @@ export default function CourseSidebar({
   allLessonsCount,
 }) {
   const courseId = course?.courseId;
+  const completedCount = completedLessons.size;
+  const progress = allLessonsCount > 0 ? Math.round((completedCount / allLessonsCount) * 100) : 0;
 
   return (
     <aside
       className={cn(
-        'bg-white border-r border-gray-200 flex flex-col shrink-0 transition-all duration-300',
-        'absolute inset-y-0 z-30 md:relative',
-        sidebarOpen ? 'w-80 translate-x-0' : '-translate-x-full md:translate-x-0 md:w-0 md:border-none'
+        'bg-white border-r border-gray-200 flex flex-col shrink-0 transition-all duration-300 z-30',
+        'absolute inset-y-0 md:relative',
+        sidebarOpen ? 'w-80 translate-x-0 shadow-xl md:shadow-none' : '-translate-x-full md:translate-x-0 md:w-0 md:border-none'
       )}
     >
       {/* Sidebar header */}
-      <div className="px-4 py-4 border-b border-gray-200 bg-gray-50 flex items-center justify-between shrink-0">
+      <div className="px-5 py-4 border-b border-gray-100 bg-gradient-to-r from-indigo-50/80 to-transparent flex items-center justify-between shrink-0">
         <div className="min-w-0">
-          <h2 className="font-bold text-gray-900 truncate text-sm">{course?.title}</h2>
-          <p className="text-xs text-gray-400 mt-0.5">{allLessonsCount} lessons</p>
+          <div className="flex items-center gap-2">
+            <BookOpen className="h-4 w-4 text-indigo-600 shrink-0" />
+            <h2 className="font-bold text-gray-900 truncate text-sm">{course?.title}</h2>
+          </div>
+          <div className="flex items-center gap-2 mt-1.5">
+            <div className="h-1.5 w-32 bg-gray-200 rounded-full overflow-hidden">
+              <div
+                className="h-full bg-indigo-600 rounded-full transition-all duration-500"
+                style={{ width: `${progress}%` }}
+              />
+            </div>
+            <span className="text-[11px] font-medium text-gray-500">
+              {completedCount}/{allLessonsCount} lessons
+            </span>
+          </div>
         </div>
-        <button onClick={() => setSidebarOpen(false)} className="p-1 rounded hover:bg-gray-200 md:hidden">
-          <X className="h-5 w-5 text-gray-500" />
+        <button
+          onClick={() => setSidebarOpen(false)}
+          className="p-1.5 rounded-lg hover:bg-gray-100 text-gray-400 md:hidden shrink-0"
+          aria-label="Close sidebar"
+        >
+          <X className="h-5 w-5" />
         </button>
       </div>
 
@@ -67,6 +86,7 @@ export default function CourseSidebar({
           const allDone = areAllLessonsComplete(module);
           const quizUnlocked = unlocked && allDone;
           const bestScore = getBestScore(module.moduleId);
+          const moduleDone = allDone && bestScore !== null && bestScore >= 50;
 
           return (
             <div key={module.moduleId} className="border-b border-gray-100">
@@ -74,28 +94,36 @@ export default function CourseSidebar({
               <button
                 onClick={() => unlocked && toggleModule(module.moduleId)}
                 className={cn(
-                  'w-full flex items-center justify-between px-4 py-3 transition-colors text-left',
+                  'w-full flex items-center justify-between px-5 py-3.5 transition-colors text-left',
                   unlocked ? 'hover:bg-gray-50' : 'opacity-60 cursor-not-allowed'
                 )}
               >
-                <div className="min-w-0 flex items-center gap-2">
+                <div className="min-w-0 flex items-center gap-2.5">
                   {!unlocked && <Lock className="h-3.5 w-3.5 text-gray-400 shrink-0" />}
-                  <div>
-                    <span className="text-xs font-medium text-blue-600">MODULE {idx + 1}</span>
-                    <p className="text-sm font-semibold text-gray-800 truncate">{module.title}</p>
+                  <div className="min-w-0">
+                    <span className={cn(
+                      'text-[11px] font-bold uppercase tracking-wider',
+                      moduleDone ? 'text-emerald-600' : 'text-indigo-600'
+                    )}>
+                      {moduleDone ? 'Completed' : `Module ${idx + 1}`}
+                    </span>
+                    <p className="text-sm font-semibold text-gray-800 truncate mt-0.5">{module.title}</p>
                   </div>
                 </div>
-                <div className="flex items-center gap-2 shrink-0">
+                <div className="flex items-center gap-2 shrink-0 ml-2">
                   {bestScore !== null && (
-                    <span className="text-[11px] font-medium text-gray-500 bg-gray-100 px-1.5 py-0.5 rounded">
+                    <span className={cn(
+                      'text-[11px] font-semibold px-2 py-0.5 rounded-full',
+                      bestScore >= 50 ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'
+                    )}>
                       {bestScore}%
                     </span>
                   )}
-                  <span className="text-xs text-gray-400">{module.lessons?.length || 0}</span>
+                  <span className="text-xs font-medium text-gray-400">{module.lessons?.length || 0}</span>
                   {unlocked && (
                     <ChevronDown
                       className={cn(
-                        'h-4 w-4 text-gray-400 transition-transform',
+                        'h-4 w-4 text-gray-400 transition-transform duration-200',
                         expandedModules[module.moduleId] && 'rotate-180'
                       )}
                     />
@@ -105,9 +133,9 @@ export default function CourseSidebar({
 
               {/* Lessons – split into Videos & Notes */}
               {unlocked && expandedModules[module.moduleId] && (
-                <div className="bg-gray-50/50">
+                <div className="bg-gray-50/60">
                   {module.lessons?.length === 0 ? (
-                    <div className="px-4 py-2 text-xs text-gray-400 italic">No lessons</div>
+                    <div className="px-5 py-2.5 text-xs text-gray-400 italic">No lessons</div>
                   ) : (
                     (() => {
                       const videos = (module.lessons || []).filter((l) => l.contentType === 'VIDEO');
@@ -119,11 +147,10 @@ export default function CourseSidebar({
                             <LessonGroup
                               icon={Video}
                               label="Videos"
-                              colorBg="bg-blue-50/70"
-                              colorIcon="text-blue-500"
-                              colorLabel="text-blue-600"
-                              colorCount="text-blue-400"
-                              activeColor="bg-blue-50 text-blue-700 border-blue-600"
+                              iconClass="text-indigo-500"
+                              labelClass="text-indigo-600"
+                              countClass="text-indigo-400"
+                              activeColor="bg-indigo-50 text-indigo-700 border-indigo-600"
                               lessons={videos}
                               module={module}
                               activeLesson={activeLesson}
@@ -139,11 +166,10 @@ export default function CourseSidebar({
                             <LessonGroup
                               icon={FileText}
                               label="Notes & Resources"
-                              colorBg="bg-green-50/70"
-                              colorIcon="text-green-500"
-                              colorLabel="text-green-600"
-                              colorCount="text-green-400"
-                              activeColor="bg-green-50 text-green-700 border-green-600"
+                              iconClass="text-emerald-500"
+                              labelClass="text-emerald-600"
+                              countClass="text-emerald-400"
+                              activeColor="bg-emerald-50 text-emerald-700 border-emerald-600"
                               lessons={notes}
                               module={module}
                               activeLesson={activeLesson}
@@ -154,29 +180,37 @@ export default function CourseSidebar({
                           )}
 
                           {/* Quiz button */}
-                          <div className="px-4 py-3">
+                          <div className="px-5 py-3">
                             {quizUnlocked ? (
                               <Link
                                 to={`/student/courses/${courseId}/modules/${module.moduleId}/quiz`}
-                                className="w-full flex items-center gap-3 px-5 py-2.5 text-sm transition-colors text-left text-gray-600 hover:bg-gray-100 border-l-2 border-transparent"
+                                className={cn(
+                                  'w-full flex items-center gap-3 px-3 py-2.5 text-sm font-medium rounded-lg border transition-all',
+                                  bestScore !== null && bestScore >= 50
+                                    ? 'bg-emerald-50 border-emerald-200 text-emerald-700 hover:bg-emerald-100'
+                                    : 'bg-white border-gray-200 text-gray-700 hover:border-indigo-300 hover:text-indigo-700 hover:bg-indigo-50/40'
+                                )}
                               >
                                 {bestScore !== null && bestScore >= 50 ? (
-                                  <CheckCircle className="h-4 w-4 text-green-600" />
+                                  <ClipboardCheck className="h-4 w-4 text-emerald-600" />
                                 ) : (
-                                  <HelpCircle className="h-4 w-4" />
+                                  <HelpCircle className="h-4 w-4 text-indigo-500" />
                                 )}
-                                Take Quiz
+                                <span>{bestScore !== null && bestScore >= 50 ? 'Quiz Passed' : 'Take Quiz'}</span>
                                 {bestScore !== null && (
-                                  <span className={`ml-auto text-[11px] font-medium ${bestScore >= 50 ? 'text-green-600' : 'text-gray-400'}`}>
+                                  <span className={cn(
+                                    'ml-auto text-[11px] font-semibold',
+                                    bestScore >= 50 ? 'text-emerald-600' : 'text-gray-400'
+                                  )}>
                                     {bestScore}%
                                   </span>
                                 )}
                               </Link>
                             ) : (
-                              <div className="w-full flex items-center gap-3 px-5 py-2.5 text-sm text-gray-400 cursor-not-allowed border-l-2 border-transparent">
+                              <div className="w-full flex items-center gap-3 px-3 py-2.5 text-sm text-gray-400 cursor-not-allowed border border-dashed border-gray-200 rounded-lg bg-white/60">
                                 <Lock className="h-4 w-4" />
                                 <span>Take Quiz</span>
-                                <span className="ml-auto text-[11px] text-gray-400">Complete all lessons first</span>
+                                <span className="ml-auto text-[11px]">Complete all lessons first</span>
                               </div>
                             )}
                           </div>
@@ -192,12 +226,12 @@ export default function CourseSidebar({
       </div>
 
       {/* Back link */}
-      <div className="p-3 border-t border-gray-200 shrink-0">
+      <div className="p-3 border-t border-gray-100 shrink-0 bg-gray-50/60">
         <Link
           to="/student/courses"
-          className="inline-flex items-center text-sm text-gray-500 hover:text-gray-700"
+          className="inline-flex items-center text-sm font-medium text-gray-500 hover:text-indigo-600 transition-colors"
         >
-          <ArrowLeft className="h-4 w-4 mr-1" /> All Courses
+          <ArrowLeft className="h-4 w-4 mr-1.5" /> All Courses
         </Link>
       </div>
     </aside>
@@ -209,10 +243,9 @@ export default function CourseSidebar({
 function LessonGroup({
   icon,
   label,
-  colorBg,
-  colorIcon,
-  colorLabel,
-  colorCount,
+  iconClass,
+  labelClass,
+  countClass,
   activeColor,
   lessons,
   module,
@@ -225,10 +258,10 @@ function LessonGroup({
   const Icon = icon;
   return (
     <div>
-      <div className={`flex items-center gap-2 px-4 py-1.5 ${colorBg}`}>
-        <Icon className={`h-3.5 w-3.5 ${colorIcon}`} />
-        <span className={`text-[11px] font-semibold ${colorLabel} uppercase tracking-wide`}>{label}</span>
-        <span className={`text-[11px] ${colorCount} ml-auto`}>{lessons.length}</span>
+      <div className="flex items-center gap-2 px-5 py-2 bg-white/70 border-y border-gray-100">
+        <Icon className={cn('h-3.5 w-3.5', iconClass)} />
+        <span className={cn('text-[11px] font-semibold uppercase tracking-wide', labelClass)}>{label}</span>
+        <span className={cn('text-[11px] font-medium', countClass, 'ml-auto')}>{lessons.length}</span>
       </div>
       {lessons.map((lesson) => {
         const isActive = activeLesson?.lessonId === lesson.lessonId;
@@ -249,11 +282,11 @@ function LessonGroup({
             <span className="truncate flex-1">{lesson.title}</span>
             <button
               onClick={(e) => toggleLessonComplete(lesson.lessonId, e)}
-              className="shrink-0 p-0.5 rounded hover:bg-gray-200 transition-colors"
+              className="shrink-0 p-0.5 rounded-full hover:bg-gray-200 transition-colors"
               title={isDone ? 'Mark incomplete' : 'Mark complete'}
             >
               {isDone ? (
-                <CheckCircle className="h-4 w-4 text-gray-700" />
+                <CheckCircle2 className="h-4 w-4 text-emerald-500" />
               ) : (
                 <Circle className="h-4 w-4 text-gray-300" />
               )}

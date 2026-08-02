@@ -1,12 +1,20 @@
 import { useParams, Link } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
-import { ArrowLeft, Trophy, Users, Star, BarChart3 } from 'lucide-react';
-import { getAssessmentResults } from '../../features/assessment/assessmentService';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { Trophy, Users, Star, BarChart3, Eye, EyeOff, FileText } from 'lucide-react';
+import {
+  getAssessmentResults, publishAssessmentResult, getAssessmentResultSettings
+} from '../../features/assessment/assessmentService';
 import api from '../../lib/axios';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
+import StatCard from '../../components/common/StatCard';
+import PageHeader from '../../components/common/PageHeader';
+import EmptyState from '../../components/ui/EmptyState';
+import toast from 'react-hot-toast';
+import { cn } from '../../lib/utils';
 
 export default function AssessmentResultsPage() {
   const { assessmentId } = useParams();
+  const queryClient = useQueryClient();
 
   const { data: assessment } = useQuery({
     queryKey: ['assessment-detail', assessmentId],
@@ -16,9 +24,27 @@ export default function AssessmentResultsPage() {
     },
   });
 
+  const { data: resultSettings } = useQuery({
+    queryKey: ['assessment-result-settings', assessmentId],
+    queryFn: () => getAssessmentResultSettings(assessmentId),
+    enabled: !!assessmentId,
+  });
+
   const { data: results = [], isLoading } = useQuery({
     queryKey: ['assessment-results', assessmentId],
     queryFn: () => getAssessmentResults(assessmentId),
+  });
+
+  const publishMutation = useMutation({
+    mutationFn: ({ userId, published }) =>
+      publishAssessmentResult(assessmentId, userId, published),
+    onSuccess: () => {
+      toast.success('Result visibility updated');
+      queryClient.invalidateQueries({ queryKey: ['assessment-results', assessmentId] });
+    },
+    onError: (err) => {
+      toast.error(err.response?.data?.message || 'Failed to update result visibility');
+    },
   });
 
   const avgPercentage = results.length > 0
@@ -27,60 +53,67 @@ export default function AssessmentResultsPage() {
 
   const eligibleCount = results.filter((r) => r.codeReviewEligible).length;
 
+  const isManual = resultSettings?.resultVisibility === 'MANUAL';
+
   if (isLoading) {
     return <LoadingSpinner message="Loading results..." className="h-64" />;
   }
 
   return (
     <div className="space-y-6">
-      <div>
-        <Link
-          to="/instructor/assessments"
-          className="inline-flex items-center text-sm text-gray-500 hover:text-gray-900 mb-4"
-        >
-          <ArrowLeft className="h-4 w-4 mr-1" /> Back to Assessments
-        </Link>
-        <h1 className="text-2xl font-bold text-gray-900">Assessment Results</h1>
-        {assessment && (
-          <p className="text-gray-500 mt-1">{assessment.title}</p>
-        )}
-      </div>
+      <PageHeader
+        title="Assessment Results"
+        backTo="/instructor/assessments"
+        backLabel="Back to Assessments"
+        subtitle={assessment?.title}
+      />
 
       {/* Summary */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-        <div className="bg-white rounded-lg border border-gray-200 p-4 text-center">
-          <Users className="h-5 w-5 text-blue-500 mx-auto mb-1" />
-          <p className="text-2xl font-bold text-gray-900">{results.length}</p>
-          <p className="text-xs text-gray-500">Submissions</p>
-        </div>
-        <div className="bg-white rounded-lg border border-gray-200 p-4 text-center">
-          <BarChart3 className="h-5 w-5 text-green-500 mx-auto mb-1" />
-          <p className="text-2xl font-bold text-gray-900">{avgPercentage.toFixed(1)}%</p>
-          <p className="text-xs text-gray-500">Average Score</p>
-        </div>
-        <div className="bg-white rounded-lg border border-gray-200 p-4 text-center">
-          <Trophy className="h-5 w-5 text-yellow-500 mx-auto mb-1" />
-          <p className="text-2xl font-bold text-gray-900">
-            {results.length > 0 ? Math.max(...results.map((r) => r.percentage || 0)).toFixed(0) : 0}%
-          </p>
-          <p className="text-xs text-gray-500">Highest Score</p>
-        </div>
-        <div className="bg-white rounded-lg border border-gray-200 p-4 text-center">
-          <Star className="h-5 w-5 text-purple-500 mx-auto mb-1" />
-          <p className="text-2xl font-bold text-gray-900">{eligibleCount}</p>
-          <p className="text-xs text-gray-500">Code Review Eligible</p>
-        </div>
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
+        <StatCard
+          label="Submissions"
+          value={results.length}
+          icon={Users}
+          color="blue"
+          colorSoft="bg-blue-50 text-blue-600"
+          accent="from-blue-500 to-cyan-500"
+        />
+        <StatCard
+          label="Average Score"
+          value={`${avgPercentage.toFixed(1)}%`}
+          icon={BarChart3}
+          color="green"
+          colorSoft="bg-emerald-50 text-emerald-600"
+          accent="from-emerald-500 to-teal-500"
+        />
+        <StatCard
+          label="Highest Score"
+          value={results.length > 0 ? `${Math.max(...results.map((r) => r.percentage || 0)).toFixed(0)}%` : '0%'}
+          icon={Trophy}
+          color="yellow"
+          colorSoft="bg-amber-50 text-amber-600"
+          accent="from-amber-500 to-orange-500"
+        />
+        <StatCard
+          label="Code Review Eligible"
+          value={eligibleCount}
+          icon={Star}
+          color="purple"
+          colorSoft="bg-purple-50 text-purple-600"
+          accent="from-purple-500 to-fuchsia-500"
+        />
       </div>
 
       {/* Results Table */}
       {results.length === 0 ? (
-        <div className="text-center py-16 bg-white rounded-xl border border-gray-200">
-          <Trophy className="h-10 w-10 text-gray-300 mx-auto mb-3" />
-          <p className="text-gray-500">No results yet.</p>
-        </div>
+        <EmptyState
+          icon={Trophy}
+          title="No results yet"
+          description="Results will appear here once students complete the assessment."
+        />
       ) : (
-        <div className="bg-white rounded-xl border border-gray-200 overflow-hidden">
-          <table className="w-full">
+        <div className="bg-white rounded-2xl border border-gray-200 overflow-x-auto shadow-sm">
+          <table className="w-full min-w-[640px]">
             <thead className="bg-gray-50 border-b border-gray-200">
               <tr>
                 <th className="px-5 py-3 text-left text-xs font-semibold text-gray-500 uppercase">Rank</th>
@@ -88,6 +121,10 @@ export default function AssessmentResultsPage() {
                 <th className="px-5 py-3 text-left text-xs font-semibold text-gray-500 uppercase">Score</th>
                 <th className="px-5 py-3 text-left text-xs font-semibold text-gray-500 uppercase">Percentage</th>
                 <th className="px-5 py-3 text-left text-xs font-semibold text-gray-500 uppercase">Review</th>
+                {isManual && (
+                  <th className="px-5 py-3 text-left text-xs font-semibold text-gray-500 uppercase">Visibility</th>
+                )}
+                <th className="px-5 py-3 text-left text-xs font-semibold text-gray-500 uppercase">Report</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100">
@@ -104,8 +141,8 @@ export default function AssessmentResultsPage() {
                     </td>
                     <td className="px-5 py-3">
                       <div className="flex items-center gap-2">
-                        <div className="h-8 w-8 rounded-full bg-blue-100 flex items-center justify-center">
-                          <span className="text-xs font-semibold text-blue-600">
+                        <div className="h-8 w-8 rounded-full bg-indigo-100 flex items-center justify-center">
+                          <span className="text-xs font-semibold text-indigo-600">
                             {(r.studentName || r.studentEmail || 'S').charAt(0).toUpperCase()}
                           </span>
                         </div>
@@ -138,6 +175,47 @@ export default function AssessmentResultsPage() {
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 text-xs font-semibold rounded-full bg-green-100 text-green-700">
                           <Star className="h-3 w-3" /> Eligible
                         </span>
+                      ) : (
+                        <span className="text-xs text-gray-400">—</span>
+                      )}
+                    </td>
+                    {isManual && (
+                      <td className="px-5 py-3">
+                        {r.published ? (
+                          <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-600 bg-emerald-50 border border-emerald-100 rounded-full px-2.5 py-1">
+                            <Eye className="h-3.5 w-3.5" /> Published
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-600 bg-amber-50 border border-amber-100 rounded-full px-2.5 py-1">
+                            <EyeOff className="h-3.5 w-3.5" /> Awaiting Publish
+                          </span>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            publishMutation.mutate({
+                              userId: r.student?.userId,
+                              published: !r.published,
+                            })
+                          }
+                          disabled={publishMutation.isPending || !r.student?.userId}
+                          className={cn(
+                            'ml-2 text-xs font-medium underline-offset-2 hover:underline disabled:opacity-50 disabled:cursor-not-allowed',
+                            r.published ? 'text-gray-400 hover:text-red-600' : 'text-indigo-600 hover:text-indigo-800'
+                          )}
+                        >
+                          {r.published ? 'Unpublish' : 'Publish'}
+                        </button>
+                      </td>
+                    )}
+                    <td className="px-5 py-3">
+                      {r.student?.userId ? (
+                        <Link
+                          to={`/instructor/assessments/${assessmentId}/report/${r.student?.userId}`}
+                          className="inline-flex items-center gap-1 text-xs font-medium text-indigo-600 hover:text-indigo-800"
+                        >
+                          <FileText className="h-3.5 w-3.5" /> View Report
+                        </Link>
                       ) : (
                         <span className="text-xs text-gray-400">—</span>
                       )}

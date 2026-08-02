@@ -22,5 +22,10 @@ public class CreateAssessmentRequest {
     private LocalDate slotStartDate;
     private LocalDate slotEndDate;
     private Integer slotStartHour;
+    private Integer passMarks;
+    private Integer attemptLimit;
+    private String resultVisibility;
+    private Boolean showProctoringInfo;
+    private Boolean showDetailedResult;
     private List<AssessmentQuestionRequest> questions;
 }

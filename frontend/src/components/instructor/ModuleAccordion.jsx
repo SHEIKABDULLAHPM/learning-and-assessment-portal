@@ -1,4 +1,4 @@
-import { Video, FileText, File, HelpCircle, Edit2, Trash2 } from 'lucide-react';
+﻿import { Video, FileText, File, HelpCircle, Edit2, Trash2 } from 'lucide-react';
 import Accordion from '../ui/Accordion';
 import LessonSection from './LessonSection';
 
@@ -37,7 +37,7 @@ export default function ModuleAccordion({
         <div className="flex items-center gap-1">
           <button
             onClick={() => onAddLesson('VIDEO')}
-            className="inline-flex items-center px-2.5 py-1.5 text-xs bg-white border border-gray-200 rounded-md hover:bg-blue-50 text-blue-600 font-medium"
+            className="inline-flex items-center px-2.5 py-1.5 text-xs bg-white border border-gray-200 rounded-md hover:bg-indigo-50 text-indigo-600 font-medium"
           >
             <Video className="h-3 w-3 mr-1" /> Video
           </button>

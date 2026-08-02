@@ -2,6 +2,7 @@ package com.miniprojects.learnandassessportal.controller;
 
 import com.miniprojects.learnandassessportal.model.Lesson;
 import com.miniprojects.learnandassessportal.service.LessonService;
+import com.miniprojects.learnandassessportal.security.AuthorizationPolicyService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.HttpStatus;
@@ -18,6 +19,8 @@ public class LessonController {
 
     @Autowired
     private LessonService lessonService;
+    @Autowired
+    private AuthorizationPolicyService authorizationPolicyService;
 
     @PostMapping
     public ResponseEntity<Lesson> addLesson(
@@ -37,7 +40,20 @@ public class LessonController {
     }
 
     @GetMapping
-    public ResponseEntity<List<Lesson>> getLessons(@PathVariable Integer moduleId) {
+    public ResponseEntity<List<Lesson>> getLessons(@PathVariable Integer moduleId,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        if (userDetails == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        }
+        Lesson first = lessonService.getLessonsByModule(moduleId).stream().findFirst().orElse(null);
+        Integer courseId = first != null && first.getModule() != null && first.getModule().getCourse() != null
+                ? first.getModule().getCourse().getCourseId()
+                : null;
+        if (courseId == null) {
+            authorizationPolicyService.assertModuleAccess(moduleId, userDetails.getUsername());
+        } else {
+            authorizationPolicyService.assertCourseAccess(courseId, userDetails.getUsername());
+        }
         return ResponseEntity.ok(lessonService.getLessonsByModule(moduleId));
     }
 

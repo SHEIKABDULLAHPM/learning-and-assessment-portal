@@ -15,5 +15,7 @@ public class ReportViolationRequest {
     private Double confidence;
     private String details;
     private String frameId;
+    /** Optional evidence screenshot from the caller (JSON: {"webcam": "...", "screen": "..."}). */
+    private String screenshotData;
     private String detectedAt;
 }

@@ -1,10 +1,18 @@
+import { useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
-import { BookOpen, GraduationCap, Clock } from 'lucide-react';
+import {
+  BookOpen, GraduationCap, Clock, PlayCircle, ArrowRight, Sparkles, ChevronRight,
+} from 'lucide-react';
 import StatCard from '../../components/common/StatCard';
+import { buttonVariants } from '../../components/ui/Button';
+import { cn, getCompletedLessonsKey } from '../../lib/utils';
+import { useAuth } from '../../hooks/useAuth';
 import api from '../../lib/axios';
 
 export default function StudentDashboard() {
+  const { user } = useAuth();
+
   const { data: enrollments } = useQuery({
     queryKey: ['my-enrollments'],
     queryFn: () => api.get('/courses/my-enrollments').then(r => r.data),
@@ -18,81 +26,169 @@ export default function StudentDashboard() {
   });
   const slotList = Array.isArray(slots) ? slots : [];
   const completedAssessments = slotList.filter(s => s.status === 'COMPLETED').length;
+  const upcomingAssessment = slotList.find(s => ['BOOKED', 'CONFIRMED'].includes(s.status));
+
+  // Read per-course progress from localStorage (completed lessons)
+  const courseProgress = useMemo(() => {
+    const map = {};
+    for (const enr of enrollmentList) {
+      const id = enr.course?.courseId || enr.courseId;
+      if (!id) continue;
+      try {
+        const saved = localStorage.getItem(getCompletedLessonsKey(id, user?.userId));
+        const set = saved ? new Set(JSON.parse(saved)) : new Set();
+        map[id] = set;
+      } catch {
+        map[id] = new Set();
+      }
+    }
+    return map;
+  }, [enrollmentList, user?.userId]);
 
   const stats = [
-    { label: 'Enrolled Courses', value: String(enrolledCourseIds.length), icon: BookOpen, color: 'bg-blue-500' },
-    { label: 'Completed', value: String(completedAssessments), icon: GraduationCap, color: 'bg-green-500' },
-    { label: 'Assessments Scheduled', value: String(slotList.length), icon: Clock, color: 'bg-yellow-500' },
+    { label: 'Enrolled Courses', value: String(enrolledCourseIds.length), icon: BookOpen, colorSoft: 'bg-indigo-50 text-indigo-600', accent: 'from-indigo-500 to-violet-600' },
+    { label: 'Assessments Completed', value: String(completedAssessments), icon: GraduationCap, colorSoft: 'bg-emerald-50 text-emerald-600', accent: 'from-emerald-500 to-teal-500' },
+    { label: 'Assessments Scheduled', value: String(slotList.length), icon: Clock, colorSoft: 'bg-amber-50 text-amber-600', accent: 'from-amber-400 to-orange-500' },
   ];
 
   return (
-    <div>
-      {/* Page Header */}
-      <div className="mb-8">
-        <h1 className="text-3xl font-bold text-gray-900">Welcome back!</h1>
-        <p className="mt-1 text-gray-500">Here's what's happening with your learning journey</p>
-      </div>
-
-      {/* Stats Grid */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
-        {stats.map((stat, index) => (
-          <StatCard key={index} label={stat.label} value={stat.value} icon={stat.icon} color={stat.color} />
-        ))}
-      </div>
-
-      {/* Quick Actions */}
-      <div className="bg-white rounded-xl shadow-sm border border-gray-200 mb-8">
-        <div className="px-6 py-4 border-b border-gray-100">
-          <h2 className="text-lg font-semibold text-gray-900">Quick Actions</h2>
-        </div>
-        <div className="p-6">
-          <div className="flex flex-wrap gap-4">
-            <Link
-              to="/student/courses"
-              className="inline-flex items-center px-4 py-2.5 text-sm font-medium rounded-lg text-white bg-green-600 hover:bg-green-700 transition-colors"
-            >
-              <BookOpen className="h-4 w-4 mr-2" />
-              Browse Courses
-            </Link>
+    <div className="animate-fadeIn">
+      {/* Welcome banner */}
+      <div className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-indigo-600 via-indigo-600 to-violet-700 p-8 mb-8 text-white shadow-lg shadow-indigo-600/25">
+        <div className="absolute -top-10 -right-10 h-48 w-48 rounded-full bg-white/10" />
+        <div className="absolute top-6 right-20 h-20 w-20 rounded-full bg-white/10" />
+        <div className="relative flex flex-col sm:flex-row sm:items-center justify-between gap-6">
+          <div>
+            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight">Welcome back!</h1>
+            <p className="mt-2 text-indigo-100 max-w-lg">
+              Here&apos;s what&apos;s happening with your learning journey today.
+            </p>
+          </div>
+          <div className="flex items-center gap-3">
+            <span className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white/15 backdrop-blur-sm text-sm font-medium">
+              <Sparkles className="h-4 w-4" />
+              Keep learning!
+            </span>
           </div>
         </div>
       </div>
 
-      {/* Continue Learning */}
-      <div className="bg-white rounded-xl shadow-sm border border-gray-200">
-        <div className="px-6 py-4 border-b border-gray-100">
-          <h2 className="text-lg font-semibold text-gray-900">My Courses</h2>
+      {/* Stats Grid */}
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5 mb-8">
+        {stats.map((stat, index) => (
+          <StatCard key={index} {...stat} />
+        ))}
+      </div>
+
+      {/* Continue Learning + Upcoming assessment */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-8">
+        {/* Continue learning */}
+        <div className="lg:col-span-2 bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden">
+          <div className="px-6 py-4 border-b border-gray-100 flex items-center justify-between">
+            <h2 className="text-base font-semibold text-gray-900 flex items-center gap-2">
+              <PlayCircle className="h-4 w-4 text-indigo-600" />
+              Continue Learning
+            </h2>
+            <Link
+              to="/student/courses"
+              className="text-sm font-medium text-indigo-600 hover:text-indigo-800 inline-flex items-center gap-1 transition-colors"
+            >
+              All Courses <ChevronRight className="h-4 w-4" />
+            </Link>
+          </div>
+          <div className="p-6">
+            {enrolledCourseIds.length === 0 ? (
+              <div className="text-center py-10">
+                <GraduationCap className="h-12 w-12 mx-auto text-indigo-200 mb-4" />
+                <p className="text-gray-500 font-medium">You haven&apos;t enrolled in any courses yet.</p>
+                <Link to="/student/courses" className={cn(buttonVariants({ variant: 'primary' }), 'mt-5')}>
+                  Explore Courses <ArrowRight className="h-4 w-4" />
+                </Link>
+              </div>
+            ) : (
+              <ul className="divide-y divide-gray-100">
+                {enrollmentList.slice(0, 4).map(enr => {
+                  const id = enr.course?.courseId || enr.courseId;
+                  const doneSet = courseProgress[id] || new Set();
+                  const total = enr.course?.lessonCount;
+                  const pct = total ? Math.round((doneSet.size / total) * 100) : null;
+                  const title = enr.course?.title || `Course #${id}`;
+                  return (
+                    <li key={enr.enrollmentId || id} className="py-3.5 flex items-center gap-4">
+                      <div className="h-11 w-11 rounded-xl bg-gradient-to-br from-indigo-50 to-violet-100 flex items-center justify-center shrink-0">
+                        <BookOpen className="h-5 w-5 text-indigo-600" />
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <p className="font-semibold text-gray-900 truncate">{title}</p>
+                        <div className="flex items-center gap-2 mt-1.5">
+                          <div className="h-1.5 w-40 bg-gray-100 rounded-full overflow-hidden">
+                            <div
+                              className="h-full bg-gradient-to-r from-indigo-500 to-violet-500 rounded-full transition-all duration-700"
+                              style={{ width: `${pct || 0}%` }}
+                            />
+                          </div>
+                          <span className="text-xs text-gray-400 font-medium">{pct != null ? `${pct}%` : 'Enrolled'}</span>
+                        </div>
+                      </div>
+                      <Link
+                        to={`/student/courses/${id}/learn`}
+                        className="inline-flex items-center gap-1.5 text-sm font-medium text-indigo-600 hover:text-indigo-800 shrink-0 transition-colors"
+                      >
+                        Continue <ArrowRight className="h-4 w-4" />
+                      </Link>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </div>
         </div>
-        <div className="p-6">
-          {enrolledCourseIds.length === 0 ? (
-            <div className="text-center py-8 text-gray-500">
-              <GraduationCap className="h-12 w-12 mx-auto text-gray-400 mb-4" />
-              <p>You haven't enrolled in any courses yet.</p>
-              <Link
-                to="/student/courses"
-                className="inline-block mt-4 text-green-600 hover:text-green-500 font-medium"
-              >
-                Explore Courses →
+
+        {/* Upcoming assessment */}
+        <div className="bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden">
+          <div className="px-6 py-4 border-b border-gray-100">
+            <h2 className="text-base font-semibold text-gray-900 flex items-center gap-2">
+              <Clock className="h-4 w-4 text-indigo-600" />
+              Upcoming
+            </h2>
+          </div>
+          <div className="p-6">
+            {upcomingAssessment ? (
+              <div className="space-y-4">
+                <div className="p-4 rounded-xl bg-gradient-to-br from-indigo-50 to-violet-50 border border-indigo-100">
+                  <p className="text-sm font-semibold text-gray-900">
+                    {upcomingAssessment.assessment?.title || 'Assessment'}
+                  </p>
+                  <p className="text-xs text-gray-500 mt-1">
+                    {upcomingAssessment.slotDate
+                      ? new Date(`${upcomingAssessment.slotDate}T00:00:00`).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })
+                      : ''}
+                    {upcomingAssessment.slotTime ? ` · ${upcomingAssessment.slotTime}` : ''}
+                  </p>
+                </div>
+                <Link
+                  to={`/student/assessment/${upcomingAssessment.assessment?.assessmentId}/guidelines`}
+                  className={cn(buttonVariants({ variant: 'primary' }), 'w-full')}
+                >
+                  Start Assessment <ArrowRight className="h-4 w-4" />
+                </Link>
+              </div>
+            ) : (
+              <div className="text-center py-10">
+                <Clock className="h-10 w-10 mx-auto text-gray-300 mb-3" />
+                <p className="text-sm text-gray-500">No upcoming assessments.</p>
+                <Link to="/student/assessments" className="inline-flex items-center gap-1 mt-4 text-sm font-medium text-indigo-600 hover:text-indigo-800">
+                  View assessments <ArrowRight className="h-3.5 w-3.5" />
+                </Link>
+              </div>
+            )}
+            <div className="mt-5 pt-4 border-t border-gray-100">
+              <Link to="/student/courses" className={cn(buttonVariants({ variant: 'outline' }), 'w-full')}>
+                <BookOpen className="h-4 w-4" />
+                Browse Courses
               </Link>
             </div>
-          ) : (
-            <ul className="divide-y divide-gray-100">
-              {enrollmentList.slice(0, 5).map(enr => (
-                <li key={enr.enrollmentId || enr.course?.courseId} className="py-3 flex items-center justify-between">
-                  <div>
-                    <p className="font-medium text-gray-900">{enr.course?.title || `Course #${enr.courseId}`}</p>
-                    <p className="text-sm text-gray-500">Enrolled</p>
-                  </div>
-                  <Link
-                    to={`/student/courses/${enr.course?.courseId || enr.courseId}/learn`}
-                    className="text-sm text-green-600 hover:text-green-500"
-                  >
-                    Continue
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          )}
+          </div>
         </div>
       </div>
     </div>

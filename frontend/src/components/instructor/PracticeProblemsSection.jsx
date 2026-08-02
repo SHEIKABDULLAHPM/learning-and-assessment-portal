@@ -12,6 +12,8 @@ import {
 import PracticeProblemsModal from './PracticeProblemsModal';
 import PracticeCSVUpload from './PracticeCSVUpload';
 import ConfirmDialog from '../common/ConfirmDialog';
+import EmptyState from '../ui/EmptyState';
+import Button from '../ui/Button';
 
 export default function PracticeProblemsSection() {
   const queryClient = useQueryClient();
@@ -95,25 +97,27 @@ export default function PracticeProblemsSection() {
   };
 
   return (
-    <div className="mt-8">
+    <div>
       <div className="flex items-center justify-between mb-4">
         <div className="flex items-center gap-2">
-          <Code2 className="h-5 w-5 text-blue-600" />
+          <div className="h-9 w-9 rounded-xl bg-gradient-to-br from-indigo-50 to-violet-100 flex items-center justify-center">
+            <Code2 className="h-5 w-5 text-indigo-600" />
+          </div>
           <h2 className="text-lg font-bold text-gray-900">Practice Problems</h2>
           <span className="text-sm text-gray-400 ml-1">({problems.length})</span>
         </div>
-        <button
+        <Button
           onClick={() => { setEditingProblem(null); setShowModal(true); }}
-          className="inline-flex items-center px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 text-sm font-medium shadow-sm"
+          size="sm"
         >
-          <Plus className="h-4 w-4 mr-1.5" /> Add Problem
-        </button>
+          <Plus className="h-4 w-4" /> Add Problem
+        </Button>
       </div>
 
       <PracticeCSVUpload onUploadSuccess={invalidate} />
 
       {problems.length > 0 && (
-        <div className="mt-4 mb-3 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-gray-200 bg-gray-50 px-4 py-2.5">
+        <div className="mt-4 mb-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-gray-200 bg-gray-50 px-4 py-2.5">
           <div className="text-sm text-gray-600">
             {selectedProblemIds.length > 0
               ? `${selectedProblemIds.length} selected`
@@ -140,20 +144,19 @@ export default function PracticeProblemsSection() {
       {isLoading ? (
         <div className="text-center py-8 text-gray-400 text-sm">Loading problems...</div>
       ) : problems.length === 0 ? (
-        <div className="bg-gray-50 border-2 border-dashed border-gray-200 rounded-xl p-8 text-center">
-          <Code2 className="h-10 w-10 text-gray-300 mx-auto mb-3" />
-          <p className="text-gray-500 text-sm mb-3">No practice problems yet</p>
-          <p className="text-gray-400 text-xs mb-4">Add coding problems from LeetCode, HackerRank, NeetCode, or create custom ones.</p>
-          <button
-            onClick={() => { setEditingProblem(null); setShowModal(true); }}
-            className="inline-flex items-center px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 text-sm font-medium"
-          >
-            <Plus className="h-4 w-4 mr-1.5" /> Add First Problem
-          </button>
-        </div>
+        <EmptyState
+          icon={Code2}
+          title="No practice problems yet"
+          description="Add coding problems from LeetCode, HackerRank, NeetCode, or create custom ones."
+          action={
+            <Button onClick={() => { setEditingProblem(null); setShowModal(true); }}>
+              <Plus className="h-4 w-4" /> Add First Problem
+            </Button>
+          }
+        />
       ) : (
-        <div className="bg-white border border-gray-200 rounded-xl overflow-hidden shadow-sm">
-          <table className="w-full">
+        <div className="bg-white border border-gray-200 rounded-2xl overflow-x-auto shadow-sm">
+          <table className="w-full min-w-[640px]">
             <thead>
               <tr className="bg-gray-50 border-b border-gray-200">
                 <th className="text-left px-4 py-3 text-xs font-semibold text-gray-500 uppercase tracking-wide w-8">#</th>
@@ -163,7 +166,7 @@ export default function PracticeProblemsSection() {
                     checked={isAllSelected}
                     onChange={handleSelectAll}
                     aria-label="Select all practice problems"
-                    className="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+                    className="h-4 w-4 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500"
                   />
                 </th>
                 <th className="text-left px-4 py-3 text-xs font-semibold text-gray-500 uppercase tracking-wide">Problem</th>
@@ -186,7 +189,7 @@ export default function PracticeProblemsSection() {
                         checked={selectedProblemIds.includes(problem.problemId)}
                         onChange={() => toggleSelectProblem(problem.problemId)}
                         aria-label={`Select ${problem.title}`}
-                        className="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+                        className="h-4 w-4 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500"
                       />
                     </td>
                     <td className="px-4 py-3">
@@ -197,7 +200,7 @@ export default function PracticeProblemsSection() {
                             href={problem.platformUrl}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="text-gray-400 hover:text-blue-500 transition-colors"
+                            className="text-gray-400 hover:text-indigo-500 transition-colors"
                             title="Open original problem"
                           >
                             <ExternalLink className="h-3.5 w-3.5" />
@@ -224,7 +227,7 @@ export default function PracticeProblemsSection() {
                       <div className="flex items-center justify-end gap-1">
                         <button
                           onClick={() => { setEditingProblem(problem); setShowModal(true); }}
-                          className="p-1.5 rounded-lg hover:bg-blue-50 text-gray-400 hover:text-blue-600 transition-colors"
+                          className="p-1.5 rounded-lg hover:bg-indigo-50 text-gray-400 hover:text-indigo-600 transition-colors"
                           title="Edit"
                         >
                           <Edit2 className="h-4 w-4" />

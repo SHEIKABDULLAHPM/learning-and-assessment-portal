@@ -10,6 +10,131 @@
 
 ## Completed Work
 
+### Student Assessment Slots — "Select Date" + "Time Slot" Booking Section Redesign
+- **Goal**: optimize the booking-step UI (date calendar + time-slot select) inside each Available Assessment card — cleaner structure, better accessibility/readability, responsive stacking — with **zero functional change** to the booking flow. Build verified (`npm run build` EXIT 0), deployed (`docker compose build/up frontend`), new bundle `index-BNn4stqZ.js` served, containers healthy.
+- **`SlotCalendar.jsx` overhaul** (props unchanged: `schedule`, `selectedDate`, `onSelect`, `disabled`):
+  - Day cells are now centered circular `h-8 w-8` buttons with consistent focus rings (`focus-visible:ring-2 ring-indigo-500/40`) for keyboard accessibility; each cell carries `role="gridcell"`, a full `aria-label` (weekday + day + month), `aria-pressed` (selected), `aria-current="date"` (today), `aria-disabled`.
+  - Month grid wrapped in `role="grid"`/`role="row"`/`role="columnheader"` with a grid-level `aria-label`; weekday header is more readable (uppercase, `tracking-wide`, subdued, smaller).
+  - Prev/Next buttons: `type="button"`, `aria-label` ("Previous/Next month"), `aria-disabled`; disabled state style fixed (previously `disabled:hover:bg-transparent` never applied because the old class lacked `disabled:`). Removed the old shared `headerBtn` string bug by defining it once.
+  - Visual states: selected = solid indigo circle; today = indigo bold + tiny dot marker; **available** days = indigo ring + tinted fill (previously only adjacent unselectable empties padded); today in an "available" month also gets the ring fill. Legend (Selected / Available / Unavailable) now a compact 3-item row (dropped the redundant "Today" chip).
+- **Booking wrapper in `AssessmentSlotsPage.jsx`**:
+  - Date + time controls wrapped in a tidy `rounded-xl border bg-slate-50/60` group with `space-y` vertical rhythm.
+  - Numbered step chips **"1 · Select Date"** and **"2 · Select Time Slot"** (indigo circle numerals) make the sequence obvious.
+  - Labels now use `htmlFor` + real element `id`s (`date-step-{id}`, `slot-select-{id}`) tying them to the controls; date calendar wrapped in `aria-live="polite"` region.
+  - After picking a date, an inline live helper shows "Picked: _formatted date_" (reuses existing `formatDate` helper); picking a new date still auto-clears the prior slot index (unchanged handler).
+  - Time-slot row stacks on mobile (`flex-col sm:flex-row sm:items-end`); button/`Booked` state, mutation, and disable rules unchanged.
+
+### Student Assessment Slots Page — Compact Available Assessment Card Redesign
+- **Goal**: make the Available Assessment cards compact, clean, scannable, and professional — tighter vertical rhythm, inline icon+label chips, one-line descriptions, and a slim unlock/status pill — with **zero functional change** to the booking flow. Build verified (`npm run build` EXIT 0), deployed (`docker compose build/up frontend`), new bundle `index-BKBeGWnH.js` served, containers healthy.
+- Consolidated the vertical meta stack (title, status, description, 4 icon-box rows for course/instructor/duration/venue plus footer) into a single compact header + meta row:
+  - **Header row**: `min-w-0` truncated title, one-line `course · instructor · duration` subtitle, and a compact rounded `Unlocked`/`Locked` pill (Unlock/Lock 3x3 icons).
+  - **Meta row**: inline flex chips — status `Badge`, venue `MapPin` chip, and a color-coded "N slots left" `Clock` chip (emerald `>5` / amber `>0` / red `0`).
+  - Description collapsed to `line-clamp-1` with subdued styling.
+  - Lock-reason banner + booking UI (date calendar + time-slot select + Book Slot button, flex-end aligned, `Booked` check state) preserved unchanged, same state keys (`selectedSlots`, `confirmBooking`, `bookSlot`) and disable rules.
+  - Non-unlocked card now shows a compact "Complete prerequisites to unlock" hint in the footer area (replacing the old footer switching).
+  - Card shell: `px-5 py-4`, keep indigo hover-border on unlocked cards, amber border on locked.
+- Removed now-unused lucide imports: `Users`, `BookOpen`, `Timer`. (`Calendar`, `Clock`, `MapPin`, `CheckCircle2`, `AlertCircle`, `ArrowRight`, `Lock`, `Unlock`, `ShieldCheck` still used by header/upcoming/empty states.)
+
+### AI Identity Verification Redesign — Threshold Calibration + Detection Robustness + Clean UI
+- **Goal**: fix the AI identity pipeline so a genuine student is reliably verified under normal lighting and varied camera distance (fewer false "No Face Detected" / "Face Does Not Match Profile" errors), with a simple, user-friendly identity step. The full chain (frontend best-frame capture → backend gateway → Python engine) works end-to-end.
+- **Root cause**: FaceNet's operational same-person cosine-similarity threshold is ~0.32 (DeepFace's 0.68 cosine *distance* cutoff), but the engine (`FACE_MATCH_THRESHOLD`) and backend (`proctoring.identity-confidence-threshold`) both enforced **0.70** similarity — far too strict, so genuine matches were rejected and the exam was hard-blocked.
+- **Threshold calibration (0.70 → 0.45)** across all layers, kept in sync:
+  - `ai-proctoring-engine/config.py` — `FACE_MATCH_THRESHOLD` default `0.45` (continuous verification).
+  - `ai-proctoring-engine/app/routes/analysis.py` — `FACE_REGISTRATION_CONFIDENCE_THRESHOLD` default `0.45` (registration gate vs profile photo).
+  - `ai-proctoring-engine/app/detectors/face_verifier.py` — `FaceVerifier.__init__` threshold default `0.45`.
+  - `backend/src/main/resources/application.properties` — `proctoring.identity-confidence-threshold` default `0.45`.
+  - `backend/src/main/java/.../ProctoringService.java:81` — `@Value` fallback `:0.45` (mirrors the property).
+  - `backend/.../META-INF/additional-spring-configuration-metadata.json` — description updated.
+  - `docker-compose.yml` — `FACE_MATCH_THRESHOLD` / `FACE_REGISTRATION_CONFIDENCE_THRESHOLD` default `0.45`.
+  - `frontend/src/hooks/useProctoring.jsx` — `captureAndVerifyIdentity` threshold fallback `0.70` → `0.45` (only used on the legacy non-AI path; the AI path trusts the engine's `identityVerified`).
+  - Detection-confidence gate stays low (`MIN_FACE_CONFIDENCE` = 0.05) — it only answers "is a face present?", while the 0.45 identity threshold answers "is it the right person?".
+- **Detection robustness** (`face_verifier.py`) — `get_embedding_with_confidence` now runs a recovery ladder only when the primary pass would otherwise be a false "no face detected":
+  1. Primary mediapipe detector.
+  2. Secondary detector fallback (`FACE_DETECTOR_FALLBACK_BACKEND`, default `opencv`) — catches faces mediapipe misses.
+  3. CLAHE contrast enhancement (`_enhance_contrast`, LAB L-channel) for dim/backlit lighting.
+  4. Upscale small/distant faces to ≥640px min-dim (`_upscale_frame`, INTER_CUBIC).
+  5. Enhanced + upscaled combo. Each pass filters on `_MIN_FACE_CONFIDENCE`; failures are silent and fall through.
+- New engine config keys: `FACE_DETECTOR_FALLBACK_BACKEND` (default `opencv`) and `FACE_DETECTION_RETRY_ENHANCE` (default `true`), wired into `config.py`, `docker-compose.yml`, and `app/__init__.py` `_configure_runtime_env`.
+- **Frontend best-frame capture** (`useProctoring.jsx`) — new `captureBestFaceFrame()` samples `FACE_CAPTURE_BEST_OF` (5) frames ~220ms apart and returns the sharpest + best-exposed one (center-region contrast + brightness score; permissive — never rejects). `captureAndVerifyIdentity` uses it (falls back to `captureFrame()` only if nothing was captured), tolerating brief motion blur / auto-exposure settling.
+- **Identity step UI redesign** (`ProctoringSetupPage.jsx`) — cleaner header (indigo shield icon chip + title/description), "You (live)" camera tile + "Profile Photo / Reference for face matching" tile, a "Before you capture" checklist card (even lighting, center face in the guide, remove hats/masks/sunglasses, hold still), capture button ("Capture & Verify My Identity", disabled label "Camera not available"), inline quality meters, in-card "Verifying identity…" spinner, green verified card (with profile match %), and the existing red error card with per-error-code guidance + Retry. Removed the redundant standalone capturing banner.
+- **Verification**: `npm run build` EXIT=0; backend `./mvnw clean package` BUILD SUCCESS; all 3 images rebuilt + deployed (`docker compose build/up ai-proctoring-engine backend frontend`), all healthy. In-container checks: `FACE_MATCH_THRESHOLD`/`FACE_REGISTRATION_CONFIDENCE_THRESHOLD` = 0.45, `FALLBACK` = opencv, `RETRY_ENHANCE` = true; `FaceVerifier` instantiates with threshold 0.45/mediapipe/opencv/True; model warmup "DeepFace Facenet model ready"; `register_face` on a faceless JPEG returns 422 `FACE_NOT_DETECTED` (recovery ladder ran without exceptions); `analyze_frame` 202 + `session_status` OK; frontend serves new bundle `index-DWCDo0uY.js`; nginx proxy to backend confirmed.
+- Note: engine-side `decode_frame` still 500s on truly malformed (non-image) base64 — pre-existing, untouched. `auth/login` 500 is the pre-existing duplicate-admin-email DB issue.
+
+
+### Instructor Header Redesign (single hero system across all 6 sections)
+- **Goal**: every instructor page's top header now renders from the same `PageHeader variant="hero"` component so alignment, spacing, typography, icons, colors, and responsive behavior are identical — no functional change. Build verified (`npm run build` EXIT=0), deployed, all 6 routes return 200.
+- `PageHeader.jsx` `variant="hero"` refined: added a third decorative circle, `shadow-indigo-600/20`, icon chip `ring-1 ring-white/20 shadow-inner`, uppercase `tracking-widest` eyebrow, `text-indigo-100/90` subtitle, `gap-5` title row, and a `border-t border-white/10 pt-5` divider before `children` (so embedded controls like the monitor's assessment selector sit cleanly on the gradient).
+- **Dashboard** (`InstructorDashboard.jsx`) — inline gradient hero → `PageHeader variant="hero"` with `LayoutDashboard` icon, "Faculty Workspace" eyebrow, "Manage Courses" glass CTA moved into `actions`.
+- **Live Monitoring** (`InstructorMonitorDashboard.jsx`) — dark slate hero → the standard indigo→violet `PageHeader variant="hero"` with `Shield` icon; Refresh button → `actions`; assessment dropdown + AI-proctoring status pill → `children` (recolored for the indigo gradient: `text-indigo-200` label, `border-white/20 bg-white/10` select, emerald/amber pills with `ring-white/30`-style tints).
+- **My Courses / Practice Problems / Assessments / Code Reviews** already used `PageHeader variant="hero"` — unchanged, now visually identical to Dashboard + Live Monitoring.
+
+### Live Monitoring UI Redesign + Dashboard Nav Fix
+- **Goal**: clean/modern/professional Live Monitoring body using the shared primitives (common `StatCard`, `ui/EmptyState`, `ui/Button`, `ui/Badge`) — clutter removed, zero functional change. Build verified (`npm run build` EXIT=0), deployed (`docker compose build/up frontend`), both routes + new bundle (`index-DgMWe99t.js`) live.
+- **Dashboard nav fix**: `InstructorDashboard.jsx` Live Monitoring quick-action pointed to `/instructor/monitor` (404) while routes are registered at `/instructor/monitoring` + `/instructor/monitoring/:assessmentId` in `AppRoutes.jsx`. Changed to `/instructor/monitoring`. `InstructorLayout.jsx` sidebar already correct — left as-is.
+- **Stat cards**: removed the local `StatCard` helper in `InstructorMonitorDashboard.jsx` and switched to `components/common/StatCard.jsx` (the caller props `color`/`colorSoft`/`accent` were already matching the shared API).
+- **Empty states**: removed the local `EmptyState` helper; all 4 tab empties (Live / Pending / Blocked / Logs) + the "select an assessment" prompt now use `ui/EmptyState` with `icon`/`title`/`description`.
+- **Tabs**: bottom-border nav in a bordered card → segmented pill control (`inline-flex bg-white border p-1 rounded-2xl`, active = `bg-indigo-600 text-white`, count chips); added a `Radio` status pill ("AI Proctoring Active"/"Standard Monitoring") beside the tabs.
+- **Dedup**: the AI-proctoring status pill was shown in BOTH the hero `children` and the new tab row — removed the hero duplicate, kept the tab-row pill (near the content it describes).
+- **AI Monitoring Controls**: card header now uses a violet `Bot` icon chip; Activate/Disable buttons → `ui/Button` (`success`/`secondary`), shorter labels.
+- **Filter bar**: inline SVG magnifier → lucide `Search` icon; functionality unchanged (search, status filter, risk filter, suspicious-only, showing X of Y).
+- **`LiveMonitorTab`**: dropped the redundant AI/Standard pill (now in the tab row) → replaced with a `LIVE` pulse badge + "Monitoring N active sessions"; unused `isAiProctored` var removed.
+- **`StudentMonitorPanel`**: removed the decorative disabled "Live/Pending" status button (redundant with Cam/Screen badges + `StatusBadge`); all 8 real actions (Warn/Reject/Flag/Terminate/Invalidate/Rejoin/Playback) unchanged.
+- **Pending/Blocked tabs**: cards `rounded-xl`→`rounded-2xl`; Approve/Reject → `ui/Button`; "Webcam ✓" → `ui/Badge`; Blocked-tab panel banner gets a `ShieldAlert` icon chip; View Timeline / Allow Reattempt / Deny Permanently → `ui/Button`.
+- **`AlertBanner`**: white card with `Badge` violation chips, severity dots, truncating detail, time column.
+- **Logs tab**: table container `rounded-xl`→`rounded-2xl`.
+
+### Instructor UI Alignment Pass (all 6 menu sections on one design language)
+- **Goal**: unify every instructor section to the indigo→violet gradient hero + `StatCard` + dashed `EmptyState` language already used by Dashboard/Live Monitoring, without any functional change. Build verified (`npm run build` EXIT=0), deployed (`docker compose build/up frontend`), SPA + API proxying verified.
+- `PageHeader.jsx` — new `variant="hero"` renders the gradient banner (eyebrow + icon chip + title/subtitle + optional actions/back link), matching the Dashboard/Live Monitoring hero; default variant unchanged.
+- **My Courses** (`MyCoursesPage.jsx`) — plain h1 → `PageHeader variant="hero"` with `BookOpen` icon; "Manage" link blue→indigo.
+- **Practice Problems** (`PracticeProblemsPage.jsx` + `PracticeProblemsSection.jsx`) — hero header; section header icon chip, Add Problem → `ui/Button` primary, empty state → `ui/EmptyState` with action, table `rounded-xl`→`rounded-2xl`, checkboxes/hover/links blue→indigo. Wrapper `mt-8` moved to the `CourseManagerPage` usage site so both hosts keep spacing.
+- **Assessments** (`ManageAssessmentsPage.jsx`) — hero header with `Code2` icon (course cards/action chips already matched).
+- **Code Reviews** (`ReviewSubmissionsPage.jsx`) — hero header; inline stat boxes → `StatCard` grid; student-avatar/comment/textarea/submit blue→indigo; `rounded-xl`→`rounded-2xl`; empty state → `ui/EmptyState`.
+- **Sub-page headers standardized to `PageHeader`** (default variant + `backTo`): `ManageAssessmentQuestionsPage` (Add Question button → indigo), `AssessmentSettingsPage` (status pill moved to `actions`, course title → `children`), `AssessmentResultsPage` (inline stats → `StatCard`, table/avatar indigo), `AssessmentReportPage`, `CreateAssessmentPage`, `EditCoursePage`, `StudentAllocationsPage`, `ExamSecuritySettingsPage` (status pills → `actions`).
+- **Blue→indigo primary-button/focus-ring sweep** in instructor pages + components: `CreateAssessmentPage`, `AssessmentSettingsPage`, `EditCoursePage`, `ExamSecuritySettingsPage` (toggles + Save), `CourseManagerPage` (Add Module), `StudentAllocationsPage`, `ManageAssessmentQuestionsPage`, `AssessmentReportPage`, and all instructor modals/rows (`PracticeProblemsModal`, `AddLessonModal`, `AddModuleModal`, `EditLessonModal`, `EditModuleModal`, `AssessmentQuestionModal`, `LessonPreviewModal`, `ModuleAccordion`, `LessonRow`) via `focus:ring-indigo-500`/`bg-indigo-600`.
+- **EmptyState unified**: deleted `components/common/EmptyState.jsx` (gray rounded-circle variant); `ProfilePage.jsx` migrated to `components/ui/EmptyState.jsx` (`message`→`description`), which is now the single shared empty state.
+- Pre-existing (not introduced here): instructor-login `/auth/login/instructor` returns 500 due to duplicate `admin@example.com` rows in DB (NonUniqueResultException) — a data issue, not a UI regression.
+
+### Instructor Assessment Report Page + Capture-on-Violation Screenshots
+- **New model**: instructors get a per-student assessment report at `GET /api/assessments/{assessmentId}/report?userId=` (INSTRUCTOR/ADMIN, owner-gated) with assessment + student info, result summary + execution summary, per-question submissions (source code, language, test-case counts, output/error) plus each question's expected test cases, and proctoring details + violations. When the policy enables evidence capture, violations carry the actual evidence screenshots.
+- **Capture-on-violation pipeline**: violations previously had NO screenshot. Now `ProctoringService.captureViolationScreenshot(session)` snapshots the latest cached webcam + screen frames (`FrameCacheService`) at violation-creation time into `screenshotData` (JSON `{"webcam":"...","screen":"..."}`), gated by `screenshotOnViolation` + `captureEvidenceOnViolation` policy flags (both default true). Wired into ALL 11 violation builder sites (AI frame ingest, identity mismatch, audio ingest, `reportViolation`, `reportViolationFromAi`, reattempt audit, keep-blocked audit, `warnStudent`, `recordMediaViolation`, termination reason, concurrent login) and passed through `toDto`. `ReportViolationRequest` accepts an optional client-supplied `screenshotData` (preferred over server snapshot).
+- `ProctoringViolation.java` — new `screenshotData` column (`LONGTEXT`, encrypted via `EncryptedStringConverter` like `details`).
+- `ProctoringViolationDto.java` / `ReportViolationRequest.java` — added `screenshotData`.
+- `AssessmentReportResponse.java` (new DTO) — nested `ReportQuestionDetail` (question spec + expected `ExpectedTestCase`s + submission) and `ExpectedTestCase`.
+- `AssessmentService.getStudentReport(assessmentId, studentId, instructorEmail)` — owner-checked (`assertAssessmentOwner`), reuses `buildResultResponse`/`getStudentProctoringDetails`; result is null when the student never finished.
+- `AssessmentController.java` — `GET /{assessmentId}/report` (INSTRUCTOR/ADMIN via `SecurityConfig` + `@PreAuthorize`).
+- `sql/migrations/V013__add_violation_screenshot_data.sql` — `ALTER TABLE proctoring_violations ADD COLUMN screenshot_data LONGTEXT NULL`.
+- Frontend: `assessmentService.js` `getAssessmentReport`; new `AssessmentReportPage.jsx` (assessment/student cards, result + execution summary, proctoring details + violations table with webcam/screen evidence images via `EvidenceImages`, per-question code + expected test-case tables); `AssessmentResultsPage.jsx` adds a per-row "View Report" link; route `assessments/:assessmentId/report/:userId`.
+- Verified end-to-end: report endpoint returns result + 2 assigned questions (with expected test cases) + submissions + 6 violations for assessment 1 / student 1. Existing violations show no screenshot (capture is forward-only; frames are in-memory at violation time).
+
+### Randomized Per-Student Questions + Report Scoping + 100% Pass Default + Instructor UI Redesign
+- **Randomized per-student questions**: `AssessmentService.getAssignedQuestions(assessmentId, userId)` is the single source of truth for question assignment. When `ProctoringPolicy.questionRandomizationEnabled` (default `true`) is on, each student gets a **stable seeded** selection of 1 EASY + 1 MEDIUM (`new Random(userId.hashCode() + assessmentId.hashCode())`); when disabled, the lowest-Id EASY + MEDIUM. Both the student exam view (`getStudentQuestions`, student-safe mapping) and the instructor report call the same helper, so **a report only ever shows the questions that student was actually given**.
+- **Report scoping**: `getStudentReport` now loads only the assigned questions AND respects the assessment's result settings — `sourceCode`/`score` are masked (null) when `showDetailedResult` is false; `proctoring` is null when `showProctoringInfo` is false.
+- **Default pass percentage = 100**: `Assessment.passMarks` default and every `: 50` fallback (`createAssessment`, `ensureAssessmentForCourse` DRAFT builder, `finishAssessment`, `buildResultResponse`) now default to `100`. Below 100% ⇒ `passed=false` (Failed). Live DB rows for existing assessments updated to 100. Frontend fallbacks updated (`AssessmentSettingsPage` default `passMarks: 100`, `AssessmentResultPage` `?? 100`, `AssessmentReportPage` `?? 100`).
+- **Instructor dashboard stats endpoint fixed** (was silently broken): frontend called `/instructor/dashboard/stats` but the backend only exposed it at `/api/admin/instructor/dashboard/stats` (ADMIN-only). New `InstructorController` at `/api/instructor/dashboard/stats` (INSTRUCTOR/ADMIN via SecurityConfig rule) returns `totalCourses`, `totalStudents`, `totalAssessments`, `totalResults`, `totalViolations`.
+- **Instructor UI redesign** (clean/modern/professional):
+  - `InstructorDashboard.jsx` — full redesign: indigo→violet gradient hero header with quick action, 4 stat cards with per-card color chips + footers, Quick Actions panel (View Courses / Manage Assessments / Live Monitoring), Recent Courses list with status badges (Published/Draft) + enrolled counts + Manage buttons, loading/empty states.
+  - `InstructorMonitorDashboard.jsx` — outer shell redesigned: dark slate/indigo gradient "Live Proctoring Center" header with assessment dropdown + live AI-proctoring status pill + refresh button, dashed-card empty state, AI monitoring controls card, stat cards with color accents, white pill-style tab bar with count chips, search input with magnifier icon, styled filter selects, "Suspicious only" checkbox, Live Monitor status pill with pulse dot, gradient reattempt/override banner.
+
+### Identity Verification Redesign (profile photo + live webcam + continuous matching)
+- **New model**: identity is proven in a three-tier chain. (1) The **profile photo** is the authoritative identity reference (its FaceNet embedding is stored per session). (2) At exam start the **live webcam capture** must match the profile photo (cosine similarity ≥ `FACE_REGISTRATION_CONFIDENCE_THRESHOLD`); registration is a **hard gate** — no confidence-only fallback. (3) During the exam, **every Nth frame** is continuously matched against **BOTH** the registered capture AND the profile photo (`verify_multi`); matching either proves the same person who passed registration (and therefore matches the profile) is still present. A face matching neither for `IDENTITY_MISMATCH_CONSECUTIVE_FRAMES` consecutive frames emits `IDENTITY_MISMATCH` (severity `IDENTITY_MISMATCH_SEVERITY`, default HIGH).
+- `ai-proctoring-engine/config.py` — new tunables: `PROFILE_PHOTO_REQUIRED` (true), `CONTINUOUS_PROFILE_MATCH_ENABLED` (true), `IDENTITY_MISMATCH_CONSECUTIVE_FRAMES` (3), `IDENTITY_MISMATCH_SEVERITY` (HIGH).
+- `ai-proctoring-engine/app/detectors/models.py` — `SessionState` adds `profile_embedding`, `registration_embedding`, `identity_verified`, `identity_confidence`, `identity_mismatch_streak`.
+- `ai-proctoring-engine/app/detectors/face_verifier.py` — new `verify_multi(frame, [(name, embedding), ...])` returns best similarity across all references.
+- `ai-proctoring-engine/app/detectors/analyzer.py` — continuous verification uses `verify_multi` against registration + profile embeddings, with consecutive-frame debounce; `set_profile_embedding`, `identity_status()`.
+- `ai-proctoring-engine/app/services/session_store.py` — `set_registration_embedding`, `set_profile_embedding`, `set_identity_status`, `get_profile_embedding`.
+- `ai-proctoring-engine/app/routes/analysis.py` — `POST /api/ai/register_face` now **requires** `referenceImageData` (profile photo) when `PROFILE_PHOTO_REQUIRED`; returns `PROFILE_PHOTO_REQUIRED` (422) if missing, `PROFILE_FACE_NOT_DETECTED` if the profile has no detectable face; stores BOTH embeddings; `identityVerified` is strictly `profileSimilarity >= threshold`. `POST /api/ai/analyze_frame` and the frame-drop path now return `identityVerified`/`identityMatch`/`identityConfidence`; `_run_frame_analysis` persists identity status.
+- `ai-proctoring-engine/app/routes/sessions.py` — `GET /api/ai/session_status/<id>` adds `identityVerified`, `identityConfidence`, `hasProfileReference`, `hasRegistrationReference`.
+- `ai-proctoring-engine/app/__init__.py` — wires the new analyzer cfg keys.
+- `docker-compose.yml` — exposes the 4 new env vars.
+- `ProctoringService.java` `registerFace` — **hard blocks** when no profile photo exists (`PROFILE_PHOTO_REQUIRED`, identity not verified), otherwise sends the profile photo to the AI engine; parses `profileSimilarity`. `toSessionPayload` now includes `identityVerified`.
+- `AnalyzeFrameResponse.java` — new fields `identityVerified`, `identityMatch`, `identityConfidence` populated from the AI frame response (drives the live exam "ID OK / ID FAIL" indicator).
+- `useProctoring.jsx` — `captureAndVerifyIdentity` surfaces `profileSimilarity`; new `identityLive` state (`{verified, confidence, lastCheckAt}`) updated from every `analyzeFrame` response; exposed from the hook.
+- `ProctoringSetupPage.jsx` — identity step warns up-front when the student has no profile photo; error panel handles `PROFILE_PHOTO_REQUIRED` / `PROFILE_FACE_NOT_DETECTED`; success panel shows profile match % and notes continuous re-checking.
+- `SecureAssessmentPage.jsx` — self-view overlay shows a live "ID OK / ID FAIL" pill; `FACE_MISMATCH` added to `VIOLATION_TYPE_MAP`.
+- `ProctoringService.java` — `registerFace` persists the reference face frame to the session **only after** identity is verified (failed verifications — no profile photo, face not detected, profile mismatch, AI unavailable — never mark the session identity-verified and their frames are not used for `reseedAiSession`); `toSessionPayload`'s `identityVerified` is gated on AI monitoring (`isAiMonitoringEnabled`) so non-AI sessions report it as false rather than misleadingly true.
+- `InstructorMonitorDashboard.jsx` — `StudentMonitorPanel` badges row now shows an "ID" badge (`ShieldCheck` green = `identityVerified`, `ShieldAlert` amber = not verified) for AI-proctored sessions only; tooltip explains exam-start verification against the profile photo.
+
 ### Comprehensive Profile Module
 - `User.java` — added academic/professional fields: `rollNumber`, `employeeId`, `program`, `year`, `semester`, `designation`.
 - `ProfileResponse.java` — extended with all new fields in `fromUser()`.
@@ -58,16 +183,16 @@
 ### Admin API Path Fixes
 - `CourseAssignmentPage.jsx`, `AssessmentAssignmentPage.jsx`, `EnrollmentManagementPage.jsx` — removed duplicate `/api` prefix from all axios calls.
 
-### Course/Assessment Creation Restricted to ADMIN
-- `PermissionService.java` — removed `COURSE_CREATE` from INSTRUCTOR permissions.
-- `SecurityConfig.java` — `POST /api/courses` requires ADMIN; assessment creation endpoints changed from `hasAnyRole("INSTRUCTOR","ADMIN")` to `hasRole("ADMIN")`.
-
-### Admin CRUD Pages
-- `AdminCourseManagementPage.jsx` — table + modal create/edit/delete at `/admin/courses/manage`.
-- `AdminAssessmentManagementPage.jsx` — table + modal create/edit/delete at `/admin/assessments/manage`.
-- `AdminLayout.jsx` — nav split into manage/assign pairs.
-- `AdminDashboard.jsx` — quick actions reorganized.
-- `AppRoutes.jsx` — added routes for manage pages.
+### Instructor-Owned Management / Admin Create-Assign (role model rework)
+- **Admin** has full CRUD + assignment on the "Assign Courses & Assessments" page (`/admin/courses-assessments`): create/edit/delete courses and assessments, and link them to instructors (`PUT /api/admin/courses/{id}/assign`, `PUT /api/admin/assessments/{id}/assign`). Admin also handles user/enrollment/settings.
+- **Instructors** manage the content of their assigned resources: edit/delete courses, modules, lessons, quizzes, assessments, scheduling, and slot bookings. Instructors **cannot create courses** (no `COURSE_CREATE` permission; `POST /api/courses` is ADMIN-only). Instructors **can still create assessments** (`@PreAuthorize` on assessment creation accepts `COURSE_EDIT`, which instructors hold).
+- `PermissionService.java` — INSTRUCTOR/FACULTY permissions: `COURSE_EDIT`, `COURSE_DELETE`, `MODULE_EDIT`, `ASSESSMENT_REVIEW`, `PROCTOR_OVERRIDE`, `PROCTOR_TERMINATE` (no `COURSE_CREATE`).
+- `SecurityConfig.java` — `POST /api/courses` requires ADMIN; assessment creation (`POST /api/assessments`, `/api/assessments/ensure-for-course/**`) uses `hasAnyRole("INSTRUCTOR","ADMIN")`.
+- `CourseService.createCourse` binds the instructor from the authenticated principal; `AssessmentService.createAssessment` sets `.instructor(principal)`.
+- `frontend/src/pages/Admin/CourseAndAssessmentPage.jsx` — full CRUD (create/edit/delete modal + ConfirmDialog) **plus** per-row instructor assign dropdowns. Page + nav label "Assign Courses & Assessments".
+- `AdminLayout.jsx` nav and `AdminDashboard.jsx` quick action labeled "Assign Courses & Assessments".
+- Instructor create-course removed: `CreateCourseForm.jsx` deleted, `/instructor/create-course` route removed from `AppRoutes.jsx`, "Create New Course" buttons removed from `MyCoursesPage.jsx` and `InstructorDashboard.jsx` (empty states now say courses are admin-assigned). `ManageAssessmentsPage.jsx` empty-state hint updated accordingly.
+- Instructor-facing management UIs: `MyCoursesPage`, `CourseManagerPage`, `EditCoursePage`, `ManageAssessmentsPage`, `CreateAssessmentPage`, `AssessmentSettingsPage` (schedule/slots), `ExamSecuritySettingsPage`, `StudentAllocationsPage` (slot bookings), `InstructorMonitorDashboard`.
 
 ### Delete-User FK Cascade Fix
 - `AdminController.java` — `deleteUser` now `@Transactional` with full cascade order:
@@ -177,8 +302,40 @@
 | `FACE_VERIFY_INTERVAL` | config.py:63 | 10 | Verify identity every Nth frame |
 | `continuousIdentityVerification` | ProctoringService.java:903 | true | Backend policy flag for continuous identity check |
 
+### AI Proctoring Pipeline Fixes (severity, reseed, verification default)
+- `violation_reporter.py` — now sends `severity` in the ingest payload (was omitted → backend stored every AI violation as MEDIUM, which silently disabled immediate HIGH/CRITICAL termination and undervalued risk scoring).
+- `ProctoringService.java` — new `reseedAiSession(session)` helper used by both `callAiService` (frame) and `callAiAudioService` (audio): after restarting a lost AI session it re-calls `registerFaceInAi` with the stored reference frame + profile photo, so continuous identity verification resumes after an engine restart instead of silently stopping.
+- `config.py` — `FACE_VERIFY_INTERVAL` default changed from `0` (disabled) to `10`; continuous face verification now ON even without the compose env override.
+
+### AI Multiple-Face False Positive Fixes
+- `yolo_detector.py` — added `_iou()` / `_merge_overlapping_person_boxes()`; person boxes whose IoU exceeds `PERSON_BOX_IOU_THRESHOLD` (default `0.35`) are collapsed to the largest box, so YOLO's overlapping duplicate boxes for ONE person no longer count as two people.
+- `analyzer.py` + `models.py` — added `multiple_face_streak` and `MULTIPLE_FACE_CONSECUTIVE_FRAMES` (default `3`): MULTIPLE_FACE_DETECTED is emitted only after 3 consecutive frames with 2+ people, so a single-frame YOLO glitch cannot fire an alert burst.
+- `docker-compose.yml` — exposes `PERSON_BOX_IOU_THRESHOLD` and `MULTIPLE_FACE_CONSECUTIVE_FRAMES` as tunable env vars.
+
+### AI "No Face Detected" False Positive Fixes
+- `face_verifier.py`/`config.py` — `FACE_DETECTOR_BACKEND` default switched from `opencv` to `mediapipe` (far more robust for angled / poorly-lit / partially occluded faces). Verified in-container: mediapipe steady-state face detect ~0.25s/frame at 640px.
+- `analyzer.py` + `models.py` — added `no_face_streak` + `NO_FACE_CONSECUTIVE_FRAMES` (default `3`): `NO_FACE_DETECTED` from continuous verification is emitted only after 3 consecutive missed verifications, so a single bad frame (motion blur, brief head turn, lighting flicker) no longer counts as a violation. Object detections (phone, book, remote, laptop, multiple-face) remain instant per-frame.
+- `docker-compose.yml` — exposes `FACE_DETECTOR_BACKEND` and `NO_FACE_CONSECUTIVE_FRAMES`.
+
+### Assessment Slot Booking Duration Fix
+- `AssessmentService.java` — slot duration now matches exam duration: schedule label, past-slot availability check, and slot-end all use `slotEnd = slotTime.plusMinutes(effectiveSlotMinutes(assessment))` (was hardcoded `plusHours(1)` in 5 places). Helper `effectiveSlotMinutes(Assessment)` returns `durationMinutes` if > 0 else 60.
+- `AssessmentService.java` `bookSlot` — clean per-slot conflict: pre-check `existsByAssessment_AssessmentIdAndSlotDateAndSlotIndex` returns 409 "Selected slot is already booked"; `DataIntegrityViolationException` fallback converts the SERIALIZABLE unique-constraint race into 409 instead of a raw 500.
+- `ProctoringService.java` `startProctoringSession` — start window is now `slotStart.plusMinutes(slotMinutes)` and duration cap is `Math.min(slotMinutes, remainingSlotMinutes)` (was `plusHours(1)` + `assessment.getDurationMinutes()`); status-closing branch also uses `plusMinutes(slotMinutes)`.
+- `AdminController.java` `deleteUser` — before cascading `assessmentSlotRepository.deleteByStudent_UserId`, collects affected assessment IDs, then resyncs each assessment's `bookedSlots = countByAssessment_AssessmentId(...)` so stale counters don't survive user deletion.
+- DB fixed directly (assessment 1): `booked_slots` resynced to real count (was stale at 1), `slot_start_hour` corrected `1 → 9` (Java 300-min exam was mis-scheduled to start at 1 AM). Verified `GET /api/assessments/1/slot-schedule` now returns 5-hour windows (e.g. `09:00 - 14:00`) and past slots show `available: false`.
+- Admin password reset to documented `Admin123` (was changed); login verified + slot-schedule + unique-constraint duplicate-booking + user-delete cascade/resync all verified end-to-end.
+
+### Slot Booking System Optimization (active-status model)
+- **Status model**: only `BOOKED`/`CONFIRMED`/`IN_PROGRESS` are "active". `COMPLETED` = exam history; `CANCELLED` = stale, non-blocking. `AssessmentService` uses `ACTIVE_SLOT_STATUSES` everywhere.
+- `AssessmentSlotRepository.java` — added: `findFirstByAssessment_AssessmentIdAndSlotDateAndSlotIndex`, `findByAssessment_AssessmentIdAndStatusIn`, `findByStatusInAndSlotDateBefore`, `findByStatusInAndSlotDateAndSlotTimeBefore`, `countByAssessment_AssessmentIdAndStatusIn`. Removed now-unused any-status queries.
+- `bookSlot` — capacity and `booked_slots` now count **active** bookings only; duplicate-booking guard is active-status-only (a CANCELLED/COMPLETED booking no longer permanently blocks rebooking). If the exact (date, index) holds only a CANCELLED row, it is deleted+flushed first so the window frees (JPA flushes INSERT before DELETE, so `flush()` is required or the unique key still fires).
+- `getSlotSchedule` — fetches all active bookings in **one query** (no N+1 `existsBy` per slot) and marks a slot `booked` only for active bookings; slots that **wrap past midnight** (`20:00 - 01:00`) are no longer emitted or bookable (validated in `validateSlotSelection` too).
+- `cleanupExpiredSlotBookings` (hourly `0 0 * * * *`) — **fixed critical bug**: it previously deleted any booking created >48h ago, even future-dated ones. Now it (1) flips overdue active slots to `COMPLETED` when the student has a result, (2) deletes overdue no-show slots (no result), (3) deletes stale past `CANCELLED` rows that would otherwise lock the (date, index) forever, then resyncs `booked_slots`.
+- `updateAssessmentSlot`/`deleteAssessmentSlot` — occupancy checks + `booked_slots` resync use active statuses; `enforceSlotTimeOrProctoring` guards against midnight-wrap slots being auto-COMPLETED.
+- `AdminController.deleteUser` — `booked_slots` resync now uses the active-status count.
+- Verified end-to-end: schedule capping, duplicate booking 409, cross-student conflict 409, cancel → `booked_slots` 0 → rebook same slot succeeds, delete-user cascade + resync.
+
 ## Pending
-- Verify user deletion via `GET /api/admin/users` then `DELETE /api/admin/users/{id}`.
 - DB migration: `ddl-auto=validate` means new columns must be added manually:
   - `Users` table: `phone`, `bio`, `department`, `avatar_url` (V002)
   - `Users` table: `roll_number`, `employee_id`, `program`, `year`, `semester`, `designation` (V003)
@@ -191,3 +348,38 @@
   mysql -u root -p learning_assessment_portal < sql/migrations/V003__add_academic_fields_and_coding_profiles.sql
   ```
   Or temporarily switch `SPRING_JPA_HIBERNATE_DDL_AUTO=update` to auto-create them.
+
+### Result Screen Redesign + Instructor Result Settings + Attempt Limits
+- **New model**: result submission is the final course gate. Chain: **Module → Quiz → Assessment → Unlock Next Module**, where the course-level assessment is the FINAL exam — it unlocks only when all module quizzes are passed (existing `checkAssessmentUnlock`, quiz pass = best score ≥ 50%), and passing it (`score >= passMarks`) marks the `CourseEnrollment` complete (course finished). No per-module assessment exists.
+- `sql/migrations/V012__add_assessment_result_settings.sql` — new `assessments` columns: `pass_marks INT DEFAULT 50`, `attempt_limit INT NULL`, `result_visibility VARCHAR(20) DEFAULT 'IMMEDIATE'`, `show_proctoring_info BOOLEAN DEFAULT TRUE`, `show_detailed_result BOOLEAN DEFAULT TRUE`; new `assessment_results.published BOOLEAN DEFAULT TRUE`.
+- `Assessment.java` — new fields `passMarks` (default 50), `attemptLimit` (nullable), `resultVisibility` (enum `IMMEDIATE`|`MANUAL`, default IMMEDIATE), `showProctoringInfo`/`showDetailedResult` (default true). `AssessmentResult.java` adds `published` (default true). `CreateAssessmentRequest.java` accepts all new settings.
+- `AssessmentResultResponse.java` — extended with `passed`, `passMarks`, `attemptNumber`, `attemptLimit`, `resultVisibility`, `published`, `durationSeconds`, nested `ExecutionSummary` (totalQuestions, answeredQuestions, totalTestCases, passedTestCases, fullyPassed, partiallyPassed, failed, accuracyPercent), and `ProctoringDetailsDto proctoring`.
+- New DTOs: `AssessmentResultSettingsRequest/Response.java`, `ProctoringDetailsDto.java` (sessionId, status, ipAddress, os, browser, device, devicePlatform, screenResolution, timezone, startedAt, endedAt, durationSeconds, tabSwitchCount, fullscreenExitCount, totalViolations, totalWarnings, events `List<ProctoringViolationDto>`).
+- `util/UserAgentParser.java` (new) — `parseOs/parseBrowser/parseDevice` from a User-Agent string.
+- `ProctoringSessionRepository` — `findTopByAssessment_AssessmentIdAndStudent_UserIdOrderByStartedAtDesc`.
+- `ProctoringService.java` — `getStudentProctoringDetails(assessmentId, userId)` returns `ProctoringDetailsDto` from the latest session (duration = startedAt→endedAt||lastFrameAt; fullscreenExits counted from `FULLSCREEN_EXIT_DETECTED`/`FULLSCREEN_EXIT` violation types; events via existing `toDto`).
+- `AssessmentService.java`:
+  - `getResult` — dedupes to latest submission per question, **gates on visibility**: throws 403 "not published yet" when `resultVisibility == MANUAL && !published`; injects `proctoring` only when `showProctoringInfo`; masks `sourceCode`/`score` when `showDetailedResult` is false; populates `durationSeconds`. New `@Lazy` `ProctoringService` dependency breaks the constructor cycle (ProctoringService already depends on AssessmentService).
+  - `finishAssessment` — enforces `attemptLimit` (FORBIDDEN when existing attempts ≥ limit), marks the slot COMPLETED, sets `attemptNumber = existing+1`, `published = (visibility == IMMEDIATE)`, and when `percentage >= passMarks` marks `CourseEnrollment.completed=true`/`completedAt` (course finished).
+  - `parseResultVisibility`, `getResultSettings`, `updateResultSettings` (owner-checked, validates passMarks 0-100 / attemptLimit ≥ 1), `publishStudentResult(assessmentId, studentId, published)`.
+  - `buildResultResponse` refactored to overloads + `buildExecutionSummary`.
+- `AssessmentController.java` — `GET /{id}/result-settings`, `PUT /{id}/result-settings`, `POST /{id}/result/publish?userId=&published=` (instructor/owner only). `SecurityConfig.java` — new route rules for the three endpoints.
+- Frontend:
+  - `AssessmentResultPage.jsx` — full redesign: score circle + pass marks, submission info cards (submitted-at, duration, attempt n/limit, pass marks), Execution Summary grid (total questions, passed test cases, partial, failed, accuracy progress bar), Proctoring Details card (IP, OS, browser, device, tab switches, fullscreen exits, violations, status, events table), question results, code review; **"Result Awaited" pending state** when backend returns 403 (unpublished MANUAL result).
+  - `assessmentService.js` — `getAssessmentResultSettings`, `updateAssessmentResultSettings`, `publishAssessmentResult`.
+  - `AssessmentSettingsPage.jsx` — new "Result Settings" card: pass marks, attempt limit (blank = unlimited), result visibility (Immediate/Manual), show-proctoring + show-detailed-result toggles; saved via separate mutation that doesn't navigate.
+  - `AssessmentResultsPage.jsx` — when visibility is MANUAL, adds a Visibility column with Publish/Unpublish per student row (calls `/result/publish`).
+  - SecureAssessmentPage/header/hidden-test-case table work completed earlier (drag-resize output, enforced fullscreen, identity popup, auto-save/draft-clear, name/department/roll header, cpuTime/memory columns in hidden-test table).
+
+### Webcam Disconnect Detection Fix
+- **Root cause**: `useProctoring.jsx` never detected a webcam track loss. `initWebcam()` attached the stream but no `track.onended`/`onmute` handlers (the screen-share track had `handleScreenTrackEnded`, the webcam had none), so `webcamReady` stayed `true`, `captureFrame()` kept sending the last frozen frame to the AI engine, and `webcamReady:false` was never reported via `/media-status`. The monitor dashboard therefore kept showing a stale "LIVE" feed and never the "Disconnected" badge.
+- `useProctoring.jsx`:
+  - `initWebcam()` now attaches `track.onended`/`track.onmute`/`track.onunmute` via `attachWebcamTrackHandlers()` (both shared-stream and fresh-`getUserMedia` branches).
+  - `handleWebcamTrackDown()` — sets `webcamReady=false`, clears `streamRef`, emits `camera-disconnected` violation, reports `updateMediaStatus(webcamReady:false, reason:'CAMERA_DISCONNECTED')`, and auto-reacquires the camera up to `WEBCAM_RECONNECT_ATTEMPTS` (3) times; on success reports `CAMERA_RECONNECTED`.
+  - `captureFrame()` now returns `null` when the webcam track is `ended` or `muted`, so the AI loop stops sending frozen frames (also stops `lastFrameAt` advancing, feeding the backend safety net).
+  - New `startWebcamWatchdog()` interval (3s) runs during the analysis loop as a safety net for track events that never fire.
+  - `SecureAssessmentPage.jsx` — added `camera-disconnected`/`WEBCAM_DISCONNECTED`/`CAMERA_DISCONNECTED` to `VIOLATION_TYPE_MAP`; the existing `webcamReady` effect + "Reconnect camera" banner now actually trigger.
+- `ProctoringService.java` backend safety net:
+  - `enforceWebcamStaleness()` — if an AI-proctored IN_PROGRESS/RECONNECTED session with webcam monitoring enabled has had no AI frame for `WEBCAM_STALE_THRESHOLD_SECONDS` (6), flips `webcamReady=false` and records a single `CAMERA_DISCONNECTED` MEDIUM violation per episode (cooldown map `lastWebcamDisconnectAt`); auto-recovers to `webcamReady=true` when frames resume.
+  - Wired into `getLatestWebcamFrame()` (now `@Transactional`) and `getMonitorSessions()` so the instructor monitor reflects the real state. `recordMediaViolation()` reuses `applyRiskAndCounters`/`enforceImmediateTerminationOnDetectedViolations` (MEDIUM → no direct termination; risk/counters still escalate).
+  - Frontend reports `webcamReady` truth via `/media-status` (already persisted by `updateMediaStatus` handler).

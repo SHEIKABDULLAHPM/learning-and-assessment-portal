@@ -12,9 +12,10 @@ logger = logging.getLogger(__name__)
 
 
 class HeadPoseTracker:
-    # Default fallbacks if not provided in __init__
+    # Default fallbacks if not provided in __init__. These match config.py so a
+    # bare HeadPoseTracker() behaves identically to the configured pipeline.
     _DEFAULT_LOOK_AWAY_LIMIT = 15
-    _DEFAULT_EYE_CLOSED_LIMIT = 10
+    _DEFAULT_EYE_CLOSED_LIMIT = 6
 
     _LEFT_EYE = [362, 385, 387, 263, 373, 380]
     _RIGHT_EYE = [33, 160, 158, 133, 153, 144]
@@ -32,10 +33,10 @@ class HeadPoseTracker:
 
     def __init__(
         self, 
-        pose_threshold: float = 25.0, 
-        eye_threshold: float = 0.20,
-        look_away_limit: int = 35,
-        eye_closed_limit: int = 25
+        pose_threshold: float = 30.0, 
+        eye_threshold: float = 0.25,
+        look_away_limit: int = 15,
+        eye_closed_limit: int = 6
     ) -> None:
         self.pose_threshold = pose_threshold
         self.eye_threshold = eye_threshold
