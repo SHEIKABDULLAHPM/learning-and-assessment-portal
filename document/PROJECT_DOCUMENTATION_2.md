@@ -81,9 +81,16 @@ The Learning and Assessment Portal provides an all-in-one solution:
 | **Student Dashboards** | Role-specific dashboards for learning progress, assessment history, proctoring stats, and achievements/badges |
 | **Admin CRUD Pages** | Dedicated admin interface for creating/editing/deleting courses, assessments, and users with modal forms |
 | **AI/Non-AI Proctoring Split** | Per-assessment webcam and screen monitoring toggles; non-AI mode retains browser security controls without AI analysis |
-| **AI Identity Verification** | Face quality assessment (brightness/sharpness) before AI registration; improved error propagation from AI engine |
+| **AI Identity Verification** | Three-tier identity chain: profile photo (authoritative) -> live capture (hard gate, cosine similarity >= 0.45) -> continuous matching during the exam; robust detection recovery ladder (mediapipe -> opencv -> CLAHE -> upscale); improved error propagation from AI engine |
 | **Practice Submissions** | Persistent storage of coding practice attempts with status tracking, test case evaluation, and score computation |
 | **Rejoin Feature** | Instructor can allow students to rejoin terminated sessions; blocked rejoin for critical violations |
+| **Single-Session + Desktop-Only Exam** | In-memory **ActiveSessionRegistry** (userId to epoch) enforces one active session per user; access tokens carry a `sessEpoch` claim; `DesktopOnlyGate` + `useIsDesktop` restrict exam pages to desktop devices |
+| **Threshold Calibration (0.45)** | FaceNet match threshold relaxed 0.70 to 0.45 across engine, backend (`proctoring.identity-confidence-threshold`), and frontend so genuine students are reliably verified; detection recovery ladder keeps identity matching strict |
+| **Randomized Per-Student Questions** | Seeded selection of 1 EASY + 1 MEDIUM question per student; the instructor report only shows the questions each student was actually given |
+| **Assessment Result Settings** | Per-assessment `passMarks` (default 100), `attemptLimit`, `resultVisibility` (IMMEDIATE/MANUAL + publish), `showProctoringInfo`, `showDetailedResult` |
+| **Violation Evidence Capture** | Capture-on-violation snapshots the latest webcam + screen frames into `screenshotData` (evidence images shown on the instructor report) |
+| **Deduplicated AI Monitoring** | Consecutive-frame + person-box IoU merging reduce single-frame false-positive violation bursts |
+| **Instructor Assessment Report** | Per-student report with questions + submissions + expected test cases + proctoring violations with evidence |
 
 ---
 
@@ -607,16 +614,23 @@ flowchart TD
     A[Student clicks Start Exam] --> B[ProctoringSetup Page]
     B --> C[Camera and Microphone access granted]
     C --> C2[Face Registration - capture best frame]
-    C2 --> C2a["assessFrameQuality() - brightness (≥15) + sharpness (Laplacian > 25)"]
+    C2 --> C2a["assessFrameQuality() - brightness + sharpness scoring (samples up to 5 frames, 800ms settle)"]
     C2a --> C2b{Quality OK?}
     C2b -->|No, poor lighting/blurry| C2c[FACE_CAPTURE_FAILED - retry with message]
     C2c --> C2
-    C2b -->|Yes| C2d[Register face with AI - POST register_face]
-    C2d --> C2e{AI detects face?}
-    C2e -->|No Face| C2f[422 FACE_NOT_DETECTED → retry]
+    C2b -->|Yes| C2d[Register face with profile photo - POST register_face]
+    C2d --> C2e{Profile photo present?}
+    C2e -->|No| C2f[422 PROFILE_PHOTO_REQUIRED - upload profile photo]
     C2f --> C2
-    C2e -->|Face detected| C2g[Embedding stored - confidence ≥ 0.55]
-    C2g --> D[StartProctoringSession]
+    C2e -->|Yes| C2g{AI detects face in profile?}
+    C2g -->|No face| C2h[422 PROFILE_FACE_NOT_DETECTED - retry]
+    C2h --> C2
+    C2g -->|Face detected| C2i[Both embeddings stored - similarity >= 0.45]
+    C2i --> C2j{Continuous identity enabled?}
+    C2j -->|Yes - continuous profile match| C2k[Every Nth frame matched against registration + profile embeddings]
+    C2j -->|No| C2l[Registered once - no continuous re-check]
+    C2k --> C2m[IDENTITY_MISMATCH debounced across 3 consecutive frames]
+    C2i --> D[StartProctoringSession]
     D --> E[Backend creates session - PENDING_APPROVAL]
     E --> F[Instructor approves session]
     F --> G{Permits AI Proctoring?}
@@ -638,14 +652,16 @@ flowchart TD
         F2 --> F3[YOLOv8]
         F2 --> F4[MediaPipe]
         F2 --> F5[DeepFace]
-        F3 --> F6[Detect phones, books, persons]
+        F3 --> F3a[Person-box IoU merging - dedup overlapping boxes]
+        F3a --> F6[Detect phones, books, persons]
         F4 --> F7[Head pose tracking - looking away, eyes]
-        F5 --> F8[Face verification against registered face]
-        F6 --> F9{Any violation?}
-        F7 --> F9
-        F8 --> F9
-        F9 -->|Yes| F10[POST /api/proctoring/violations/ingest]
-        F10 --> F11[Backend stores violation]
+        F5 --> F8[Face verification - recovery ladder: mediapipe -> opencv -> CLAHE -> upscale]
+        F6 --> F8all{Any violation?}
+        F7 --> F8all
+        F8 --> F8all
+        F8all -->|Yes| F9[Debounce across consecutive frames before firing]
+        F9 --> F10[POST /api/proctoring/violations/ingest]
+        F10 --> F11[Backend stores violation + evidence screenshot]
         F11 --> F12[WebSocket notification to monitor]
     end
 
@@ -1232,9 +1248,9 @@ learning-and-assessment-portal/
 | **Keyboard blocking** | Ctrl+S, Ctrl+P, Ctrl+U, F12, right-click blocked |
 | **Copy-paste prevention** | Clipboard events intercepted |
 | **DevTools detection** | Multiple methods to detect DevTools opening |
-| **Single device login** | Concurrent session invalidation |
-| **AI Identity Verification** | Face registration with quality assessment (brightness ≥ 15, Laplacian variance > 25); DeepFace Facenet model generates 128-dim embedding at registration; cosine similarity check against registered embedding every Nth frame (threshold 0.55) |
-| **Face Quality Gating** | `assessFrameQuality()` checks brightness (global + center) and sharpness (center-region contrast); rejects frames with poor lighting or blur before sending to AI |
+| **Single device session** | Concurrent session invalidation |
+| **AI Identity Verification** | Three-tier chain: profile photo embedding (authoritative) + live capture embedding registered at exam start (cosine similarity >= 0.45, hard gate), then continuous matching during the exam |
+| **Face Quality Gating** | `assessFrameQuality()` scores brightness + sharpness across sampled frames; rejects poor frames before sending to AI registration |
 | **Non-AI Secure Mode** | When `aiProctoring=false`, browser security controls remain active; AI frame/audio analysis bypassed; backend still enforces policy thresholds from snapshot |
 | **Webcam/Screen Feed Toggles** | Per-policy `webcamMonitoring` and `screenMonitoring` flags control feed visibility on instructor dashboard grid |
 
@@ -1276,11 +1292,13 @@ learning-and-assessment-portal/
 - **Purpose**: Verify student identity throughout the exam
 - **Input**: Cropped face region (aligned)
 - **Output**: 128-dimensional embedding vector
-- **Algorithm**: Cosine similarity between registered embedding and live frame embedding
+- **Algorithm**: Cosine similarity against BOTH the live-registered embedding and the profile-photo embedding (`verify_multi`); matching either proves the same person who passed registration is still present
+- **Recovery ladder** (`get_embedding_with_confidence`): primary mediapipe detector → OpenCV fallback → CLAHE contrast enhancement (dim/backlit scenes) → upscale of small/distant faces (≥640px min-dim). Runs only to avoid false "no face detected".
 - **Violations detected**:
-  - `FACE_MISMATCH` — Similarity below threshold (HIGH)
-  - `NO_FACE_DETECTED` — Face not visible (MEDIUM)
-- **Configurable**: Match threshold (default 0.55), verification interval
+  - `FACE_MISMATCH` — Similarity below threshold (HIGH, debounced over 3 consecutive frames)
+  - `NO_FACE_DETECTED` — Face not visible (MEDIUM, debounced over 3 consecutive frames)
+  - `IDENTITY_MISMATCH` — Continuous check fails for N consecutive frames (HIGH)
+- **Configurable**: Match threshold (default 0.45), verification interval (every 10 frames), detection backend fallback (`opencv`), retry-enhance flag
 
 ### 23.4 Noise Detector — Audio Analysis
 
@@ -1304,7 +1322,11 @@ learning-and-assessment-portal/
   - `no_person_streak` — Student absent from frame
   - `looking_away_events` — Repeated gaze deviation
   - `yolo_person_miss_streak` — YOLO doesn't detect a person
-- **Derived violations**: `SUSPICIOUS_ABSENCE`, `PROLONGED_GAZE_DEVIATION`
+  - `no_face_streak` — Missing face (debounced over `NO_FACE_CONSECUTIVE_FRAMES`, default 3)
+  - `multiple_face_streak` — 2+ people (debounced over `MULTIPLE_FACE_CONSECUTIVE_FRAMES`)
+  - `identity_mismatch_streak` — Continuous identity check failure (debounced over `IDENTITY_MISMATCH_CONSECUTIVE_FRAMES`)
+  - Person-box IoU merging — YOLO overlapping duplicate person boxes collapsed via `PERSON_BOX_IOU_THRESHOLD` (default 0.35) so one person is never counted twice
+- **Derived violations**: `SUSPICIOUS_ABSENCE`, `PROLONGED_GAZE_DEVIATION`, `MULTIPLE_FACE_DETECTED`, `IDENTITY_MISMATCH`
 
 ---
 
@@ -1438,11 +1460,18 @@ docker compose down -v
 
 **Solution**:
 - Model warmup in `ProctoringAnalyzer.warmup()` called at application startup with a dummy frame
+- Model warmup in `ProctoringAnalyzer.warmup()` called at application startup with a dummy frame
 - Pre-downloaded weights included in the Docker image at `/app/models/.deepface/weights/facenet_weights.h5`
 - `DEEPFACE_HOME` environment variable points to `/app/models` to use pre-downloaded weights
 - Minimum weight file size check (`DEEPFACE_MIN_WEIGHT_BYTES`) to validate weight file integrity
 
-### 25.8 Role Transition (FACULTY → INSTRUCTOR)
+### 25.7b Identity Match Threshold Too Strict (0.70 → 0.45)
+**Challenge**: The identity pipeline enforced a cosine-similarity threshold of **0.70** (engine `FACE_MATCH_THRESHOLD`, backend `proctoring.identity-confidence-threshold`, frontend fallback). FaceNet's operational same-person threshold is ~0.32, so the strict 0.70 rejected genuine students under normal lighting and blocked the exam entirely (`FACE_MISMATCH`).
+
+**Solution**:
+- Lowered the threshold to **0.45** consistently across all layers (engine config, `Analysis.py`, `FaceVerifier`, backend `application.properties`, compose env, frontend `useProctoring`)
+- Kept the detection-confidence floor low (it only answers "is a face present?"), while identity matching stays strict at 0.45 ("is it the right person?")
+- Added a **detection recovery ladder** in `FaceVerifier.get_embedding_with_confidence()` (mediapipe → opencv → CLAHE → upscale) so a real face in dim/distant light is not misreported as "no face"
 **Challenge**: The application originally had a `FACULTY` role, which was removed during development. Existing database rows had `FACULTY` values, and the schema migration had to handle this transition.
 
 **Solution**:
