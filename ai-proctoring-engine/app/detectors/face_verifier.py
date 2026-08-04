@@ -25,7 +25,7 @@ _MIN_FACE_CONFIDENCE = float(
 class FaceVerifier:
     """Verifies student identity by comparing face embeddings using Facenet."""
 
-    def __init__(self, threshold: float = 0.45) -> None:
+    def __init__(self, threshold: float = 0.35) -> None:
         self.threshold = threshold
         self._initialized = False
         self._init_lock = threading.Lock()

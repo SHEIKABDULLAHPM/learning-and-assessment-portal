@@ -252,10 +252,8 @@ class ProctoringAnalyzer:
                 # state untouched rather than reporting a false mismatch.
                 pass
             elif best_similarity < self.face_verifier.threshold:
-                # Face present but it matches NEITHER the registered capture NOR
-                # the profile photo. Only report after several consecutive frames
-                # so a single glitch does not falsely accuse the candidate.
                 state.identity_mismatch_streak += 1
+                state.no_face_streak = 0
                 state.identity_verified = False
                 state.identity_confidence = float(best_similarity)
                 if state.identity_mismatch_streak >= self.identity_mismatch_consecutive_frames:

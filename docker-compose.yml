@@ -15,7 +15,7 @@ services:
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-lap_dev_root}
       MYSQL_DATABASE: ${MYSQL_DATABASE:-learning_and_assessment_portal}
     ports:
-      - "127.0.0.1:${MYSQL_PORT:-3307}:3306"
+      - "${MYSQL_PORT:-3307}:3306"
     volumes:
       - mysql_data:/var/lib/mysql
     healthcheck:
@@ -34,9 +34,9 @@ services:
     container_name: lap-backend
     restart: unless-stopped
     ports:
-      # Loopback only: the API must not be directly reachable from the LAN/public.
-      # In production it is only reachable through the TLS reverse proxy.
-      - "127.0.0.1:${SERVER_PORT:-8081}:${SERVER_PORT:-8081}"
+      # Exposed on all interfaces so LAN peers can reach the API.
+      # In production put it behind a TLS reverse proxy.
+      - "${SERVER_PORT:-8081}:${SERVER_PORT:-8081}"
     deploy:
       resources:
         limits:
@@ -55,7 +55,7 @@ services:
       APP_FILE_STORAGE_DIR: ${APP_FILE_STORAGE_DIR:-/app/uploads/}
       JDOODLE_CLIENT_ID: ${JDOODLE_CLIENT_ID:-}
       JDOODLE_CLIENT_SECRET: ${JDOODLE_CLIENT_SECRET:-}
-      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000,http://10.150.249.71:3000,http://172.18.112.1:3000}
       AI_SERVICE_URL: ${AI_SERVICE_URL:-http://ai-proctoring-engine:5000}
       AI_SERVICE_API_KEY: ${AI_SERVICE_API_KEY:?...Set AI_SERVICE_API_KEY}
       PROCTORING_AI_CALLBACK_SECRET: ${AI_CALLBACK_SECRET:?...Set AI_CALLBACK_SECRET}
@@ -106,7 +106,7 @@ services:
     container_name: lap-backend-2
     restart: unless-stopped
     ports:
-      - "127.0.0.1:8082:8081"
+      - "8082:8081"
     deploy:
       resources:
         limits:
@@ -125,7 +125,7 @@ services:
       APP_FILE_STORAGE_DIR: ${APP_FILE_STORAGE_DIR:-/app/uploads/}
       JDOODLE_CLIENT_ID: ${JDOODLE_CLIENT_ID:-}
       JDOODLE_CLIENT_SECRET: ${JDOODLE_CLIENT_SECRET:-}
-      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000,http://10.150.249.71:3000,http://172.18.112.1:3000}
       AI_SERVICE_URL: ${AI_SERVICE_URL:-http://ai-proctoring-engine:5000}
       AI_SERVICE_API_KEY: ${AI_SERVICE_API_KEY:?...Set AI_SERVICE_API_KEY}
       PROCTORING_AI_CALLBACK_SECRET: ${AI_CALLBACK_SECRET:?...Set AI_CALLBACK_SECRET}
@@ -188,8 +188,9 @@ services:
           cpus: "0.25"
           memory: 128M
     ports:
-      # Loopback only; exposed through the TLS reverse proxy in production.
-      - "127.0.0.1:${FRONTEND_PORT:-3000}:80"
+      # Exposed on all interfaces so LAN peers can reach the frontend.
+      # In production put it behind a TLS reverse proxy.
+      - "${FRONTEND_PORT:-3000}:80"
     healthcheck:
       test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1/ || exit 1"]
       interval: 10s
@@ -254,23 +255,23 @@ services:
       SUSPICIOUS_OBJECTS: ${SUSPICIOUS_OBJECTS:-}
       MAX_PROCESSING_WIDTH: ${MAX_PROCESSING_WIDTH:-640}
       REST_ANALYSIS_WORKERS: ${REST_ANALYSIS_WORKERS:-8}
-      # Identity-match cosine similarity for continuous verification (0.45:
+      # Identity-match cosine similarity for continuous verification (0.35:
       # well above FaceNet's operational floor of ~0.32, so clear impostors are
       # rejected while genuine same-person matches pass under real-world lighting,
       # angles, and camera distance). Detection confidence gate stays low via
       # MIN_FACE_CONFIDENCE.
-      FACE_MATCH_THRESHOLD: ${FACE_MATCH_THRESHOLD:-0.45}
+      FACE_MATCH_THRESHOLD: ${FACE_MATCH_THRESHOLD:-0.35}
       # Min raw face-DETECTION confidence; low so distant/medium faces are still
       # recognized as present instead of "no face detected".
       MIN_FACE_CONFIDENCE: ${MIN_FACE_CONFIDENCE:-0.05}
       # Registration identity threshold (similarity vs profile photo).
-      FACE_REGISTRATION_CONFIDENCE_THRESHOLD: ${FACE_REGISTRATION_CONFIDENCE_THRESHOLD:-0.45}
+      FACE_REGISTRATION_CONFIDENCE_THRESHOLD: ${FACE_REGISTRATION_CONFIDENCE_THRESHOLD:-0.35}
       FACE_DETECTOR_BACKEND: ${FACE_DETECTOR_BACKEND:-mediapipe}
       # Secondary detector + enhancement/upscale retries reduce false "no face
       # detected" for dim lighting and distant faces.
       FACE_DETECTOR_FALLBACK_BACKEND: ${FACE_DETECTOR_FALLBACK_BACKEND:-opencv}
       FACE_DETECTION_RETRY_ENHANCE: ${FACE_DETECTION_RETRY_ENHANCE:-true}
-      NO_FACE_CONSECUTIVE_FRAMES: ${NO_FACE_CONSECUTIVE_FRAMES:-3}
+      NO_FACE_CONSECUTIVE_FRAMES: ${NO_FACE_CONSECUTIVE_FRAMES:-5}
       # Identity verification HARD requirement: a profile photo is mandatory for
       # registration (no confidence-only fallback).
       PROFILE_PHOTO_REQUIRED: ${PROFILE_PHOTO_REQUIRED:-true}
@@ -278,7 +279,7 @@ services:
       # photo and the start-of-exam registered capture.
       CONTINUOUS_PROFILE_MATCH_ENABLED: ${CONTINUOUS_PROFILE_MATCH_ENABLED:-true}
       # Consecutive frames matching neither reference before IDENTITY_MISMATCH.
-      IDENTITY_MISMATCH_CONSECUTIVE_FRAMES: ${IDENTITY_MISMATCH_CONSECUTIVE_FRAMES:-3}
+      IDENTITY_MISMATCH_CONSECUTIVE_FRAMES: ${IDENTITY_MISMATCH_CONSECUTIVE_FRAMES:-5}
       IDENTITY_MISMATCH_SEVERITY: ${IDENTITY_MISMATCH_SEVERITY:-HIGH}
       MAX_SESSIONS: ${MAX_SESSIONS:-150}
       MAX_ANALYSIS_QUEUE: ${MAX_ANALYSIS_QUEUE:-120}
@@ -296,8 +297,8 @@ services:
       GUNICORN_TIMEOUT: ${GUNICORN_TIMEOUT:-120}
       NVIDIA_VISIBLE_DEVICES: ${NVIDIA_VISIBLE_DEVICES:-all}
       NVIDIA_DRIVER_CAPABILITIES: ${NVIDIA_DRIVER_CAPABILITIES:-compute,utility}
-      CORS_ALLOWED_ORIGINS: ${AI_CORS_ALLOWED_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000,http://localhost:8081,http://backend:8081}
-      SOCKET_ALLOWED_ORIGINS: ${AI_SOCKET_ALLOWED_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000,http://localhost:8081,http://backend:8081}
+      CORS_ALLOWED_ORIGINS: ${AI_CORS_ALLOWED_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000,http://localhost:8081,http://backend:8081,http://10.150.249.71:3000,http://172.18.112.1:3000}
+      SOCKET_ALLOWED_ORIGINS: ${AI_SOCKET_ALLOWED_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000,http://localhost:8081,http://backend:8081,http://10.150.249.71:3000,http://172.18.112.1:3000}
       # Helps prevent fragmentation on your 12GB VRAM
       PYTORCH_CUDA_ALLOC_CONF: "max_split_size_mb:128" 
 

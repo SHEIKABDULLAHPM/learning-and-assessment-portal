@@ -714,7 +714,7 @@ track.addEventListener('unmute', () => {
         ),
       ]);
       const confidence = Number(registration?.faceConfidence ?? registration?.confidence ?? 0);
-      const threshold = Number(registration?.confidenceThreshold ?? registration?.threshold ?? 0.45);
+      const threshold = Number(registration?.confidenceThreshold ?? registration?.threshold ?? 0.35);
       const errorCode = registration?.errorCode ?? null;
       const errorMessage = registration?.message ?? null;
       const profileSimilarity = registration?.profileSimilarity != null
@@ -743,14 +743,10 @@ track.addEventListener('unmute', () => {
     }
   }, [session, capturing, captureFrame, captureBestFaceFrame]);
 
-  const startExamSession = useCallback(async () => {
+  const startExamSession = useCallback(async (options = {}) => {
+    const { startAnalysis = true } = options;
     const targetId = existingSessionId || session?.sessionId;
     if (!targetId) return startSession();
-    // Always (re)initialize the webcam for AI-proctored sessions so this hook
-    // instance attaches its own track handlers + capture elements even when it
-    // reuses the shared stream created on the setup page. initWebcam() is
-    // idempotent when a live shared stream exists, so this is safe to run even
-    // when webcamReady is already true.
     if (aiProctoringEnabled) await initWebcam();
     const screenShareEnabled = policy?.screenSharingRequired === true
       || policy?.screenMonitoring === true
@@ -767,9 +763,9 @@ track.addEventListener('unmute', () => {
       setSessionToken(data.sessionToken);
       setStatus(data.status || 'IN_PROGRESS');
       if (data.remainingMinutes) setRemainingMinutes(data.remainingMinutes);
-      startAnalysisLoop(targetId, data.sessionToken);
+      if (startAnalysis) startAnalysisLoop(targetId, data.sessionToken);
     } else {
-      startAnalysisLoop(targetId, sessionToken);
+      if (startAnalysis) startAnalysisLoop(targetId, sessionToken);
     }
     return true;
   }, [existingSessionId, session, sessionToken, startSession, aiProctoringEnabled, policy, webcamReady, screenReady, initWebcam, initScreenShare, handleScreenTrackEnded, startAnalysisLoop]);
@@ -844,7 +840,8 @@ track.addEventListener('unmute', () => {
       screen: typeof navigator !== 'undefined' && !!navigator.mediaDevices?.getDisplayMedia,
     }), []),
     mediaErrors, identityVerification, identityLive, retryIdentityVerification,
-    remainingMinutes, startSession, startExamSession, endSession, videoRef, canvasRef,
+    remainingMinutes, startSession, startExamSession, startAnalysisLoop, endSession, videoRef,
+    canvasRef,
     attachVideoRef, captureAndVerifyIdentity, capturing, profilePhotoUrl,
     initScreenShare,
   };

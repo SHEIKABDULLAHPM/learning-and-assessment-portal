@@ -78,7 +78,7 @@ public class ProctoringService {
     @Value("${app.file.storage-dir:/app/uploads/}")
     private String fileStorageDir;
 
-    @Value("${proctoring.identity-confidence-threshold:0.45}")
+    @Value("${proctoring.identity-confidence-threshold:0.35}")
     private double identityConfidenceThreshold;
 
     // Low floor for raw face DETECTION confidence (mediapipe). Kept separate from

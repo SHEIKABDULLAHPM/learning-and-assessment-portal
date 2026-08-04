@@ -88,7 +88,7 @@
     {
       "name": "proctoring.identity-confidence-threshold",
       "type": "java.lang.Double",
-      "description": "Minimum identity match confidence required for face registration. Must match AI engine's FACE_REGISTRATION_CONFIDENCE_THRESHOLD (default 0.45 = cosine similarity, above FaceNet's operational floor of ~0.32)."
+      "description": "Minimum identity match confidence required for face registration. Must match AI engine's FACE_REGISTRATION_CONFIDENCE_THRESHOLD (default 0.35 = cosine similarity, above FaceNet's operational floor of ~0.32)."
     },
     {
       "name": "proctoring.face-detection-min-confidence",

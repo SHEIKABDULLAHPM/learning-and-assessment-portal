@@ -324,6 +324,7 @@ export default function SecureAssessmentPage() {
     attachVideoRef: proctoringVideoRef,
     canvasRef: proctoringCanvasRef,
     startExamSession,
+    startAnalysisLoop,
     remainingMinutes: hookRemainingMinutes,
     endSession: endProctoringSession,
     profilePhotoUrl,
@@ -464,7 +465,7 @@ export default function SecureAssessmentPage() {
     if (sessionStartedRef.current) return;
     sessionStartedRef.current = true;
     setExamStarted(true);
-    startExamSession();
+    startExamSession({ startAnalysis: false });
     setPreExamCountdown(30);
     setShowPreExamOverview(true);
   }, [
@@ -474,19 +475,24 @@ export default function SecureAssessmentPage() {
     navigate,
     sessionId,
     startExamSession,
+    startAnalysisLoop,
   ]);
 
   // Pre-exam 30-second overview countdown. Runs only on the desktop gate once the
-  // exam session has started; hides the overview when it reaches zero.
+  // exam session has started; hides the overview when it reaches zero and starts
+  // the AI detection/proctoring analysis loop.
   useEffect(() => {
     if (!examStarted || !showPreExamOverview) return;
     if (preExamCountdown === 0) {
       setShowPreExamOverview(false);
+      if (aiProctoringEnabled && startAnalysisLoop && sessionId) {
+        startAnalysisLoop(sessionId, sessionToken);
+      }
       return;
     }
     const t = setTimeout(() => setPreExamCountdown((c) => c - 1), 1000);
     return () => clearTimeout(t);
-  }, [examStarted, showPreExamOverview, preExamCountdown]);
+  }, [examStarted, showPreExamOverview, preExamCountdown, aiProctoringEnabled, startAnalysisLoop, sessionId, sessionToken]);
 
   const [activeQuestionIdx, setActiveQuestionIdx] = useState(0);
   const [maxReachedQuestionIdx, setMaxReachedQuestionIdx] = useState(0);

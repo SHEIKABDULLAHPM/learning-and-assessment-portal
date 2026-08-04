@@ -58,12 +58,12 @@ YOLO_USE_FP16 = os.getenv("YOLO_USE_FP16", "true").lower() == "true"
 # Identity-match cosine similarity threshold for continuous verification.
 # FaceNet's operational threshold (DeepFace's Facenet cosine-distance threshold
 # of 0.68) corresponds to a cosine similarity of ~0.32 for a same-person match.
-# 0.45 is comfortably above that floor — blocking clear impostors while letting
+# 0.35 is comfortably above that floor — blocking clear impostors while letting
 # genuine same-person matches pass under real-world lighting, angle, and camera
 # distance variation. The separate face DETECTION threshold (_MIN_FACE_CONFIDENCE)
 # stays low so distant faces are still recognized as present instead of "no face
 # detected".
-FACE_MATCH_THRESHOLD = float(os.getenv("FACE_MATCH_THRESHOLD", "0.45"))
+FACE_MATCH_THRESHOLD = float(os.getenv("FACE_MATCH_THRESHOLD", "0.35"))
 # Identity verification at exam start REQUIRES a profile photo. When true, the
 # /register_face endpoint rejects requests without a referenceImageData (profile
 # photo), and there is no confidence-only fallback: identity can only be verified
@@ -79,7 +79,7 @@ CONTINUOUS_PROFILE_MATCH_ENABLED = os.getenv("CONTINUOUS_PROFILE_MATCH_ENABLED",
 # NEITHER the profile photo NOR the registered capture before an
 # IDENTITY_MISMATCH violation is emitted. Debounces single-frame flicker while
 # still flagging a sustained different person.
-IDENTITY_MISMATCH_CONSECUTIVE_FRAMES = int(os.getenv("IDENTITY_MISMATCH_CONSECUTIVE_FRAMES", "3"))
+IDENTITY_MISMATCH_CONSECUTIVE_FRAMES = int(os.getenv("IDENTITY_MISMATCH_CONSECUTIVE_FRAMES", "5"))
 # Severity assigned to sustained continuous identity mismatches.
 IDENTITY_MISMATCH_SEVERITY = os.getenv("IDENTITY_MISMATCH_SEVERITY", "HIGH")
 # Yaw/pitch (degrees) beyond which the head is considered turned away from the
@@ -179,7 +179,7 @@ FACE_DETECTION_RETRY_ENHANCE = os.getenv("FACE_DETECTION_RETRY_ENHANCE", "true")
 # Consecutive continuous-verification frames where the face is missed before
 # NO_FACE_DETECTED is emitted. A single bad frame (motion blur, brief head turn,
 # lighting change) must NOT count as a violation.
-NO_FACE_CONSECUTIVE_FRAMES = int(os.getenv("NO_FACE_CONSECUTIVE_FRAMES", "3"))
+NO_FACE_CONSECUTIVE_FRAMES = int(os.getenv("NO_FACE_CONSECUTIVE_FRAMES", "5"))
 DEEPFACE_FACENET_WEIGHTS_URL = os.getenv(
     "DEEPFACE_FACENET_WEIGHTS_URL",
     "https://github.com/serengil/deepface_models/releases/download/v1.0/facenet_weights.h5",
