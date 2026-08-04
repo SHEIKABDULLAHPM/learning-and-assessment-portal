@@ -85,6 +85,7 @@ services:
       RESET_TOKEN_EXPIRY_MINUTES: ${RESET_TOKEN_EXPIRY_MINUTES:-30}
       RESET_TOKEN_BASE_URL: ${RESET_TOKEN_BASE_URL:-http://localhost:3000/assessment}
       MAIL_HEALTH_ENABLED: ${MAIL_HEALTH_ENABLED:-false}
+      GITHUB_TOKEN: ${GITHUB_TOKEN:-}
     volumes:
       - uploads_data:/app/uploads
     healthcheck:
@@ -155,6 +156,7 @@ services:
       RESET_TOKEN_EXPIRY_MINUTES: ${RESET_TOKEN_EXPIRY_MINUTES:-30}
       RESET_TOKEN_BASE_URL: ${RESET_TOKEN_BASE_URL:-http://localhost:3000/assessment}
       MAIL_HEALTH_ENABLED: ${MAIL_HEALTH_ENABLED:-false}
+      GITHUB_TOKEN: ${GITHUB_TOKEN:-}
     volumes:
       - uploads_data:/app/uploads
     healthcheck:
