@@ -94,7 +94,7 @@ public class AdminController {
         user.setPasswordHash(passwordEncoder.encode(password));
         user.setRole(role);
         user.setAccountStatus(User.AccountStatus.ACTIVE);
-        user.setAuthId("TEMP_" + System.currentTimeMillis());
+        user.setAuthId("TEMP_" + System.currentTimeMillis() + "_" + java.util.UUID.randomUUID());
 
         User saved = userRepository.save(user);
         saved.setAuthId(role.name() + saved.getUserId());

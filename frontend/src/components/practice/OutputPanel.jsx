@@ -66,14 +66,16 @@ export default function OutputPanel({
       {/* Resize handle */}
       <div
         className={cn(
-          'h-1 cursor-row-resize bg-gray-100 hover:bg-indigo-400/50 transition-colors shrink-0',
+          'h-1.5 cursor-row-resize bg-slate-50 hover:bg-indigo-400/50 transition-colors shrink-0 flex items-center justify-center',
           isDragging && 'bg-indigo-500/50'
         )}
         onMouseDown={handleMouseDown}
-      />
+      >
+        <div className={cn('h-0.5 w-10 rounded-full transition-colors', isDragging ? 'bg-indigo-400' : 'bg-gray-300')} />
+      </div>
 
       {/* Tabs */}
-      <div className="flex items-center justify-between px-3 py-1.5 bg-slate-50 border-b border-gray-200 shrink-0">
+      <div className="flex items-center justify-between px-3 py-2 bg-slate-50 border-b border-gray-200 shrink-0">
         <div className="flex items-center gap-1">
           <button
             onClick={() => setActiveTab('testcase')}
@@ -99,22 +101,24 @@ export default function OutputPanel({
         </div>
 
         {/* Execution stats */}
-        {result && (
-          <div className="flex items-center gap-3 text-[10px] font-medium text-gray-400">
-            {result.cpuTime && (
-              <span className="flex items-center gap-1">
-                <Clock className="h-3 w-3" />
-                {result.cpuTime}s
-              </span>
-            )}
-            {result.memory && (
-              <span className="flex items-center gap-1">
-                <Cpu className="h-3 w-3" />
-                {result.memory} KB
-              </span>
-            )}
-          </div>
-        )}
+        <div className="flex items-center gap-3">
+          {result && (
+            <div className="flex items-center gap-3 text-[10px] font-medium text-gray-400 mr-1">
+              {result.cpuTime && (
+                <span className="flex items-center gap-1">
+                  <Clock className="h-3 w-3" />
+                  {result.cpuTime}s
+                </span>
+              )}
+              {result.memory && (
+                <span className="flex items-center gap-1">
+                  <Cpu className="h-3 w-3" />
+                  {result.memory} KB
+                </span>
+              )}
+            </div>
+          )}
+        </div>
       </div>
 
       {/* Content */}
@@ -205,11 +209,12 @@ export default function OutputPanel({
                 )}
               </div>
             ) : (
-              <div className="flex flex-col items-center justify-center h-full text-gray-300 text-sm">
-                <div className="h-12 w-12 rounded-xl bg-slate-50 flex items-center justify-center mb-2">
+              <div className="flex flex-col items-center justify-center h-full text-sm px-6">
+                <div className="h-12 w-12 rounded-xl bg-slate-50 flex items-center justify-center mb-3">
                   <Terminal className="h-6 w-6 text-gray-300" />
                 </div>
                 <p className="text-gray-400 font-medium">Run your code to see output here</p>
+                <p className="text-[11px] text-gray-300 mt-1">Press <kbd className="px-1.5 py-0.5 bg-gray-100 border border-gray-200 rounded text-[10px] font-mono">Ctrl+Enter</kbd> to run</p>
               </div>
             )}
           </div>

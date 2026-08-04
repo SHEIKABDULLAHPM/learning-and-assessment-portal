@@ -98,11 +98,25 @@ LOOK_AWAY_CONSECUTIVE_FRAMES = int(os.getenv("LOOK_AWAY_CONSECUTIVE_FRAMES", "15
 # Multiple face / person detection
 MULTIPLE_FACE_ENABLED = os.getenv("MULTIPLE_FACE_ENABLED", "true").lower() == "true"
 # Person boxes whose IoU exceeds this threshold are treated as the SAME person
-# (YOLO often emits overlapping duplicate boxes for one person). 0 disables merging.
-PERSON_BOX_IOU_THRESHOLD = float(os.getenv("PERSON_BOX_IOU_THRESHOLD", "0.35"))
+# (duplicate detections of the same box). Kept high so two genuinely different
+# adjacent people whose boxes merely overlap are NOT merged into one; true
+# duplicates emitted by YOLO for a single person are near-identical and clear
+# this bar. 0 disables IoU-based merging (nested-box containment still applies).
+PERSON_BOX_IOU_THRESHOLD = float(os.getenv("PERSON_BOX_IOU_THRESHOLD", "0.60"))
+# A box is also treated as the same person when one is effectively nested inside
+# the other (e.g. a head/torso box inside a full-body box). This collapses YOLO's
+# nested duplicate boxes even when their IoU is modest, while two side-by-side
+# people (no nesting) stay distinct.
+PERSON_BOX_CONTAINMENT_THRESHOLD = float(os.getenv("PERSON_BOX_CONTAINMENT_THRESHOLD", "0.85"))
 # Consecutive frames with 2+ people required before MULTIPLE_FACE_DETECTED is
-# emitted, so a single-frame YOLO glitch cannot fire a false alert.
+# emitted, so a single-frame YOLO glitch cannot fire a false alert. The streak
+# decays rather than hard-resets on a missed frame so brief detection flicker of
+# a real second person does not restart the debounce window forever.
 MULTIPLE_FACE_CONSECUTIVE_FRAMES = int(os.getenv("MULTIPLE_FACE_CONSECUTIVE_FRAMES", "3"))
+# Minimum time between MULTIPLE_FACE_DETECTED reports once an episode triggers,
+# so a continuously-present second person is flagged once per episode instead of
+# flooding the backend with one violation per processed frame.
+MULTIPLE_FACE_COOLDOWN_SECONDS = float(os.getenv("MULTIPLE_FACE_COOLDOWN_SECONDS", "10"))
 # Minimum relative area (fraction of the frame) for the SECOND-LARGEST person to
 # be considered a real second occupant. Prevents reflections / partial bodies
 # from causing false positives while still catching a second person entering.
@@ -124,20 +138,21 @@ FACE_PRESENCE_FALLBACK_INTERVAL = int(os.getenv("FACE_PRESENCE_FALLBACK_INTERVAL
 SUSPICIOUS_OBJECTS_JSON = os.getenv("SUSPICIOUS_OBJECTS", "")
 
 # Frame processing
-FRAME_SKIP = int(os.getenv("FRAME_SKIP", "1"))
-MAX_SESSIONS = int(os.getenv("MAX_SESSIONS", "50"))
+FRAME_SKIP = int(os.getenv("FRAME_SKIP", "3"))
+MAX_SESSIONS = int(os.getenv("MAX_SESSIONS", "150"))
 MAX_PROCESSING_WIDTH = int(os.getenv("MAX_PROCESSING_WIDTH", "640"))
 FACE_VERIFY_INTERVAL = int(os.getenv("FACE_VERIFY_INTERVAL", "10"))
 HEAD_POSE_INTERVAL = int(os.getenv("HEAD_POSE_INTERVAL", "2"))
 MAX_VIOLATIONS_PER_SESSION = int(os.getenv("MAX_VIOLATIONS_PER_SESSION", "500"))
-REST_ANALYSIS_WORKERS = int(os.getenv("REST_ANALYSIS_WORKERS", "4"))
-MAX_ANALYSIS_QUEUE = int(os.getenv("MAX_ANALYSIS_QUEUE", "60"))
+REST_ANALYSIS_WORKERS = int(os.getenv("REST_ANALYSIS_WORKERS", "8"))
+MAX_ANALYSIS_QUEUE = int(os.getenv("MAX_ANALYSIS_QUEUE", "120"))
 SESSION_TTL_SECONDS = int(os.getenv("SESSION_TTL_SECONDS", "3600"))
 MAX_LATEST_FRAME_WIDTH = int(os.getenv("MAX_LATEST_FRAME_WIDTH", "320"))
 MAX_FRAME_BASE64_CHARS = int(os.getenv("MAX_FRAME_BASE64_CHARS", "6000000"))
 MAX_FRAME_BYTES = int(os.getenv("MAX_FRAME_BYTES", "4500000"))
 MAX_AUDIO_BASE64_CHARS = int(os.getenv("MAX_AUDIO_BASE64_CHARS", "2500000"))
 MAX_AUDIO_BYTES = int(os.getenv("MAX_AUDIO_BYTES", "1800000"))
+DECODE_TIMEOUT_S = int(os.getenv("DECODE_TIMEOUT_S", "5"))
 OMP_NUM_THREADS = os.getenv("OMP_NUM_THREADS", "2")
 MKL_NUM_THREADS = os.getenv("MKL_NUM_THREADS", "2")
 TF_NUM_INTRAOP_THREADS = os.getenv("TF_NUM_INTRAOP_THREADS", "2")

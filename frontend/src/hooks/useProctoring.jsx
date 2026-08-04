@@ -653,26 +653,20 @@ track.addEventListener('unmute', () => {
       const screenShareEnabled = policy?.screenSharingRequired === true
         || policy?.screenMonitoring === true
         || policy?.optionalScreenSharingRequired === true;
-      console.debug('[LAP:startSession] begin, aiProctoringEnabled=', aiProctoringEnabled);
       if (aiProctoringEnabled) {
-        if (!await initWebcam()) { setStatus('WEBCAM_DENIED'); console.debug('[LAP:startSession] WEBCAM_DENIED'); return false; }
-        console.debug('[LAP:startSession] webcam ok, stream=', !!streamRef.current);
-        if (!await initScreenShare()) { releaseAllMediaStreams(); setStatus('MEDIA_SETUP_REQUIRED'); console.debug('[LAP:startSession] SCREEN_DENIED'); return false; }
-        console.debug('[LAP:startSession] screen ok, screenStream=', !!screenStreamRef.current);
+        if (!await initWebcam()) { setStatus('WEBCAM_DENIED'); return false; }
+        if (!await initScreenShare()) { releaseAllMediaStreams(); setStatus('MEDIA_SETUP_REQUIRED'); return false; }
       } else if (screenShareEnabled) {
         // Non-AI mode: only initialize screen share when the instructor enabled it.
         if (!await initScreenShare()) { setStatus('MEDIA_SETUP_REQUIRED'); return false; }
-        console.debug('[LAP:startSession] non-AI screen ok, screenStream=', !!screenStreamRef.current);
       }
 
-      console.debug('[LAP:startSession] calling startProctoringSession...');
       const data = await startProctoringSession(assessmentId, {
         studentId,
         webcamReady: !!streamRef.current,
         screenReady: !!screenStreamRef.current,
         ...buildDeviceContext(),
       });
-      console.debug('[LAP:startSession] session response=', data);
       setSession(data);
       setStatus(data.status || 'PENDING_APPROVAL');
 
@@ -693,11 +687,9 @@ track.addEventListener('unmute', () => {
       if (!aiProctoringEnabled) return true;
 
       setStatus('VERIFYING_IDENTITY');
-      console.debug('[LAP:startSession] VERIFYING_IDENTITY, awaiting manual face capture');
       await new Promise((r) => setTimeout(r, FACE_CAPTURE_STABILIZE_DELAY_MS));
       return true;
     } catch (err) {
-      console.debug('[LAP:startSession] CATCH error=', err?.message, err?.response?.data);
       setStatus('IDENTITY_CHECK_FAILED');
       return false;
     }
@@ -753,7 +745,6 @@ track.addEventListener('unmute', () => {
 
   const startExamSession = useCallback(async () => {
     const targetId = existingSessionId || session?.sessionId;
-    console.debug('[LAP:startExamSession] targetId=', targetId, 'existingSessionId=', existingSessionId, 'sessionToken=', sessionToken);
     if (!targetId) return startSession();
     // Always (re)initialize the webcam for AI-proctored sessions so this hook
     // instance attaches its own track handlers + capture elements even when it

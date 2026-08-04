@@ -1,5 +1,6 @@
 import logging
 import threading
+import time
 from typing import Dict, List, Optional
 
 import cv2
@@ -24,11 +25,16 @@ class ProctoringAnalyzer:
         self.face_presence_fallback = bool(cfg.get("face_presence_fallback", config.FACE_PRESENCE_FALLBACK_ENABLED))
         self.face_presence_fallback_interval = int(cfg.get("face_presence_fallback_interval", config.FACE_PRESENCE_FALLBACK_INTERVAL))
         self.multiple_face_consecutive_frames = int(cfg.get("multiple_face_consecutive_frames", config.MULTIPLE_FACE_CONSECUTIVE_FRAMES))
+        self.multiple_face_cooldown_seconds = float(cfg.get("multiple_face_cooldown_seconds", config.MULTIPLE_FACE_COOLDOWN_SECONDS))
         self.no_face_consecutive_frames = int(cfg.get("no_face_consecutive_frames", config.NO_FACE_CONSECUTIVE_FRAMES))
         self.look_away_consecutive_frames = int(cfg.get("look_away_consecutive_frames", config.LOOK_AWAY_CONSECUTIVE_FRAMES))
         self.continuous_profile_match = bool(cfg.get("continuous_profile_match", config.CONTINUOUS_PROFILE_MATCH_ENABLED))
         self.identity_mismatch_consecutive_frames = int(cfg.get("identity_mismatch_consecutive_frames", config.IDENTITY_MISMATCH_CONSECUTIVE_FRAMES))
         self.identity_mismatch_severity = str(cfg.get("identity_mismatch_severity", config.IDENTITY_MISMATCH_SEVERITY))
+        # Idle analyzer state is evicted after this many seconds without a frame.
+        # Mirrors SessionStore's TTL so sessions that were stopped (or TTL-evicted
+        # from the REST store) do not leak SessionState entries indefinitely.
+        self.session_ttl_seconds = int(cfg.get("session_ttl_seconds", config.SESSION_TTL_SECONDS))
 
         self.yolo = YOLODetector(
             confidence=cfg.get("yolo_confidence", config.YOLO_CONFIDENCE),
@@ -53,8 +59,20 @@ class ProctoringAnalyzer:
         self._session_lock = threading.RLock()
         self._warmup_complete = False
 
+    def _evict_expired_sessions(self) -> None:
+        """Drop analyzer state idle beyond the TTL (called under _session_lock)."""
+        if not self._sessions:
+            return
+        cutoff = time.monotonic() - self.session_ttl_seconds
+        expired = [sid for sid, s in self._sessions.items() if s.last_activity < cutoff]
+        for sid in expired:
+            self._sessions.pop(sid, None)
+        if expired:
+            logger.info("Evicting idle analyzer sessions: %s", expired)
+
     def get_or_create_session(self, session_id: str) -> SessionState:
         with self._session_lock:
+            self._evict_expired_sessions()
             session = self._sessions.get(session_id)
             if session is None:
                 session = SessionState()
@@ -130,6 +148,7 @@ class ProctoringAnalyzer:
 
         state = self.get_or_create_session(session_id)
         state.frame_count += 1
+        state.last_activity = time.monotonic()
 
         violations: List[dict] = []
         processing_frame = self._resize_for_processing(frame)
@@ -138,20 +157,26 @@ class ProctoringAnalyzer:
 
         # Debounce multiple-face alerts: require several consecutive frames with
         # more than one person so a single-frame YOLO glitch cannot fire an alert.
+        # The streak DECAYS (instead of hard-resetting) when a frame reports a
+        # single person, so a brief flicker of a real second occupant does not
+        # restart the debounce window forever.
         multiple_face_present = any(r.violation_type == "MULTIPLE_FACE_DETECTED" for r in yolo_results)
         if multiple_face_present:
             state.multiple_face_streak += 1
         else:
-            state.multiple_face_streak = 0
+            state.multiple_face_streak = max(0, state.multiple_face_streak - 1)
 
         for result in yolo_results:
             if not result.detected:
                 continue
-            if (
-                result.violation_type == "MULTIPLE_FACE_DETECTED"
-                and state.multiple_face_streak < self.multiple_face_consecutive_frames
-            ):
-                continue
+            if result.violation_type == "MULTIPLE_FACE_DETECTED":
+                if state.multiple_face_streak < self.multiple_face_consecutive_frames:
+                    continue
+                # Report once per episode rather than once per processed frame.
+                now = time.monotonic()
+                if now - state.last_multiple_face_alert < self.multiple_face_cooldown_seconds:
+                    continue
+                state.last_multiple_face_alert = now
             violations.append(self._to_dict(result))
 
         has_person = person_count > 0
@@ -275,7 +300,7 @@ class ProctoringAnalyzer:
     ) -> Optional[DetectionResult]:
         v_types = {v["violationType"] for v in violations}
 
-        if "NO_PERSON_DETECTED" in v_types or "FACE_MISMATCH" in v_types or "IDENTITY_MISMATCH" in v_types:
+        if "NO_PERSON_DETECTED" in v_types or "IDENTITY_MISMATCH" in v_types:
             state.no_person_streak += 1
         else:
             state.no_person_streak = max(0, state.no_person_streak - 1)

@@ -10,6 +10,19 @@
 
 ## Completed Work
 
+### Forgot Password Redesign: Secure Email Reset Link (OTP removed) + Multiple Face Detection Fix
+- **Goal**: replace the OTP-based forgot-password flow with a secure, single-use, time-limited email reset link, and fix AI proctoring Multiple Face Detection so a second person in frame is actually detected/reported. Build verified (`npm run build` EXIT 0, backend `./mvnw clean package` BUILD SUCCESS, engine `py_compile` OK).
+- **Reset-link flow (backed by `password_reset_tokens`)**: `POST /api/auth/forgot-password` issues a 32-random-byte token (256-bit, hex), stores only its SHA-256 hash, and emails a link `${app.reset-token.base-url}/reset-password?token=…` (`app.reset-token.base-url` env `RESET_TOKEN_BASE_URL`, default `http://localhost:3000`). Requesting a new link invalidates the prior unused one (per-email). `POST /api/auth/reset-password` accepts `{token, newPassword}` only — no email needed — and validates the token is unused + unexpired before consuming it (single use). Expiry default 30 min (`RESET_TOKEN_EXPIRY_MINUTES`, `app.reset-token.expiry-minutes`). Old `/verify-otp` endpoint, `PasswordResetOtp` entity/repo, and `VerifyOtpRequest`/`ResetPasswordRequest.otp` are removed; `EmailDispatcher.sendPasswordResetOtp` → `sendPasswordResetLink`.
+- `PasswordResetService.java` — `requestReset`/`resetPassword`/`cleanupExpiredTokens` (hourly `@Scheduled` sweep of expired tokens); token hash compared via SHA-256 hex lookup; password-strength validation preserved.
+- `sql/migrations/V017__password_reset_tokens.sql` — creates `password_reset_tokens` (email, token_hash, expires_at, used, created_at + indexes) and drops `password_reset_otps`. Run manually (see Pending).
+- Frontend: `ForgotPasswordPage.jsx` is now single-step (email → "Check your inbox" confirmation with resend cooldown, no OTP); new `ResetPasswordPage.jsx` reads `?token=` from the emailed link, shows an invalid-link state when the token is missing/expired/used, and posts `{token, newPassword}`; route `/reset-password` added in `AppRoutes.jsx`; `verifyOtpSchema` removed from `schemas.js`.
+- **User-management flow unchanged**: instructor accounts still admin-only; instructor creation untouched.
+- **Multiple Face Detection fixes** (`ai-proctoring-engine`):
+  - `yolo_detector.py` — `_merge_overlapping_person_boxes` now only collapses TRUE duplicates: near-identical boxes (`PERSON_BOX_IOU_THRESHOLD` default raised `0.35 → 0.60`) or one box nested inside the other (`PERSON_BOX_CONTAINMENT_THRESHOLD` new, default `0.85`). Previously any two boxes with IoU ≥ 0.35 were merged, so two genuinely different people sitting near each other collapsed into one and MULTIPLE_FACE_DETECTED never fired (false negative).
+  - `analyzer.py` — `multiple_face_streak` now DECAYS (`max(0, streak-1)`) instead of hard-resetting on a single-person frame, so brief second-person flicker no longer restarts the debounce window; new episode cooldown `MULTIPLE_FACE_COOLDOWN_SECONDS` (default 10) reports MULTIPLE_FACE once per episode instead of once per processed frame.
+  - `models.py` — `SessionState.last_multiple_face_alert` added. `config.py`/`docker-compose.yml` — new tunables + updated default. Verified with a standalone logic test (14/14 pass): side-by-side and partial-overlap people kept distinct, near-identical/nested duplicates merged, single-frame glitches suppressed, steady 2-person flagged once then throttled.
+- No other proctoring features touched (face verify, no-face, identity, head pose, noise, object detection paths unchanged).
+
 ### Student Assessment Slots — "Select Date" + "Time Slot" Booking Section Redesign
 - **Goal**: optimize the booking-step UI (date calendar + time-slot select) inside each Available Assessment card — cleaner structure, better accessibility/readability, responsive stacking — with **zero functional change** to the booking flow. Build verified (`npm run build` EXIT 0), deployed (`docker compose build/up frontend`), new bundle `index-BNn4stqZ.js` served, containers healthy.
 - **`SlotCalendar.jsx` overhaul** (props unchanged: `schedule`, `selectedDate`, `onSelect`, `disabled`):
@@ -346,8 +359,10 @@
   mysql -u root -p learning_assessment_portal < sql/migrations/V001__add_webcam_screen_monitoring_columns.sql
   mysql -u root -p learning_assessment_portal < sql/migrations/V002__add_profile_fields_to_users.sql
   mysql -u root -p learning_assessment_portal < sql/migrations/V003__add_academic_fields_and_coding_profiles.sql
+  mysql -u root -p learning_assessment_portal < sql/migrations/V017__password_reset_tokens.sql
   ```
   Or temporarily switch `SPRING_JPA_HIBERNATE_DDL_AUTO=update` to auto-create them.
+  - V017 creates `password_reset_tokens` (secure single-use reset-link storage) and drops the legacy `password_reset_otps` table.
 
 ### Result Screen Redesign + Instructor Result Settings + Attempt Limits
 - **New model**: result submission is the final course gate. Chain: **Module → Quiz → Assessment → Unlock Next Module**, where the course-level assessment is the FINAL exam — it unlocks only when all module quizzes are passed (existing `checkAssessmentUnlock`, quiz pass = best score ≥ 50%), and passing it (`score >= passMarks`) marks the `CourseEnrollment` complete (course finished). No per-module assessment exists.

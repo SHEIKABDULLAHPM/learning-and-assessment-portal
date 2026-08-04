@@ -19,34 +19,74 @@ _DEFAULT_SUSPICIOUS_OBJECTS = {
 }
 
 
-def _iou(box_a: Tuple[float, float, float, float], box_b: Tuple[float, float, float, float]) -> float:
-    """Intersection-over-union of two xyxy boxes."""
+def _intersection_area(
+    box_a: Tuple[float, float, float, float], box_b: Tuple[float, float, float, float]
+) -> float:
+    """Area of the intersection of two xyxy boxes."""
     ax1, ay1, ax2, ay2 = box_a
     bx1, by1, bx2, by2 = box_b
     ix1, iy1 = max(ax1, bx1), max(ay1, by1)
     ix2, iy2 = min(ax2, bx2), min(ay2, by2)
-    inter = max(0.0, ix2 - ix1) * max(0.0, iy2 - iy1)
+    return max(0.0, ix2 - ix1) * max(0.0, iy2 - iy1)
+
+
+def _box_area(box: Tuple[float, float, float, float]) -> float:
+    return max(0.0, box[2] - box[0]) * max(0.0, box[3] - box[1])
+
+
+def _iou(box_a: Tuple[float, float, float, float], box_b: Tuple[float, float, float, float]) -> float:
+    """Intersection-over-union of two xyxy boxes."""
+    inter = _intersection_area(box_a, box_b)
     if inter <= 0:
         return 0.0
-    area_a = (ax2 - ax1) * (ay2 - ay1)
-    area_b = (bx2 - bx1) * (by2 - by1)
-    union = area_a + area_b - inter
+    union = _box_area(box_a) + _box_area(box_b) - inter
     return inter / union if union > 0 else 0.0
 
 
+def _same_person_boxes(
+    box_a: Tuple[float, float, float, float],
+    box_b: Tuple[float, float, float, float],
+    iou_threshold: float,
+    containment_threshold: float,
+) -> bool:
+    """True when two person boxes describe the SAME person.
+
+    Two boxes describe one person when they either nearly coincide (duplicate
+    detections of the same box) or one is effectively nested inside the other
+    (e.g. a head/torso box inside a full-body box). Merely overlapping boxes —
+    the normal case for two people standing near each other — are kept as
+    distinct people so multiple-face detection still fires.
+    """
+    if _iou(box_a, box_b) >= iou_threshold:
+        return True
+    smaller = min(_box_area(box_a), _box_area(box_b))
+    if smaller <= 0:
+        return False
+    return _intersection_area(box_a, box_b) / smaller >= containment_threshold
+
+
 def _merge_overlapping_person_boxes(
-    boxes: List[Tuple[float, float, float, float]], iou_threshold: float
+    boxes: List[Tuple[float, float, float, float]],
+    iou_threshold: float,
+    containment_threshold: float,
 ) -> List[Tuple[float, float, float, float]]:
-    """Collapse person boxes that overlap each other, keeping the largest box per
-    person. YOLO frequently emits multiple overlapping boxes for the SAME person
-    (e.g. a full-body box plus a duplicate head/torso box); without this they would
-    be counted as separate people and trigger false MULTIPLE_FACE_DETECTED alerts."""
-    if iou_threshold <= 0 or len(boxes) < 2:
+    """Collapse duplicate person boxes that describe the SAME person, keeping the
+    largest box per person. YOLO frequently emits multiple boxes for one person
+    (a full-body box plus a duplicate/nested head-torso box); without this they
+    would be counted as separate people and trigger false MULTIPLE_FACE_DETECTED
+    alerts. Two genuinely different adjacent people are NOT merged (their boxes
+    overlap but are neither near-identical nor nested), so a real second occupant
+    is still detected and reported."""
+    if iou_threshold <= 0 and containment_threshold <= 0:
         return boxes
-    ordered = sorted(boxes, key=lambda b: (b[2] - b[0]) * (b[3] - b[1]), reverse=True)
+    if len(boxes) < 2:
+        return boxes
+    ordered = sorted(boxes, key=_box_area, reverse=True)
     merged: List[Tuple[float, float, float, float]] = []
     for box in ordered:
-        if any(_iou(box, kept) >= iou_threshold for kept in merged):
+        if any(
+            _same_person_boxes(box, kept, iou_threshold, containment_threshold) for kept in merged
+        ):
             continue
         merged.append(box)
     return merged
@@ -175,7 +215,9 @@ class YOLODetector:
                             )
                         )
 
-            person_boxes = _merge_overlapping_person_boxes(person_boxes, config.PERSON_BOX_IOU_THRESHOLD)
+            person_boxes = _merge_overlapping_person_boxes(
+                person_boxes, config.PERSON_BOX_IOU_THRESHOLD, config.PERSON_BOX_CONTAINMENT_THRESHOLD
+            )
 
             person_count = len(person_boxes)
             if (
@@ -197,5 +239,6 @@ class YOLODetector:
 
         except Exception as exc:
             logger.error("YOLO inference error: %s", exc)
+            return results, person_count
 
         return results, person_count

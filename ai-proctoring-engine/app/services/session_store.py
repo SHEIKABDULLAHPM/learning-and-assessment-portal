@@ -156,6 +156,7 @@ class SessionStore:
             if meta is None:
                 return
             meta["referenceEmbedding"] = embedding
+            meta["last_activity"] = datetime.now(timezone.utc)
 
     def set_registration_embedding(self, session_id: str, embedding: list) -> None:
         with self._lock:
@@ -163,6 +164,7 @@ class SessionStore:
             if meta is None:
                 return
             meta["registrationEmbedding"] = embedding
+            meta["last_activity"] = datetime.now(timezone.utc)
 
     def set_profile_embedding(self, session_id: str, embedding: list) -> None:
         with self._lock:
@@ -170,6 +172,7 @@ class SessionStore:
             if meta is None:
                 return
             meta["profileEmbedding"] = embedding
+            meta["last_activity"] = datetime.now(timezone.utc)
 
     def get_profile_embedding(self, session_id: str) -> Optional[list]:
         with self._lock:
@@ -185,6 +188,7 @@ class SessionStore:
                 return
             meta["identityVerified"] = bool(verified)
             meta["identityConfidence"] = float(confidence)
+            meta["last_activity"] = datetime.now(timezone.utc)
 
 
 session_store = SessionStore()

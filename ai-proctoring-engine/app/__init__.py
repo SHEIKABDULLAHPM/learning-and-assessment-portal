@@ -117,6 +117,8 @@ def create_app() -> Flask:
         "continuous_profile_match": config.CONTINUOUS_PROFILE_MATCH_ENABLED,
         "identity_mismatch_consecutive_frames": config.IDENTITY_MISMATCH_CONSECUTIVE_FRAMES,
         "identity_mismatch_severity": config.IDENTITY_MISMATCH_SEVERITY,
+        "multiple_face_consecutive_frames": config.MULTIPLE_FACE_CONSECUTIVE_FRAMES,
+        "multiple_face_cooldown_seconds": config.MULTIPLE_FACE_COOLDOWN_SECONDS,
         "head_pose_threshold": config.HEAD_POSE_THRESHOLD,
         "eye_closed_threshold": config.EYE_CLOSED_THRESHOLD,
         "noise_threshold": config.NOISE_THRESHOLD,

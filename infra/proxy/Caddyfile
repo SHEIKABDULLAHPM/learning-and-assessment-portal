@@ -4,18 +4,35 @@
 
 {$APP_DOMAIN} {
   encode gzip
-  reverse_proxy frontend:80
-}
 
-{$API_DOMAIN} {
-  encode gzip
-  reverse_proxy backend:8081
-}
+  # Internal-only AI engine routes must never be reachable from the public net.
+  @ai path /assessment/api/ai/*
+  respond @ai 403
 
-{$SFU_DOMAIN} {
-  reverse_proxy livekit:7880
-}
+  @ingest path /assessment/api/proctoring/violations/ingest
+  respond @ingest 403
 
-{$MINIO_DOMAIN} {
-  reverse_proxy minio:9001
+  # API and WebSocket -> backend (strip the /assessment prefix so the upstream
+  # receives /api/... and /ws/... exactly as the Spring app expects).
+@api path /assessment/api/*
+    handle @api {
+      uri strip_prefix /assessment
+      reverse_proxy backend:8081 backend-2:8081
+    }
+
+    @ws path /assessment/ws/*
+    handle @ws {
+      uri strip_prefix /assessment
+      reverse_proxy backend:8081 backend-2:8081
+    }
+
+  # SPA -> frontend static server.
+  @spa path /assessment/*
+  handle @spa {
+    reverse_proxy frontend:80
+  }
+
+  handle {
+    respond "Not found" 404
+  }
 }

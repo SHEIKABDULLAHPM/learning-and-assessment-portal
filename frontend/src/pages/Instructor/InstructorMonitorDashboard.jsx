@@ -393,8 +393,8 @@ export default function InstructorMonitorDashboard() {
           });
         }
 
-        const newAlerts = data.violations.map((v) => ({
-          id: `${data.sessionId}-${Date.now()}-${Math.random()}`,
+        const newAlerts = data.violations.map((v, idx) => ({
+          id: `${data.sessionId}-${v.timestamp || data.timestamp || Date.now()}-${idx}`,
           sessionId: data.sessionId,
           studentName: data.studentName,
           studentId: data.studentId,
@@ -445,7 +445,7 @@ export default function InstructorMonitorDashboard() {
         setRealtimeAlerts((prev) =>
           [
             {
-              id: `${data.sessionId || "assessment"}-${Date.now()}-${Math.random()}`,
+              id: `${data.sessionId || "assessment"}-${data.timestamp || data.at || Date.now()}`,
               sessionId: data.sessionId,
               studentId: data.studentId,
               studentName: data.studentName || "Candidate",

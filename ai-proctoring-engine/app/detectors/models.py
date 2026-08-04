@@ -1,7 +1,7 @@
 """
 Shared data models for the proctoring detection pipeline.
 """
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Optional
 
 import numpy as np
@@ -30,6 +30,11 @@ class SessionState:
     recent_violation_frames: int = 0
     behavior_cooldown_frames: int = 0
     last_face_location: Optional[tuple] = None
+    # Monotonic clock of the last frame processed for this session. Used to
+    # TTL-evict analyzer state for sessions whose REST entry was already
+    # evicted (or that were stopped without an explicit remove), so the
+    # in-process dict cannot grow without bound.
+    last_activity: float = field(default_factory=lambda: _now())
     # Embedding of the live webcam frame captured at exam start. This is the
     # person who actually sat down and passed the profile-photo registration.
     registration_embedding: Optional[np.ndarray] = None
@@ -44,4 +49,12 @@ class SessionState:
     identity_mismatch_streak: int = 0
     yolo_person_miss_streak: int = 0
     multiple_face_streak: int = 0
+    # Monotonic timestamp of the last MULTIPLE_FACE_DETECTED report, used to
+    # throttle re-reports of a continuously-present second person.
+    last_multiple_face_alert: float = 0.0
     no_face_streak: int = 0
+
+
+def _now() -> float:
+    import time
+    return time.monotonic()

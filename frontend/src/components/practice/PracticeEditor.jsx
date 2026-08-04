@@ -99,8 +99,11 @@ export default function PracticeEditor({
             <ChevronDown className="absolute right-2 top-1/2 -translate-y-1/2 h-3 w-3 text-gray-400 pointer-events-none" />
           </div>
 
+          {/* Divider */}
+          <div className="h-5 w-px bg-gray-200 hidden sm:block" />
+
           {/* Settings */}
-          <div className="relative">
+          <div className="relative hidden sm:block">
             <button
               onClick={() => setShowSettings(!showSettings)}
               className="p-2 rounded-lg text-gray-400 hover:text-gray-700 hover:bg-gray-100 transition-colors"
@@ -137,7 +140,7 @@ export default function PracticeEditor({
         </div>
 
         <div className="flex items-center gap-3">
-          <span className="text-[10px] font-medium text-gray-400 hidden sm:inline">
+          <span className="text-[10px] font-medium text-gray-400 hidden md:inline">
             Ctrl+Enter to run
           </span>
           <button

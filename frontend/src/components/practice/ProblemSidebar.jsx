@@ -1,8 +1,8 @@
 import { useState, useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import {
-  Search, Filter, ArrowLeft, Code2,
-  ExternalLink, CheckCircle2, Circle, BarChart3,
+  Search, SlidersHorizontal, ArrowLeft, Code2,
+  ExternalLink, CheckCircle2, Circle, BarChart3, ChevronDown, X,
 } from 'lucide-react';
 import { cn } from '../../lib/utils';
 import { DIFFICULTY_CONFIG, PLATFORM_CONFIG } from '../../features/coding/practice';
@@ -92,6 +92,12 @@ export default function ProblemSidebar({
 
   const solvedPct = stats.total > 0 ? Math.round((stats.solved / stats.total) * 100) : 0;
 
+  const activeFilters = [
+    ...(difficultyFilter !== 'ALL' ? [DIFFICULTY_CONFIG[difficultyFilter]?.label] : []),
+    ...(platformFilter !== 'ALL' ? [PLATFORM_CONFIG[platformFilter]?.label] : []),
+    ...selectedPatterns,
+  ].filter(Boolean);
+
   return (
     <aside className={cn(
       'bg-white border-r border-gray-200 flex flex-col shrink-0 transition-all duration-300 z-30',
@@ -99,44 +105,50 @@ export default function ProblemSidebar({
       sidebarOpen ? 'w-80 translate-x-0 shadow-xl md:shadow-none' : '-translate-x-full md:translate-x-0 md:w-0 md:border-none'
     )}>
       {/* Header */}
-      <div className="px-4 py-3.5 border-b border-gray-100 bg-gradient-to-r from-indigo-50/80 to-transparent flex items-center justify-between shrink-0">
-        <div className="min-w-0">
-          <div className="flex items-center gap-2">
-            <div className="h-7 w-7 rounded-lg bg-indigo-600 flex items-center justify-center shrink-0">
-              <Code2 className="h-4 w-4 text-white" />
-            </div>
-            <h2 className="font-bold text-gray-900 truncate text-sm">Practice</h2>
+      <div className="px-4 py-4 border-b border-gray-100 flex items-center justify-between shrink-0">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="h-9 w-9 rounded-xl bg-gradient-to-br from-indigo-500 to-violet-600 flex items-center justify-center shadow-sm shadow-indigo-500/20 shrink-0">
+            <Code2 className="h-4.5 w-4.5 text-white" />
           </div>
-          <p className="text-xs text-gray-400 mt-0.5 truncate">Coding Challenges</p>
+          <div className="min-w-0">
+            <h2 className="font-bold text-gray-900 text-sm leading-tight">Practice</h2>
+            <p className="text-[11px] text-gray-400 mt-0.5 truncate">Coding challenges</p>
+          </div>
         </div>
-        <button onClick={() => setSidebarOpen(false)} className="p-1.5 rounded-lg hover:bg-gray-100 text-gray-400 md:hidden shrink-0">
-          <XIcon />
+        <button onClick={() => setSidebarOpen(false)} className="p-1.5 rounded-lg hover:bg-gray-100 text-gray-400 md:hidden shrink-0" aria-label="Close problem list">
+          <X className="h-4 w-4" />
         </button>
       </div>
 
       {/* Stats bar */}
-      <div className="px-4 py-3 border-b border-gray-100">
-        <div className="flex items-center gap-3 text-[11px] font-semibold">
-          <span className="text-gray-500">{stats.total} problems</span>
-          <span className="text-emerald-600">{stats.easy} Easy</span>
-          <span className="text-amber-600">{stats.medium} Med</span>
-          <span className="text-red-500">{stats.hard} Hard</span>
+      <div className="px-4 py-3.5 border-b border-gray-100 shrink-0">
+        <div className="flex items-end justify-between gap-2">
+          <div>
+            <p className="text-[11px] font-medium text-gray-400 uppercase tracking-wide">Progress</p>
+            <p className="text-lg font-bold text-gray-900 leading-tight mt-0.5">{stats.solved}<span className="text-sm font-medium text-gray-400">/{stats.total}</span> solved</p>
+          </div>
+          <span className="text-xs font-semibold text-indigo-600 flex items-center gap-1 pb-0.5">
+            <BarChart3 className="h-3.5 w-3.5" /> {solvedPct}%
+          </span>
         </div>
-        <div className="flex items-center gap-2 mt-2">
+        <div className="flex items-center gap-2 mt-2.5">
           <div className="flex-1 h-1.5 bg-gray-100 rounded-full overflow-hidden">
             <div
               className="h-full bg-gradient-to-r from-indigo-500 to-violet-500 rounded-full transition-all duration-500"
               style={{ width: `${solvedPct}%` }}
             />
           </div>
-          <span className="text-[11px] font-semibold text-indigo-600 flex items-center gap-1">
-            <BarChart3 className="h-3 w-3" /> {stats.solved} solved
-          </span>
+        </div>
+        <div className="flex items-center gap-3 mt-3 text-[11px] font-semibold">
+          <span className="flex items-center gap-1 text-green-600"><span className="h-1.5 w-1.5 rounded-full bg-green-500" />{stats.easy} Easy</span>
+          <span className="flex items-center gap-1 text-amber-600"><span className="h-1.5 w-1.5 rounded-full bg-amber-500" />{stats.medium} Med</span>
+          <span className="flex items-center gap-1 text-red-500"><span className="h-1.5 w-1.5 rounded-full bg-red-500" />{stats.hard} Hard</span>
+          <span className="ml-auto text-gray-400 font-medium">{stats.total} total</span>
         </div>
       </div>
 
       {/* Search */}
-      <div className="px-3 py-2.5 border-b border-gray-100">
+      <div className="px-3 py-2.5 border-b border-gray-100 shrink-0">
         <div className="flex gap-2">
           <div className="relative flex-1">
             <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-gray-400" />
@@ -151,14 +163,33 @@ export default function ProblemSidebar({
           <button
             onClick={() => setShowFilters(!showFilters)}
             className={cn(
-              'px-2.5 rounded-lg border transition-colors',
+              'inline-flex items-center gap-1.5 px-2.5 rounded-lg border transition-colors',
               showFilters ? 'bg-indigo-50 border-indigo-200 text-indigo-600' : 'bg-white border-gray-200 text-gray-400 hover:text-gray-600'
             )}
             aria-label="Toggle filters"
           >
-            <Filter className="h-3.5 w-3.5" />
+            <SlidersHorizontal className="h-3.5 w-3.5" />
+            {showFilters && <ChevronDown className="h-3 w-3 rotate-180 transition-transform" />}
           </button>
         </div>
+
+        {/* Active filter chips */}
+        {activeFilters.length > 0 && (
+          <div className="flex flex-wrap gap-1.5 mt-2">
+            {activeFilters.map((label) => (
+              <span key={label} className="inline-flex items-center gap-1 text-[10px] font-semibold text-indigo-700 bg-indigo-50 border border-indigo-100 px-2 py-0.5 rounded-full">
+                {label}
+              </span>
+            ))}
+            <button
+              type="button"
+              onClick={() => { setDifficultyFilter('ALL'); setPlatformFilter('ALL'); setSelectedPatterns([]); }}
+              className="text-[10px] font-semibold text-gray-400 hover:text-gray-600 underline underline-offset-2"
+            >
+              Clear all
+            </button>
+          </div>
+        )}
 
         {showFilters && (
           <div className="mt-2.5 space-y-2 animate-fadeIn">
@@ -230,11 +261,29 @@ export default function ProblemSidebar({
         )}
       </div>
 
+      {/* Problem list header */}
+      <div className="px-4 py-2.5 border-b border-gray-100 flex items-center justify-between shrink-0 bg-gray-50/50">
+        <span className="text-[11px] font-semibold text-gray-500 uppercase tracking-wide">Problem List</span>
+        <span className="text-[11px] font-medium text-gray-400">{filteredProblems.length} shown</span>
+      </div>
+
       {/* Problem list */}
       <div className="flex-1 overflow-y-auto">
         {filteredProblems.length === 0 ? (
-          <div className="px-4 py-10 text-center text-gray-400 text-xs font-medium">
-            {problems?.length === 0 ? 'No practice problems added yet' : 'No matching problems'}
+          <div className="px-4 py-10 text-center">
+            <div className="h-10 w-10 rounded-xl bg-gray-50 flex items-center justify-center mx-auto mb-2.5">
+              <Search className="h-5 w-5 text-gray-300" />
+            </div>
+            <p className="text-xs font-medium text-gray-500">{problems?.length === 0 ? 'No practice problems added yet' : 'No matching problems'}</p>
+            {(difficultyFilter !== 'ALL' || platformFilter !== 'ALL' || selectedPatterns.length > 0 || search) && (
+              <button
+                type="button"
+                onClick={() => { setSearch(''); setDifficultyFilter('ALL'); setPlatformFilter('ALL'); setSelectedPatterns([]); }}
+                className="mt-2 text-[11px] font-semibold text-indigo-600 hover:text-indigo-800"
+              >
+                Reset filters
+              </button>
+            )}
           </div>
         ) : (
           filteredProblems.map((problem, idx) => {
@@ -312,14 +361,5 @@ export default function ProblemSidebar({
         </Link>
       </div>
     </aside>
-  );
-}
-
-function XIcon() {
-  return (
-    <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <line x1="18" y1="6" x2="6" y2="18" />
-      <line x1="6" y1="6" x2="18" y2="18" />
-    </svg>
   );
 }

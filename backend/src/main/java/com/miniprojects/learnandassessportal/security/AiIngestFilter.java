@@ -14,9 +14,13 @@ import org.springframework.web.filter.OncePerRequestFilter;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 @Component
 public class AiIngestFilter extends OncePerRequestFilter {
+
+    private static final Logger log = LoggerFactory.getLogger(AiIngestFilter.class);
 
     private final AiIngestSecurityService aiIngestSecurityService;
 
@@ -43,7 +47,7 @@ public class AiIngestFilter extends OncePerRequestFilter {
         try {
             aiIngestSecurityService.validateOrThrow(rawBody, signature, nonce, timestamp);
         } catch (Exception ex) {
-            System.err.println("AI INGEST FILTER EXCEPTION: " + ex.getMessage());
+            log.warn("AI ingest request rejected: {}", ex.getMessage());
             response.setContentType("application/json");
             response.setStatus(HttpServletResponse.SC_FORBIDDEN);
             response.getWriter().write("{\"message\":\"AI ingest authentication failed\"}");

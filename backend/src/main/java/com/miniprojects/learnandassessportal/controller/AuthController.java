@@ -4,6 +4,7 @@ import com.miniprojects.learnandassessportal.dto.*;
 import com.miniprojects.learnandassessportal.model.User;
 import com.miniprojects.learnandassessportal.service.AuthService;
 import com.miniprojects.learnandassessportal.service.AuditLogService;
+import com.miniprojects.learnandassessportal.service.PasswordResetService;
 import com.miniprojects.learnandassessportal.service.ProctoringService;
 import com.miniprojects.learnandassessportal.service.RateLimiterService;
 import com.miniprojects.learnandassessportal.service.RefreshTokenService;
@@ -12,6 +13,7 @@ import com.miniprojects.learnandassessportal.utils.JwtUtils;
 import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import jakarta.validation.Valid;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.ResponseEntity;
@@ -37,6 +39,8 @@ public class AuthController {
     private AuditLogService auditLogService;
     @Autowired
     private RateLimiterService rateLimiterService;
+    @Autowired
+    private PasswordResetService passwordResetService;
 
     @Autowired
     private ActiveSessionRegistry activeSessionRegistry;
@@ -87,7 +91,7 @@ public class AuthController {
     }
 
     @PostMapping("/register")
-    public ResponseEntity<AuthResponse> register(@RequestBody RegisterRequest request,
+    public ResponseEntity<AuthResponse> register(@Valid @RequestBody RegisterRequest request,
             HttpServletRequest httpRequest,
             HttpServletResponse httpResponse) {
         rateLimiterService.assertAllowed("register:" + request.getEmail(), 3, 3600);
@@ -133,10 +137,10 @@ public class AuthController {
     }
 
     @PostMapping("/login")
-    public ResponseEntity<AuthResponse> login(@RequestBody LoginRequest request,
+    public ResponseEntity<AuthResponse> login(@Valid @RequestBody LoginRequest request,
             HttpServletRequest httpRequest,
             HttpServletResponse httpResponse) {
-        rateLimiterService.assertAllowed("login:" + request.getEmail(), 5, 60);
+        rateLimiterService.assertAllowed("login:" + request.getIdentifier(), 5, 60);
         User user = authService.login(request);
         String accessToken = authService.generateAccessTokenForUser(user);
         RefreshTokenService.IssueRefreshTokenResult refreshIssue = refreshTokenService
@@ -182,8 +186,24 @@ public class AuthController {
         return ResponseEntity.ok(response);
     }
 
+    @PostMapping("/forgot-password")
+    public ResponseEntity<Map<String, Object>> forgotPassword(
+            @Valid @RequestBody ForgotPasswordRequest request) {
+        rateLimiterService.assertAllowed("forgot-password:" + request.getEmail(), 3, 600);
+        passwordResetService.requestReset(request.getEmail());
+        // Generic success message: never reveals whether the email is registered.
+        return ResponseEntity.ok(Map.of("message", "If an account exists for that email, a password reset link has been sent."));
+    }
+
+    @PostMapping("/reset-password")
+    public ResponseEntity<Map<String, Object>> resetPassword(@Valid @RequestBody ResetPasswordRequest request) {
+        rateLimiterService.assertAllowed("reset-password:" + request.getToken(), 5, 600);
+        passwordResetService.resetPassword(request.getToken(), request.getNewPassword());
+        return ResponseEntity.ok(Map.of("message", "Password reset successfully. You can now sign in."));
+    }
+
     @PostMapping("/login/instructor")
-    public ResponseEntity<AuthResponse> instructorLogin(@RequestBody RoleLoginRequest request,
+    public ResponseEntity<AuthResponse> instructorLogin(@Valid @RequestBody RoleLoginRequest request,
             HttpServletRequest httpRequest,
             HttpServletResponse httpResponse) {
         rateLimiterService.assertAllowed("login:instructor:" + request.getAuthId(), 5, 60);
@@ -191,7 +211,7 @@ public class AuthController {
     }
 
     @PostMapping("/login/admin")
-    public ResponseEntity<AuthResponse> adminLogin(@RequestBody RoleLoginRequest request,
+    public ResponseEntity<AuthResponse> adminLogin(@Valid @RequestBody RoleLoginRequest request,
             HttpServletRequest httpRequest,
             HttpServletResponse httpResponse) {
         rateLimiterService.assertAllowed("login:admin:" + request.getAuthId(), 5, 60);

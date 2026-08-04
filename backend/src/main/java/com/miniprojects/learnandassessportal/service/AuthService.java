@@ -25,6 +25,7 @@ import com.google.api.client.json.gson.GsonFactory;
 
 import java.util.Collections;
 import java.util.HashSet;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
@@ -81,7 +82,7 @@ public class AuthService {
         user.setPasswordHash(passwordEncoder.encode(request.getPassword()));
         User.Role role = determineRoleForNewUser(request.getEmail());
         user.setRole(role);
-        user.setAuthId("TEMP_" + System.currentTimeMillis());
+        user.setAuthId("TEMP_" + System.currentTimeMillis() + "_" + java.util.UUID.randomUUID());
 
         User saved = userRepository.save(user);
         saved.setAuthId(role.name() + saved.getUserId());
@@ -90,7 +91,7 @@ public class AuthService {
     }
 
     public User login(LoginRequest request) {
-        User user = userRepository.findByEmail(request.getEmail())
+        User user = resolveUserByIdentifier(request.getIdentifier())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, USER_NOT_FOUND));
 
         assertActive(user);
@@ -119,6 +120,26 @@ public class AuthService {
         }
 
         return user;
+    }
+
+    /**
+     * Resolves the login identifier: an email address (contains '@') is looked
+     * up by email; otherwise it is treated as a username (the user's authId).
+     */
+    public Optional<User> resolveUserByIdentifier(String identifier) {
+        if (identifier == null || identifier.isBlank()) {
+            return Optional.empty();
+        }
+        String trimmed = identifier.trim();
+        if (trimmed.contains("@")) {
+            return userRepository.findByEmail(trimmed);
+        }
+        Optional<User> byAuthId = userRepository.findByAuthId(trimmed);
+        if (byAuthId.isPresent()) {
+            return byAuthId;
+        }
+        // Tolerate casing differences in the authId prefix (e.g. "student1").
+        return userRepository.findByAuthId(trimmed.toUpperCase());
     }
 
     public String generateAccessTokenForUser(User user) {

@@ -19,6 +19,8 @@ import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 
+import com.miniprojects.learnandassessportal.security.AiIngestFilter;
+
 import java.util.Arrays;
 import java.util.List;
 import java.util.stream.Collectors;
@@ -30,14 +32,17 @@ public class SecurityConfig {
 
     private final JwtAuthenticationFilter jwtAuthenticationFilter;
     private final com.miniprojects.learnandassessportal.security.AiIngestFilter aiIngestFilter;
+    private final RequestLoggingFilter requestLoggingFilter;
 
     @org.springframework.beans.factory.annotation.Value("${cors.allowed-origins:http://localhost:*,http://127.0.0.1:*}")
     private String corsAllowedOrigins;
 
     public SecurityConfig(JwtAuthenticationFilter jwtAuthenticationFilter,
-            com.miniprojects.learnandassessportal.security.AiIngestFilter aiIngestFilter) {
+            com.miniprojects.learnandassessportal.security.AiIngestFilter aiIngestFilter,
+            RequestLoggingFilter requestLoggingFilter) {
         this.jwtAuthenticationFilter = jwtAuthenticationFilter;
         this.aiIngestFilter = aiIngestFilter;
+        this.requestLoggingFilter = requestLoggingFilter;
     }
 
     @Bean
@@ -58,7 +63,7 @@ public class SecurityConfig {
                 .authorizeHttpRequests(auth -> auth
                     .requestMatchers("/api/auth/**", "/error").permitAll()
                     .requestMatchers("/ws/**").permitAll()
-                    .requestMatchers(HttpMethod.GET, "/uploads/**").permitAll()
+                     .requestMatchers(HttpMethod.GET, "/uploads/**").authenticated()
                     // Student enrollment — must come before generic /api/courses/** rules
                     .requestMatchers(HttpMethod.POST, "/api/courses/*/enroll").hasRole("STUDENT")
                     .requestMatchers(HttpMethod.DELETE, "/api/courses/*/enroll").hasRole("STUDENT")
@@ -160,8 +165,9 @@ public class SecurityConfig {
                         new XFrameOptionsHeaderWriter(XFrameOptionsHeaderWriter.XFrameOptionsMode.SAMEORIGIN))
                     .addHeaderWriter(
                         (request, response) -> response.setHeader("X-Content-Type-Options", "nosniff")))
-                .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class)
-                .addFilterBefore(aiIngestFilter, JwtAuthenticationFilter.class);
+                 .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class)
+                 .addFilterBefore(aiIngestFilter, JwtAuthenticationFilter.class)
+                 .addFilterBefore(requestLoggingFilter, AiIngestFilter.class);
 
         return http.build();
     }

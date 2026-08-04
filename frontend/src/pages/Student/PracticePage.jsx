@@ -1,6 +1,6 @@
 import { useState, useCallback, useEffect } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Code2, Menu, ArrowLeft } from 'lucide-react';
+import { Code2, Menu, ArrowLeft, LayoutGrid } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { getPracticeProblems } from '../../features/coding/practice';
 import { POPULAR_LANGUAGES } from '../../features/coding/codeService';
@@ -10,6 +10,7 @@ import ProblemSidebar from '../../components/practice/ProblemSidebar';
 import ProblemDescription from '../../components/practice/ProblemDescription';
 import PracticeEditor from '../../components/practice/PracticeEditor';
 import OutputPanel from '../../components/practice/OutputPanel';
+import { cn } from '../../lib/utils';
 
 export default function PracticePage() {
   const [activeProblem, setActiveProblem] = useState(null);
@@ -72,6 +73,8 @@ export default function PracticePage() {
     return <LoadingSpinner message="Loading practice problems..." className="h-screen bg-slate-50" icon={Code2} />;
   }
 
+  const activeIndex = problems.findIndex((p) => p.problemId === activeProblem?.problemId);
+
   return (
     <div className="flex h-screen bg-white overflow-hidden">
       {/* Problem Sidebar */}
@@ -87,10 +90,10 @@ export default function PracticePage() {
       <main className="flex-1 flex flex-col h-full relative min-w-0">
         {/* Top bar */}
         <div className="h-14 bg-white border-b border-gray-200 px-4 flex items-center justify-between gap-3 shrink-0">
-          <div className="flex items-center gap-3 min-w-0">
+          <div className="flex items-center gap-2 min-w-0">
             <button
               onClick={() => setSidebarOpen(!sidebarOpen)}
-              className="p-2 rounded-lg hover:bg-gray-100 text-gray-500 md:hidden -ml-1"
+              className="p-2 rounded-lg hover:bg-gray-100 text-gray-500 lg:hidden -ml-1"
               aria-label="Toggle problem list"
             >
               <Menu className="h-4 w-4" />
@@ -102,13 +105,21 @@ export default function PracticePage() {
               <ArrowLeft className="h-4 w-4 mr-1.5" /> Dashboard
             </Link>
             <div className="hidden sm:block h-5 w-px bg-gray-200" />
-            <h1 className="text-sm font-semibold text-gray-900 truncate">
-              {activeProblem?.title || 'Practice'}
-            </h1>
+            <div className="min-w-0">
+              {activeProblem && (
+                <span className="block text-[10px] font-semibold text-indigo-600 uppercase tracking-wide leading-none">
+                  {problems.length > 0 ? `Problem ${activeIndex + 1} of ${problems.length}` : 'Practice'}
+                </span>
+              )}
+              <h1 className="text-sm font-semibold text-gray-900 truncate leading-tight mt-0.5">
+                {activeProblem?.title || 'Practice'}
+              </h1>
+            </div>
           </div>
           <div className="flex items-center gap-2">
-            <span className="text-[11px] font-medium text-gray-400 hidden md:inline">
-              Practice makes perfect
+            <span className="hidden md:inline-flex items-center gap-1.5 text-[11px] font-medium text-gray-400">
+              <LayoutGrid className="h-3.5 w-3.5" />
+              {problems.length} problems available
             </span>
           </div>
         </div>
@@ -117,7 +128,7 @@ export default function PracticePage() {
         <div className="flex-1 flex min-h-0">
           {/* Left: Problem Description */}
           <div
-            className="h-full overflow-hidden"
+            className="h-full overflow-hidden transition-[width] duration-150"
             style={{ width: `${leftPanelWidth}%` }}
           >
             <ProblemDescription problem={activeProblem} />
@@ -125,11 +136,16 @@ export default function PracticePage() {
 
           {/* Drag handle */}
           <div
-            className={`w-1 cursor-col-resize shrink-0 transition-colors ${
+            className={cn(
+              'w-1 cursor-col-resize shrink-0 transition-colors group',
               isDraggingSplit ? 'bg-indigo-500' : 'bg-gray-200 hover:bg-indigo-400/60'
-            }`}
+            )}
             onMouseDown={handleSplitDragStart}
-          />
+          >
+            <div className="hidden lg:flex h-full items-center justify-center">
+              <div className="h-8 w-px border-l border-dashed border-gray-300 group-hover:border-indigo-400 transition-colors" />
+            </div>
+          </div>
 
           {/* Right: Code Editor + Output */}
           <div

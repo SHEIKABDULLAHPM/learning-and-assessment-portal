@@ -39,12 +39,12 @@ export default function LoginPage() {
   const onSubmit = async (data) => {
     try {
       const response = await api.post('/auth/login', {
-        email: data.email,
+        identifier: data.identifier,
         password: data.password
       });
 
       const { role, message, userId, authId } = response.data || {};
-      login({ role, userId, email: data.email, authId });
+      login({ role, userId, email: data.identifier, authId });
 
       if (role) {
         toast.success(message || 'Welcome back!');
@@ -85,26 +85,19 @@ export default function LoginPage() {
       title="Sign in to your account" 
       subtitle={
         <>
-          Or <Link to="/register" className="font-medium text-blue-600 hover:text-blue-500">create a new account</Link>
+          Or <Link to="/register" className="font-medium text-indigo-600 hover:text-indigo-500">create a new account</Link>
         </>
       }
     >
       <form className="space-y-6" onSubmit={handleSubmit(onSubmit)}>
-        <div className="rounded-md border border-blue-100 bg-blue-50 px-3 py-2 text-xs text-blue-800">
-          Faculty and instructor use separate portals:
-          <div className="mt-1 flex gap-3">
-            <Link to="/faculty/login" className="font-semibold underline">Faculty Login</Link>
-            <Link to="/instructor/login" className="font-semibold underline">Instructor Login</Link>
-          </div>
-        </div>
-
         <Input
-          label="Email address"
-          type="email"
+          label="Username or Email"
+          type="text"
+          autoComplete="username"
           icon={Mail}
-          placeholder="student@example.com"
-          error={errors.email}
-          {...register('email')}
+          placeholder="you@example.com or INSTRUCTOR3"
+          error={errors.identifier}
+          {...register('identifier')}
         />
 
         <Input
@@ -121,23 +114,23 @@ export default function LoginPage() {
             <input
               id="remember-me"
               type="checkbox"
-              className="h-4 w-4 text-blue-600 focus:ring-blue-500 border-gray-300 rounded"
+              className="h-4 w-4 text-indigo-600 focus:ring-indigo-500 border-gray-300 rounded"
             />
             <label htmlFor="remember-me" className="ml-2 block text-sm text-gray-900">
               Remember me
             </label>
           </div>
           <div className="text-sm">
-            <a href="#" className="font-medium text-blue-600 hover:text-blue-500">
+            <Link to="/forgot-password" className="font-medium text-indigo-600 hover:text-indigo-500">
               Forgot your password?
-            </a>
+            </Link>
           </div>
         </div>
 
         <button
           type="submit"
           disabled={isSubmitting}
-          className="w-full flex justify-center items-center py-2 px-4 border border-transparent rounded-md shadow-sm text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 disabled:opacity-50 disabled:cursor-not-allowed"
+          className="w-full flex justify-center items-center py-2 px-4 border border-transparent rounded-md shadow-sm text-sm font-medium text-white bg-indigo-600 hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500 disabled:opacity-50 disabled:cursor-not-allowed"
         >
           {isSubmitting ? (
             <>

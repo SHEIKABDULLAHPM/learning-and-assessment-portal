@@ -1,6 +1,8 @@
 package com.miniprojects.learnandassessportal.service.ai;
 
 import jakarta.annotation.PostConstruct;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.http.HttpEntity;
@@ -23,6 +25,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 @Component
 public class HttpAiProctoringGateway implements AiProctoringGateway {
 
+    private static final Logger log = LoggerFactory.getLogger(HttpAiProctoringGateway.class);
+
     private RestTemplate restTemplate = new RestTemplate();
 
     @Value("${ai.service.url:http://localhost:5000}")
@@ -31,7 +35,7 @@ public class HttpAiProctoringGateway implements AiProctoringGateway {
     @Value("${ai.service.fallback-url:}")
     private String aiServiceFallbackUrl;
 
-    @Value("${ai.service.api-key:change-me-ai-service-key}")
+    @Value("${ai.service.api-key:}")
     private String aiServiceApiKey;
 
     @Value("${ai.service.health-check-timeout-seconds:5}")
@@ -46,6 +50,19 @@ public class HttpAiProctoringGateway implements AiProctoringGateway {
 
     @PostConstruct
     private void initRestTemplates() {
+        String apiKey = aiServiceApiKey == null ? "" : aiServiceApiKey.trim();
+        String lower = apiKey.toLowerCase();
+        if (apiKey.isEmpty()
+                || lower.contains("change-me") || lower.contains("replace-with")
+                || lower.contains("placeholder") || lower.contains("secret-key")) {
+            throw new IllegalStateException(
+                    "AI service API key (ai.service.api-key) must be configured with a strong, "
+                            + "deployment-specific secret; the default placeholder is not allowed. "
+                            + "Set the AI_SERVICE_API_KEY environment variable to the same value used "
+                            + "by the AI proctoring engine.");
+        }
+        this.aiServiceApiKey = apiKey;
+        log.info("AI proctoring gateway configured for service URL(s): {}", getServiceUrls());
         this.restTemplate = new RestTemplate();
         restTemplate.setRequestFactory(new org.springframework.http.client.SimpleClientHttpRequestFactory() {{
             setConnectTimeout((int) requestTimeoutSeconds * 1000);

@@ -33,31 +33,37 @@ export default function ProblemDescription({ problem }) {
 
   return (
     <div className="h-full overflow-y-auto bg-white text-gray-700">
-      <div className="p-5">
-        {/* Title & badges */}
-        <div className="flex items-start justify-between gap-3 mb-4">
-          <div>
-            <h1 className="text-lg font-bold text-gray-900 leading-tight">{problem.title}</h1>
-            <div className="flex items-center gap-2 mt-2">
-              <span className={cn('text-xs font-semibold px-2 py-0.5 rounded-full border', diffConfig.bg, diffConfig.color, diffConfig.border)}>
-                {diffConfig.label}
-              </span>
-              <span className="text-xs font-medium text-gray-500">
-                {platConfig.icon} {platConfig.label}
-              </span>
-            </div>
-          </div>
+      {/* Section header */}
+      <div className="px-5 py-3.5 border-b border-gray-100 bg-slate-50/60 flex items-center justify-between gap-3 sticky top-0 z-10">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <span className="text-[11px] font-semibold text-gray-500 uppercase tracking-wide">Problem</span>
+          <span className="text-gray-300">/</span>
+          <span className="text-[11px] font-semibold text-indigo-600 uppercase tracking-wide truncate">
+            {problem.platform ? platConfig.label : 'Custom'}
+          </span>
+        </div>
+        <div className="flex items-center gap-2">
+          <span className={cn('text-[10px] font-semibold px-2 py-0.5 rounded-full border', diffConfig.bg, diffConfig.color, diffConfig.border)}>
+            {diffConfig.label}
+          </span>
           {problem.platformUrl && (
             <a
               href={problem.platformUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-indigo-50 text-indigo-600 rounded-lg border border-indigo-100 hover:bg-indigo-100 transition-colors"
+              className="shrink-0 inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-semibold bg-indigo-50 text-indigo-600 rounded-lg border border-indigo-100 hover:bg-indigo-100 transition-colors"
             >
-              <ExternalLink className="h-3.5 w-3.5" />
-              Solve on {platConfig.label}
+              <ExternalLink className="h-3 w-3" />
+              Open
             </a>
           )}
+        </div>
+      </div>
+
+      <div className="p-5">
+        {/* Title */}
+        <div className="mb-4">
+          <h1 className="text-lg font-bold text-gray-900 leading-tight">{problem.title}</h1>
         </div>
 
         {/* Tags */}

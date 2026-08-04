@@ -160,6 +160,21 @@ def register_face():
     if len(image_data) > config.MAX_FRAME_BASE64_CHARS:
         return _error("PAYLOAD_TOO_LARGE", "Frame payload exceeds configured size limit", 413)
 
+    # Validate the profile-photo requirement BEFORE any expensive DeepFace
+    # inference, so a student without a profile photo gets an immediate,
+    # actionable error instead of wasting compute on the live frame first.
+    if config.PROFILE_PHOTO_REQUIRED and not reference_image_data:
+        return (
+            jsonify(
+                {
+                    "error": "PROFILE_PHOTO_REQUIRED",
+                    "message": "A profile photo is required for identity verification",
+                    "details": "Please upload a clear photo of your face in your profile before starting the assessment.",
+                }
+            ),
+            422,
+        )
+
     try:
         frame = decode_frame(image_data)
         embedding, face_confidence = current_app.analyzer.face_verifier.get_embedding_with_confidence(frame)
@@ -176,21 +191,15 @@ def register_face():
                 422,
             )
 
-        if config.PROFILE_PHOTO_REQUIRED and not reference_image_data:
-            return (
-                jsonify(
-                    {
-                        "error": "PROFILE_PHOTO_REQUIRED",
-                        "message": "A profile photo is required for identity verification",
-                        "details": "Please upload a clear photo of your face in your profile before starting the assessment.",
-                    }
-                ),
-                422,
-            )
-
         try:
             reference_frame = decode_frame(reference_image_data)
             reference_embedding, _ = current_app.analyzer.face_verifier.get_embedding_with_confidence(reference_frame)
+        except ValueError:
+            return _error(
+                "INVALID_PROFILE_PHOTO",
+                "The profile photo is not a valid image",
+                400,
+            )
         except Exception:
             reference_embedding = None
 
@@ -259,6 +268,9 @@ def register_face():
             200,
         )
 
+    except ValueError:
+        logger.warning("Face registration rejected: undecodable live frame payload for session %s", session_id)
+        return _error("INVALID_FRAME", "The captured frame is not a valid image", 400)
     except Exception:
         logger.exception("Face registration critical failure")
         return _error("INTERNAL_ERROR", "Internal image processing error", 500)

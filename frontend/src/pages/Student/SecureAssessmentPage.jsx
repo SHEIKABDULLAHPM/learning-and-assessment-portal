@@ -695,8 +695,8 @@ export default function SecureAssessmentPage() {
 
   const finishMutation = useMutation({
     mutationFn: () => finishAssessment(assessmentId, user.userId),
-    onSuccess: () => {
-      endProctoringSession();
+    onSuccess: async () => {
+      await endProctoringSession();
       try {
         localStorage.removeItem(draftKey);
       } catch {}
@@ -986,40 +986,74 @@ export default function SecureAssessmentPage() {
                 </div>
               </div>
 
-              <div className="rounded-xl border border-gray-200 bg-slate-50 p-3.5">
-                <h3 className="text-xs font-bold text-gray-700 uppercase tracking-wide mb-2.5 flex items-center gap-1.5">
-                  <ShieldCheck className="h-3.5 w-3.5 text-indigo-500" /> Assessment Rules
-                </h3>
-                <ul className="grid gap-1.5 text-xs text-gray-600">
-                  <li className="flex items-start gap-2">
-                    <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500 mt-0.5 shrink-0" />
-                    Keep your face clearly visible to the camera at all times.
-                  </li>
-                  <li className="flex items-start gap-2">
-                    <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500 mt-0.5 shrink-0" />
-                    Do not switch tabs, minimize the window, or exit fullscreen.
-                  </li>
-                  {aiProctoringEnabled ? (
+<div className="rounded-xl border border-gray-200 bg-slate-50 p-3.5">
+                  <h3 className="text-xs font-bold text-gray-700 uppercase tracking-wide mb-2.5 flex items-center gap-1.5">
+                    <ShieldCheck className="h-3.5 w-3.5 text-indigo-500" /> Assessment Rules
+                  </h3>
+                  <ul className="grid gap-1.5 text-xs text-gray-600">
+                    {proctoringPolicy?.faceDetectionEnabled !== false && (
+                      <li className="flex items-start gap-2">
+                        <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500 mt-0.5 shrink-0" />
+                        Keep your face clearly visible to the camera at all times.
+                      </li>
+                    )}
+                    {proctoringPolicy?.tabSwitchDetectionEnabled !== false && (
+                      <li className="flex items-start gap-2">
+                        <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500 mt-0.5 shrink-0" />
+                        Do not switch tabs, minimize the window, or exit fullscreen.
+                      </li>
+                    )}
+                    {proctoringPolicy?.fullscreenRequired === true && (
+                      <li className="flex items-start gap-2">
+                        <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500 mt-0.5 shrink-0" />
+                        Fullscreen mode is required for this assessment.
+                      </li>
+                    )}
+                    {aiProctoringEnabled ? (
+                      <li className="flex items-start gap-2">
+                        <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500 mt-0.5 shrink-0" />
+                        AI proctoring: webcam and screen activity are continuously monitored.
+                      </li>
+                    ) : (
+                      <li className="flex items-start gap-2">
+                        <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500 mt-0.5 shrink-0" />
+                        Standard monitoring is active for this assessment.
+                      </li>
+                    )}
+                    {proctoringPolicy?.copyPasteAllowed !== true && (
+                      <li className="flex items-start gap-2">
+                        <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500 mt-0.5 shrink-0" />
+                        Copy, paste, and clipboard operations are restricted.
+                      </li>
+                    )}
+                    {proctoringPolicy?.rightClickDisabled === true && (
+                      <li className="flex items-start gap-2">
+                        <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500 mt-0.5 shrink-0" />
+                        Right-click context menu is disabled.
+                      </li>
+                    )}
+                    {proctoringPolicy?.keyboardBlockingEnabled === true && (
+                      <li className="flex items-start gap-2">
+                        <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500 mt-0.5 shrink-0" />
+                        Restricted keyboard shortcuts are blocked.
+                      </li>
+                    )}
+                    {proctoringPolicy?.textSelectionDisabled === true && (
+                      <li className="flex items-start gap-2">
+                        <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500 mt-0.5 shrink-0" />
+                        Question text selection is disabled.
+                      </li>
+                    )}
                     <li className="flex items-start gap-2">
                       <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500 mt-0.5 shrink-0" />
-                      AI proctoring: webcam and screen activity are continuously monitored.
+                      Unauthorized materials and secondary devices are prohibited.
                     </li>
-                  ) : (
                     <li className="flex items-start gap-2">
                       <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500 mt-0.5 shrink-0" />
-                      Standard monitoring is active for this assessment.
+                      Suspicious activity will be flagged, recorded, and reported.
                     </li>
-                  )}
-                  <li className="flex items-start gap-2">
-                    <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500 mt-0.5 shrink-0" />
-                    Unauthorized materials and secondary devices are prohibited.
-                  </li>
-                  <li className="flex items-start gap-2">
-                    <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500 mt-0.5 shrink-0" />
-                    Suspicious activity will be flagged, recorded, and reported.
-                  </li>
-                </ul>
-              </div>
+                  </ul>
+                </div>
             </div>
           </div>
         </div>

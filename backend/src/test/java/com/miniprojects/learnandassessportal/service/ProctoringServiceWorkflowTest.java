@@ -5,13 +5,20 @@ import com.miniprojects.learnandassessportal.dto.ProctoringOverrideRequest;
 import com.miniprojects.learnandassessportal.dto.ReportViolationRequest;
 import com.miniprojects.learnandassessportal.dto.StartProctoringSessionRequest;
 import com.miniprojects.learnandassessportal.model.Assessment;
+import com.miniprojects.learnandassessportal.model.AssessmentSlot;
 import com.miniprojects.learnandassessportal.model.ProctoringSession;
 import com.miniprojects.learnandassessportal.model.ProctoringViolation;
 import com.miniprojects.learnandassessportal.model.User;
 import com.miniprojects.learnandassessportal.repository.AssessmentRepository;
+import com.miniprojects.learnandassessportal.repository.AssessmentResultRepository;
+import com.miniprojects.learnandassessportal.repository.AssessmentSlotRepository;
+import com.miniprojects.learnandassessportal.repository.AssessmentSubmissionRepository;
+import com.miniprojects.learnandassessportal.repository.ProctoringActionApprovalRepository;
 import com.miniprojects.learnandassessportal.repository.ProctoringSessionRepository;
 import com.miniprojects.learnandassessportal.repository.ProctoringViolationRepository;
 import com.miniprojects.learnandassessportal.repository.UserRepository;
+import com.miniprojects.learnandassessportal.security.AuthorizationPolicyService;
+import com.miniprojects.learnandassessportal.service.ai.AiProctoringGateway;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -27,7 +34,9 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.LocalTime;
 import java.util.Base64;
 import java.util.List;
 import java.util.Map;
@@ -61,6 +70,22 @@ class ProctoringServiceWorkflowTest {
     private SimpMessagingTemplate messagingTemplate;
     @Mock
     private FrameCacheService frameCacheService;
+    @Mock
+    private AssessmentSlotRepository slotRepository;
+    @Mock
+    private AiProctoringGateway aiProctoringGateway;
+    @Mock
+    private AssessmentResultRepository assessmentResultRepository;
+    @Mock
+    private AssessmentSubmissionRepository assessmentSubmissionRepository;
+    @Mock
+    private AssessmentService assessmentService;
+    @Mock
+    private AuditLogService auditLogService;
+    @Mock
+    private AuthorizationPolicyService authorizationPolicyService;
+    @Mock
+    private ProctoringActionApprovalRepository actionApprovalRepository;
 
     @InjectMocks
     private ProctoringService proctoringService;
@@ -85,8 +110,19 @@ class ProctoringServiceWorkflowTest {
         ProctoringSession blocked = session("session-blocked", assessment, student, ProctoringSession.SessionStatus.TERMINATED);
         blocked.setRejectionReason("CLIENT_VIOLATION_REPORTED");
 
+        AssessmentSlot todaySlot = new AssessmentSlot();
+        todaySlot.setSlotDate(LocalDate.now());
+        todaySlot.setSlotTime(LocalTime.now().minusMinutes(10));
+        todaySlot.setSlotIndex(1);
+        todaySlot.setStatus(AssessmentSlot.SlotStatus.BOOKED);
+        todaySlot.setAssessment(assessment);
+        todaySlot.setStudent(student);
+
         when(assessmentRepository.findById(assessment.getAssessmentId())).thenReturn(Optional.of(assessment));
         when(userRepository.findByEmail(student.getEmail())).thenReturn(Optional.of(student));
+        when(slotRepository.findTopByAssessment_AssessmentIdAndStudent_UserIdAndSlotDateAndStatusIn(
+                any(), any(), any(), any()))
+                .thenReturn(Optional.of(todaySlot));
         when(sessionRepository.findByAssessment_AssessmentIdOrderByStartedAtDesc(assessment.getAssessmentId()))
                 .thenReturn(List.of(blocked));
 
@@ -110,6 +146,9 @@ class ProctoringServiceWorkflowTest {
 
         ProctoringSession inProgress = session("session-1", assessment, student, ProctoringSession.SessionStatus.IN_PROGRESS);
         inProgress.setSessionTokenHash(hashToken("token-123"));
+        // Start one violation short of the default maxViolationLimit (15) so the
+        // report below crosses the policy threshold and triggers termination.
+        inProgress.setTotalViolations(14);
 
         when(userRepository.findByEmail(student.getEmail())).thenReturn(Optional.of(student));
         when(sessionRepository.findBySessionId(inProgress.getSessionId())).thenReturn(Optional.of(inProgress));
@@ -124,7 +163,7 @@ class ProctoringServiceWorkflowTest {
         proctoringService.reportViolation(request, "token-123", student.getEmail());
 
         assertEquals(ProctoringSession.SessionStatus.TERMINATED, inProgress.getStatus());
-        assertEquals("CLIENT_VIOLATION_REPORTED", inProgress.getRejectionReason());
+        assertEquals("POLICY_MAX_VIOLATIONS_REACHED", inProgress.getRejectionReason());
         verify(messagingTemplate, atLeastOnce()).convertAndSend(contains("/topic/proctoring/session/session-1/status"), any(Map.class));
     }
 

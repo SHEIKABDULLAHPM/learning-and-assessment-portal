@@ -14,7 +14,7 @@ export default function FacultyLayout() {
 
   const handleLogout = async () => {
     await logout();
-    navigate('/faculty/login');
+    navigate('/login');
   };
 
   return (

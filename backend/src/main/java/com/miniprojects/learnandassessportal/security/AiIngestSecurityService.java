@@ -13,9 +13,13 @@ import java.time.Instant;
 import java.util.Base64;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 @Service
 public class AiIngestSecurityService {
+
+    private static final Logger log = LoggerFactory.getLogger(AiIngestSecurityService.class);
 
     private final String hmacKey;
     private final long maxSkewSeconds;
@@ -38,7 +42,6 @@ public class AiIngestSecurityService {
     }
 
     public void validateOrThrow(String rawBody, String signatureHeader, String nonceHeader, String timestampHeader) {
-        System.err.println("AI INGEST ENTRY ts=" + timestampHeader);
         if (signatureHeader == null || nonceHeader == null || timestampHeader == null) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Missing AI ingest signature headers");
         }
@@ -52,6 +55,7 @@ public class AiIngestSecurityService {
 
         long now = Instant.now().getEpochSecond();
         if (Math.abs(now - timestamp) > maxSkewSeconds) {
+            log.warn("AI ingest request rejected: timestamp expired (skew {}s, limit {}s)", Math.abs(now - timestamp), maxSkewSeconds);
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "AI ingest timestamp expired");
         }
 
@@ -63,12 +67,9 @@ public class AiIngestSecurityService {
         String payload = timestampHeader + "." + nonceHeader + "." + rawBody;
         String expected = hmacSha256(payload, hmacKey);
         if (!constantTimeEquals(expected, signatureHeader)) {
-            System.err.println("AI INGEST SIGNATURE MISMATCH"
-                    + " | ts=" + timestamp + " now=" + now
-                    + " | nonce=" + nonceHeader
-                    + " | rawBody=" + rawBody
-                    + " | expected=" + expected
-                    + " | actual=" + signatureHeader);
+            // Deliberately no body / expected-signature detail: the raw payload can
+            // contain proctoring evidence frames, and the expected HMAC is secret.
+            log.warn("AI ingest request rejected: signature mismatch (ts={}, nonce={})", timestamp, nonceHeader);
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Invalid AI ingest signature");
         }
     }

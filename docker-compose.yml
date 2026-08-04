@@ -3,6 +3,14 @@ services:
     image: mysql:8.0
     container_name: lap-mysql
     restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 2G
+        reservations:
+          cpus: "0.5"
+          memory: 512M
     environment:
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-lap_dev_root}
       MYSQL_DATABASE: ${MYSQL_DATABASE:-learning_and_assessment_portal}
@@ -29,6 +37,14 @@ services:
       # Loopback only: the API must not be directly reachable from the LAN/public.
       # In production it is only reachable through the TLS reverse proxy.
       - "127.0.0.1:${SERVER_PORT:-8081}:${SERVER_PORT:-8081}"
+    deploy:
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 1G
+        reservations:
+          cpus: "0.5"
+          memory: 256M
     environment:
       TZ: Asia/Kolkata
       SERVER_PORT: ${SERVER_PORT:-8081}
@@ -48,7 +64,7 @@ services:
       JWT_REFRESH_DAYS: ${JWT_REFRESH_DAYS:-14}
       JWT_ISSUER: ${JWT_ISSUER:-lap-auth}
       SECURITY_COOKIE_SECURE: ${SECURITY_COOKIE_SECURE:-false}
-      SECURITY_COOKIE_SAMESITE: ${SECURITY_COOKIE_SAMESITE:-Lax}
+      SECURITY_COOKIE_SAMESITE: ${SECURITY_COOKIE_SAMESITE:-Strict}
       SECURITY_COOKIE_DOMAIN: ${SECURITY_COOKIE_DOMAIN:-}
       SERVER_FORWARD_HEADERS_STRATEGY: ${SERVER_FORWARD_HEADERS_STRATEGY:-framework}
       AUTH_ADMIN_EMAILS: ${AUTH_ADMIN_EMAILS:-}
@@ -56,10 +72,93 @@ services:
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-${VITE_GOOGLE_CLIENT_ID:-}}
       PROCTORING_HEARTBEAT_TIMEOUT_SECONDS: ${PROCTORING_HEARTBEAT_TIMEOUT_SECONDS:-45}
       SECURITY_EVIDENCE_ENCRYPTION_KEY: ${SECURITY_EVIDENCE_ENCRYPTION_KEY:?...Set SECURITY_EVIDENCE_ENCRYPTION_KEY}
+      # Email / SMTP (password reset link delivery). Unset host = mail silently skipped.
+      MAIL_HOST: ${MAIL_HOST:-}
+      MAIL_PORT: ${MAIL_PORT:-587}
+      MAIL_USERNAME: ${MAIL_USERNAME:-}
+      MAIL_PASSWORD: ${MAIL_PASSWORD:-}
+      MAIL_SMTP_AUTH: ${MAIL_SMTP_AUTH:-true}
+      MAIL_SMTP_STARTTLS: ${MAIL_SMTP_STARTTLS:-true}
+      MAIL_CONNECTION_TIMEOUT: ${MAIL_CONNECTION_TIMEOUT:-10000}
+      MAIL_TIMEOUT: ${MAIL_TIMEOUT:-10000}
+      MAIL_FROM: ${MAIL_FROM:-no-reply@learnsphere.local}
+      RESET_TOKEN_EXPIRY_MINUTES: ${RESET_TOKEN_EXPIRY_MINUTES:-30}
+      RESET_TOKEN_BASE_URL: ${RESET_TOKEN_BASE_URL:-http://localhost:3000/assessment}
+      MAIL_HEALTH_ENABLED: ${MAIL_HEALTH_ENABLED:-false}
     volumes:
       - uploads_data:/app/uploads
     healthcheck:
       test: ["CMD-SHELL", "curl -f http://localhost:${SERVER_PORT:-8081}/actuator/health || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 30
+      start_period: 60s
+    depends_on:
+      mysql:
+        condition: service_healthy
+    networks:
+      - lap-network
+
+  backend-2:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: lap-backend-2
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8082:8081"
+    deploy:
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 1G
+        reservations:
+          cpus: "0.5"
+          memory: 256M
+    environment:
+      TZ: Asia/Kolkata
+      SERVER_PORT: 8081
+      SPRING_DATASOURCE_URL: ${SPRING_DATASOURCE_URL:-jdbc:mysql://mysql:3306/learning_and_assessment_portal?createDatabaseIfNotExist=true&useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Kolkata}
+      SPRING_DATASOURCE_USERNAME: ${SPRING_DATASOURCE_USERNAME:-root}
+      SPRING_DATASOURCE_PASSWORD: ${SPRING_DATASOURCE_PASSWORD:-lap_dev_root}
+      SPRING_JPA_HIBERNATE_DDL_AUTO: ${SPRING_JPA_HIBERNATE_DDL_AUTO:-validate}
+      APP_FILE_STORAGE_DIR: ${APP_FILE_STORAGE_DIR:-/app/uploads/}
+      JDOODLE_CLIENT_ID: ${JDOODLE_CLIENT_ID:-}
+      JDOODLE_CLIENT_SECRET: ${JDOODLE_CLIENT_SECRET:-}
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
+      AI_SERVICE_URL: ${AI_SERVICE_URL:-http://ai-proctoring-engine:5000}
+      AI_SERVICE_API_KEY: ${AI_SERVICE_API_KEY:?...Set AI_SERVICE_API_KEY}
+      PROCTORING_AI_CALLBACK_SECRET: ${AI_CALLBACK_SECRET:?...Set AI_CALLBACK_SECRET}
+      JWT_SECRET: ${JWT_SECRET:?...Set JWT_SECRET}
+      JWT_ACCESS_MINUTES: ${JWT_ACCESS_MINUTES:-15}
+      JWT_REFRESH_DAYS: ${JWT_REFRESH_DAYS:-14}
+      JWT_ISSUER: ${JWT_ISSUER:-lap-auth}
+      SECURITY_COOKIE_SECURE: ${SECURITY_COOKIE_SECURE:-false}
+      SECURITY_COOKIE_SAMESITE: ${SECURITY_COOKIE_SAMESITE:-Strict}
+      SECURITY_COOKIE_DOMAIN: ${SECURITY_COOKIE_DOMAIN:-}
+      SERVER_FORWARD_HEADERS_STRATEGY: ${SERVER_FORWARD_HEADERS_STRATEGY:-framework}
+      AUTH_ADMIN_EMAILS: ${AUTH_ADMIN_EMAILS:-}
+      AUTH_ADMIN_DOMAINS: ${AUTH_ADMIN_DOMAINS:-}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-${VITE_GOOGLE_CLIENT_ID:-}}
+      PROCTORING_HEARTBEAT_TIMEOUT_SECONDS: ${PROCTORING_HEARTBEAT_TIMEOUT_SECONDS:-45}
+      SECURITY_EVIDENCE_ENCRYPTION_KEY: ${SECURITY_EVIDENCE_ENCRYPTION_KEY:?...Set SECURITY_EVIDENCE_ENCRYPTION_KEY}
+      # Email / SMTP (password reset link delivery). Unset host = mail silently skipped.
+      MAIL_HOST: ${MAIL_HOST:-}
+      MAIL_PORT: ${MAIL_PORT:-587}
+      MAIL_USERNAME: ${MAIL_USERNAME:-}
+      MAIL_PASSWORD: ${MAIL_PASSWORD:-}
+      MAIL_SMTP_AUTH: ${MAIL_SMTP_AUTH:-true}
+      MAIL_SMTP_STARTTLS: ${MAIL_SMTP_STARTTLS:-true}
+      MAIL_CONNECTION_TIMEOUT: ${MAIL_CONNECTION_TIMEOUT:-10000}
+      MAIL_TIMEOUT: ${MAIL_TIMEOUT:-10000}
+      MAIL_FROM: ${MAIL_FROM:-no-reply@learnsphere.local}
+      RESET_TOKEN_EXPIRY_MINUTES: ${RESET_TOKEN_EXPIRY_MINUTES:-30}
+      RESET_TOKEN_BASE_URL: ${RESET_TOKEN_BASE_URL:-http://localhost:3000/assessment}
+      MAIL_HEALTH_ENABLED: ${MAIL_HEALTH_ENABLED:-false}
+    volumes:
+      - uploads_data:/app/uploads
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:8081/actuator/health || exit 1"]
       interval: 15s
       timeout: 10s
       retries: 30
@@ -80,6 +179,14 @@ services:
         VITE_GOOGLE_ONE_TAP: ${VITE_GOOGLE_ONE_TAP:-}
     container_name: lap-frontend
     restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 512M
+        reservations:
+          cpus: "0.25"
+          memory: 128M
     ports:
       # Loopback only; exposed through the TLS reverse proxy in production.
       - "127.0.0.1:${FRONTEND_PORT:-3000}:80"
@@ -103,7 +210,12 @@ services:
     restart: unless-stopped
     deploy:
       resources:
+        limits:
+          cpus: "4.0"
+          memory: 4G
         reservations:
+          cpus: "1.0"
+          memory: 1G
           devices:
             - driver: nvidia
               count: 1
@@ -116,12 +228,12 @@ services:
       # BACKEND_URL: http://10.173.112.15:8081
       YOLO_CONFIDENCE: ${YOLO_CONFIDENCE:-0.30}
       YOLO_MODEL: yolov8n.pt
-      YOLO_DEVICE: ${YOLO_DEVICE:-auto}
+      YOLO_DEVICE: ${YOLO_DEVICE:-gpu}
       YOLO_USE_FP16: ${YOLO_USE_FP16:-true}
       # Lower inference resolution speeds up YOLO object detection substantially
       # on GPU while still catching person / suspicious-object boxes accurately.
       YOLO_IMGSZ: ${YOLO_IMGSZ:-480}
-      FRAME_SKIP: ${FRAME_SKIP:-1}
+      FRAME_SKIP: ${FRAME_SKIP:-3}
       HEAD_POSE_INTERVAL: ${HEAD_POSE_INTERVAL:-2}
       HEAD_POSE_THRESHOLD: ${HEAD_POSE_THRESHOLD:-30.0}
       EYE_CLOSED_THRESHOLD: ${EYE_CLOSED_THRESHOLD:-0.25}
@@ -135,11 +247,13 @@ services:
       FACE_PRESENCE_FALLBACK_INTERVAL: ${FACE_PRESENCE_FALLBACK_INTERVAL:-3}
       MULTIPLE_FACE_ENABLED: ${MULTIPLE_FACE_ENABLED:-true}
       MULTIPLE_FACE_MIN_SECONDARY_AREA: ${MULTIPLE_FACE_MIN_SECONDARY_AREA:-0.06}
-      PERSON_BOX_IOU_THRESHOLD: ${PERSON_BOX_IOU_THRESHOLD:-0.35}
+      PERSON_BOX_IOU_THRESHOLD: ${PERSON_BOX_IOU_THRESHOLD:-0.60}
+      PERSON_BOX_CONTAINMENT_THRESHOLD: ${PERSON_BOX_CONTAINMENT_THRESHOLD:-0.85}
       MULTIPLE_FACE_CONSECUTIVE_FRAMES: ${MULTIPLE_FACE_CONSECUTIVE_FRAMES:-3}
+      MULTIPLE_FACE_COOLDOWN_SECONDS: ${MULTIPLE_FACE_COOLDOWN_SECONDS:-10}
       SUSPICIOUS_OBJECTS: ${SUSPICIOUS_OBJECTS:-}
       MAX_PROCESSING_WIDTH: ${MAX_PROCESSING_WIDTH:-640}
-      REST_ANALYSIS_WORKERS: ${REST_ANALYSIS_WORKERS:-4}
+      REST_ANALYSIS_WORKERS: ${REST_ANALYSIS_WORKERS:-8}
       # Identity-match cosine similarity for continuous verification (0.45:
       # well above FaceNet's operational floor of ~0.32, so clear impostors are
       # rejected while genuine same-person matches pass under real-world lighting,
@@ -166,7 +280,9 @@ services:
       # Consecutive frames matching neither reference before IDENTITY_MISMATCH.
       IDENTITY_MISMATCH_CONSECUTIVE_FRAMES: ${IDENTITY_MISMATCH_CONSECUTIVE_FRAMES:-3}
       IDENTITY_MISMATCH_SEVERITY: ${IDENTITY_MISMATCH_SEVERITY:-HIGH}
-      MAX_SESSIONS: ${MAX_SESSIONS:-50}
+      MAX_SESSIONS: ${MAX_SESSIONS:-150}
+      MAX_ANALYSIS_QUEUE: ${MAX_ANALYSIS_QUEUE:-120}
+      DECODE_TIMEOUT_S: ${DECODE_TIMEOUT_S:-5}
       DEEPFACE_HOME: /app/models
       GPU_DIAGNOSTICS: "true"
       TF_FORCE_GPU_ALLOW_GROWTH: "true"
@@ -217,9 +333,6 @@ services:
       - "443:443"
     environment:
       APP_DOMAIN: ${APP_DOMAIN:-app.yourdomain.com}
-      API_DOMAIN: ${API_DOMAIN:-api.yourdomain.com}
-      SFU_DOMAIN: ${SFU_DOMAIN:-sfu.yourdomain.com}
-      MINIO_DOMAIN: ${MINIO_DOMAIN:-storage.yourdomain.com}
       ACME_EMAIL: ${ACME_EMAIL:-ops@yourdomain.com}
     volumes:
       - ./infra/proxy/Caddyfile:/etc/caddy/Caddyfile:ro
@@ -228,8 +341,7 @@ services:
     depends_on:
       - frontend
       - backend
-      - livekit
-      - minio
+      - ai-proctoring-engine
     networks:
       - lap-network
 
@@ -273,97 +385,6 @@ services:
       - ./infra/proxy/letsencrypt/www:/var/www/certbot
       - ./infra/proxy/letsencrypt/conf:/etc/letsencrypt
 
-  postgres:
-    profiles: ["prod"]
-    image: postgres:16
-    container_name: lap-postgres
-    restart: unless-stopped
-    environment:
-      POSTGRES_DB: ${POSTGRES_DB:-learning_portal}
-      POSTGRES_USER: ${POSTGRES_USER:-lap_app}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-replace-with-strong-password}
-    volumes:
-      - postgres_data:/var/lib/postgresql/data
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-lap_app} -d ${POSTGRES_DB:-learning_portal}"]
-      interval: 10s
-      timeout: 5s
-      retries: 20
-    networks:
-      - lap-network
-
-  redis:
-    profiles: ["prod"]
-    image: redis:7-alpine
-    container_name: lap-redis
-    restart: unless-stopped
-    command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD:-replace-with-strong-password}"]
-    volumes:
-      - redis_data:/data
-    healthcheck:
-      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD:-replace-with-strong-password}", "ping"]
-      interval: 10s
-      timeout: 5s
-      retries: 20
-    networks:
-      - lap-network
-
-  minio:
-    profiles: ["prod"]
-    image: minio/minio:latest
-    container_name: lap-minio
-    restart: unless-stopped
-    command: server /data --console-address ":9001"
-    environment:
-      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-lapminio}
-      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-replace-with-strong-password}
-    volumes:
-      - minio_data:/data
-    networks:
-      - lap-network
-
-  minio-init:
-    profiles: ["prod"]
-    image: minio/mc:latest
-    container_name: lap-minio-init
-    depends_on:
-      - minio
-    entrypoint: >
-      /bin/sh -c "
-      until /usr/bin/mc alias set local http://minio:9000 ${MINIO_ROOT_USER:-lapminio} ${MINIO_ROOT_PASSWORD:-replace-with-strong-password}; do
-        echo 'waiting for minio...'; sleep 2;
-      done;
-      /usr/bin/mc mb -p local/${MINIO_BUCKET:-proctoring-evidence} || true;
-      /usr/bin/mc anonymous set none local/${MINIO_BUCKET:-proctoring-evidence};
-      exit 0;
-      "
-    networks:
-      - lap-network
-
-  livekit:
-    profiles: ["prod"]
-    image: livekit/livekit-server:v1.7
-    container_name: lap-livekit
-    restart: unless-stopped
-    command: ["--config", "/etc/livekit/livekit.yaml"]
-    volumes:
-      - ./infra/media/sfu/livekit.yaml:/etc/livekit/livekit.yaml:ro
-    depends_on:
-      redis:
-        condition: service_healthy
-    networks:
-      - lap-network
-
-  coturn:
-    profiles: ["prod"]
-    image: coturn/coturn:4.6
-    container_name: lap-coturn
-    restart: unless-stopped
-    network_mode: host
-    volumes:
-      - ./infra/media/coturn/turnserver.conf:/etc/coturn/turnserver.conf:ro
-      - ${TURN_CERTS_PATH:-/opt/lap/certs}:/etc/turn/certs:ro
-
 volumes:
   mysql_data:
     driver: local
@@ -372,12 +393,6 @@ volumes:
   caddy_data:
     driver: local
   caddy_config:
-    driver: local
-  postgres_data:
-    driver: local
-  redis_data:
-    driver: local
-  minio_data:
     driver: local
   ultralytics_config:
     driver: local
