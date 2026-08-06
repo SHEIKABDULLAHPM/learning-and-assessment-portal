@@ -3,19 +3,11 @@ services:
     image: mysql:8.0
     container_name: lap-mysql
     restart: unless-stopped
-    deploy:
-      resources:
-        limits:
-          cpus: "2.0"
-          memory: 2G
-        reservations:
-          cpus: "0.5"
-          memory: 512M
     environment:
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-lap_dev_root}
       MYSQL_DATABASE: ${MYSQL_DATABASE:-learning_and_assessment_portal}
     ports:
-      - "${MYSQL_PORT:-3307}:3306"
+      - "0.0.0.0:${MYSQL_PORT:-3307}:3306"
     volumes:
       - mysql_data:/var/lib/mysql
     healthcheck:
@@ -28,141 +20,44 @@ services:
       - lap-network
 
   backend:
-    build:
-      context: ./backend
-      dockerfile: Dockerfile
-    container_name: lap-backend
+    image: harry1709/assessment-backend:v1
+    container_name: assessment-backend
     restart: unless-stopped
     ports:
-      # Exposed on all interfaces so LAN peers can reach the API.
-      # In production put it behind a TLS reverse proxy.
-      - "${SERVER_PORT:-8081}:${SERVER_PORT:-8081}"
-    deploy:
-      resources:
-        limits:
-          cpus: "2.0"
-          memory: 1G
-        reservations:
-          cpus: "0.5"
-          memory: 256M
+      - "0.0.0.0:${SERVER_PORT:-8081}:${SERVER_PORT:-8081}"
     environment:
-      TZ: Asia/Kolkata
       SERVER_PORT: ${SERVER_PORT:-8081}
-      SPRING_DATASOURCE_URL: ${SPRING_DATASOURCE_URL:-jdbc:mysql://mysql:3306/learning_and_assessment_portal?createDatabaseIfNotExist=true&useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Kolkata}
+      SPRING_DATASOURCE_URL: ${SPRING_DATASOURCE_URL:-jdbc:mysql://mysql:3306/learning_and_assessment_portal?createDatabaseIfNotExist=true&useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC}
       SPRING_DATASOURCE_USERNAME: ${SPRING_DATASOURCE_USERNAME:-root}
       SPRING_DATASOURCE_PASSWORD: ${SPRING_DATASOURCE_PASSWORD:-lap_dev_root}
-      SPRING_JPA_HIBERNATE_DDL_AUTO: ${SPRING_JPA_HIBERNATE_DDL_AUTO:-validate}
+      SPRING_JPA_HIBERNATE_DDL_AUTO: ${SPRING_JPA_HIBERNATE_DDL_AUTO:-update}
       APP_FILE_STORAGE_DIR: ${APP_FILE_STORAGE_DIR:-/app/uploads/}
       JDOODLE_CLIENT_ID: ${JDOODLE_CLIENT_ID:-}
       JDOODLE_CLIENT_SECRET: ${JDOODLE_CLIENT_SECRET:-}
-      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000,http://10.150.249.71:3000,http://172.18.112.1:3000}
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-*}
       AI_SERVICE_URL: ${AI_SERVICE_URL:-http://ai-proctoring-engine:5000}
-      AI_SERVICE_API_KEY: ${AI_SERVICE_API_KEY:?...Set AI_SERVICE_API_KEY}
-      PROCTORING_AI_CALLBACK_SECRET: ${AI_CALLBACK_SECRET:?...Set AI_CALLBACK_SECRET}
-      JWT_SECRET: ${JWT_SECRET:?...Set JWT_SECRET}
+      AI_SERVICE_API_KEY: ${AI_SERVICE_API_KEY:-change-me-ai-service-key}
+      PROCTORING_AI_CALLBACK_SECRET: ${AI_CALLBACK_SECRET:-change-me-ai-callback-secret}
+      JWT_SECRET: ${JWT_SECRET:-change-me-to-a-long-64-byte-secret-for-dev-only-please-0123456789}
       JWT_ACCESS_MINUTES: ${JWT_ACCESS_MINUTES:-15}
       JWT_REFRESH_DAYS: ${JWT_REFRESH_DAYS:-14}
       JWT_ISSUER: ${JWT_ISSUER:-lap-auth}
       SECURITY_COOKIE_SECURE: ${SECURITY_COOKIE_SECURE:-false}
-      SECURITY_COOKIE_SAMESITE: ${SECURITY_COOKIE_SAMESITE:-Strict}
+      SECURITY_COOKIE_SAMESITE: ${SECURITY_COOKIE_SAMESITE:-Lax}
       SECURITY_COOKIE_DOMAIN: ${SECURITY_COOKIE_DOMAIN:-}
       SERVER_FORWARD_HEADERS_STRATEGY: ${SERVER_FORWARD_HEADERS_STRATEGY:-framework}
       AUTH_ADMIN_EMAILS: ${AUTH_ADMIN_EMAILS:-}
       AUTH_ADMIN_DOMAINS: ${AUTH_ADMIN_DOMAINS:-}
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-${VITE_GOOGLE_CLIENT_ID:-}}
       PROCTORING_HEARTBEAT_TIMEOUT_SECONDS: ${PROCTORING_HEARTBEAT_TIMEOUT_SECONDS:-45}
-      SECURITY_EVIDENCE_ENCRYPTION_KEY: ${SECURITY_EVIDENCE_ENCRYPTION_KEY:?...Set SECURITY_EVIDENCE_ENCRYPTION_KEY}
-      # Email / SMTP (password reset link delivery). Unset host = mail silently skipped.
-      MAIL_HOST: ${MAIL_HOST:-}
-      MAIL_PORT: ${MAIL_PORT:-587}
-      MAIL_USERNAME: ${MAIL_USERNAME:-}
-      MAIL_PASSWORD: ${MAIL_PASSWORD:-}
-      MAIL_SMTP_AUTH: ${MAIL_SMTP_AUTH:-true}
-      MAIL_SMTP_STARTTLS: ${MAIL_SMTP_STARTTLS:-true}
-      MAIL_CONNECTION_TIMEOUT: ${MAIL_CONNECTION_TIMEOUT:-10000}
-      MAIL_TIMEOUT: ${MAIL_TIMEOUT:-10000}
-      MAIL_FROM: ${MAIL_FROM:-no-reply@learnsphere.local}
-      RESET_TOKEN_EXPIRY_MINUTES: ${RESET_TOKEN_EXPIRY_MINUTES:-30}
-      RESET_TOKEN_BASE_URL: ${RESET_TOKEN_BASE_URL:-http://localhost:3000/assessment}
-      MAIL_HEALTH_ENABLED: ${MAIL_HEALTH_ENABLED:-false}
     volumes:
       - uploads_data:/app/uploads
     healthcheck:
-      test: ["CMD-SHELL", "curl -f http://localhost:${SERVER_PORT:-8081}/actuator/health || exit 1"]
-      interval: 15s
-      timeout: 10s
-      retries: 30
-      start_period: 60s
-    depends_on:
-      mysql:
-        condition: service_healthy
-    networks:
-      - lap-network
-
-  backend-2:
-    build:
-      context: ./backend
-      dockerfile: Dockerfile
-    container_name: lap-backend-2
-    restart: unless-stopped
-    ports:
-      - "8082:8081"
-    deploy:
-      resources:
-        limits:
-          cpus: "2.0"
-          memory: 1G
-        reservations:
-          cpus: "0.5"
-          memory: 256M
-    environment:
-      TZ: Asia/Kolkata
-      SERVER_PORT: 8081
-      SPRING_DATASOURCE_URL: ${SPRING_DATASOURCE_URL:-jdbc:mysql://mysql:3306/learning_and_assessment_portal?createDatabaseIfNotExist=true&useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Kolkata}
-      SPRING_DATASOURCE_USERNAME: ${SPRING_DATASOURCE_USERNAME:-root}
-      SPRING_DATASOURCE_PASSWORD: ${SPRING_DATASOURCE_PASSWORD:-lap_dev_root}
-      SPRING_JPA_HIBERNATE_DDL_AUTO: ${SPRING_JPA_HIBERNATE_DDL_AUTO:-validate}
-      APP_FILE_STORAGE_DIR: ${APP_FILE_STORAGE_DIR:-/app/uploads/}
-      JDOODLE_CLIENT_ID: ${JDOODLE_CLIENT_ID:-}
-      JDOODLE_CLIENT_SECRET: ${JDOODLE_CLIENT_SECRET:-}
-      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000,http://10.150.249.71:3000,http://172.18.112.1:3000}
-      AI_SERVICE_URL: ${AI_SERVICE_URL:-http://ai-proctoring-engine:5000}
-      AI_SERVICE_API_KEY: ${AI_SERVICE_API_KEY:?...Set AI_SERVICE_API_KEY}
-      PROCTORING_AI_CALLBACK_SECRET: ${AI_CALLBACK_SECRET:?...Set AI_CALLBACK_SECRET}
-      JWT_SECRET: ${JWT_SECRET:?...Set JWT_SECRET}
-      JWT_ACCESS_MINUTES: ${JWT_ACCESS_MINUTES:-15}
-      JWT_REFRESH_DAYS: ${JWT_REFRESH_DAYS:-14}
-      JWT_ISSUER: ${JWT_ISSUER:-lap-auth}
-      SECURITY_COOKIE_SECURE: ${SECURITY_COOKIE_SECURE:-false}
-      SECURITY_COOKIE_SAMESITE: ${SECURITY_COOKIE_SAMESITE:-Strict}
-      SECURITY_COOKIE_DOMAIN: ${SECURITY_COOKIE_DOMAIN:-}
-      SERVER_FORWARD_HEADERS_STRATEGY: ${SERVER_FORWARD_HEADERS_STRATEGY:-framework}
-      AUTH_ADMIN_EMAILS: ${AUTH_ADMIN_EMAILS:-}
-      AUTH_ADMIN_DOMAINS: ${AUTH_ADMIN_DOMAINS:-}
-      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-${VITE_GOOGLE_CLIENT_ID:-}}
-      PROCTORING_HEARTBEAT_TIMEOUT_SECONDS: ${PROCTORING_HEARTBEAT_TIMEOUT_SECONDS:-45}
-      SECURITY_EVIDENCE_ENCRYPTION_KEY: ${SECURITY_EVIDENCE_ENCRYPTION_KEY:?...Set SECURITY_EVIDENCE_ENCRYPTION_KEY}
-      # Email / SMTP (password reset link delivery). Unset host = mail silently skipped.
-      MAIL_HOST: ${MAIL_HOST:-}
-      MAIL_PORT: ${MAIL_PORT:-587}
-      MAIL_USERNAME: ${MAIL_USERNAME:-}
-      MAIL_PASSWORD: ${MAIL_PASSWORD:-}
-      MAIL_SMTP_AUTH: ${MAIL_SMTP_AUTH:-true}
-      MAIL_SMTP_STARTTLS: ${MAIL_SMTP_STARTTLS:-true}
-      MAIL_CONNECTION_TIMEOUT: ${MAIL_CONNECTION_TIMEOUT:-10000}
-      MAIL_TIMEOUT: ${MAIL_TIMEOUT:-10000}
-      MAIL_FROM: ${MAIL_FROM:-no-reply@learnsphere.local}
-      RESET_TOKEN_EXPIRY_MINUTES: ${RESET_TOKEN_EXPIRY_MINUTES:-30}
-      RESET_TOKEN_BASE_URL: ${RESET_TOKEN_BASE_URL:-http://localhost:3000/assessment}
-      MAIL_HEALTH_ENABLED: ${MAIL_HEALTH_ENABLED:-false}
-    volumes:
-      - uploads_data:/app/uploads
-    healthcheck:
-      test: ["CMD-SHELL", "curl -f http://localhost:8081/actuator/health || exit 1"]
-      interval: 15s
-      timeout: 10s
-      retries: 30
-      start_period: 60s
+      test: ["CMD-SHELL", "nc -z localhost ${SERVER_PORT:-8081} || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 40s
     depends_on:
       mysql:
         condition: service_healthy
@@ -170,27 +65,11 @@ services:
       - lap-network
 
   frontend:
-    build:
-      context: ./frontend
-      dockerfile: Dockerfile
-      args:
-        VITE_GOOGLE_CLIENT_ID: ${VITE_GOOGLE_CLIENT_ID:-}
-        VITE_ENABLE_GOOGLE_LOGIN: ${VITE_ENABLE_GOOGLE_LOGIN:-}
-        VITE_GOOGLE_ONE_TAP: ${VITE_GOOGLE_ONE_TAP:-}
-    container_name: lap-frontend
+    image: harry1709/assessment-frontend:v1
+    container_name: assessment-frontend
     restart: unless-stopped
-    deploy:
-      resources:
-        limits:
-          cpus: "1.0"
-          memory: 512M
-        reservations:
-          cpus: "0.25"
-          memory: 128M
     ports:
-      # Exposed on all interfaces so LAN peers can reach the frontend.
-      # In production put it behind a TLS reverse proxy.
-      - "${FRONTEND_PORT:-3000}:80"
+      - "0.0.0.0:${FRONTEND_PORT:-3000}:80"
     healthcheck:
       test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1/ || exit 1"]
       interval: 10s
@@ -204,86 +83,32 @@ services:
       - lap-network
 
   ai-proctoring-engine:
-    build:
-      context: ./ai-proctoring-engine
-      dockerfile: Dockerfile
-    container_name: lap-ai-proctoring
+    image: harry1709/assessment-ai:v1
+    container_name: assessment-ai
     restart: unless-stopped
     deploy:
       resources:
-        limits:
-          cpus: "4.0"
-          memory: 4G
         reservations:
-          cpus: "1.0"
-          memory: 1G
           devices:
             - driver: nvidia
               count: 1
               capabilities: [gpu]
     environment:
       BACKEND_URL: http://backend:${SERVER_PORT:-8081}
-      SECRET_KEY: ${AI_SECRET_KEY:?...Set AI_SECRET_KEY}
-      AI_SERVICE_API_KEY: ${AI_SERVICE_API_KEY:?...Set AI_SERVICE_API_KEY}
-      AI_CALLBACK_SECRET: ${AI_CALLBACK_SECRET:?...Set AI_CALLBACK_SECRET}
-      # BACKEND_URL: http://10.173.112.15:8081
-      YOLO_CONFIDENCE: ${YOLO_CONFIDENCE:-0.30}
+      AI_SERVICE_API_KEY: ${AI_SERVICE_API_KEY:-change-me-ai-service-key}
+      AI_CALLBACK_SECRET: ${AI_CALLBACK_SECRET:-change-me-ai-callback-secret}
+      YOLO_CONFIDENCE: ${YOLO_CONFIDENCE:-0.45}
       YOLO_MODEL: yolov8n.pt
-      YOLO_DEVICE: ${YOLO_DEVICE:-gpu}
+      YOLO_DEVICE: cuda:0
       YOLO_USE_FP16: ${YOLO_USE_FP16:-true}
-      # Lower inference resolution speeds up YOLO object detection substantially
-      # on GPU while still catching person / suspicious-object boxes accurately.
-      YOLO_IMGSZ: ${YOLO_IMGSZ:-480}
-      FRAME_SKIP: ${FRAME_SKIP:-3}
+      YOLO_IMGSZ: ${YOLO_IMGSZ:-640}
+      FRAME_SKIP: ${FRAME_SKIP:-2}
       HEAD_POSE_INTERVAL: ${HEAD_POSE_INTERVAL:-2}
-      HEAD_POSE_THRESHOLD: ${HEAD_POSE_THRESHOLD:-30.0}
-      EYE_CLOSED_THRESHOLD: ${EYE_CLOSED_THRESHOLD:-0.25}
-      EYE_CLOSED_CONSECUTIVE_FRAMES: ${EYE_CLOSED_CONSECUTIVE_FRAMES:-6}
-      LOOK_AWAY_CONSECUTIVE_FRAMES: ${LOOK_AWAY_CONSECUTIVE_FRAMES:-15}
-      NOISE_THRESHOLD: ${NOISE_THRESHOLD:-0.5}
-      FACE_VERIFY_INTERVAL: ${FACE_VERIFY_INTERVAL:-10}
-      MIN_PERSON_AREA: ${MIN_PERSON_AREA:-0.05}
-      PERSON_MISS_THRESHOLD: ${PERSON_MISS_THRESHOLD:-8}
-      FACE_PRESENCE_FALLBACK_ENABLED: ${FACE_PRESENCE_FALLBACK_ENABLED:-true}
-      FACE_PRESENCE_FALLBACK_INTERVAL: ${FACE_PRESENCE_FALLBACK_INTERVAL:-3}
-      MULTIPLE_FACE_ENABLED: ${MULTIPLE_FACE_ENABLED:-true}
-      MULTIPLE_FACE_MIN_SECONDARY_AREA: ${MULTIPLE_FACE_MIN_SECONDARY_AREA:-0.06}
-      PERSON_BOX_IOU_THRESHOLD: ${PERSON_BOX_IOU_THRESHOLD:-0.60}
-      PERSON_BOX_CONTAINMENT_THRESHOLD: ${PERSON_BOX_CONTAINMENT_THRESHOLD:-0.85}
-      MULTIPLE_FACE_CONSECUTIVE_FRAMES: ${MULTIPLE_FACE_CONSECUTIVE_FRAMES:-3}
-      MULTIPLE_FACE_COOLDOWN_SECONDS: ${MULTIPLE_FACE_COOLDOWN_SECONDS:-10}
-      SUSPICIOUS_OBJECTS: ${SUSPICIOUS_OBJECTS:-}
+      FACE_VERIFY_INTERVAL: ${FACE_VERIFY_INTERVAL:-20}
       MAX_PROCESSING_WIDTH: ${MAX_PROCESSING_WIDTH:-640}
-      REST_ANALYSIS_WORKERS: ${REST_ANALYSIS_WORKERS:-8}
-      # Identity-match cosine similarity for continuous verification (0.35:
-      # well above FaceNet's operational floor of ~0.32, so clear impostors are
-      # rejected while genuine same-person matches pass under real-world lighting,
-      # angles, and camera distance). Detection confidence gate stays low via
-      # MIN_FACE_CONFIDENCE.
-      FACE_MATCH_THRESHOLD: ${FACE_MATCH_THRESHOLD:-0.35}
-      # Min raw face-DETECTION confidence; low so distant/medium faces are still
-      # recognized as present instead of "no face detected".
-      MIN_FACE_CONFIDENCE: ${MIN_FACE_CONFIDENCE:-0.05}
-      # Registration identity threshold (similarity vs profile photo).
-      FACE_REGISTRATION_CONFIDENCE_THRESHOLD: ${FACE_REGISTRATION_CONFIDENCE_THRESHOLD:-0.35}
-      FACE_DETECTOR_BACKEND: ${FACE_DETECTOR_BACKEND:-mediapipe}
-      # Secondary detector + enhancement/upscale retries reduce false "no face
-      # detected" for dim lighting and distant faces.
-      FACE_DETECTOR_FALLBACK_BACKEND: ${FACE_DETECTOR_FALLBACK_BACKEND:-opencv}
-      FACE_DETECTION_RETRY_ENHANCE: ${FACE_DETECTION_RETRY_ENHANCE:-true}
-      NO_FACE_CONSECUTIVE_FRAMES: ${NO_FACE_CONSECUTIVE_FRAMES:-5}
-      # Identity verification HARD requirement: a profile photo is mandatory for
-      # registration (no confidence-only fallback).
-      PROFILE_PHOTO_REQUIRED: ${PROFILE_PHOTO_REQUIRED:-true}
-      # Continuous verification matches every Nth frame against BOTH the profile
-      # photo and the start-of-exam registered capture.
-      CONTINUOUS_PROFILE_MATCH_ENABLED: ${CONTINUOUS_PROFILE_MATCH_ENABLED:-true}
-      # Consecutive frames matching neither reference before IDENTITY_MISMATCH.
-      IDENTITY_MISMATCH_CONSECUTIVE_FRAMES: ${IDENTITY_MISMATCH_CONSECUTIVE_FRAMES:-5}
-      IDENTITY_MISMATCH_SEVERITY: ${IDENTITY_MISMATCH_SEVERITY:-HIGH}
-      MAX_SESSIONS: ${MAX_SESSIONS:-150}
-      MAX_ANALYSIS_QUEUE: ${MAX_ANALYSIS_QUEUE:-120}
-      DECODE_TIMEOUT_S: ${DECODE_TIMEOUT_S:-5}
+      REST_ANALYSIS_WORKERS: ${REST_ANALYSIS_WORKERS:-4}
+      FACE_MATCH_THRESHOLD: ${FACE_MATCH_THRESHOLD:-0.6}
+      MAX_SESSIONS: ${MAX_SESSIONS:-50}
       DEEPFACE_HOME: /app/models
       GPU_DIAGNOSTICS: "true"
       TF_FORCE_GPU_ALLOW_GROWTH: "true"
@@ -297,21 +122,13 @@ services:
       GUNICORN_TIMEOUT: ${GUNICORN_TIMEOUT:-120}
       NVIDIA_VISIBLE_DEVICES: ${NVIDIA_VISIBLE_DEVICES:-all}
       NVIDIA_DRIVER_CAPABILITIES: ${NVIDIA_DRIVER_CAPABILITIES:-compute,utility}
-      CORS_ALLOWED_ORIGINS: ${AI_CORS_ALLOWED_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000,http://localhost:8081,http://backend:8081,http://10.150.249.71:3000,http://172.18.112.1:3000}
-      SOCKET_ALLOWED_ORIGINS: ${AI_SOCKET_ALLOWED_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000,http://localhost:8081,http://backend:8081,http://10.150.249.71:3000,http://172.18.112.1:3000}
-      # Helps prevent fragmentation on your 12GB VRAM
-      PYTORCH_CUDA_ALLOC_CONF: "max_split_size_mb:128" 
-
+      CORS_ALLOWED_ORIGINS: ${AI_CORS_ALLOWED_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
+      SOCKET_ALLOWED_ORIGINS: ${AI_SOCKET_ALLOWED_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
+      PYTORCH_CUDA_ALLOC_CONF: "max_split_size_mb:128"
       TF_XLA_FLAGS: "--tf_xla_auto_jit=0"
       TF_ENABLE_ONEDNN_OPTS: "0"
-
     volumes:
-      # NOTE: the app source bind-mount (./ai-proctoring-engine/app:/app/app) was removed
-      # here — it shipped the host's dev code and __pycache__ into the production image,
-      # overriding the baked-in build. For live dev iteration, add the bind-mount via an
-      # override file (docker-compose.override.yml), not the base compose file.
       - ultralytics_config:/tmp/Ultralytics
-
     healthcheck:
       test: ["CMD", "python3.11", "-c", "import urllib.request,sys; urllib.request.urlopen('http://localhost:5000/health', timeout=3); sys.exit(0)"]
       interval: 15s
@@ -324,76 +141,10 @@ services:
     networks:
       - lap-network
 
-  caddy:
-    profiles: ["prod"]
-    image: caddy:2.8
-    container_name: lap-caddy
-    restart: unless-stopped
-    ports:
-      - "80:80"
-      - "443:443"
-    environment:
-      APP_DOMAIN: ${APP_DOMAIN:-app.yourdomain.com}
-      ACME_EMAIL: ${ACME_EMAIL:-ops@yourdomain.com}
-    volumes:
-      - ./infra/proxy/Caddyfile:/etc/caddy/Caddyfile:ro
-      - caddy_data:/data
-      - caddy_config:/config
-    depends_on:
-      - frontend
-      - backend
-      - ai-proctoring-engine
-    networks:
-      - lap-network
-
-  nginx-proxy:
-    profiles: ["https"]
-    image: nginx:1.27-alpine
-    container_name: lap-nginx-proxy
-    restart: unless-stopped
-    ports:
-      - "80:80"
-      - "443:443"
-    environment:
-      NGINX_DOMAIN: ${NGINX_DOMAIN:-skillstreak.com}
-    command: >
-      /bin/sh -c "
-      CERT_DIR=/etc/letsencrypt/live/$${NGINX_DOMAIN};
-      if [ -f $${CERT_DIR}/fullchain.pem ] && [ -f $${CERT_DIR}/privkey.pem ]; then
-        envsubst '$${NGINX_DOMAIN}' < /etc/nginx/templates/https.conf.template > /etc/nginx/conf.d/default.conf;
-      else
-        envsubst '$${NGINX_DOMAIN}' < /etc/nginx/templates/http.conf.template > /etc/nginx/conf.d/default.conf;
-      fi;
-      nginx -g 'daemon off;'
-      "
-    volumes:
-      - ./infra/proxy/nginx/http.conf.template:/etc/nginx/templates/http.conf.template:ro
-      - ./infra/proxy/nginx/https.conf.template:/etc/nginx/templates/https.conf.template:ro
-      - ./infra/proxy/letsencrypt/www:/var/www/certbot
-      - ./infra/proxy/letsencrypt/conf:/etc/letsencrypt
-    depends_on:
-      - frontend
-      - backend
-      - ai-proctoring-engine
-    networks:
-      - lap-network
-
-  certbot:
-    profiles: ["https"]
-    image: certbot/certbot:latest
-    container_name: lap-certbot
-    volumes:
-      - ./infra/proxy/letsencrypt/www:/var/www/certbot
-      - ./infra/proxy/letsencrypt/conf:/etc/letsencrypt
-
 volumes:
   mysql_data:
     driver: local
   uploads_data:
-    driver: local
-  caddy_data:
-    driver: local
-  caddy_config:
     driver: local
   ultralytics_config:
     driver: local
