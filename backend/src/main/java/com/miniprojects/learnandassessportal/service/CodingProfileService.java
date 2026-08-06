@@ -5,7 +5,10 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.miniprojects.learnandassessportal.model.CodingProfile;
 import com.miniprojects.learnandassessportal.model.User;
 import com.miniprojects.learnandassessportal.repository.CodingProfileRepository;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.*;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -17,8 +20,13 @@ import java.util.*;
 @Service
 public class CodingProfileService {
 
+    private static final Logger logger = LoggerFactory.getLogger(CodingProfileService.class);
+
     @Autowired
     private CodingProfileRepository codingProfileRepository;
+
+    @Value("${github.token:}")
+    private String githubToken;
 
     private final RestTemplate restTemplate = new RestTemplate();
     private final ObjectMapper objectMapper = new ObjectMapper();
@@ -176,15 +184,24 @@ public class CodingProfileService {
             HttpHeaders headers = new HttpHeaders();
             headers.set("User-Agent", "Mozilla/5.0");
             headers.set("Accept", "application/vnd.github.v3+json");
+            if (githubToken != null && !githubToken.isBlank()) {
+                headers.set("Authorization", "Bearer " + githubToken);
+            }
 
             HttpEntity<String> entity = new HttpEntity<>(headers);
 
-            ResponseEntity<String> userResp = restTemplate.exchange(
-                    "https://api.github.com/users/" + username,
-                    HttpMethod.GET,
-                    entity,
-                    String.class
-            );
+            ResponseEntity<String> userResp;
+            try {
+                userResp = restTemplate.exchange(
+                        "https://api.github.com/users/" + username,
+                        HttpMethod.GET,
+                        entity,
+                        String.class
+                );
+            } catch (org.springframework.web.client.HttpClientErrorException.Forbidden e) {
+                handleRateLimit(cp, null, "user profile");
+                return cp;
+            }
 
             if (userResp.getStatusCode() == HttpStatus.OK && userResp.getBody() != null) {
                 JsonNode userData = objectMapper.readTree(userResp.getBody());
@@ -217,6 +234,8 @@ public class CodingProfileService {
                             }
                         }
                         cp.setGithubContributions(contributions);
+                    } else if (eventsResp.getStatusCode() == HttpStatus.FORBIDDEN) {
+                        handleRateLimit(cp, eventsResp, "events");
                     }
                 } catch (Exception ignored) {
                     cp.setGithubContributions(0);
@@ -265,6 +284,8 @@ public class CodingProfileService {
                         }
 
                         cp.setGithubPinnedRepos(objectMapper.writeValueAsString(pinned));
+                    } else if (reposResp.getStatusCode() == HttpStatus.FORBIDDEN) {
+                        handleRateLimit(cp, reposResp, "repos");
                     }
                 } catch (Exception ignored) {
                 }
@@ -298,6 +319,8 @@ public class CodingProfileService {
                                     languages.add(entry);
                                 });
                         cp.setGithubLanguages(objectMapper.writeValueAsString(languages));
+                    } else if (langResp.getStatusCode() == HttpStatus.FORBIDDEN) {
+                        handleRateLimit(cp, langResp, "languages");
                     }
                 } catch (Exception ignored) {}
 
@@ -324,16 +347,29 @@ public class CodingProfileService {
                             }
                         }
                         cp.setGithubRecentActivity(objectMapper.writeValueAsString(activity));
+                    } else if (eventsResp.getStatusCode() == HttpStatus.FORBIDDEN) {
+                        handleRateLimit(cp, eventsResp, "recent activity");
                     }
                 } catch (Exception ignored) {}
 
                 cp.setGithubLastFetched(LocalDateTime.now());
                 codingProfileRepository.save(cp);
+            } else if (userResp.getStatusCode() == HttpStatus.FORBIDDEN) {
+                handleRateLimit(cp, userResp, "user profile");
             }
+        } catch (RuntimeException e) {
+            throw e;
         } catch (Exception e) {
             throw new RuntimeException("Failed to fetch GitHub data: " + e.getMessage());
         }
 
         return cp;
+    }
+
+    private void handleRateLimit(CodingProfile cp, ResponseEntity<String> response, String dataType) {
+        String retryAfter = response != null ? response.getHeaders().getFirst("Retry-After") : "unknown";
+        String rateLimitReset = response != null ? response.getHeaders().getFirst("X-RateLimit-Reset") : "unknown";
+        logger.warn("GitHub API rate limit exceeded for {}. Retry-After: {}, Reset: {}. Returning cached data.",
+                dataType, retryAfter, rateLimitReset);
     }
 }

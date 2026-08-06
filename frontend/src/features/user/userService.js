@@ -43,8 +43,18 @@ export async function refreshLeetCode() {
 }
 
 export async function refreshGitHub() {
-  const res = await api.post('/profile/coding/github/refresh');
-  return res.data;
+  try {
+    const res = await api.post('/profile/coding/github/refresh');
+    return res.data;
+  } catch (error) {
+    if (error.response && error.response.status === 429) {
+      throw new Error('GitHub API rate limit exceeded. Please try again later.');
+    }
+    if (error.response && error.response.status === 403) {
+      throw new Error('GitHub API access forbidden. Check your GitHub token configuration.');
+    }
+    throw new Error('Failed to refresh GitHub data. Please try again.');
+  }
 }
 
 // ─── Dashboards ─────────────────────────────────────────────

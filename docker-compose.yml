@@ -50,14 +50,98 @@ services:
       AUTH_ADMIN_DOMAINS: ${AUTH_ADMIN_DOMAINS:-}
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-${VITE_GOOGLE_CLIENT_ID:-}}
       PROCTORING_HEARTBEAT_TIMEOUT_SECONDS: ${PROCTORING_HEARTBEAT_TIMEOUT_SECONDS:-45}
+      SECURITY_EVIDENCE_ENCRYPTION_KEY: ${SECURITY_EVIDENCE_ENCRYPTION_KEY:?...Set SECURITY_EVIDENCE_ENCRYPTION_KEY}
+      # Email / SMTP (password reset link delivery). Unset host = mail silently skipped.
+      MAIL_HOST: ${MAIL_HOST:-}
+      MAIL_PORT: ${MAIL_PORT:-587}
+      MAIL_USERNAME: ${MAIL_USERNAME:-}
+      MAIL_PASSWORD: ${MAIL_PASSWORD:-}
+      MAIL_SMTP_AUTH: ${MAIL_SMTP_AUTH:-true}
+      MAIL_SMTP_STARTTLS: ${MAIL_SMTP_STARTTLS:-true}
+      MAIL_CONNECTION_TIMEOUT: ${MAIL_CONNECTION_TIMEOUT:-10000}
+      MAIL_TIMEOUT: ${MAIL_TIMEOUT:-10000}
+      MAIL_FROM: ${MAIL_FROM:-no-reply@learnsphere.local}
+      RESET_TOKEN_EXPIRY_MINUTES: ${RESET_TOKEN_EXPIRY_MINUTES:-30}
+      RESET_TOKEN_BASE_URL: ${RESET_TOKEN_BASE_URL:-http://localhost:3000/assessment}
+      MAIL_HEALTH_ENABLED: ${MAIL_HEALTH_ENABLED:-false}
     volumes:
       - uploads_data:/app/uploads
     healthcheck:
-      test: ["CMD-SHELL", "nc -z localhost ${SERVER_PORT:-8081} || exit 1"]
-      interval: 10s
-      timeout: 5s
-      retries: 20
-      start_period: 40s
+      test: ["CMD-SHELL", "curl -f http://localhost:${SERVER_PORT:-8081}/actuator/health || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 30
+      start_period: 60s
+    depends_on:
+      mysql:
+        condition: service_healthy
+    networks:
+      - lap-network
+
+  backend-2:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: lap-backend-2
+    restart: unless-stopped
+    ports:
+      - "8082:8081"
+    deploy:
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 1G
+        reservations:
+          cpus: "0.5"
+          memory: 256M
+    environment:
+      TZ: Asia/Kolkata
+      SERVER_PORT: 8081
+      SPRING_DATASOURCE_URL: ${SPRING_DATASOURCE_URL:-jdbc:mysql://mysql:3306/learning_and_assessment_portal?createDatabaseIfNotExist=true&useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Kolkata}
+      SPRING_DATASOURCE_USERNAME: ${SPRING_DATASOURCE_USERNAME:-root}
+      SPRING_DATASOURCE_PASSWORD: ${SPRING_DATASOURCE_PASSWORD:-lap_dev_root}
+      SPRING_JPA_HIBERNATE_DDL_AUTO: ${SPRING_JPA_HIBERNATE_DDL_AUTO:-validate}
+      APP_FILE_STORAGE_DIR: ${APP_FILE_STORAGE_DIR:-/app/uploads/}
+      JDOODLE_CLIENT_ID: ${JDOODLE_CLIENT_ID:-}
+      JDOODLE_CLIENT_SECRET: ${JDOODLE_CLIENT_SECRET:-}
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000,http://10.150.249.71:3000,http://172.18.112.1:3000}
+      AI_SERVICE_URL: ${AI_SERVICE_URL:-http://ai-proctoring-engine:5000}
+      AI_SERVICE_API_KEY: ${AI_SERVICE_API_KEY:?...Set AI_SERVICE_API_KEY}
+      PROCTORING_AI_CALLBACK_SECRET: ${AI_CALLBACK_SECRET:?...Set AI_CALLBACK_SECRET}
+      JWT_SECRET: ${JWT_SECRET:?...Set JWT_SECRET}
+      JWT_ACCESS_MINUTES: ${JWT_ACCESS_MINUTES:-15}
+      JWT_REFRESH_DAYS: ${JWT_REFRESH_DAYS:-14}
+      JWT_ISSUER: ${JWT_ISSUER:-lap-auth}
+      SECURITY_COOKIE_SECURE: ${SECURITY_COOKIE_SECURE:-false}
+      SECURITY_COOKIE_SAMESITE: ${SECURITY_COOKIE_SAMESITE:-Strict}
+      SECURITY_COOKIE_DOMAIN: ${SECURITY_COOKIE_DOMAIN:-}
+      SERVER_FORWARD_HEADERS_STRATEGY: ${SERVER_FORWARD_HEADERS_STRATEGY:-framework}
+      AUTH_ADMIN_EMAILS: ${AUTH_ADMIN_EMAILS:-}
+      AUTH_ADMIN_DOMAINS: ${AUTH_ADMIN_DOMAINS:-}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-${VITE_GOOGLE_CLIENT_ID:-}}
+      PROCTORING_HEARTBEAT_TIMEOUT_SECONDS: ${PROCTORING_HEARTBEAT_TIMEOUT_SECONDS:-45}
+      SECURITY_EVIDENCE_ENCRYPTION_KEY: ${SECURITY_EVIDENCE_ENCRYPTION_KEY:?...Set SECURITY_EVIDENCE_ENCRYPTION_KEY}
+      # Email / SMTP (password reset link delivery). Unset host = mail silently skipped.
+      MAIL_HOST: ${MAIL_HOST:-}
+      MAIL_PORT: ${MAIL_PORT:-587}
+      MAIL_USERNAME: ${MAIL_USERNAME:-}
+      MAIL_PASSWORD: ${MAIL_PASSWORD:-}
+      MAIL_SMTP_AUTH: ${MAIL_SMTP_AUTH:-true}
+      MAIL_SMTP_STARTTLS: ${MAIL_SMTP_STARTTLS:-true}
+      MAIL_CONNECTION_TIMEOUT: ${MAIL_CONNECTION_TIMEOUT:-10000}
+      MAIL_TIMEOUT: ${MAIL_TIMEOUT:-10000}
+      MAIL_FROM: ${MAIL_FROM:-no-reply@learnsphere.local}
+      RESET_TOKEN_EXPIRY_MINUTES: ${RESET_TOKEN_EXPIRY_MINUTES:-30}
+      RESET_TOKEN_BASE_URL: ${RESET_TOKEN_BASE_URL:-http://localhost:3000/assessment}
+      MAIL_HEALTH_ENABLED: ${MAIL_HEALTH_ENABLED:-false}
+    volumes:
+      - uploads_data:/app/uploads
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:8081/actuator/health || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 30
+      start_period: 60s
     depends_on:
       mysql:
         condition: service_healthy
