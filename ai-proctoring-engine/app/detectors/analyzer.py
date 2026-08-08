@@ -124,6 +124,24 @@ class ProctoringAnalyzer:
             session.registration_embedding = embedding
             logger.info("Registration embedding set for session %s", session_id)
 
+    def set_identity(self, session_id: str, verified: bool, confidence: float) -> None:
+        """Seed/inject the continuous identity state for a session.
+
+        Used right after a successful face registration so the first (and any
+        pre-first-verification) frame does not report a false
+        identity=False/0.0 before the first interval-based verification has run.
+        """
+        with self._session_lock:
+            session = self.get_or_create_session(session_id)
+            session.identity_verified = bool(verified)
+            session.identity_confidence = float(confidence)
+            if verified:
+                session.identity_mismatch_streak = 0
+            logger.info(
+                "Identity seeded for session %s: verified=%s confidence=%.3f",
+                session_id, bool(verified), float(confidence),
+            )
+
     def set_profile_embedding(self, session_id: str, embedding: np.ndarray) -> None:
         """Set the authoritative profile-photo embedding for a session."""
         with self._session_lock:

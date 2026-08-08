@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, Outlet, useLocation } from 'react-router-dom';
 import { GraduationCap, LogOut, User, Menu, X } from 'lucide-react';
 import { cn } from '../../lib/utils';
+import { assetUrl } from '../../lib/assets';
 import { useAuth } from '../../hooks/useAuth';
 import api from '../../lib/axios';
 import Button from '../ui/Button';
@@ -140,7 +141,7 @@ export default function AppLayout({
         <div className="flex items-center gap-3 rounded-xl p-2.5 bg-gray-50 hover:bg-gray-100 transition-colors">
           {profile?.avatarUrl && !avatarError ? (
             <img
-              src={profile.avatarUrl}
+              src={assetUrl(profile.avatarUrl)}
               key={profile.avatarUrl}
               onError={() => setAvatarError(true)}
               alt=""

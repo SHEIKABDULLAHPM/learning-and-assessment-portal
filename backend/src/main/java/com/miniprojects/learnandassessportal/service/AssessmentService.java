@@ -10,7 +10,6 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Lazy;
-import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -155,6 +154,7 @@ public class AssessmentService {
                         ? request.getSlotEndDate()
                         : request.getScheduledAt().toLocalDate())
                 .slotStartHour(request.getSlotStartHour() != null ? request.getSlotStartHour() : 9)
+                .slotEndHour(request.getSlotEndHour() != null ? request.getSlotEndHour() : 18)
                 .passMarks(request.getPassMarks() != null ? request.getPassMarks() : 100)
                 .attemptLimit(request.getAttemptLimit())
                 .resultVisibility(parseResultVisibility(request.getResultVisibility()))
@@ -280,6 +280,7 @@ public class AssessmentService {
                 .slotStartDate(a.getSlotStartDate())
                 .slotEndDate(a.getSlotEndDate())
                 .slotStartHour(a.getSlotStartHour())
+                .slotEndHour(a.getSlotEndHour())
                 .bookedSlots(a.getBookedSlots())
                 .status(a.getStatus())
                 .createdAt(a.getCreatedAt())
@@ -320,6 +321,7 @@ public class AssessmentService {
                 .slotStartDate(java.time.LocalDate.now().plusDays(7))
                 .slotEndDate(java.time.LocalDate.now().plusDays(7))
                 .slotStartHour(9)
+                .slotEndHour(18)
                 .status(Assessment.AssessmentStatus.DRAFT)
                 .passMarks(100)
                 .resultVisibility(Assessment.ResultVisibility.IMMEDIATE)
@@ -364,6 +366,8 @@ public class AssessmentService {
             assessment.setSlotEndDate(request.getSlotEndDate());
         if (request.getSlotStartHour() != null)
             assessment.setSlotStartHour(request.getSlotStartHour());
+        if (request.getSlotEndHour() != null)
+            assessment.setSlotEndHour(request.getSlotEndHour());
 
         if (request.getPassMarks() != null)
             assessment.setPassMarks(request.getPassMarks());
@@ -384,6 +388,9 @@ public class AssessmentService {
         }
         if (assessment.getSlotStartHour() == null) {
             assessment.setSlotStartHour(9);
+        }
+        if (assessment.getSlotEndHour() == null) {
+            assessment.setSlotEndHour(18);
         }
 
         if (assessment.getSlotEndDate() != null && assessment.getSlotStartDate() != null
@@ -672,17 +679,14 @@ public class AssessmentService {
 
         validateSlotSelection(assessment, request.getSlotDate(), request.getSlotIndex());
 
-        // A slot window can only be occupied by an active booking. CANCELLED rows are
-        // stale history — free them so the exact (date, index) can be booked again.
-        slotRepository.findFirstByAssessment_AssessmentIdAndSlotDateAndSlotIndex(
-                assessmentId, request.getSlotDate(), request.getSlotIndex())
-                .ifPresent(existing -> {
-                    if (existing.getStatus() != AssessmentSlot.SlotStatus.CANCELLED) {
-                        throw new ResponseStatusException(HttpStatus.CONFLICT, "Selected slot is already booked");
-                    }
-                    slotRepository.delete(existing);
-                    slotRepository.flush();
-                });
+        // Enforce per-window capacity: a time slot can hold up to totalSlots
+        // students. CANCELLED rows are stale history and do not count against capacity.
+        int windowCapacity = assessment.getTotalSlots() != null ? assessment.getTotalSlots() : Integer.MAX_VALUE;
+        long windowActiveCount = slotRepository.countByAssessment_AssessmentIdAndSlotDateAndSlotIndexAndStatusIn(
+                assessmentId, request.getSlotDate(), request.getSlotIndex(), ACTIVE_SLOT_STATUSES);
+        if (windowActiveCount >= windowCapacity) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "This time slot is full");
+        }
 
         User student = userRepository.findById(userId)
             .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, STUDENT_NOT_FOUND));
@@ -696,12 +700,7 @@ public class AssessmentService {
                 .slotTime(resolveSlotTime(assessment, request.getSlotIndex()))
                 .build();
 
-        try {
-            slot = slotRepository.save(slot);
-        } catch (DataIntegrityViolationException ex) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT,
-                    "Selected slot is already booked", ex);
-        }
+        slot = slotRepository.save(slot);
 
         assessment.setBookedSlots(
                 (int) slotRepository.countByAssessment_AssessmentIdAndStatusIn(assessmentId, ACTIVE_SLOT_STATUSES));
@@ -784,17 +783,20 @@ public class AssessmentService {
         LocalDate dateCursor = effectiveStart;
         int slotMinutes = effectiveSlotMinutes(assessment);
 
-        // Load all active bookings once and index by (date, slotIndex) to avoid
-        // a per-slot existence query. CANCELLED/COMPLETED rows do not occupy a window.
-        Set<String> bookedKeys = slotRepository
+        // Load active booking counts per (date, slotIndex) window to avoid
+        // a per-slot count query. CANCELLED rows do not count against capacity.
+        Map<String, Long> windowCounts = slotRepository
                 .findByAssessment_AssessmentIdAndStatusIn(assessmentId, ACTIVE_SLOT_STATUSES)
                 .stream()
-                .map(slot -> slot.getSlotDate() + "|" + slot.getSlotIndex())
-                .collect(Collectors.toSet());
+                .collect(Collectors.groupingBy(
+                        slot -> slot.getSlotDate() + "|" + slot.getSlotIndex(),
+                        Collectors.counting()));
+
+        int windowCapacity = assessment.getTotalSlots() != null ? assessment.getTotalSlots() : Integer.MAX_VALUE;
 
         while (!dateCursor.isAfter(endDate)) {
             List<Map<String, Object>> slots = new ArrayList<>();
-            for (int idx = 1; idx <= 12; idx++) {
+            for (int idx = 1; idx <= effectiveSlotCount(assessment); idx++) {
                 LocalTime slotTime = resolveSlotTime(assessment, idx);
                 LocalTime slotEnd = slotTime.plusMinutes(slotMinutes);
 
@@ -804,16 +806,17 @@ public class AssessmentService {
                     continue;
                 }
 
-                boolean isBooked = bookedKeys.contains(dateCursor + "|" + idx);
+                long bookedCount = windowCounts.getOrDefault(dateCursor + "|" + idx, 0L);
 
                 boolean slotIsPast = dateCursor.equals(today) && slotEnd.isBefore(LocalTime.now());
-                boolean available = !isBooked && !slotIsPast;
+                boolean available = bookedCount < windowCapacity && !slotIsPast;
 
                 Map<String, Object> slot = new LinkedHashMap<>();
                 slot.put("slotIndex", idx);
                 slot.put("slotTime", slotTime.toString());
                 slot.put("label", slotTime + " - " + slotEnd);
-                slot.put("booked", isBooked);
+                slot.put("bookedCount", bookedCount);
+                slot.put("capacity", windowCapacity);
                 slot.put("available", available);
                 slots.add(slot);
             }
@@ -864,15 +867,12 @@ public class AssessmentService {
 
             boolean sameSlot = targetDate.equals(slot.getSlotDate()) && targetIndex.equals(slot.getSlotIndex());
             if (!sameSlot) {
-                Optional<AssessmentSlot> occupant = slotRepository
-                        .findFirstByAssessment_AssessmentIdAndSlotDateAndSlotIndex(
-                                assessment.getAssessmentId(), targetDate, targetIndex);
-                if (occupant.isPresent()) {
-                    if (occupant.get().getStatus() != AssessmentSlot.SlotStatus.CANCELLED) {
-                        throw new ResponseStatusException(HttpStatus.CONFLICT, "Selected slot is already booked");
-                    }
-                    slotRepository.delete(occupant.get());
-                    slotRepository.flush();
+                // Enforce per-window capacity when moving to a different window.
+                int cap = assessment.getTotalSlots() != null ? assessment.getTotalSlots() : Integer.MAX_VALUE;
+                long occ = slotRepository.countByAssessment_AssessmentIdAndSlotDateAndSlotIndexAndStatusIn(
+                        assessment.getAssessmentId(), targetDate, targetIndex, ACTIVE_SLOT_STATUSES);
+                if (occ >= cap) {
+                    throw new ResponseStatusException(HttpStatus.CONFLICT, "This time slot is full");
                 }
             }
 
@@ -2212,8 +2212,10 @@ public class AssessmentService {
         if (slotDate.isBefore(startDate) || slotDate.isAfter(endDate)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Selected date is outside allowed slot schedule");
         }
-        if (slotIndex < 1 || slotIndex > 12) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "slotIndex must be between 1 and 12");
+        int slotCount = effectiveSlotCount(assessment);
+        if (slotIndex < 1 || slotIndex > slotCount) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "slotIndex must be between 1 and " + slotCount);
         }
         LocalTime slotTime = resolveSlotTime(assessment, slotIndex);
         LocalTime slotEnd = slotTime.plusMinutes(effectiveSlotMinutes(assessment));
@@ -2235,6 +2237,12 @@ public class AssessmentService {
     private LocalTime resolveSlotTime(Assessment assessment, Integer slotIndex) {
         int startHour = assessment.getSlotStartHour() != null ? assessment.getSlotStartHour() : 9;
         return LocalTime.of(startHour, 0).plusHours(slotIndex - 1L);
+    }
+
+    private int effectiveSlotCount(Assessment assessment) {
+        int start = assessment.getSlotStartHour() != null ? assessment.getSlotStartHour() : 9;
+        int end = assessment.getSlotEndHour() != null ? assessment.getSlotEndHour() : 18;
+        return Math.max(1, end - start);
     }
 
     private int effectiveSlotMinutes(Assessment assessment) {

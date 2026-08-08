@@ -19,6 +19,7 @@ import {
   subscribeToMediaSession,
 } from '../features/proctoring/mediaSessionManager';
 import { getProfile } from '../features/user/userService';
+import { assetUrl } from '../lib/assets';
 import { isAiProctoringEnabled } from '../features/proctoring/proctoringPolicy';
 import useWebSocket from './useWebSocket';
 
@@ -169,7 +170,7 @@ export default function useProctoring({
     (async () => {
       try {
         const profile = await getProfile();
-        if (!cancelled && profile?.avatarUrl) setProfilePhotoUrl(profile.avatarUrl);
+        if (!cancelled && profile?.avatarUrl) setProfilePhotoUrl(assetUrl(profile.avatarUrl));
       } catch { /* profile photo is optional */ }
     })();
     return () => { cancelled = true; };
@@ -764,11 +765,18 @@ track.addEventListener('unmute', () => {
       setStatus(data.status || 'IN_PROGRESS');
       if (data.remainingMinutes) setRemainingMinutes(data.remainingMinutes);
       if (startAnalysis) startAnalysisLoop(targetId, data.sessionToken);
+      // Always send the first heartbeat immediately so the backend's heartbeat
+      // timeout cannot terminate the session during a pre-exam countdown /
+      // overview before the full analysis loop starts.
+      else if (data.sessionToken) startHeartbeat(targetId, data.sessionToken);
     } else {
       if (startAnalysis) startAnalysisLoop(targetId, sessionToken);
+      // Keep the session alive during the pre-exam overview even when the
+      // analysis loop is deferred (startAnalysis:false).
+      else startHeartbeat(targetId, sessionToken);
     }
     return true;
-  }, [existingSessionId, session, sessionToken, startSession, aiProctoringEnabled, policy, webcamReady, screenReady, initWebcam, initScreenShare, handleScreenTrackEnded, startAnalysisLoop]);
+  }, [existingSessionId, session, sessionToken, startSession, aiProctoringEnabled, policy, webcamReady, screenReady, initWebcam, initScreenShare, handleScreenTrackEnded, startAnalysisLoop, startHeartbeat]);
 
   const endSession = useCallback(async () => {
     stopAnalysisLoop();

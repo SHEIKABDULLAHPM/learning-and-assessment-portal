@@ -167,7 +167,10 @@ export default function AssessmentSlotsPage() {
 
               const selected = selectedSlots[assessment.assessmentId] || {};
               const dateSchedule = schedule.find((d) => d.date === selected.slotDate);
-              const slotSchedule = dateSchedule?.slots?.find((s) => s.slotIndex === Number(selected.slotIndex));
+                               const slotSchedule = dateSchedule?.slots?.find((s) => s.slotIndex === Number(selected.slotIndex));
+                               const bookedCount = slotSchedule?.bookedCount || 0;
+                               const slotCapacity = slotSchedule?.capacity || assessment.totalSlots || 1;
+                               const slotsLeftInWindow = slotCapacity - bookedCount;
 
               return (
                 <div
@@ -287,9 +290,9 @@ export default function AssessmentSlotsPage() {
                             {(dateSchedule?.slots || [])
                               .filter((slot) => slot.available)
                               .map((slot) => (
-                                <option key={slot.slotIndex} value={slot.slotIndex}>
-                                  {slot.label}
-                                </option>
+                            <option value={slot.slotIndex}>
+                              {slot.label} ({slot.bookedCount || 0}/{slot.capacity || '?'} booked)
+                            </option>
                               ))}
                           </select>
                         </div>
@@ -308,7 +311,7 @@ export default function AssessmentSlotsPage() {
                                   slotIndex: Number(selected.slotIndex),
                                 },
                               })}
-                              disabled={slotsLeft <= 0 || bookMutation.isPending || !selected.slotDate || !selected.slotIndex || !slotSchedule?.available}
+                              disabled={slotsLeftInWindow <= 0 || bookMutation.isPending || !selected.slotDate || !selected.slotIndex || !slotSchedule?.available}
                               loading={bookMutation.isPending}
                             >
                               {bookMutation.isPending ? 'Booking...' : 'Book Slot'}

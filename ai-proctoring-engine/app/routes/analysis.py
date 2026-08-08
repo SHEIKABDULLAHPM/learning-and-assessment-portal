@@ -2,12 +2,12 @@ import base64
 import logging
 import os
 import threading
-from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 
 from flask import Blueprint, current_app, jsonify, request
 
 import config
+from app.extensions import socketio
 from app.services.session_store import session_store
 from app.services.violation_reporter import report_violation
 from app.utils.frame import decode_frame
@@ -26,41 +26,28 @@ FACE_REGISTRATION_CONFIDENCE_THRESHOLD = float(
     os.environ.get("FACE_REGISTRATION_CONFIDENCE_THRESHOLD", "0.35")
 )
 
-_ANALYSIS_EXECUTOR = ThreadPoolExecutor(max_workers=max(1, config.REST_ANALYSIS_WORKERS))
-_AUDIO_EXECUTOR = ThreadPoolExecutor(max_workers=2)
 _ACTIVE_FRAME_SESSIONS: set[str] = set()
 _ACTIVE_LOCK = threading.Lock()
-
-
-def _submit_analysis(session_id: str, image_data: str, app) -> bool:
-    """Submit a frame-analysis task with a bounded queue.
-
-    Python's ThreadPoolExecutor uses an unbounded work queue by default, so a
-    burst of frames could grow memory without limit. A bounded accept-token
-    semaphore caps the total in-flight + queued tasks; when it's exhausted we
-    drop the frame and the caller treats the session as busy.
-    """
-    if _ACCEPT_SEMAPHORE.acquire(blocking=False):
-        try:
-            fut = _ANALYSIS_EXECUTOR.submit(_run_frame_analysis, session_id, image_data, app)
-            fut.add_done_callback(_analysis_done_cb)
-        except Exception:
-            _ACCEPT_SEMAPHORE.release()
-            raise
-        return True
-    return False
-
 _ACCEPT_SEMAPHORE = threading.BoundedSemaphore(
     max(1, config.REST_ANALYSIS_WORKERS) + max(0, config.MAX_ANALYSIS_QUEUE)
 )
 
 
-def _analysis_done_cb(fut) -> None:
-    _ACCEPT_SEMAPHORE.release()
-    try:
-        fut.result()
-    except Exception:
-        pass  # _run_frame_analysis logs its own exceptions
+def _submit_analysis(session_id: str, image_data: str, app) -> bool:
+    """Submit a frame-analysis task using eventlet's background scheduler.
+
+    Uses ``socketio.start_background_task`` (which delegates to
+    ``eventlet.spawn``) instead of ``ThreadPoolExecutor``.  Under a gunicorn
+    ``-k eventlet`` worker, ``ThreadPoolExecutor`` greenlets are not reliably
+    scheduled by the eventlet hub when the main thread returns immediately
+    after submitting a task — the hub never yields to them.  Eventlet's native
+    spawn, by contrast, registers the greenlet with the hub so it runs
+    immediately without blocking the request.
+    """
+    if _ACCEPT_SEMAPHORE.acquire(blocking=False):
+        socketio.start_background_task(_run_frame_analysis, session_id, image_data, app)
+        return True
+    return False
 
 
 def _error(code: str, message: str, status: int):
@@ -239,6 +226,7 @@ def register_face():
         if identity_verified:
             current_app.analyzer.set_reference_embedding(session_id, embedding)
             current_app.analyzer.set_profile_embedding(session_id, reference_embedding)
+            current_app.analyzer.set_identity(session_id, True, similarity)
             session_store.set_registration_embedding(session_id, embedding.tolist())
             session_store.set_profile_embedding(session_id, reference_embedding.tolist())
 
@@ -380,7 +368,7 @@ def analyze_audio():
 
         if violations:
             enriched = [_add_violation_metadata(session_id, v) for v in violations]
-            _AUDIO_EXECUTOR.submit(_report_violations, session_id, enriched)
+            socketio.start_background_task(_report_violations, session_id, enriched)
 
         return jsonify({"violations": violations})
 

@@ -15,6 +15,7 @@ import {
   getActiveSessions, logoutAllSessions
 } from '../features/user/userService';
 import api from '../lib/axios';
+import { assetUrl } from '../lib/assets';
 import { SkeletonCard } from '../components/common/SkeletonCard';
 import EmptyState from '../components/ui/EmptyState';
 import LoadingSpinner from '../components/common/LoadingSpinner';
@@ -292,7 +293,7 @@ export default function ProfilePage() {
             <div className="relative mx-auto h-28 w-28 mb-4">
               <div className={`h-28 w-28 rounded-full bg-gradient-to-br ${roleColors.gradient} p-0.5`}>
                 {profile?.avatarUrl && !avatarError ? (
-                  <img src={profile.avatarUrl} key={profile.avatarUrl} onError={() => setAvatarError(true)}
+                  <img src={assetUrl(profile.avatarUrl)} key={profile.avatarUrl} onError={() => setAvatarError(true)}
                     alt="" className="h-full w-full rounded-full object-cover border-2 border-white" />
                 ) : (
                   <div className="h-full w-full rounded-full bg-white flex items-center justify-center">

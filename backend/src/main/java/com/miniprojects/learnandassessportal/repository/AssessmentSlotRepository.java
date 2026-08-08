@@ -26,6 +26,9 @@ public interface AssessmentSlotRepository extends JpaRepository<AssessmentSlot, 
             Collection<AssessmentSlot.SlotStatus> statuses, LocalDate date, LocalTime time);
     long countByAssessment_AssessmentIdAndStatusIn(
             Long assessmentId, Collection<AssessmentSlot.SlotStatus> statuses);
+    long countByAssessment_AssessmentIdAndSlotDateAndSlotIndexAndStatusIn(
+            Long assessmentId, LocalDate slotDate, Integer slotIndex,
+            Collection<AssessmentSlot.SlotStatus> statuses);
     void deleteByAssessment_Course_CourseId(Integer courseId);
     void deleteByStudent_UserId(Integer userId);
 }

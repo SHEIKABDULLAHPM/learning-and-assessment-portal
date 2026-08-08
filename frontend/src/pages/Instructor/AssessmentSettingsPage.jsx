@@ -58,6 +58,7 @@ export default function AssessmentSettingsPage() {
     slotStartDate: '',
     slotEndDate: '',
     slotStartHour: 9,
+   slotEndHour: 18,
   });
 
   useEffect(() => {
@@ -74,6 +75,7 @@ export default function AssessmentSettingsPage() {
           slotStartDate: assessment.slotStartDate || '',
           slotEndDate: assessment.slotEndDate || '',
           slotStartHour: assessment.slotStartHour ?? 9,
+          slotEndHour: assessment.slotEndHour ?? 18,
         });
       }, 0);
       return () => window.clearTimeout(timer);
@@ -129,6 +131,7 @@ export default function AssessmentSettingsPage() {
       durationMinutes: Number(form.durationMinutes),
       totalSlots: Number(form.totalSlots),
       slotStartHour: Number(form.slotStartHour),
+      slotEndHour: Number(form.slotEndHour),
     });
   };
 
@@ -253,12 +256,23 @@ export default function AssessmentSettingsPage() {
               <input
                 type="number"
                 min="0"
-                max="12"
+                max="23"
                 value={form.slotStartHour}
                 onChange={(e) => setForm({ ...form, slotStartHour: e.target.value })}
                 className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
               />
-              <p className="text-xs text-gray-500 mt-1">12 hourly slots will be generated each day from this hour.</p>
+            </div>
+            <div className="md:col-span-2">
+              <label className="block text-sm font-medium text-gray-700 mb-1">Daily Slot End Hour</label>
+              <input
+                type="number"
+                min="1"
+                max="24"
+                value={form.slotEndHour}
+                onChange={(e) => setForm({ ...form, slotEndHour: e.target.value })}
+                className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
+              />
+              <p className="text-xs text-gray-500 mt-1">Hourly slots are generated from the start hour up to (but not including) the end hour.</p>
             </div>
           </div>
         </div>

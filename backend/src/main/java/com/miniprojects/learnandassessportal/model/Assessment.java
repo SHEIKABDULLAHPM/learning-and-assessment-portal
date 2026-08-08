@@ -60,6 +60,10 @@ public class Assessment {
 
     @Column(nullable = false)
     @Builder.Default
+    private Integer slotEndHour = 18;
+
+    @Column(nullable = false)
+    @Builder.Default
     private Integer bookedSlots = 0;
 
     @Enumerated(EnumType.STRING)

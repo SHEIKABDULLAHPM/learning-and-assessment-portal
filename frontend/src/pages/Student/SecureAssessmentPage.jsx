@@ -58,6 +58,7 @@ import AssessmentOutputPanel from "../../components/assessment/AssessmentOutputP
 import QuestionNavigator from "../../components/assessment/QuestionNavigator";
 import toast from "react-hot-toast";
 import { cn } from "../../lib/utils";
+import { assetUrl } from "../../lib/assets";
 import DesktopOnlyGate from "../../components/common/DesktopOnlyGate";
 
 const VIOLATION_TYPE_MAP = {
@@ -485,7 +486,7 @@ export default function SecureAssessmentPage() {
     if (!examStarted || !showPreExamOverview) return;
     if (preExamCountdown === 0) {
       setShowPreExamOverview(false);
-      if (aiProctoringEnabled && startAnalysisLoop && sessionId) {
+      if (startAnalysisLoop && sessionId) {
         startAnalysisLoop(sessionId, sessionToken);
       }
       return;
@@ -599,9 +600,17 @@ export default function SecureAssessmentPage() {
         setCodeMap((prev) => {
           const next = { ...prev };
           fetched.forEach((q) => {
-            if (!next[q.questionId])
-              next[q.questionId] =
-                q.starterCode || DEFAULT_STARTER_CODE.java || "";
+            POPULAR_LANGUAGES.forEach((lang) => {
+              const key = codeKey(q.questionId, lang);
+              if (!next[key]) {
+                next[key] =
+                  q.starterCode && lang.id === POPULAR_LANGUAGES[0].id
+                    ? q.starterCode
+                    : DEFAULT_STARTER_CODE[lang.monacoId] ||
+                      DEFAULT_STARTER_CODE.java ||
+                      "";
+              }
+            });
           });
           return next;
         });
@@ -729,8 +738,13 @@ export default function SecureAssessmentPage() {
     };
   }, [finishMutation]);
 
+  const codeKey = (qid, lang) => `${qid}:${lang?.id || "java"}`;
+
   const handleRun = () => {
-    if (!currentQuestionId || !codeMap[currentQuestionId]?.trim()) {
+    const key = currentQuestionId
+      ? codeKey(currentQuestionId, currentLang)
+      : null;
+    if (!currentQuestionId || !codeMap[key]?.trim()) {
       toast.error("Write code first");
       return;
     }
@@ -738,13 +752,16 @@ export default function SecureAssessmentPage() {
       assessmentId: Number(assessmentId),
       questionId: currentQuestionId,
       userId: user.userId,
-      sourceCode: codeMap[currentQuestionId],
+      sourceCode: codeMap[key],
       language: langMap[currentQuestionId]?.id || "java",
     });
   };
 
   const handleSubmit = () => {
-    if (!currentQuestionId || !codeMap[currentQuestionId]?.trim()) {
+    const key = currentQuestionId
+      ? codeKey(currentQuestionId, currentLang)
+      : null;
+    if (!currentQuestionId || !codeMap[key]?.trim()) {
       toast.error("Write code first");
       return;
     }
@@ -857,8 +874,11 @@ export default function SecureAssessmentPage() {
   // ─── Derived status ───────────────────────────────────────────
   const answeredSet = useMemo(() => {
     const set = new Set(submittedQuestions);
-    Object.entries(codeMap).forEach(([qid, code]) => {
-      if (code && code.trim()) set.add(qid);
+    Object.entries(codeMap).forEach(([key, code]) => {
+      if (code && code.trim()) {
+        const qid = String(key).split(":")[0];
+        if (qid) set.add(qid);
+      }
     });
     return set;
   }, [codeMap, submittedQuestions]);
@@ -875,7 +895,9 @@ export default function SecureAssessmentPage() {
   }
 
   const currentLang = langMap[currentQuestionId] || POPULAR_LANGUAGES[0];
-  const currentCode = codeMap[currentQuestionId] || "";
+  const currentCode = currentQuestionId
+    ? codeMap[codeKey(currentQuestionId, currentLang)] || ""
+    : "";
   const currentResult = testResults[currentQuestionId];
   const isRunning = runMutation.isPending || submitMutation.isPending;
   const isBookmarked = bookmarkSet.has(currentQuestionId);
@@ -884,7 +906,7 @@ export default function SecureAssessmentPage() {
   const studentName = profile?.fullName || user?.fullName || "Student";
   const studentRoll = profile?.rollNumber || user?.rollNumber || "—";
   const studentDepartment = profile?.department || "—";
-  const avatarUrl = profilePhotoUrl || profile?.avatarUrl;
+  const avatarUrl = assetUrl(profilePhotoUrl || profile?.avatarUrl);
 
   const unansweredCount = questions.filter(
     (q) => !answeredSet.has(q.questionId),
@@ -1396,13 +1418,14 @@ export default function SecureAssessmentPage() {
                     );
                     if (lang) {
                       setLangMap((p) => ({ ...p, [currentQuestionId]: lang }));
-                      if (!codeMap[currentQuestionId]?.trim()) {
-                        setCodeMap((p) => ({
-                          ...p,
-                          [currentQuestionId]:
-                            DEFAULT_STARTER_CODE[lang.monacoId] || "",
-                        }));
-                      }
+                      setCodeMap((p) => ({
+                        ...p,
+                        [codeKey(currentQuestionId, lang)]:
+                          p[codeKey(currentQuestionId, lang)] ??
+                          (DEFAULT_STARTER_CODE[lang.monacoId] ||
+                            DEFAULT_STARTER_CODE.java ||
+                            ""),
+                      }));
                     }
                   }}
                   className="appearance-none bg-slate-50 text-gray-700 text-xs font-semibold rounded-lg pl-3 pr-8 py-2 border border-gray-200 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 cursor-pointer"
@@ -1467,7 +1490,10 @@ export default function SecureAssessmentPage() {
               theme={editorTheme === "dark" ? "vs-dark" : "light"}
               value={currentCode}
               onChange={(v) =>
-                setCodeMap((p) => ({ ...p, [currentQuestionId]: v || "" }))
+                setCodeMap((p) => ({
+                  ...p,
+                  [codeKey(currentQuestionId, currentLang)]: v || "",
+                }))
               }
               options={{
                 minimap: { enabled: false },

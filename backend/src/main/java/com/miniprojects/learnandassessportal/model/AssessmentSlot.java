@@ -9,9 +9,7 @@ import java.time.LocalDateTime;
 import java.time.LocalTime;
 
 @Entity
-@Table(name = "assessment_slots", uniqueConstraints = {
-    @UniqueConstraint(columnNames = {"assessment_id", "slot_date", "slot_index"})
-})
+@Table(name = "assessment_slots")
 @Data
 @Builder
 @NoArgsConstructor

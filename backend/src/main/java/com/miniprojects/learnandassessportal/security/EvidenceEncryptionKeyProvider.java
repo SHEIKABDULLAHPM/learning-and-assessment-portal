@@ -28,7 +28,10 @@ public class EvidenceEncryptionKeyProvider {
         if (decoded.length < 32) {
             throw new IllegalStateException("Evidence encryption key must be at least 32 bytes");
         }
-        keyBytes = Arrays.copyOf(decoded, decoded.length);
+        // AES-GCM supports 128/192/256-bit keys (16/24/32 bytes) only. The
+        // configurable secret may be longer (e.g. 48 bytes); normalize to a
+        // 32-byte AES-256 key so SecretKeySpec never gets an invalid length.
+        keyBytes = Arrays.copyOf(decoded, 32);
     }
 
     public static byte[] getKeyBytes() {
