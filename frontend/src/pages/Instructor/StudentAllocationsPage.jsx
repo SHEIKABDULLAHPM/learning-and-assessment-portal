@@ -1,12 +1,13 @@
 import { useMemo, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { Users, Calendar, MapPin, Clock, UserCheck, UserX, Trash2, Save, Plus } from 'lucide-react';
+import { Users, Calendar, MapPin, Clock, UserCheck, UserX, Trash2, Save, Plus, FileText, ExternalLink } from 'lucide-react';
 import {
   getAssessmentSlots,
   updateAssessmentSlot,
   deleteAssessmentSlot,
   createAssessmentSlot,
+  getAssessmentResults,
   SLOT_STATUS,
 } from '../../features/assessment/assessmentService';
 import api from '../../lib/axios';
@@ -35,6 +36,23 @@ export default function StudentAllocationsPage() {
       return res.data;
     },
   });
+
+  // Results keyed by student id so each allocation row can show a Result icon
+  // only when a result actually exists for that student. Owner-gated endpoint,
+  // which is fine since this page is instructor-only.
+  const { data: results = [] } = useQuery({
+    queryKey: ['assessment-results', assessmentId],
+    queryFn: () => getAssessmentResults(assessmentId),
+    staleTime: 30_000,
+  });
+  const resultByUserId = useMemo(() => {
+    const map = new Map();
+    for (const r of results) {
+      const sid = r?.student?.userId;
+      if (sid != null) map.set(Number(sid), r);
+    }
+    return map;
+  }, [results]);
 
   const { data: slots = [], isLoading } = useQuery({
     queryKey: ['assessment-slots', assessmentId, search, statusFilter, dateFilter],
@@ -240,8 +258,9 @@ export default function StudentAllocationsPage() {
                 <th className="px-5 py-3 text-left text-xs font-semibold text-gray-500 uppercase">Slot Time</th>
                 <th className="px-5 py-3 text-left text-xs font-semibold text-gray-500 uppercase">Attempts</th>
                 <th className="px-5 py-3 text-left text-xs font-semibold text-gray-500 uppercase">Booked At</th>
-                <th className="px-5 py-3 text-right text-xs font-semibold text-gray-500 uppercase">Actions</th>
-              </tr>
+                 <th className="px-5 py-3 text-right text-xs font-semibold text-gray-500 uppercase">Actions</th>
+                 <th className="px-5 py-3 text-center text-xs font-semibold text-gray-500 uppercase">Result</th>
+               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100">
               {slots.map((slot, idx) => (
@@ -286,15 +305,28 @@ export default function StudentAllocationsPage() {
                   <td className="px-5 py-3 text-sm text-gray-500">
                     {slot.bookedAt ? new Date(slot.bookedAt).toLocaleString() : '—'}
                   </td>
-                  <td className="px-5 py-3 text-right">
-                    <button
-                      onClick={() => setConfirmDeleteSlotId(slot.slotId)}
-                      className="inline-flex items-center gap-1 px-2 py-1 text-xs text-red-600 hover:bg-red-50 rounded"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" /> Delete
-                    </button>
-                  </td>
-                </tr>
+                   <td className="px-5 py-3 text-right">
+                     <button
+                       onClick={() => setConfirmDeleteSlotId(slot.slotId)}
+                       className="inline-flex items-center gap-1 px-2 py-1 text-xs text-red-600 hover:bg-red-50 rounded"
+                     >
+                       <Trash2 className="h-3.5 w-3.5" /> Delete
+                     </button>
+                   </td>
+                   <td className="px-5 py-3 text-center">
+                     {slot.student?.userId != null && resultByUserId.has(Number(slot.student.userId)) ? (
+                       <Link
+                         to={`/instructor/assessments/${assessmentId}/report/${Number(slot.student.userId)}`}
+                         className="inline-flex items-center justify-center h-7 w-7 rounded-lg text-indigo-600 hover:bg-indigo-50 hover:text-indigo-800"
+                         title="View student result / report"
+                       >
+                         <FileText className="h-4 w-4" />
+                       </Link>
+                     ) : (
+                       <span className="text-xs text-gray-400">—</span>
+                     )}
+                   </td>
+                 </tr>
               ))}
             </tbody>
           </table>

@@ -16,7 +16,7 @@ public class PermissionService {
 
         return switch (role) {
             case ADMIN -> EnumSet.allOf(Permission.class);
-            case FACULTY, INSTRUCTOR -> EnumSet.of(
+            case INSTRUCTOR -> EnumSet.of(
                     Permission.COURSE_EDIT,
                     Permission.COURSE_DELETE,
                     Permission.MODULE_EDIT,

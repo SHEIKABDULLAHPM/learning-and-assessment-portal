@@ -89,7 +89,7 @@ public class User {
     private Boolean courseUpdates = false;
 
     public enum Role {
-        ADMIN, FACULTY, INSTRUCTOR, STUDENT
+        ADMIN, INSTRUCTOR, STUDENT
     }
 
     public enum AccountStatus {
