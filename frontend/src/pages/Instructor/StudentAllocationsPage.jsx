@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { useParams } from 'react-router-dom';
+import { Link, useParams } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Users, Calendar, MapPin, Clock, UserCheck, UserX, Trash2, Save, Plus, FileText, ExternalLink } from 'lucide-react';
 import {
