@@ -22,6 +22,7 @@ import com.miniprojects.learnandassessportal.service.ai.AiProctoringGateway;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.Spy;
@@ -46,6 +47,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentCaptor.forClass;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.Mockito.atLeastOnce;
@@ -193,7 +195,59 @@ class ProctoringServiceWorkflowTest {
         assertFalse(Boolean.TRUE.equals(result.get("blocked")));
         assertEquals("REATTEMPT_ALLOWED", source.getRejectionReason());
         assertEquals("REATTEMPT_ALLOWED", olderBlocked.getRejectionReason());
+
+        // The ALLOW_REATTEMPT override must push a resumable (non-terminal) signal to the
+        // student's status topic so the client navigates them to the start flow instead of
+        // treating the event as a terminal kick-out.
+        ArgumentCaptor<Map> payloadCaptor = ArgumentCaptor.forClass(Map.class);
+        verify(messagingTemplate, atLeastOnce()).convertAndSend(
+                contains("/topic/proctoring/session/"), payloadCaptor.capture());
+        java.util.List<Map> published = new java.util.ArrayList<>(payloadCaptor.getAllValues());
+        boolean reattemptSignal = published.stream().anyMatch(p ->
+                "REATTEMPT_ALLOWED".equals(p.get("status"))
+                        && Boolean.TRUE.equals(p.get("rejoinAllowed"))
+                        && Boolean.FALSE.equals(p.get("blocked")));
+        assertTrue(reattemptSignal,
+                "ALLOW_REATTEMPT override must publish status=REATTEMPT_ALLOWED + rejoinAllowed=true");
         verify(messagingTemplate, atLeastOnce()).convertAndSend(contains("/topic/proctoring/assessment/"), any(Map.class));
+    }
+
+    @Test
+    void rejoinUnblockShouldPublishRejoinAllowedSignal() {
+        Assessment assessment = assessment(305L);
+        User student = student(32, "student-rejoin@example.com");
+        User faculty = faculty(42, "faculty-rejoin@example.com");
+
+        ProctoringSession blocked = session("session-blocked-rejoin", assessment, student,
+                ProctoringSession.SessionStatus.TERMINATED);
+        blocked.setRejectionReason("CLIENT_VIOLATION_REPORTED");
+
+        when(userRepository.findByEmail(faculty.getEmail())).thenReturn(Optional.of(faculty));
+        when(sessionRepository.findBySessionId(blocked.getSessionId())).thenReturn(Optional.of(blocked));
+        when(sessionRepository.findByAssessment_AssessmentIdOrderByStartedAtDesc(assessment.getAssessmentId()))
+                .thenReturn(List.of(blocked));
+
+        proctoringService.allowRejoinByInstructor(blocked.getSessionId(), faculty.getEmail());
+
+        assertEquals("INSTRUCTOR_REJOIN_ALLOWED", blocked.getRejectionReason());
+
+        // The unblock signal must NOT carry the session's terminal TERMINATED status —
+        // otherwise the student client force-exits instead of rejoining.
+        ArgumentCaptor<Map> payloadCaptor = ArgumentCaptor.forClass(Map.class);
+        verify(messagingTemplate, atLeastOnce()).convertAndSend(
+                contains("/topic/proctoring/session/"), payloadCaptor.capture());
+        java.util.List<Map> published = new java.util.ArrayList<>(payloadCaptor.getAllValues());
+        boolean rejoinSignal = published.stream().anyMatch(p ->
+                "REJOIN_UNBLOCKED_BY_INSTRUCTOR".equals(p.get("event"))
+                        && "REJOIN_ALLOWED".equals(p.get("status"))
+                        && Boolean.TRUE.equals(p.get("rejoinAllowed"))
+                        && Boolean.FALSE.equals(p.get("blocked")));
+        assertTrue(rejoinSignal,
+                "Rejoin unblock must publish event=REJOIN_UNBLOCKED_BY_INSTRUCTOR status=REJOIN_ALLOWED rejoinAllowed=true");
+        // Ensure no publish ever leaked a terminal TERMINATED status into the rejoin payload.
+        assertFalse(published.stream().anyMatch(p ->
+                "REJOIN_UNBLOCKED_BY_INSTRUCTOR".equals(p.get("event"))
+                        && "TERMINATED".equals(p.get("status"))));
     }
 
     @Test

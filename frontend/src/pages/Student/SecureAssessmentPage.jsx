@@ -193,7 +193,7 @@ export default function SecureAssessmentPage() {
       queryKey: ["assessment-proctoring-policy", assessmentId],
       queryFn: () => getAssessmentProctoringPolicy(assessmentId),
       enabled: !!assessmentId,
-      refetchInterval: 3000,
+      staleTime: Infinity,
     });
 
   const { data: completedResult } = useQuery({
@@ -343,8 +343,29 @@ export default function SecureAssessmentPage() {
       const reason = String(
         payload?.rejectionReason || payload?.reason || "",
       ).toUpperCase();
+
+      // Instructor override / rejoin unblock: navigate the student to the start
+      // flow (fresh session) instead of force-exiting. Must run before the terminal
+      // force-exit guard so a rejoin-allowed event is never treated as a terminal
+      // kick-out.
+      const reattemptAllowed = payload?.rejoinAllowed === true
+        || status === "REJOIN_ALLOWED"
+        || status === "REATTEMPT_ALLOWED"
+        || payload?.decision === "ALLOW_REATTEMPT";
+      if (reattemptAllowed) {
+        if (forcedExitHandledRef.current) return;
+        forcedExitHandledRef.current = true;
+        toast.success(
+          "Faculty allowed you to rejoin the assessment. Restarting your session...",
+        );
+        endProctoringSession();
+        navigate(`/student/assessment/${assessmentId}/guidelines`, {
+          replace: true,
+        });
+        return;
+      }
+
       if (forcedExitHandledRef.current) return;
-      if (!["TERMINATED", "INVALIDATED", "REJECTED"].includes(status)) return;
       forcedExitHandledRef.current = true;
       const autoSubmit = [
         "INACTIVITY_TIMEOUT",
@@ -765,13 +786,13 @@ export default function SecureAssessmentPage() {
       toast.error("Write code first");
       return;
     }
-    submitMutation.mutate({
-      assessmentId: Number(assessmentId),
-      questionId: currentQuestionId,
-      userId: user.userId,
-      sourceCode: codeMap[currentQuestionId],
-      language: langMap[currentQuestionId]?.id || "java",
-    });
+        submitMutation.mutate({
+          assessmentId: Number(assessmentId),
+          questionId: currentQuestionId,
+          userId: user.userId,
+          sourceCode: codeMap[key],
+          language: langMap[currentQuestionId]?.id || "java",
+        });
   };
 
   const toggleBookmark = () => {
@@ -1628,6 +1649,7 @@ export default function SecureAssessmentPage() {
             </button>
             <button
               onClick={() => {
+                if (autoSubmitHandledRef.current || autoSubmitCountdown != null || finishMutation.isPending) return;
                 setShowFinishConfirm(false);
                 finishMutation.mutate();
               }}

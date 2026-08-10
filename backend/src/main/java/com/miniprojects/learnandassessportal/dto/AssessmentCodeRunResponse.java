@@ -20,8 +20,8 @@ public class AssessmentCodeRunResponse {
     private List<TestCaseResult> testResults;
     private String output;
     private String error;
-    private String cpuTime;      // seconds (max across test cases), from JDoodle
-    private String memory;       // KB (max across test cases), from JDoodle
+    private String cpuTime;      // seconds (max across test cases), from Judge0
+    private String memory;       // KB (max across test cases), from Judge0
 
     @Data
     @Builder
@@ -34,7 +34,7 @@ public class AssessmentCodeRunResponse {
         private Boolean passed;
         private String expectedOutput;
         private String actualOutput;
-        private String cpuTime;      // seconds, this test case only (from JDoodle)
-        private String memory;       // KB, this test case only (from JDoodle)
+        private String cpuTime;      // seconds, this test case only (from Judge0)
+        private String memory;       // KB, this test case only (from Judge0)
     }
 }

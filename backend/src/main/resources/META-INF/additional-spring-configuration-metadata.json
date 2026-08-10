@@ -11,24 +11,19 @@
       "description": "Maximum quiz upload size in MB."
     },
     {
-      "name": "jdoodle.client-id",
+      "name": "judge0.api-url",
       "type": "java.lang.String",
-      "description": "JDoodle client identifier."
+      "description": "Judge0 API base URL (e.g. http://localhost:2358)."
     },
     {
-      "name": "jdoodle.client-secret",
+      "name": "judge0.auth-token",
       "type": "java.lang.String",
-      "description": "JDoodle client secret."
+      "description": "Optional Judge0 X-Auth-Token when AUTHN_TOKEN is enabled."
     },
     {
-      "name": "jdoodle.api-url",
-      "type": "java.lang.String",
-      "description": "JDoodle execute API URL."
-    },
-    {
-      "name": "jdoodle.credit-url",
-      "type": "java.lang.String",
-      "description": "JDoodle credit API URL."
+      "name": "judge0.rate-limit-per-minute",
+      "type": "java.lang.Integer",
+      "description": "Per-user sliding-window code execution rate limit per minute."
     },
     {
       "name": "cors.allowed-origins",

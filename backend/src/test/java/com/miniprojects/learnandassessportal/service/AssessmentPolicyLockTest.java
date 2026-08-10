@@ -58,7 +58,7 @@ class AssessmentPolicyLockTest {
     @Mock
     private ProctoringSessionRepository proctoringSessionRepository;
     @Mock
-    private JDoodleService jdoodleService;
+    private Judge0Service judge0Service;
     @Mock
     private SimpMessagingTemplate messagingTemplate;
     @Mock

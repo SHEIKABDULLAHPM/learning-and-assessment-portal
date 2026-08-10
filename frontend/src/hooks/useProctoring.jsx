@@ -541,8 +541,19 @@ track.addEventListener('unmute', () => {
     let failCount = 0;
     heartbeatIntervalRef.current = setInterval(async () => {
       try {
-        await heartbeat(sid, token, { clientTimestamp: Date.now(), deviceState: 'ACTIVE' });
+        const result = await heartbeat(sid, token, { clientTimestamp: Date.now(), deviceState: 'ACTIVE' });
         failCount = 0;
+        // The backend reports a terminal status (inactivity/device termination, etc.)
+        // over the HTTP heartbeat when the WebSocket is unreachable. Surface it so the
+        // student's client tears down instead of showing a stale live exam.
+        const status = result?.status;
+        if (status && (status === 'TERMINATED' || status === 'INVALIDATED' || status === 'COMPLETED')) {
+          onStatusChange?.({ status, rejectionReason: result?.rejectionReason || result?.reason || '' });
+          if (heartbeatIntervalRef.current) {
+            clearInterval(heartbeatIntervalRef.current);
+            heartbeatIntervalRef.current = null;
+          }
+        }
       } catch {
         failCount++;
         if (failCount >= 3) {
@@ -550,7 +561,7 @@ track.addEventListener('unmute', () => {
         }
       }
     }, HEARTBEAT_INTERVAL_MS);
-  }, [onWarning]);
+  }, [onWarning, onStatusChange]);
 
   const startWebcamWatchdog = useCallback(() => {
     if (webcamWatchdogRef.current) clearInterval(webcamWatchdogRef.current);
@@ -632,9 +643,26 @@ track.addEventListener('unmute', () => {
 
   const handleWsMessage = useCallback((data) => {
     const event = String(data?.event || data?.eventType || '').toUpperCase();
-    if (event === 'WARNING') onWarning?.(data);
-    else if (event === 'VIOLATION' || event === 'VIOLATION_DETECTED') onViolation?.(data);
-    else if (data.status) { setStatus(data.status); onStatusChange?.(data); }
+    // Virtual unblock events: a join/restart was allowed (by instructor override or
+    // rejoin). These must NOT clobber the student's status with a stale terminal
+    // value (e.g. TERMINATED) — instead surface a non-terminal restart signal to the
+    // page so it can navigate the student to the start flow.
+    const isUnblock = event === 'REJOIN_UNBLOCKED_BY_INSTRUCTOR'
+      || event === 'REJOIN_ALLOWED'
+      || event === 'REATTEMPT_ALLOWED'
+      || (event === 'OVERRIDE_UPDATED'
+        && (data?.rejoinAllowed === true || data?.decision === 'ALLOW_REATTEMPT'));
+    if (event === 'WARNING') {
+      onWarning?.(data);
+    } else if (event === 'VIOLATION' || event === 'VIOLATION_DETECTED') {
+      onViolation?.(data);
+    } else if (isUnblock) {
+      setStatus('REJOIN_ALLOWED');
+      onStatusChange?.(data);
+    } else if (data.status) {
+      setStatus(data.status);
+      onStatusChange?.(data);
+    }
   }, [onViolation, onWarning, onStatusChange]);
 
   const sessionId = session?.sessionId;

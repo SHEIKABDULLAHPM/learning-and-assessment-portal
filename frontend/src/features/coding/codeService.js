@@ -1,9 +1,9 @@
 import api from '../../lib/axios';
 
 /**
- * Execute code via the Spring Boot backend (which proxies to JDoodle API).
+ * Execute code via the Spring Boot backend (which proxies to Judge0).
  * @param {string} sourceCode - The source code to execute
- * @param {string} language - JDoodle language key (e.g., 'java', 'python3', 'cpp')
+ * @param {string} language - Code language key (e.g., 'java', 'python3', 'cpp')
  * @param {string} stdin - Optional standard input
  * @returns {Promise<Object>} - Execution result
  */
@@ -37,7 +37,7 @@ export const getLanguages = async () => {
 };
 
 /**
- * Check JDoodle API credits.
+ * Check Judge0 API status/credits.
  * @returns {Promise<Object>} - Credit info
  */
 export const checkCredits = async () => {
@@ -55,7 +55,7 @@ export const getHistory = async () => {
 };
 
 /**
- * Supported languages for JDoodle:
+ * Supported languages for Judge0:
  * java     - Java (JDK 17+)
  * python3  - Python 3
  * cpp      - C++ 17

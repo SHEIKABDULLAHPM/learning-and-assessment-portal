@@ -32,6 +32,7 @@ import java.util.stream.Collectors;
 
 @RestController
 @RequestMapping("/api/profile")
+@lombok.extern.slf4j.Slf4j
 public class ProfileController {
 
     @Autowired
@@ -347,10 +348,11 @@ public class ProfileController {
             CodingProfile cp = codingProfileService.refreshLeetCode(user);
             return ResponseEntity.ok(Map.of("message", "LeetCode data refreshed"));
         } catch (IllegalStateException e) {
-            return ResponseEntity.badRequest().body(Map.of("message", e.getMessage()));
+            return ResponseEntity.badRequest().body(Map.of("message", "Unable to refresh LeetCode data"));
         } catch (Exception e) {
+            log.warn("LeetCode refresh failed", e);
             return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
-                    .body(Map.of("message", "Failed to refresh LeetCode data: " + e.getMessage()));
+                    .body(Map.of("message", "Failed to refresh LeetCode data"));
         }
     }
 
@@ -361,10 +363,11 @@ public class ProfileController {
             CodingProfile cp = codingProfileService.refreshGitHub(user);
             return ResponseEntity.ok(Map.of("message", "GitHub data refreshed"));
         } catch (IllegalStateException e) {
-            return ResponseEntity.badRequest().body(Map.of("message", e.getMessage()));
+            return ResponseEntity.badRequest().body(Map.of("message", "Unable to refresh GitHub data"));
         } catch (Exception e) {
+            log.warn("GitHub refresh failed", e);
             return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
-                    .body(Map.of("message", "Failed to refresh GitHub data: " + e.getMessage()));
+                    .body(Map.of("message", "Failed to refresh GitHub data"));
         }
     }
 

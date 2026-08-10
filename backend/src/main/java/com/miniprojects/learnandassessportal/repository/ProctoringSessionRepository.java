@@ -40,6 +40,9 @@ public interface ProctoringSessionRepository extends JpaRepository<ProctoringSes
     Optional<ProctoringSession> findByAssessment_AssessmentIdAndStudent_UserIdAndStatusIn(
             Long assessmentId, Integer studentId, List<ProctoringSession.SessionStatus> statuses);
 
+    List<ProctoringSession> findByAssessment_AssessmentIdAndStudent_UserIdAndStatusInOrderByStartedAtDesc(
+            Long assessmentId, Integer studentId, List<ProctoringSession.SessionStatus> statuses);
+
     List<ProctoringSession> findByStudent_UserIdAndStatusInOrderByStartedAtDesc(
             Integer studentId, List<ProctoringSession.SessionStatus> statuses);
 

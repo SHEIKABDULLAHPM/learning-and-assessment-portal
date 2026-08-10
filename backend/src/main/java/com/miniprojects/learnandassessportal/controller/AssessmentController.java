@@ -79,13 +79,21 @@ public class AssessmentController {
     }
 
     @GetMapping("/{assessmentId}")
-    public ResponseEntity<Assessment> getAssessment(@PathVariable Long assessmentId) {
+    public ResponseEntity<Assessment> getAssessment(
+            @PathVariable Long assessmentId,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        if (userDetails == null) throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
         return ResponseEntity.ok(
-                assessmentService.stripHiddenTestCases(assessmentService.getAssessmentById(assessmentId)));
+                assessmentService.stripHiddenTestCases(
+                        assessmentService.getAssessmentForReader(assessmentId, userDetails.getUsername())));
     }
 
     @GetMapping("/by-course/{courseId}")
-    public ResponseEntity<?> getAssessmentByCourse(@PathVariable Integer courseId) {
+    public ResponseEntity<?> getAssessmentByCourse(
+            @PathVariable Integer courseId,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        if (userDetails == null) throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        assessmentService.assertReadCourseAccess(courseId, userDetails.getUsername());
         Assessment assessment = assessmentService.getAssessmentByCourse(courseId);
         if (assessment == null) {
             return ResponseEntity.ok(Map.of("exists", false));
@@ -248,7 +256,8 @@ public class AssessmentController {
             @RequestParam(required = false) Integer userId,
             @AuthenticationPrincipal UserDetails userDetails) {
         Integer resolvedUserId = resolveStudentId(userDetails, userId);
-        return ResponseEntity.ok(assessmentService.getStudentQuestions(assessmentId, resolvedUserId));
+        return ResponseEntity.ok(assessmentService.getStudentQuestions(
+                assessmentId, resolvedUserId, userDetails.getUsername()));
     }
 
     // ─── Slot Booking (Student) ───────────────────────────────────
@@ -282,8 +291,11 @@ public class AssessmentController {
             @PathVariable Long assessmentId,
             @RequestParam(required = false) String search,
             @RequestParam(required = false) String status,
-            @RequestParam(required = false) LocalDate slotDate) {
-        return ResponseEntity.ok(assessmentService.getAssessmentSlots(assessmentId, search, status, slotDate));
+            @RequestParam(required = false) LocalDate slotDate,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        if (userDetails == null) throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        return ResponseEntity.ok(assessmentService.getAssessmentSlots(
+                assessmentId, search, status, slotDate, userDetails.getUsername()));
     }
 
     @PostMapping("/{assessmentId}/slots")

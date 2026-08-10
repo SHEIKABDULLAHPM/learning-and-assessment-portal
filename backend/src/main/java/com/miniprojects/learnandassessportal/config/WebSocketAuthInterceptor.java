@@ -1,6 +1,8 @@
 package com.miniprojects.learnandassessportal.config;
 
+import com.miniprojects.learnandassessportal.model.Assessment;
 import com.miniprojects.learnandassessportal.model.ProctoringSession;
+import com.miniprojects.learnandassessportal.repository.AssessmentRepository;
 import com.miniprojects.learnandassessportal.repository.ProctoringSessionRepository;
 import com.miniprojects.learnandassessportal.utils.JwtUtils;
 import lombok.RequiredArgsConstructor;
@@ -22,6 +24,7 @@ public class WebSocketAuthInterceptor implements ChannelInterceptor {
 
     private final JwtUtils jwtUtils;
     private final ProctoringSessionRepository sessionRepository;
+    private final AssessmentRepository assessmentRepository;
 
     @Override
     public Message<?> preSend(Message<?> message, MessageChannel channel) {
@@ -58,6 +61,10 @@ public class WebSocketAuthInterceptor implements ChannelInterceptor {
                 if (!hasFacultyAccess(role)) {
                     throw new AccessDeniedException("Instructor or admin access required");
                 }
+                Long assessmentId = parseAssessmentId(destination);
+                if (assessmentId != null && "INSTRUCTOR".equals(role)) {
+                    assertFacultyOwnsAssessment(assessmentId, email);
+                }
             }
 
             if (destination.startsWith("/topic/proctoring/session/")) {
@@ -68,6 +75,10 @@ public class WebSocketAuthInterceptor implements ChannelInterceptor {
                     if (!session.getStudent().getEmail().equalsIgnoreCase(email)) {
                         throw new AccessDeniedException("Not allowed to subscribe to this session");
                     }
+                } else if (sessionId != null && "INSTRUCTOR".equals(role)) {
+                    ProctoringSession session = sessionRepository.findBySessionId(sessionId)
+                            .orElseThrow(() -> new AccessDeniedException("Session not found"));
+                    assertFacultyOwnsAssessment(session.getAssessment().getAssessmentId(), email);
                 }
             }
         }
@@ -85,6 +96,30 @@ public class WebSocketAuthInterceptor implements ChannelInterceptor {
             return parts[4];
         }
         return null;
+    }
+
+    private Long parseAssessmentId(String destination) {
+        // /topic/proctoring/assessment/{assessmentId}/...
+        String[] parts = destination.split("/");
+        for (int i = 0; i < parts.length - 1; i++) {
+            if ("assessment".equals(parts[i])) {
+                try {
+                    return Long.parseLong(parts[i + 1]);
+                } catch (NumberFormatException e) {
+                    return null;
+                }
+            }
+        }
+        return null;
+    }
+
+    private void assertFacultyOwnsAssessment(Long assessmentId, String email) {
+        Assessment assessment = assessmentRepository.findById(assessmentId)
+                .orElseThrow(() -> new AccessDeniedException("Assessment not found"));
+        if (assessment.getInstructor() == null
+                || !assessment.getInstructor().getEmail().equalsIgnoreCase(email)) {
+            throw new AccessDeniedException("Not allowed to subscribe to this assessment");
+        }
     }
 
     private String resolveToken(StompHeaderAccessor accessor) {

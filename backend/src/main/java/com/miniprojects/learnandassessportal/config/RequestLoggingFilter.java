@@ -26,8 +26,9 @@ public class RequestLoggingFilter extends OncePerRequestFilter {
         long startNs = System.nanoTime();
         String method = request.getMethod();
         String uri = request.getRequestURI();
-        String query = request.getQueryString();
-        String fullPath = query != null ? uri + "?" + query : uri;
+        // Log the URI only, never the query string. Query params can carry sensitive
+        // values (user IDs, one-time tokens, filters) that should not land in logs.
+        String fullPath = uri;
 
         try {
             filterChain.doFilter(request, response);

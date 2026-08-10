@@ -52,17 +52,24 @@ public class QuizService {
         return quizRepository.save(quiz);
     }
 
-    public List<Quiz> getQuizzesByModule(Integer moduleId) {
+    public List<Quiz> getQuizzesByModule(Integer moduleId, String instructorEmail) {
+        authorizationPolicyService.assertModuleOwner(moduleId, instructorEmail);
         return quizRepository.findByModule_ModuleId(moduleId);
     }
 
-    public Quiz getQuizById(Long quizId) {
+    public Quiz getQuizById(Long quizId, String instructorEmail) {
+        authorizationPolicyService.assertQuizOwner(quizId, instructorEmail);
+        return findQuiz(quizId);
+    }
+
+    private Quiz findQuiz(Long quizId) {
         return quizRepository.findById(quizId)
             .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
                 "Quiz not found with id: " + quizId));
     }
 
-    public Quiz getRandomizedQuizForModule(Integer moduleId, int numQuestions) {
+    public Quiz getRandomizedQuizForModule(Integer moduleId, int numQuestions, String email) {
+        authorizationPolicyService.assertModuleAccess(moduleId, email);
         List<Quiz> quizzes = quizRepository.findByModule_ModuleId(moduleId);
         if (quizzes.isEmpty())
             return null;
@@ -344,7 +351,7 @@ public class QuizService {
     }
 
     public QuizAttempt saveQuizAttempt(Long quizId, Integer userId, int score, int totalMarks, double percentage) {
-        Quiz quiz = getQuizById(quizId);
+        Quiz quiz = findQuiz(quizId);
         User student = userRepository.findById(userId)
             .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
                 "User not found with id: " + userId));

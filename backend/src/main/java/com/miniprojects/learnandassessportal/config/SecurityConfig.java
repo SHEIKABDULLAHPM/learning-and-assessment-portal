@@ -61,7 +61,19 @@ public class SecurityConfig {
                     })
                 )
                 .authorizeHttpRequests(auth -> auth
-                    .requestMatchers("/api/auth/**", "/error").permitAll()
+                    .requestMatchers(
+                            "/api/auth/login",
+                            "/api/auth/register",
+                            "/api/auth/login/instructor",
+                            "/api/auth/login/admin",
+                            "/api/auth/forgot-password",
+                            "/api/auth/reset-password",
+                            "/api/auth/google",
+                            "/api/auth/refresh",
+                            "/api/auth/me",
+                            "/api/auth/sessions",
+                            "/api/auth/logout",
+                            "/error").permitAll()
                     .requestMatchers("/ws/**").permitAll()
                      .requestMatchers(HttpMethod.GET, "/uploads/**").authenticated()
                     // Student enrollment — must come before generic /api/courses/** rules

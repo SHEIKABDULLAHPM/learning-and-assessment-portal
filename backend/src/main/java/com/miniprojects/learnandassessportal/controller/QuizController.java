@@ -69,7 +69,7 @@ public class QuizController {
             return ResponseEntity.badRequest().body(Map.of("error", e.getMessage()));
         } catch (Exception e) {
             return ResponseEntity.internalServerError().body(Map.of(
-                    "error", "Failed to process the uploaded file: " + e.getMessage()));
+                    "error", "Failed to process the uploaded file"));
         }
     }
 
@@ -94,7 +94,7 @@ public class QuizController {
             return ResponseEntity.badRequest().body(Map.of("error", e.getMessage()));
         } catch (Exception e) {
             return ResponseEntity.internalServerError().body(Map.of(
-                    "error", "Failed to process the uploaded file: " + e.getMessage()));
+                    "error", "Failed to process the uploaded file"));
         }
     }
 
@@ -114,8 +114,13 @@ public class QuizController {
      * Get all saved quizzes for a module (for instructor management).
      */
     @GetMapping
-    public ResponseEntity<List<Quiz>> getQuizzesByModule(@PathVariable Integer moduleId) {
-        List<Quiz> quizzes = quizService.getQuizzesByModule(moduleId);
+    public ResponseEntity<List<Quiz>> getQuizzesByModule(
+            @PathVariable Integer moduleId,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        if (userDetails == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        }
+        List<Quiz> quizzes = quizService.getQuizzesByModule(moduleId, userDetails.getUsername());
         return ResponseEntity.ok(quizzes);
     }
 
@@ -123,8 +128,14 @@ public class QuizController {
      * Get a single quiz by ID.
      */
     @GetMapping("/{quizId}")
-    public ResponseEntity<Quiz> getQuizById(@PathVariable Integer moduleId, @PathVariable Long quizId) {
-        Quiz quiz = quizService.getQuizById(quizId);
+    public ResponseEntity<Quiz> getQuizById(
+            @PathVariable Integer moduleId,
+            @PathVariable Long quizId,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        if (userDetails == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        }
+        Quiz quiz = quizService.getQuizById(quizId, userDetails.getUsername());
         return ResponseEntity.ok(quiz);
     }
 
@@ -136,17 +147,24 @@ public class QuizController {
     @GetMapping("/random")
     public ResponseEntity<?> getRandomizedQuiz(
             @PathVariable Integer moduleId,
-            @RequestParam(value = "numQuestions", defaultValue = "10") int numQuestions) {
+            @RequestParam(value = "numQuestions", defaultValue = "10") int numQuestions,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        if (userDetails == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        }
         try {
-            Quiz randomizedQuiz = quizService.getRandomizedQuizForModule(moduleId, numQuestions);
+            Quiz randomizedQuiz = quizService.getRandomizedQuizForModule(
+                    moduleId, numQuestions, userDetails.getUsername());
             if (randomizedQuiz == null) {
                 return ResponseEntity.ok(Map.of(
                         "error", "No quiz questions available for this module."));
             }
             return ResponseEntity.ok(randomizedQuiz);
+        } catch (ResponseStatusException rse) {
+            throw rse;
         } catch (Exception e) {
             return ResponseEntity.internalServerError().body(Map.of(
-                    "error", "Failed to generate randomized quiz: " + e.getMessage()));
+                    "error", "Failed to generate randomized quiz."));
         }
     }
 

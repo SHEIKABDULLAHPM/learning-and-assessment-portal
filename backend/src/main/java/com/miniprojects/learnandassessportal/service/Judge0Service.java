@@ -1,0 +1,310 @@
+package com.miniprojects.learnandassessportal.service;
+
+import com.miniprojects.learnandassessportal.dto.CodeExecutionRequest;
+import com.miniprojects.learnandassessportal.dto.CodeExecutionResponse;
+import com.miniprojects.learnandassessportal.model.CodeExecution;
+import com.miniprojects.learnandassessportal.repository.CodeExecutionRepository;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.web.server.ResponseStatusException;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.time.Duration;
+import java.time.LocalDateTime;
+import java.util.ArrayDeque;
+import java.util.Base64;
+import java.util.Deque;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+
+/**
+ * Executes user code against a self-hosted Judge0 instance.
+ * Languages supported: C (50), C++17 (54), Java (62), Python3 (71), JavaScript (63).
+ */
+@Service
+public class Judge0Service {
+
+    private static final Logger log = LoggerFactory.getLogger(Judge0Service.class);
+
+    @Value("${judge0.api-url:http://localhost:2358}")
+    private String apiBaseUrl;
+
+    @Value("${judge0.rate-limit-per-minute:10}")
+    private int rateLimitPerMinute;
+
+    /** Sliding-window per-user execution tracking to bound resource burn / DoS. */
+    private final Map<String, Deque<Long>> recentExecutions = new ConcurrentHashMap<>();
+
+    /** languageKey -> Judge0 language id. */
+    private static final Map<String, Integer> LANGUAGE_MAP = Map.of(
+            "java", 62,
+            "python3", 71,
+            "python", 71,
+            "cpp", 54,
+            "c", 50,
+            "javascript", 63
+    );
+
+    private final CodeExecutionRepository codeExecutionRepository;
+    private final HttpClient httpClient;
+    private final ObjectMapper objectMapper;
+
+    public Judge0Service(CodeExecutionRepository codeExecutionRepository) {
+        this.codeExecutionRepository = codeExecutionRepository;
+        this.objectMapper = new ObjectMapper();
+        this.httpClient = HttpClient.newBuilder()
+                .connectTimeout(Duration.ofSeconds(10))
+                .build();
+    }
+
+    /**
+     * Execute code via Judge0 and persist the result.
+     */
+    public CodeExecutionResponse executeCode(CodeExecutionRequest request, Integer userId) {
+        if (request == null || request.getSourceCode() == null || request.getSourceCode().isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "sourceCode is required");
+        }
+        if (request.getLanguage() == null || request.getLanguage().isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "language is required");
+        }
+
+        String langKey = request.getLanguage().toLowerCase().trim();
+        Integer languageId = LANGUAGE_MAP.get(langKey);
+        if (languageId == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Unsupported language: " + langKey);
+        }
+
+        if (userId != null && rateLimitPerMinute > 0) {
+            enforceRateLimit(userId);
+        }
+
+        CodeExecutionResponse response = new CodeExecutionResponse();
+        response.setLanguage(langKey);
+
+        try {
+            Map<String, Object> body = new HashMap<>();
+            body.put("source_code", Base64.getEncoder().encodeToString(request.getSourceCode().getBytes()));
+            body.put("language_id", languageId);
+            if (request.getStdin() != null && !request.getStdin().isEmpty()) {
+                body.put("stdin", Base64.getEncoder().encodeToString(request.getStdin().getBytes()));
+            }
+            // Use isolate's native cgroup memory accounting. With both flags false
+            // Judge0 passes --cg + --cg-mem so isolate enforces resident-memory via
+            // cgroup v2 (works with the isolate 2.6 build running on our cgroup-v2
+            // host). If either flag were true, Judge0 would use --cg-mem's ulimit
+            // (-m / RLIMIT_AS) fallback instead, which JVM and V8 cannot honor.
+            body.put("enable_per_process_and_thread_time_limit", false);
+            body.put("enable_per_process_and_thread_memory_limit", false);
+
+            String url = apiBaseUrl + "/submissions?base64_encoded=true&wait=true";
+            String jsonBody = objectMapper.writeValueAsString(body);
+            HttpRequest httpReq = HttpRequest.newBuilder()
+                    .uri(URI.create(url))
+                    .timeout(Duration.ofSeconds(45))
+                    .header("Content-Type", "application/json")
+                    .header("Accept", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString(jsonBody))
+                    .build();
+            HttpResponse<String> apiResponse = httpClient.send(httpReq, HttpResponse.BodyHandlers.ofString());
+            if (apiResponse.statusCode() < 200 || apiResponse.statusCode() >= 300) {
+                throw new ResponseStatusException(HttpStatus.valueOf(apiResponse.statusCode()),
+                        "Judge0 responded with HTTP " + apiResponse.statusCode() + ": " + apiResponse.body());
+            }
+            Map<String, Object> result = objectMapper.readValue(apiResponse.body(),
+                    new com.fasterxml.jackson.core.type.TypeReference<Map<String, Object>>() {});
+            if (result == null) {
+                throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "Empty response from Judge0");
+            }
+
+            Map<String, Object> status = mapOf(result.get("status"));
+            Integer statusId = status != null ? intOf(status.get("id")) : null;
+            String statusDescription = strOf(status.get("description"));
+
+            String stdout = decodeBase64(strOf(result.get("stdout")));
+            String stderr = decodeBase64(strOf(result.get("stderr")));
+            String compileOutput = decodeBase64(strOf(result.get("compile_output")));
+            String message = decodeBase64(strOf(result.get("message")));
+            String time = strOf(result.get("time"));
+            String memory = result.get("memory") != null ? strOf(result.get("memory")) : null;
+
+            if (statusId != null && statusId == 3) {
+                // Accepted
+                response.setOutput(stdout);
+                response.setError(null);
+                response.setStatusCode(HttpStatus.OK.value());
+                response.setStatusDescription("Success");
+            } else if (statusId != null && statusId == 6) {
+                // Compilation Error
+                String compileErr = firstNonBlank(compileOutput, message, "Compilation Error");
+                response.setOutput(null);
+                response.setError(compileErr);
+                response.setStatusCode(HttpStatus.BAD_REQUEST.value());
+                response.setStatusDescription("Compilation Error");
+            } else if (statusId != null && statusId == 11) {
+                // Runtime Error (SIGSEGV etc.)
+                response.setOutput(stdout);
+                response.setError(runtimeError(stderr, message, statusDescription));
+                response.setStatusCode(HttpStatus.BAD_REQUEST.value());
+                response.setStatusDescription(statusDescription != null ? statusDescription : "Runtime Error");
+            } else {
+                // Everything else (wrong answer, time limit, memory limit, internal error...)
+                String err = firstNonBlank(stderr, message, compileOutput, statusDescription);
+                response.setOutput(stdout);
+                response.setError(err != null ? err : "Execution Error");
+                response.setStatusCode(HttpStatus.BAD_REQUEST.value());
+                response.setStatusDescription(statusDescription != null ? statusDescription : "Error");
+            }
+
+            if (time != null) response.setCpuTime(time);
+            if (memory != null) response.setMemory(memory);
+
+        } catch (ResponseStatusException e) {
+            throw e;
+        } catch (Exception e) {
+            log.error("Judge0 API call failed: {}", e.getMessage(), e);
+            response.setOutput(null);
+            response.setError("Code execution failed: " + e.getMessage());
+            response.setStatusCode(500);
+            response.setStatusDescription("Execution Failed");
+        }
+
+        // Persist to database
+        try {
+            CodeExecution execution = CodeExecution.builder()
+                    .userId(userId)
+                    .language(langKey)
+                    .sourceCode(request.getSourceCode())
+                    .stdin(request.getStdin())
+                    .output(response.getOutput())
+                    .error(response.getError())
+                    .statusCode(response.getStatusCode())
+                    .statusDescription(response.getStatusDescription())
+                    .memory(response.getMemory())
+                    .cpuTime(response.getCpuTime())
+                    .executedAt(LocalDateTime.now())
+                    .build();
+            codeExecutionRepository.save(execution);
+        } catch (Exception e) {
+            log.warn("Failed to persist code execution: {}", e.getMessage());
+        }
+
+        return response;
+    }
+
+    /**
+     * GET /languages returns Judge0's list of supported languages.
+     */
+    public Object getSupportedLanguages() {
+        try {
+            return List.of(
+                    Map.of("id", 62, "name", "Java", "monacoId", "java"),
+                    Map.of("id", 71, "name", "Python 3", "monacoId", "python"),
+                    Map.of("id", 54, "name", "C++ 17", "monacoId", "cpp"),
+                    Map.of("id", 50, "name", "C", "monacoId", "c"),
+                    Map.of("id", 63, "name", "JavaScript", "monacoId", "javascript")
+            );
+        } catch (Exception e) {
+            log.error("Failed to fetch Judge0 languages: {}", e.getMessage(), e);
+            return List.of();
+        }
+    }
+
+    /**
+     * Check Judge0 API service status.
+     */
+    public Map<String, Object> checkCredits() {
+        Map<String, Object> status = new HashMap<>();
+        try {
+            HttpRequest hsReq = HttpRequest.newBuilder()
+                    .uri(URI.create(apiBaseUrl + "/about"))
+                    .timeout(Duration.ofSeconds(15))
+                    .GET()
+                    .build();
+            HttpResponse<String> httpResp = httpClient.send(hsReq, HttpResponse.BodyHandlers.ofString());
+            Map<String, Object> about = httpResp.statusCode() == 200
+                    ? objectMapper.readValue(httpResp.body(),
+                        new com.fasterxml.jackson.core.type.TypeReference<Map<String, Object>>() {})
+                    : null;
+            status.put("provider", "judge0");
+            status.put("version", about != null ? about.get("version") : null);
+            status.put("credits", -1);
+            status.put("message", "Judge0 is self-hosted; no external credit limit.");
+        } catch (Exception e) {
+            status.put("provider", "judge0");
+            status.put("version", null);
+            status.put("credits", -1);
+            status.put("message", "Unable to reach Judge0: " + e.getMessage());
+        }
+        return status;
+    }
+
+    /**
+     * Get execution history for a user.
+     */
+    public List<CodeExecution> getHistory(Integer userId) {
+        return codeExecutionRepository.findByUserIdOrderByExecutedAtDesc(userId);
+    }
+
+    private String decodeBase64(String encoded) {
+        if (encoded == null || encoded.isEmpty()) return null;
+        try {
+            // Judge0 appends a stray newline to base64 payloads; use the MIME
+            // decoder which tolerates embedded whitespace instead of failing.
+            return new String(Base64.getMimeDecoder().decode(encoded));
+        } catch (Exception e) {
+            return encoded;
+        }
+    }
+
+    private static String firstNonBlank(String... values) {
+        for (String v : values) {
+            if (v != null && !v.isBlank()) return v;
+        }
+        return null;
+    }
+
+    private static Map<String, Object> mapOf(Object o) {
+        return o instanceof Map<?, ?> m ? (Map<String, Object>) m : Map.of();
+    }
+
+    private static Integer intOf(Object o) {
+        if (o instanceof Number n) return n.intValue();
+        return null;
+    }
+
+    private static String strOf(Object o) {
+        return o != null ? String.valueOf(o) : null;
+    }
+
+    private String runtimeError(String stderr, String message, String statusDescription) {
+        return firstNonBlank(stderr, message, statusDescription, "Runtime Error");
+    }
+
+    /** Sliding one-minute window rate limit per user; oldest timestamps are pruned. */
+    private void enforceRateLimit(Integer userId) {
+        long now = System.currentTimeMillis();
+        long windowMs = 60_000L;
+        Deque<Long> window = recentExecutions.computeIfAbsent(String.valueOf(userId), k -> new ArrayDeque<>());
+        synchronized (window) {
+            while (!window.isEmpty() && now - window.peek() > windowMs) {
+                window.poll();
+            }
+            if (window.size() >= rateLimitPerMinute) {
+                throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS,
+                        "Code execution rate limit exceeded. Try again shortly.");
+            }
+            window.addLast(now);
+        }
+    }
+}

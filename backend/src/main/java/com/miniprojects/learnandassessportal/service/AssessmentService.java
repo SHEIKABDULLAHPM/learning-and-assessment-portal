@@ -22,6 +22,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
 
 @Service
@@ -31,6 +32,8 @@ public class AssessmentService {
     private static final String QUESTION_NOT_FOUND = "Question not found";
     private static final String STUDENT_NOT_FOUND = "Student not found";
     private static final String RESULT_NOT_FOUND = "Result not found";
+    private static final ConcurrentHashMap<String, Object> FINISH_LOCKS = new ConcurrentHashMap<>();
+    private static final ConcurrentHashMap<String, Object> SUBMIT_LOCKS = new ConcurrentHashMap<>();
     private static final String KEY_ASSESSMENT_ID = "assessmentId";
     private static final String KEY_POLICY_VERSION = "policyVersion";
     private static final String KEY_AI_PROCTORING = "aiProctoring";
@@ -105,11 +108,11 @@ public class AssessmentService {
     private final UserRepository userRepository;
     private final ProctoringPolicyRepository proctoringPolicyRepository;
     private final ProctoringSessionRepository proctoringSessionRepository;
-    private final JDoodleService jdoodleService;
+    private final Judge0Service judge0Service;
     private final ObjectMapper objectMapper;
     private final SimpMessagingTemplate messagingTemplate;
 
-    @Value("${jdoodle.max-tests-per-execution:20}")
+    @Value("${judge0.max-tests-per-execution:20}")
     private int maxTestsPerExecution;
     private final AuthorizationPolicyService authorizationPolicyService;
     private final AuditLogService auditLogService;
@@ -120,6 +123,15 @@ public class AssessmentService {
     @Autowired
     @Lazy
     private ProctoringService proctoringService;
+
+    // Per-process guard to keep result finalisation idempotent/unique under concurrent
+    // instructor + student + scheduler actions on the same (assessment, student) pair.
+    private final Map<String, Object> resultFinalizationLocks = new ConcurrentHashMap<>();
+
+    private String actorRoleFor(String email) {
+        return userRepository.findByEmail(email)
+                .map(u -> u.getRole().name()).orElse(null);
+    }
 
     private static final List<ProctoringSession.SessionStatus> POLICY_LOCK_STATUSES = List.of(
             ProctoringSession.SessionStatus.PENDING_APPROVAL,
@@ -201,6 +213,26 @@ public class AssessmentService {
     public Assessment getAssessmentById(Long assessmentId) {
         return assessmentRepository.findById(assessmentId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Assessment not found"));
+    }
+
+    /**
+     * Reader-gated variant for the public {@code GET /api/assessments/{id}} endpoint:
+     * only an enrolled student, the owning course's instructor, or an admin may read an
+     * assessment (its questions, pass marks, schedule and proctoring policy). Prevents a
+     * non-enrolled authenticated user from harvesting exam metadata by iterating IDs.
+     */
+    @Transactional(readOnly = true)
+    public Assessment getAssessmentForReader(Long assessmentId, String email) {
+        Assessment assessment = getAssessmentById(assessmentId);
+        if (assessment.getCourse() != null) {
+            authorizationPolicyService.assertCourseAccess(assessment.getCourse().getCourseId(), email);
+        }
+        return assessment;
+    }
+
+    @Transactional(readOnly = true)
+    public void assertReadCourseAccess(Integer courseId, String email) {
+        authorizationPolicyService.assertCourseAccess(courseId, email);
     }
 
     @Transactional(readOnly = true)
@@ -521,7 +553,11 @@ public class AssessmentService {
 
     // ─── Student Question Assignment (1 Easy + 1 Medium) ─────────
 
-    public List<AssessmentQuestion> getStudentQuestions(Long assessmentId, Integer userId) {
+    public List<AssessmentQuestion> getStudentQuestions(Long assessmentId, Integer userId, String email) {
+        Assessment assessment = getAssessmentById(assessmentId);
+        if (assessment.getCourse() != null) {
+            authorizationPolicyService.assertCourseAccess(assessment.getCourse().getCourseId(), email);
+        }
         return getAssignedQuestions(assessmentId, userId).stream()
             .map(this::toStudentSafeQuestion)
             .toList();
@@ -720,7 +756,8 @@ public class AssessmentService {
     }
 
     public List<AssessmentSlot> getAssessmentSlots(Long assessmentId, String search, String status,
-            LocalDate slotDate) {
+            LocalDate slotDate, String instructorEmail) {
+        authorizationPolicyService.assertAssessmentOwner(assessmentId, instructorEmail);
         List<AssessmentSlot> slots = slotRepository.findByAssessment_AssessmentIdOrderByBookedAtDesc(assessmentId);
         populateAttemptCounts(assessmentId, slots);
 
@@ -881,6 +918,8 @@ public class AssessmentService {
             slot.setSlotTime(resolveSlotTime(assessment, targetIndex));
         }
 
+        AssessmentSlot.SlotStatus previousStatus = slot.getStatus();
+
         if (request.getStatus() != null && !request.getStatus().isBlank()) {
             slot.setStatus(AssessmentSlot.SlotStatus.valueOf(request.getStatus().toUpperCase()));
         }
@@ -890,6 +929,32 @@ public class AssessmentService {
         assessment.setBookedSlots((int) slotRepository
                 .countByAssessment_AssessmentIdAndStatusIn(assessment.getAssessmentId(), ACTIVE_SLOT_STATUSES));
         assessmentRepository.save(assessment);
+
+        // Instructor-driven status change: keep proctoring sessions, results and submissions
+        // consistent with the new slot state. (Pre-exam slots BOOKED/CONFIRMED have no
+        // active proctoring session in practice; COMPLETED also finalizes a result if the
+        // student never submitted their own finish.)
+        if (slot.getStatus() != previousStatus) {
+            auditLogService.logEvent(
+                    instructorEmail,
+                    actorRoleFor(instructorEmail),
+                    "ASSESSMENT_SLOT",
+                    String.valueOf(slot.getSlotId()),
+                    "SLOT_STATUS_CHANGED",
+                    Map.of("status", previousStatus.name(), "studentId", saved.getStudent().getUserId()),
+                    Map.of("status", slot.getStatus().name(), "studentId", saved.getStudent().getUserId()),
+                    null, null,
+                    "Instructor changed slot status on the Student Allocations page");
+            // Reconcile related data: close/terminate the proctoring session so the
+            // monitor stops capturing evidence and new violations stop accruing, and
+            // (for COMPLETED) materialise a result from the student's submissions if one
+            // does not exist yet. BOOKED/CONFIRMED are pre-exam: a no-op here.
+            proctoringService.syncActiveSessionToSlotStatus(
+                    assessment.getAssessmentId(), saved.getStudent().getUserId(), slot.getStatus());
+            if (slot.getStatus() == AssessmentSlot.SlotStatus.COMPLETED) {
+                finalizeResultFromSubmissions(assessment, saved.getStudent());
+            }
+        }
 
         return saved;
     }
@@ -901,12 +966,92 @@ public class AssessmentService {
         authorizationPolicyService.assertAssessmentOwner(slot.getAssessment().getAssessmentId(), instructorEmail);
 
         Long assessmentId = slot.getAssessment().getAssessmentId();
+        Integer studentId = slot.getStudent().getUserId();
+        AssessmentSlot.SlotStatus statusBeforeDelete = slot.getStatus();
         slotRepository.delete(slot);
 
         Assessment assessment = getAssessmentById(assessmentId);
         assessment.setBookedSlots((int) slotRepository
                 .countByAssessment_AssessmentIdAndStatusIn(assessmentId, ACTIVE_SLOT_STATUSES));
         assessmentRepository.save(assessment);
+
+        auditLogService.logEvent(
+                instructorEmail,
+                actorRoleFor(instructorEmail),
+                "ASSESSMENT_SLOT",
+                String.valueOf(slot.getSlotId()),
+                "SLOT_DELETED",
+                Map.of("status", statusBeforeDelete.name(), "studentId", studentId),
+                null,
+                null, null,
+                "Instructor deleted an assessment slot booking from the Student Allocations page");
+
+        // Deleting a slot that was actively in use (student mid-exam) must tear down the
+        // related proctoring session so no further evidence is captured and the monitor
+        // surface reflects the cancellation. Historical submissions, results and violations
+        // are intentionally preserved. pre-exam (BOOKED/CONFIRMED) and COMPLETED deletions
+        // do not touch an active session.
+        if (ACTIVE_SLOT_STATUSES.contains(statusBeforeDelete)) {
+            proctoringService.syncActiveSessionToSlotStatus(
+                    assessmentId, studentId, AssessmentSlot.SlotStatus.CANCELLED);
+        }
+    }
+
+    /**
+     * Ensures an assessment attempt has a result record when a slot is marked COMPLETED by an
+     * instructor (the student may never have called finish). Idempotent: if a result already
+     * exists (the normal student-finish path, or a concurrent finalisation), it is left
+     * untouched — this is guarded by an in-process lock keyed on (assessment, student) so
+     * concurrent instructor/student/scheduler actions cannot create duplicate attempts.
+     *
+     * Scoring mirrors finishAssessment: latest submission per question, score = passed/total*100.
+     * When the student submitted nothing (no valid submissions) the materialised result is the
+     * "Not Attempted / Absent" attempt (maxScore and totalScore both 0, percentage 0, not passed)
+     * rather than a fabricated 0-of-N score — i.e. it is explicitly an absent attempt.
+     */
+    private void finalizeResultFromSubmissions(Assessment assessment, User student) {
+        Long assessmentId = assessment.getAssessmentId();
+        Integer userId = student.getUserId();
+        String lockKey = assessmentId + "|" + userId;
+        synchronized (resultFinalizationLocks.computeIfAbsent(lockKey, k -> new Object())) {
+            // Re-check after acquiring the lock: another thread may have created the result.
+            if (resultRepository
+                    .findTopByAssessment_AssessmentIdAndStudent_UserIdOrderByAttemptNumberDesc(
+                            assessmentId, userId)
+                    .isPresent()) {
+                return;
+            }
+
+            List<AssessmentSubmission> submissions = submissionRepository
+                    .findByAssessment_AssessmentIdAndStudent_UserIdOrderBySubmittedAtDesc(
+                            assessmentId, userId);
+            Map<Long, AssessmentSubmission> latestPerQuestion = new LinkedHashMap<>();
+            for (AssessmentSubmission sub : submissions) {
+                latestPerQuestion.putIfAbsent(sub.getQuestion().getQuestionId(), sub);
+            }
+
+            double totalScore = 0.0;
+            for (AssessmentSubmission sub : latestPerQuestion.values()) {
+                totalScore += sub.getScore() != null ? sub.getScore() : 0.0;
+            }
+            double maxScore = latestPerQuestion.isEmpty() ? 0.0 : latestPerQuestion.size() * 100.0;
+            double percentage = maxScore > 0 ? (totalScore / maxScore) * 100.0 : 0.0;
+
+            long existingAttempts = resultRepository
+                    .countByAssessment_AssessmentIdAndStudent_UserId(assessmentId, userId);
+
+            AssessmentResult result = AssessmentResult.builder()
+                    .assessment(assessment)
+                    .student(student)
+                    .attemptNumber((int) existingAttempts + 1)
+                    .totalScore(totalScore)
+                    .maxScore(maxScore)
+                    .percentage(percentage)
+                    .codeReviewEligible(percentage >= 90)
+                    .published(assessment.getResultVisibility() == Assessment.ResultVisibility.IMMEDIATE)
+                    .build();
+            resultRepository.save(result);
+        }
     }
 
     @Scheduled(cron = "0 0 * * * *")
@@ -995,6 +1140,13 @@ public class AssessmentService {
 
     @Transactional
     public AssessmentCodeRunResponse submitCode(AssessmentCodeSubmitRequest request) {
+        // Serialize runs per (assessment, question, student): a double-click on Run or
+        // Submit while a run is in-flight must not compile/execute twice concurrently
+        // or interleave submission writes.
+        Object submitLock = SUBMIT_LOCKS.computeIfAbsent(
+                request.getAssessmentId() + ":" + request.getQuestionId() + ":" + request.getUserId(),
+                k -> new Object());
+        synchronized (submitLock) {
         Assessment assessment = getAssessmentById(request.getAssessmentId());
         AssessmentQuestion question = questionRepository.findById(request.getQuestionId())
             .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, QUESTION_NOT_FOUND));
@@ -1069,6 +1221,7 @@ public class AssessmentService {
             submissionRepository.save(submission);
             throw ex;
         }
+        }
     }
 
     // ─── Finish Assessment ───────────────────────────────────────
@@ -1081,6 +1234,10 @@ public class AssessmentService {
 
         enforceSlotTimeOrProctoring(assessment, userId);
 
+        // Serialize finish per (assessment, student) so a double-submit (manual + auto
+        // time-up, or a double-click) can only ever create ONE result for this attempt.
+        Object finishLock = FINISH_LOCKS.computeIfAbsent(assessmentId + ":" + userId, k -> new Object());
+        synchronized (finishLock) {
         // Idempotency: if a result already exists for an active/completed slot, return it
         // (prevents duplicate results from repeated finish calls within the same slot)
         boolean alreadyFinished = slotRepository
@@ -1141,6 +1298,11 @@ public class AssessmentService {
                 .ifPresent(slot -> {
                     slot.setStatus(AssessmentSlot.SlotStatus.COMPLETED);
                     slotRepository.save(slot);
+                    // COMPLETED is excluded from ACTIVE_SLOT_STATUSES, so re-sync the
+                    // counter here or assessment.bookedSlots over-counts until a later
+                    // cleanup/delete/rebook path happens to resync it.
+                    assessment.setBookedSlots((int) slotRepository
+                            .countByAssessment_AssessmentIdAndStatusIn(assessmentId, ACTIVE_SLOT_STATUSES));
                 });
 
         AssessmentResult result = AssessmentResult.builder()
@@ -1172,6 +1334,7 @@ public class AssessmentService {
         }
 
         return buildResultResponse(result, assessment, details);
+        }
     }
 
     private AssessmentResultResponse buildResultResponse(AssessmentResult result, Assessment assessment) {
@@ -2102,7 +2265,7 @@ public class AssessmentService {
         String maxMemory = null;
 
         // Cap the number of remote executions per request so a single submit cannot
-        // bombard JDoodle with one HTTP call per test case (DoS / credit burn).
+        // bombard Judge0 with one HTTP call per test case (DoS / resource burn).
         int maxTests = maxTestsPerExecution > 0 ? maxTestsPerExecution : testCases.size();
         int executed = 0;
 
@@ -2126,7 +2289,7 @@ public class AssessmentService {
             execReq.setLanguage(language);
             execReq.setStdin(tc.getInput());
 
-            CodeExecutionResponse execResp = jdoodleService.executeCode(execReq, null);
+            CodeExecutionResponse execResp = judge0Service.executeCode(execReq, null);
 
             String actualOutput = execResp.getOutput() != null ? execResp.getOutput().trim() : "";
             String expectedOutput = tc.getExpectedOutput() != null ? tc.getExpectedOutput().trim() : "";

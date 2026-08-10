@@ -316,7 +316,9 @@ public class AuthController {
         }
         Integer userId = jwtUtils.getUserIdFromToken(token);
         int revoked = refreshTokenService.revokeAllSessions(userId);
-        activeSessionRegistry.clear(userId == null ? null : userId.longValue());
+        if (userId != null) {
+            activeSessionRegistry.mint(userId.longValue());
+        }
         clearCookie(httpResponse, "access_token", "/");
         clearCookie(httpResponse, "refresh_token", "/assessment/api/auth");
         clearCookie(httpResponse, "jwt", "/");
@@ -333,7 +335,7 @@ public class AuthController {
         String role = token != null && jwtUtils.validateToken(token) ? jwtUtils.getRoleFromToken(token) : null;
         Integer userId = token != null && jwtUtils.validateToken(token) ? jwtUtils.getUserIdFromToken(token) : null;
         if (userId != null) {
-            activeSessionRegistry.clear(userId.longValue());
+            activeSessionRegistry.mint(userId.longValue());
         }
         clearCookie(httpResponse, "access_token", "/");
         clearCookie(httpResponse, "refresh_token", "/assessment/api/auth");

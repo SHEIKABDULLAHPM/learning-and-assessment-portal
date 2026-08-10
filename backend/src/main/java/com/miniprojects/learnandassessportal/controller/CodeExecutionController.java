@@ -5,7 +5,7 @@ import com.miniprojects.learnandassessportal.dto.CodeExecutionResponse;
 import com.miniprojects.learnandassessportal.model.CodeExecution;
 import com.miniprojects.learnandassessportal.model.User;
 import com.miniprojects.learnandassessportal.repository.UserRepository;
-import com.miniprojects.learnandassessportal.service.JDoodleService;
+import com.miniprojects.learnandassessportal.service.Judge0Service;
 import jakarta.validation.Valid;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
@@ -18,16 +18,16 @@ import java.util.Map;
 @RequestMapping("/api/code")
 public class CodeExecutionController {
 
-    private final JDoodleService jdoodleService;
+    private final Judge0Service judge0Service;
     private final UserRepository userRepository;
 
-    public CodeExecutionController(JDoodleService jdoodleService, UserRepository userRepository) {
-        this.jdoodleService = jdoodleService;
+    public CodeExecutionController(Judge0Service judge0Service, UserRepository userRepository) {
+        this.judge0Service = judge0Service;
         this.userRepository = userRepository;
     }
 
     /**
-     * Execute code via JDoodle API.
+     * Execute code via Judge0 API.
      * POST /api/code/execute
      * Body: { "sourceCode": "...", "language": "java", "stdin": "..." }
      */
@@ -42,7 +42,7 @@ public class CodeExecutionController {
             if (user != null) userId = user.getUserId();
         }
 
-        CodeExecutionResponse result = jdoodleService.executeCode(request, userId);
+        CodeExecutionResponse result = judge0Service.executeCode(request, userId);
         return ResponseEntity.ok(result);
     }
 
@@ -52,16 +52,16 @@ public class CodeExecutionController {
      */
     @GetMapping("/languages")
     public ResponseEntity<Object> getLanguages() {
-        return ResponseEntity.ok(jdoodleService.getSupportedLanguages());
+        return ResponseEntity.ok(judge0Service.getSupportedLanguages());
     }
 
     /**
-     * Check JDoodle API credits remaining.
+     * Check Judge0 API credits remaining.
      * GET /api/code/credits
      */
     @GetMapping("/credits")
     public ResponseEntity<Map<String, Object>> checkCredits() {
-        return ResponseEntity.ok(jdoodleService.checkCredits());
+        return ResponseEntity.ok(judge0Service.checkCredits());
     }
 
     /**
@@ -73,6 +73,6 @@ public class CodeExecutionController {
         if (authentication == null) return ResponseEntity.ok(List.of());
         User user = userRepository.findByEmail(authentication.getName()).orElse(null);
         if (user == null) return ResponseEntity.ok(List.of());
-        return ResponseEntity.ok(jdoodleService.getHistory(user.getUserId()));
+        return ResponseEntity.ok(judge0Service.getHistory(user.getUserId()));
     }
 }

@@ -21,7 +21,7 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(IllegalStateException.class)
     public ResponseEntity<Map<String, String>> handleIllegalStateException(IllegalStateException ex) {
         log.warn("Conflict: {}", ex.getMessage());
-        return errorResponse(HttpStatus.CONFLICT, ex.getMessage());
+        return errorResponse(HttpStatus.CONFLICT, "Operation could not be completed");
     }
 
     @ExceptionHandler(IllegalArgumentException.class)

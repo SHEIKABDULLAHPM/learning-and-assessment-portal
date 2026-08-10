@@ -51,6 +51,10 @@ export default function AuthProvider({ children }) {
       // even if the call fails we clear client state
     }
     queryClient.clear(); // drop any cached pages/data belonging to the previous user
+    // Drop any in-flight proctoring session data (signed exam token + session
+    // payload) so it cannot be reused / uploaded after the user logs out.
+    sessionStorage.removeItem("proctoring_session_token");
+    sessionStorage.removeItem("proctoring_session");
     setUser(null);
   }, []);
 
