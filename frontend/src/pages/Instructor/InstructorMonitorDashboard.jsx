@@ -50,7 +50,6 @@ import {
   overrideSession,
   getAssessmentLogs,
   getAssessmentSummary,
-  getLatestFrame,
 } from "../../features/proctoring/proctoringService";
 import {
   getMyAssessments,
@@ -66,12 +65,6 @@ import EmptyState from "../../components/ui/EmptyState";
 import Badge from "../../components/ui/Badge";
 import Button from "../../components/ui/Button";
 
-const FRAME_POLL_INTERVAL = 1800; // poll frames every 1.8 seconds
-const ACTIVE_MONITOR_STATUSES = new Set([
-  "APPROVED",
-  "IN_PROGRESS",
-  "RECONNECTED",
-]);
 const REJOIN_BLOCK_REASONS = new Set([
   "TAB_SWITCH_DETECTED",
   "WINDOW_BLUR_DETECTED",
@@ -87,6 +80,13 @@ const REJOIN_BLOCK_REASONS = new Set([
   "AI_VIOLATION_DETECTED",
   "AUDIO_VIOLATION_DETECTED",
   "CLIENT_VIOLATION_REPORTED",
+]);
+
+const ACTIVE_MONITOR_STATUSES = new Set([
+  "PENDING_APPROVAL",
+  "APPROVED",
+  "IN_PROGRESS",
+  "RECONNECTED",
 ]);
 
 function normalizeRiskValue(value, fallback = 0) {
@@ -356,7 +356,9 @@ export default function InstructorMonitorDashboard() {
       const blockedByStatus =
         status === "TERMINATED" && reason && reason !== "REATTEMPT_ALLOWED";
       const completedForReview =
-        (status === "COMPLETED" || status === "INVALIDATED" || status === "ENDED") &&
+        (status === "COMPLETED" ||
+          status === "INVALIDATED" ||
+          status === "ENDED") &&
         reason !== "REATTEMPT_ALLOWED";
       return explicitBlocked || blockedByStatus || completedForReview;
     });
@@ -367,6 +369,31 @@ export default function InstructorMonitorDashboard() {
     (data) => {
       const event = String(data?.event || data?.eventType || "").toUpperCase();
       const isAi = isAiProctoredRef.current;
+
+      if (event === "WARNING" || event === "SESSION_WARNING") {
+        mergeLiveSessionPatch({
+          sessionId: data.sessionId,
+          riskScore: data.riskScore,
+          totalWarnings: data.totalWarnings,
+          totalViolations: data.totalViolations,
+          timestamp: data.timestamp || data.at,
+        });
+        setRealtimeAlerts((prev) =>
+          [
+            {
+              id: `${data.sessionId}-warn-${data.timestamp || data.at || Date.now()}`,
+              sessionId: data.sessionId,
+              studentName: data.studentName || "Candidate",
+              severity: "LOW",
+              violationLabel: "Instructor Warning",
+              details: data.message || "Warning from faculty",
+              timestamp: new Date(data.timestamp || data.at || Date.now()),
+            },
+            ...prev,
+          ].slice(0, 50),
+        );
+        return;
+      }
 
       if (
         (event === "ALERT" || event === "VIOLATION_DETECTED") &&
@@ -573,6 +600,7 @@ export default function InstructorMonitorDashboard() {
       toast.success("Warning sent");
       setWarnModalSession(null);
       setWarnMessage("");
+      invalidateAll();
     },
     onError: (e) =>
       toast.error(e.response?.data?.message || "Failed to send warning"),
@@ -1350,9 +1378,7 @@ function LiveMonitorTab({
         </span>
         <p className="text-sm text-gray-500">
           Monitoring{" "}
-          <span className="font-semibold text-gray-800">
-            {sessions.length}
-          </span>{" "}
+          <span className="font-semibold text-gray-800">{sessions.length}</span>{" "}
           active session{sessions.length !== 1 ? "s" : ""}
         </p>
       </div>
@@ -1395,10 +1421,6 @@ function StudentMonitorPanel({
   const isActive = s.status === "IN_PROGRESS";
   const canAllowRejoin = isBlockedRejoinSession(s);
   const candidateStatus = getCandidateStatus(s);
-  const [showPlayback, setShowPlayback] = useState(false);
-  const [playbackIndex, setPlaybackIndex] = useState(0);
-  const [isPlaying, setIsPlaying] = useState(false);
-  const [frameHistory, setFrameHistory] = useState([]);
 
   const isAiProctored = proctoringPolicy?.aiProctoring !== false;
   const showWebcam = proctoringPolicy?.webcamMonitoring !== false;
@@ -1406,59 +1428,8 @@ function StudentMonitorPanel({
 
   const riskScore = normalizeRiskValue(s.riskScore, 0);
 
-  // Poll webcam frame
-  const { data: webcamData } = useQuery({
-    queryKey: ["webcam-frame", s.sessionId],
-    queryFn: async () => {
-      try {
-        const data = await getLatestFrame(s.sessionId);
-        if (data?.frame) {
-          const now = Date.now();
-          setFrameHistory((prev) => {
-            const last = prev[prev.length - 1];
-            if (last?.frame === data.frame) return prev;
-            const next = [...prev, { frame: data.frame, timestamp: now }];
-            return next.length > 120 ? next.slice(next.length - 120) : next;
-          });
-        }
-        return data;
-      } catch {
-        return null;
-      }
-    },
-    refetchInterval: isActive ? FRAME_POLL_INTERVAL : false,
-    enabled: isActive,
-    retry: false,
-    refetchOnWindowFocus: false,
-    staleTime: FRAME_POLL_INTERVAL,
-  });
-
-  useEffect(() => {
-    if (!showPlayback || !isPlaying) return;
-
-    const interval = window.setInterval(() => {
-      const max = frameHistory.length - 1;
-      if (max <= 0) {
-        setIsPlaying(false);
-        return;
-      }
-
-      setPlaybackIndex((current) => {
-        if (current >= max) {
-          setIsPlaying(false);
-          return max;
-        }
-        return current + 1;
-      });
-    }, 500);
-
-    return () => window.clearInterval(interval);
-  }, [showPlayback, isPlaying, frameHistory.length]);
-
   const riskBorderColor = getRiskBorderColor(riskScore);
   const riskTextColor = getRiskTextColor(riskScore);
-  const playbackFrame = frameHistory[playbackIndex];
-  const hasPlayback = frameHistory.length > 1;
 
   const feedCount = [showWebcam, showScreen].filter(Boolean).length;
   const feedGridClass =
@@ -1468,8 +1439,8 @@ function StudentMonitorPanel({
         ? "grid-cols-1 max-w-2xl mx-auto"
         : "hidden";
 
-  const webcamConnected = s.webcamReady || !!webcamData?.frame;
-  const screenConnected = s.screenReady || !!webcamData?.screenFrame;
+  const webcamConnected = Boolean(s.webcamReady);
+  const screenConnected = Boolean(s.screenReady);
 
   return (
     <div
@@ -1583,23 +1554,14 @@ function StudentMonitorPanel({
                 )}
               </div>
               <div className="relative aspect-video bg-gray-900 rounded-lg overflow-hidden ring-1 ring-gray-800">
-                {webcamData?.frame ? (
-                  <>
-                    <img
-                      src={`data:image/jpeg;base64,${webcamData.frame}`}
-                      alt="Webcam"
-                      className="w-full h-full object-cover"
-                    />
-                    <div className="absolute bottom-1 left-1 rounded bg-black/60 px-1.5 py-0.5 text-[10px] text-white/80 font-mono">
-                      LIVE
-                    </div>
-                  </>
-                ) : (
-                  <FeedPlaceholder
-                    label="Waiting for webcam..."
-                    icon={Camera}
-                  />
-                )}
+                <FeedPlaceholder
+                  label={
+                    webcamConnected
+                      ? "Webcam is connected"
+                      : "Waiting for webcam..."
+                  }
+                  icon={Camera}
+                />
               </div>
             </div>
           )}
@@ -1619,23 +1581,14 @@ function StudentMonitorPanel({
                 )}
               </div>
               <div className="relative aspect-video bg-gray-900 rounded-lg overflow-hidden ring-1 ring-gray-800">
-                {webcamData?.screenFrame ? (
-                  <>
-                    <img
-                      src={`data:image/jpeg;base64,${webcamData.screenFrame}`}
-                      alt="Candidate screen"
-                      className="w-full h-full object-contain bg-black"
-                    />
-                    <div className="absolute bottom-1 left-1 rounded bg-black/60 px-1.5 py-0.5 text-[10px] text-white/80 font-mono">
-                      SCREEN
-                    </div>
-                  </>
-                ) : (
-                  <FeedPlaceholder
-                    label="Waiting for screen share..."
-                    icon={Monitor}
-                  />
-                )}
+                <FeedPlaceholder
+                  label={
+                    screenConnected
+                      ? "Screen share is connected"
+                      : "Waiting for screen share..."
+                  }
+                  icon={Monitor}
+                />
               </div>
             </div>
           )}
@@ -1789,141 +1742,6 @@ function StudentMonitorPanel({
         >
           <RotateCcw className="h-3 w-3" /> Rejoin
         </button>
-        <button
-          onClick={() => {
-            setPlaybackIndex(Math.max(frameHistory.length - 1, 0));
-            setShowPlayback(true);
-          }}
-          disabled={!hasPlayback}
-          className="inline-flex items-center justify-center gap-1 rounded-lg bg-indigo-600 px-2 py-1.5 text-[11px] font-medium text-white hover:bg-indigo-700 disabled:opacity-40 transition-colors"
-          title={
-            hasPlayback ? "Open frame playback" : "Capture more frames first"
-          }
-        >
-          <Play className="h-3 w-3" /> Playback
-        </button>
-      </div>
-
-      {showPlayback && (
-        <PlaybackModal
-          studentName={s.studentName}
-          sessionId={s.sessionId}
-          frames={frameHistory}
-          playbackFrame={playbackFrame}
-          playbackIndex={playbackIndex}
-          setPlaybackIndex={setPlaybackIndex}
-          isPlaying={isPlaying}
-          setIsPlaying={setIsPlaying}
-          onClose={() => {
-            setIsPlaying(false);
-            setShowPlayback(false);
-          }}
-        />
-      )}
-    </div>
-  );
-}
-
-function PlaybackModal({
-  studentName,
-  sessionId,
-  frames,
-  playbackFrame,
-  playbackIndex,
-  setPlaybackIndex,
-  isPlaying,
-  setIsPlaying,
-  onClose,
-}) {
-  const total = frames.length;
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
-      <div className="w-full max-w-3xl rounded-xl bg-white shadow-xl overflow-hidden">
-        <div className="flex items-center justify-between border-b border-gray-200 px-4 py-3">
-          <div>
-            <h3 className="text-sm font-semibold text-gray-900">
-              Session Playback
-            </h3>
-            <p className="text-xs text-gray-500">
-              {studentName || "Student"} - {sessionId}
-            </p>
-          </div>
-          <button
-            onClick={onClose}
-            className="rounded-lg px-3 py-1.5 text-xs text-gray-600 hover:bg-gray-100"
-          >
-            Close
-          </button>
-        </div>
-
-        <div className="p-4">
-          <div className="aspect-video rounded-lg bg-gray-900 overflow-hidden border border-gray-200">
-            {playbackFrame?.frame ? (
-              <img
-                src={`data:image/jpeg;base64,${playbackFrame.frame}`}
-                alt="Session playback frame"
-                className="h-full w-full object-cover"
-              />
-            ) : (
-              <FeedPlaceholder
-                label="No recorded frames available"
-                icon={Camera}
-              />
-            )}
-          </div>
-
-          <div className="mt-3 flex flex-wrap items-center gap-2">
-            <button
-              onClick={() => setIsPlaying((p) => !p)}
-              disabled={total <= 1}
-              className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
-            >
-              {isPlaying ? "Pause" : "Play"}
-            </button>
-            <button
-              onClick={() => {
-                setIsPlaying(false);
-                setPlaybackIndex((idx) => Math.max(0, idx - 1));
-              }}
-              disabled={playbackIndex <= 0}
-              className="rounded-lg bg-gray-100 px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-200 disabled:opacity-50"
-            >
-              Prev
-            </button>
-            <button
-              onClick={() => {
-                setIsPlaying(false);
-                setPlaybackIndex((idx) => Math.min(total - 1, idx + 1));
-              }}
-              disabled={playbackIndex >= total - 1}
-              className="rounded-lg bg-gray-100 px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-200 disabled:opacity-50"
-            >
-              Next
-            </button>
-            <span className="ml-auto text-xs text-gray-500">
-              Frame {Math.min(playbackIndex + 1, total)}/{total}
-            </span>
-          </div>
-
-          <input
-            type="range"
-            min={0}
-            max={Math.max(total - 1, 0)}
-            value={Math.min(playbackIndex, Math.max(total - 1, 0))}
-            onChange={(e) => {
-              setIsPlaying(false);
-              setPlaybackIndex(Number(e.target.value));
-            }}
-            className="mt-3 w-full"
-          />
-
-          <p className="mt-1 text-xs text-gray-500">
-            Captured at:{" "}
-            {playbackFrame?.timestamp
-              ? new Date(playbackFrame.timestamp).toLocaleTimeString()
-              : "N/A"}
-          </p>
-        </div>
       </div>
     </div>
   );

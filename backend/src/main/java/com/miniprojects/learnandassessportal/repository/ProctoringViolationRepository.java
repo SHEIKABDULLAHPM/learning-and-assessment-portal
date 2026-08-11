@@ -18,4 +18,6 @@ public interface ProctoringViolationRepository extends JpaRepository<ProctoringV
 
     void deleteBySession_Assessment_Course_CourseId(Integer courseId);
     void deleteBySession_Student_UserId(Integer userId);
+    void deleteBySession_Assessment_AssessmentIdAndSession_Student_UserId(Long assessmentId, Integer userId);
+    long countBySession_Assessment_AssessmentIdAndSession_Student_UserId(Long assessmentId, Integer userId);
 }

@@ -237,15 +237,6 @@ export const getAssessmentSummary = async (assessmentId) => {
   return response.data;
 };
 
-// ─── Live Frame Feeds (Faculty Dashboard) ─────────────────────
-
-export const getLatestFrame = async (sessionId) => {
-  const response = await api.get(
-    `/proctoring/sessions/${sessionId}/latest-frame`,
-  );
-  return response.data;
-};
-
 export const heartbeat = async (sessionId, sessionToken, payload = {}) => {
   const response = await api.post(
     `/proctoring/sessions/${sessionId}/heartbeat`,

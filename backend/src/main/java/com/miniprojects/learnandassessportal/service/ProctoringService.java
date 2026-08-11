@@ -844,7 +844,11 @@ public class ProctoringService {
         session.setRejectedBy(faculty);
         session.setRejectedAt(LocalDateTime.now());
         session.setRejectionReason(reason == null ? "Rejected by faculty" : reason);
+        session.setSessionTokenHash(null);
+        session.setSessionTokenExpiresAt(null);
+        session.setSessionTokenIssuedAt(null);
         session = sessionRepository.save(session);
+        frameCacheService.removeSession(session.getSessionId());
 
         publishSessionState(session, "REJECTED");
         return toSessionPayload(session, "REJECTED");
@@ -1886,6 +1890,9 @@ public class ProctoringService {
             }
             session.setStatus(ProctoringSession.SessionStatus.INVALIDATED);
             session.setEndedAt(LocalDateTime.now());
+            session.setSessionTokenHash(null);
+            session.setSessionTokenExpiresAt(null);
+            session.setSessionTokenIssuedAt(null);
             sessionRepository.save(session);
             frameCacheService.removeSession(session.getSessionId());
 
@@ -1953,40 +1960,6 @@ public class ProctoringService {
         return payload;
     }
 
-    // ─── Frame Cache Methods (Faculty Live Feed) ──────────────────────
-
-    @Transactional
-    public Map<String, String> getLatestWebcamFrame(String sessionId, String reviewerEmail) {
-        findFacultyByEmail(reviewerEmail);
-        ProctoringSession session = sessionRepository.findBySessionId(sessionId)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Session not found"));
-        assertFacultyAccessToAssessment(session.getAssessment().getAssessmentId(), reviewerEmail);
-        session = enforceWebcamStaleness(session);
-        String frame = frameCacheService.getWebcamFrame(sessionId);
-        String screenFrame = frameCacheService.getScreenFrame(sessionId);
-        if (frame == null && screenFrame == null)
-            return Map.of();
-
-        Map<String, String> payload = new HashMap<>();
-        payload.put("sessionId", sessionId);
-        if (frame != null)
-            payload.put("frame", frame);
-        if (screenFrame != null)
-            payload.put("screenFrame", screenFrame);
-        auditLogService.logEvent(
-                reviewerEmail,
-                null,
-                "EVIDENCE",
-                sessionId,
-                "EVIDENCE_FRAME_ACCESS",
-                null,
-                Map.of("webcam", frame != null, "screen", screenFrame != null),
-                null,
-                null,
-                "Live frame accessed");
-        return payload;
-    }
-
     @Transactional
     public Map<String, Object> warnStudent(String sessionId, String message, String instructorEmail) {
         findFacultyByEmail(instructorEmail);
@@ -2020,9 +1993,22 @@ public class ProctoringService {
         payload.put("at", LocalDateTime.now().toString());
         payload.put("timestamp", LocalDateTime.now().toString());
 
+        // Publish to session status topic (student receives this)
         messagingTemplate.convertAndSend(
                 "/topic/proctoring/session/" + session.getSessionId() + "/status",
                 payload);
+
+        // Publish to assessment live + alerts topics so instructor dashboard
+        // receives real-time warning updates without waiting for the next poll.
+        try {
+            String liveTopic = "/topic/proctoring/assessment/" + session.getAssessment().getAssessmentId() + "/live";
+            String alertsTopic = "/topic/proctoring/assessment/" + session.getAssessment().getAssessmentId() + "/alerts";
+            messagingTemplate.convertAndSend(liveTopic, payload);
+            messagingTemplate.convertAndSend(alertsTopic, payload);
+        } catch (RuntimeException ex) {
+            log.warn("Failed to publish warning to assessment topics for session {}: {}",
+                    session.getSessionId(), ex.getMessage());
+        }
 
         return payload;
     }
@@ -2042,11 +2028,31 @@ public class ProctoringService {
         sessionRepository.save(session);
         publishSessionState(session, "FLAGGED");
 
+        // Surface the flag to the student during the assessment: an explicit, readable
+        // message pushed to the session status topic so the SecureAssessmentPage banner
+        // shows it (a generic session-state publish alone is invisible to the student).
+        String flagMessage = "You have been flagged by the instructor"
+                + (reason == null || reason.isBlank() ? "" : ": " + reason);
+        Map<String, Object> studentNotice = new HashMap<>();
+        studentNotice.put("event", "FLAGGED");
+        studentNotice.put("eventType", "SESSION_FLAGGED");
+        studentNotice.put("sessionId", session.getSessionId());
+        studentNotice.put("assessmentId", session.getAssessment().getAssessmentId());
+        studentNotice.put("studentId", session.getStudent().getUserId());
+        studentNotice.put("message", flagMessage);
+        studentNotice.put("flagReason", reason);
+        studentNotice.put("flagged", true);
+        studentNotice.put("timestamp", LocalDateTime.now().toString());
+        messagingTemplate.convertAndSend(
+                "/topic/proctoring/session/" + session.getSessionId() + "/status",
+                studentNotice);
+
         Map<String, Object> result = new HashMap<>();
         result.put("sessionId", session.getSessionId());
         result.put("flagged", true);
         result.put("flagReason", reason);
         result.put("flaggedAt", session.getFlaggedAt().toString());
+        result.put("message", flagMessage);
         return result;
     }
 
@@ -2068,6 +2074,9 @@ public class ProctoringService {
         String beforeStatus = session.getStatus().name();
         session.setStatus(ProctoringSession.SessionStatus.INVALIDATED);
         session.setEndedAt(LocalDateTime.now());
+        session.setSessionTokenHash(null);
+        session.setSessionTokenExpiresAt(null);
+        session.setSessionTokenIssuedAt(null);
         sessionRepository.save(session);
         frameCacheService.removeSession(session.getSessionId());
         publishSessionState(session, "INVALIDATED");
@@ -2240,6 +2249,7 @@ public class ProctoringService {
         payload.put("status", session.getStatus().name());
         payload.put("lastHeartbeatAt", session.getLastHeartbeatAt());
         payload.put("reconnectedAt", session.getReconnectedAt());
+        payload.put("rejectionReason", session.getRejectionReason());
         payload.put("clientTimestamp", request != null ? request.getClientTimestamp() : null);
         payload.put("networkState", request != null ? request.getNetworkState() : null);
         payload.put("deviceState", request != null ? request.getDeviceState() : null);
@@ -2652,6 +2662,9 @@ public class ProctoringService {
                         payload);
                 messagingTemplate.convertAndSend(
                         "/topic/proctoring/assessment/" + assessmentId + "/live",
+                        payload);
+                messagingTemplate.convertAndSend(
+                        "/topic/proctoring/assessment/" + assessmentId + "/alerts",
                         payload);
             }
         } catch (RuntimeException ex) {

@@ -177,21 +177,6 @@ public class ProctoringController {
                         .anyMatch(a -> a.getAuthority().equals("ROLE_ADMIN")) ? null : userDetails.getUsername());
         return ResponseEntity.ok(proctoringService.getMonitorSessions(assessmentId, instructorEmail));
     }
-    // ── Live Frame Feeds (Faculty Dashboard) ──────────────────────
-
-    @GetMapping("/sessions/{sessionId}/latest-frame")
-    @PreAuthorize("hasAnyRole('INSTRUCTOR','ADMIN')")
-    public ResponseEntity<Map<String, String>> getLatestWebcamFrame(
-            @PathVariable String sessionId,
-            @AuthenticationPrincipal UserDetails userDetails) {
-        if (userDetails == null) {
-            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
-        }
-        Map<String, String> result = proctoringService.getLatestWebcamFrame(sessionId, userDetails.getUsername());
-        if (result.isEmpty())
-            return ResponseEntity.noContent().build();
-        return ResponseEntity.ok(result);
-    }
 
     // ─── Frame Analysis ───────────────────────────────────────────
 

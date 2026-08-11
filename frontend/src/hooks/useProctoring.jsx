@@ -547,14 +547,34 @@ track.addEventListener('unmute', () => {
         // over the HTTP heartbeat when the WebSocket is unreachable. Surface it so the
         // student's client tears down instead of showing a stale live exam.
         const status = result?.status;
-        if (status && (status === 'TERMINATED' || status === 'INVALIDATED' || status === 'COMPLETED')) {
+        if (status && (status === 'TERMINATED' || status === 'INVALIDATED' || status === 'COMPLETED' || status === 'REJECTED')) {
           onStatusChange?.({ status, rejectionReason: result?.rejectionReason || result?.reason || '' });
           if (heartbeatIntervalRef.current) {
             clearInterval(heartbeatIntervalRef.current);
             heartbeatIntervalRef.current = null;
           }
         }
-      } catch {
+      } catch (err) {
+        // Distinguish auth/server errors from real network failures.
+        // A 401/403 means the session token is invalid or the session was
+        // terminated — surface the terminal status instead of "Network Unstable".
+        // A 400 means the session is no longer active (rejected, invalidated,
+        // completed, etc.) — also surface as terminal rather than "Network Unstable".
+        const status = err?.response?.status;
+        if (status === 401 || status === 403 || status === 400) {
+          // Try to extract the actual rejection reason from the response body
+          const body = err?.response?.data;
+          const reason = body?.rejectionReason || body?.reason || body?.message || 'Session ended by faculty';
+          onStatusChange?.({
+            status: 'TERMINATED',
+            rejectionReason: reason,
+          });
+          if (heartbeatIntervalRef.current) {
+            clearInterval(heartbeatIntervalRef.current);
+            heartbeatIntervalRef.current = null;
+          }
+          return;
+        }
         failCount++;
         if (failCount >= 3) {
           onWarning?.({ event: 'WARNING', warningType: 'NETWORK_UNSTABLE', message: 'Network unstable.', timestamp: new Date().toISOString() });
@@ -652,13 +672,23 @@ track.addEventListener('unmute', () => {
       || event === 'REATTEMPT_ALLOWED'
       || (event === 'OVERRIDE_UPDATED'
         && (data?.rejoinAllowed === true || data?.decision === 'ALLOW_REATTEMPT'));
-    if (event === 'WARNING') {
+    if (event === 'WARNING' || event === 'SESSION_WARNING') {
       onWarning?.(data);
+    } else if (event === 'FLAGGED') {
+      onWarning?.({ ...data, warningType: 'INSTRUCTOR_FLAG' });
     } else if (event === 'VIOLATION' || event === 'VIOLATION_DETECTED') {
       onViolation?.(data);
     } else if (isUnblock) {
       setStatus('REJOIN_ALLOWED');
       onStatusChange?.(data);
+    } else if (event === 'REJECTED' || event === 'INVALIDATED' || event === 'TERMINATED_BY_INSTRUCTOR' || event === 'SESSION_TERMINATED') {
+      // Explicit terminal states from instructor actions — ensure student sees the
+      // actual terminal status immediately rather than relying on the generic path.
+      const terminalStatus = event === 'REJECTED' ? 'REJECTED'
+        : event === 'INVALIDATED' ? 'INVALIDATED'
+        : 'TERMINATED';
+      setStatus(terminalStatus);
+      onStatusChange?.({ ...data, status: terminalStatus });
     } else if (data.status) {
       setStatus(data.status);
       onStatusChange?.(data);

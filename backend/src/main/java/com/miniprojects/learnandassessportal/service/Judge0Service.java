@@ -99,13 +99,15 @@ public class Judge0Service {
             if (request.getStdin() != null && !request.getStdin().isEmpty()) {
                 body.put("stdin", Base64.getEncoder().encodeToString(request.getStdin().getBytes()));
             }
-            // Use isolate's native cgroup memory accounting. With both flags false
-            // Judge0 passes --cg + --cg-mem so isolate enforces resident-memory via
-            // cgroup v2 (works with the isolate 2.6 build running on our cgroup-v2
-            // host). If either flag were true, Judge0 would use --cg-mem's ulimit
-            // (-m / RLIMIT_AS) fallback instead, which JVM and V8 cannot honor.
-            body.put("enable_per_process_and_thread_time_limit", false);
-            body.put("enable_per_process_and_thread_memory_limit", false);
+            // Use ulimit-based resource limits (--cg-mem fallback) instead of
+            // cgroup accounting (--cg). The official Judge0 1.8.x image ships
+            // isolate 1.8.x which only supports cgroup v1 memory hierarchy
+            // (/sys/fs/cgroup/memory/), but modern hosts run cgroup v2, so
+            // --cg fails with "No such file or directory". Setting both flags
+            // to true makes Judge0 pass NO --cg flag; isolate falls back to
+            // ulimit -v / RLIMIT_AS which works everywhere.
+            body.put("enable_per_process_and_thread_time_limit", true);
+            body.put("enable_per_process_and_thread_memory_limit", true);
 
             String url = apiBaseUrl + "/submissions?base64_encoded=true&wait=true";
             String jsonBody = objectMapper.writeValueAsString(body);

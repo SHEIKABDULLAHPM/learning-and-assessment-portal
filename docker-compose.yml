@@ -256,6 +256,8 @@ services:
     privileged: true
     ports:
       - "2358:2358"
+    env_file:
+      - judge0/judge0.conf
     volumes:
       - ./judge0/judge0.conf:/judge0.conf:ro
     depends_on:
@@ -270,6 +272,8 @@ services:
     restart: unless-stopped
     command: ["./scripts/workers"]
     privileged: true
+    env_file:
+      - judge0/judge0.conf
     volumes:
       - ./judge0/judge0.conf:/judge0.conf:ro
     depends_on:

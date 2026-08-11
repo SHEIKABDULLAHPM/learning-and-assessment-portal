@@ -108,6 +108,7 @@ public class AssessmentService {
     private final UserRepository userRepository;
     private final ProctoringPolicyRepository proctoringPolicyRepository;
     private final ProctoringSessionRepository proctoringSessionRepository;
+    private final ProctoringViolationRepository proctoringViolationRepository;
     private final Judge0Service judge0Service;
     private final ObjectMapper objectMapper;
     private final SimpMessagingTemplate messagingTemplate;
@@ -968,6 +969,26 @@ public class AssessmentService {
         Long assessmentId = slot.getAssessment().getAssessmentId();
         Integer studentId = slot.getStudent().getUserId();
         AssessmentSlot.SlotStatus statusBeforeDelete = slot.getStatus();
+
+        // A slot is the parent record of the student's attempt for this assessment.
+        // When the slot is actively in use (student mid-exam / pending), tear down the
+        // related proctoring session first so the AI engine session is released, cached
+        // frames are dropped and the monitor surface reflects the cancellation.
+        if (ACTIVE_SLOT_STATUSES.contains(statusBeforeDelete)) {
+            proctoringService.syncActiveSessionToSlotStatus(
+                    assessmentId, studentId, AssessmentSlot.SlotStatus.CANCELLED);
+        }
+
+        // Cascade: every record directly tied to this booking/attempt is removed so no
+        // orphaned submissions, violations, results or monitoring sessions survive the
+        // deletion. Deleting the results also resets the student's attempt gate, so the
+        // student may re-book and reattempt per the assessment's attempt rules.
+        proctoringViolationRepository
+                .deleteBySession_Assessment_AssessmentIdAndSession_Student_UserId(assessmentId, studentId);
+        proctoringSessionRepository.deleteByAssessment_AssessmentIdAndStudent_UserId(assessmentId, studentId);
+        submissionRepository.deleteByAssessment_AssessmentIdAndStudent_UserId(assessmentId, studentId);
+        resultRepository.deleteByAssessment_AssessmentIdAndStudent_UserId(assessmentId, studentId);
+
         slotRepository.delete(slot);
 
         Assessment assessment = getAssessmentById(assessmentId);
@@ -981,20 +1002,11 @@ public class AssessmentService {
                 "ASSESSMENT_SLOT",
                 String.valueOf(slot.getSlotId()),
                 "SLOT_DELETED",
-                Map.of("status", statusBeforeDelete.name(), "studentId", studentId),
+                Map.of("status", statusBeforeDelete.name(), "studentId", studentId,
+                        "cascade", "submissions, results, violations, sessions"),
                 null,
                 null, null,
-                "Instructor deleted an assessment slot booking from the Student Allocations page");
-
-        // Deleting a slot that was actively in use (student mid-exam) must tear down the
-        // related proctoring session so no further evidence is captured and the monitor
-        // surface reflects the cancellation. Historical submissions, results and violations
-        // are intentionally preserved. pre-exam (BOOKED/CONFIRMED) and COMPLETED deletions
-        // do not touch an active session.
-        if (ACTIVE_SLOT_STATUSES.contains(statusBeforeDelete)) {
-            proctoringService.syncActiveSessionToSlotStatus(
-                    assessmentId, studentId, AssessmentSlot.SlotStatus.CANCELLED);
-        }
+                "Instructor deleted an assessment slot booking and its related attempt data");
     }
 
     /**
