@@ -143,12 +143,12 @@ export default function AssessmentResultsPage() {
                       <div className="flex items-center gap-2">
                         <div className="h-8 w-8 rounded-full bg-indigo-100 flex items-center justify-center">
                           <span className="text-xs font-semibold text-indigo-600">
-                            {(r.studentName || r.studentEmail || 'S').charAt(0).toUpperCase()}
-                          </span>
-                        </div>
-                        <div>
-                          <p className="text-sm font-medium text-gray-900">{r.studentName || 'Student'}</p>
-                          <p className="text-xs text-gray-400">{r.studentEmail}</p>
+                             {(r.student?.fullName || r.student?.email || 'S').charAt(0).toUpperCase()}
+                           </span>
+                         </div>
+                         <div>
+                           <p className="text-sm font-medium text-gray-900">{r.student?.fullName || 'Student'}</p>
+                           <p className="text-xs text-gray-400">{r.student?.email}</p>
                         </div>
                       </div>
                     </td>
