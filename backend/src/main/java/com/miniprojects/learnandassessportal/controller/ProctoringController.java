@@ -88,6 +88,17 @@ public class ProctoringController {
         return ResponseEntity.ok(proctoringService.getMyActiveSession(assessmentId, userDetails.getUsername()));
     }
 
+    @GetMapping("/assessments/{assessmentId}/blocked")
+    public ResponseEntity<Map<String, Object>> isStudentBlockedForAssessment(
+            @PathVariable Long assessmentId,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        if (userDetails == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        }
+        boolean blocked = proctoringService.isStudentBlockedForAssessment(assessmentId, userDetails.getUsername());
+        return ResponseEntity.ok(Map.of("blocked", blocked));
+    }
+
     @GetMapping("/integration/health")
     @PreAuthorize("hasAnyRole('INSTRUCTOR','ADMIN')")
     public ResponseEntity<Map<String, Object>> getIntegrationHealth() {
@@ -166,6 +177,18 @@ public class ProctoringController {
     }
 
     // ─── Monitoring ───────────────────────────────────────────────
+
+    @GetMapping("/sessions/{sessionId}/latest-frame")
+    public ResponseEntity<Map<String, String>> getLatestWebcamFrame(
+            @PathVariable String sessionId,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        if (userDetails == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        }
+        Map<String, String> result = proctoringService.getLatestWebcamFrame(sessionId, userDetails.getUsername());
+        if (result.isEmpty()) return ResponseEntity.noContent().build();
+        return ResponseEntity.ok(result);
+    }
 
     @GetMapping("/sessions/monitor")
     @PreAuthorize("hasAnyRole('INSTRUCTOR','ADMIN')")

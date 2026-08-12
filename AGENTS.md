@@ -7,6 +7,7 @@
 
 ## Admin Credentials
 - `admin@example.com` / `Admin123` — 15 min access token; re-login if 403 appears (login uses email, not authId).
+- `instructor@example.com` / `Testpass1` — instructor account (user id 2, owns assessment 1). Reset during RBAC verification.
 
 ## Completed Work
 
@@ -414,3 +415,16 @@
   - `enforceWebcamStaleness()` — if an AI-proctored IN_PROGRESS/RECONNECTED session with webcam monitoring enabled has had no AI frame for `WEBCAM_STALE_THRESHOLD_SECONDS` (6), flips `webcamReady=false` and records a single `CAMERA_DISCONNECTED` MEDIUM violation per episode (cooldown map `lastWebcamDisconnectAt`); auto-recovers to `webcamReady=true` when frames resume.
   - Wired into `getLatestWebcamFrame()` (now `@Transactional`) and `getMonitorSessions()` so the instructor monitor reflects the real state. `recordMediaViolation()` reuses `applyRiskAndCounters`/`enforceImmediateTerminationOnDetectedViolations` (MEDIUM → no direct termination; risk/counters still escalate).
   - Frontend reports `webcamReady` truth via `/media-status` (already persisted by `updateMediaStatus` handler).
+
+### RBAC Verification — Cross-Level Enforcement + `latest-frame` Isolation Fix
+- **Goal**: verify that Admin/Instructor/Student roles enforce correct access, no role exceeds its permissions, and cross-level changes are properly correlated. Build verified (`docker compose build backend` BUILD SUCCESS), redeployed (`lap-backend` recreated, healthy).
+- **`latest-frame` isolation gap fixed** — `ProctoringController.getLatestWebcamFrame(sessionId)` previously lacked `@AuthenticationPrincipal UserDetails` and the service method (`ProctoringService.java:1961`) read frames from cache with no ownership check. Any authenticated instructor/admin could view live webcam/screen frames of another instructor's assessment session. Now: controller passes `userDetails.getUsername()` to service; service loads `ProctoringSession` via `sessionRepository.findBySessionId`, calls `findFacultyByEmail(instructorEmail)` (403 if not INSTRUCTOR/ADMIN) then `assertFacultyAccessToAssessment(session.getAssessment().getAssessmentId(), instructorEmail)` (403 if not owner + not ADMIN). Pattern matches `warnStudent`, `getSessionLogs`, etc.
+- **Live probe matrix** (4 accounts: admin@example.com, instructor@example.com/owner, rbac.other@bitsathy.ac.in/non-owner, rbac.student@bitsathy.ac.in/student):
+  - **Student blocked from**: `/admin/users` (403), `/instructor/dashboard/stats` (403), `/proctoring/sessions/monitor` (403), `/sessions/*/latest-frame` (403), `/sessions/*/logs` (403), `/assessments/1/result-settings` (403), `/assessments/1/proctoring-policy/state` (403), `PUT /assessments/1/proctoring-policy` (403).
+  - **Student allowed**: `GET /assessments/1/proctoring-policy` (200 — needed for exam setup), `GET /courses` (200 — browse enrollments).
+  - **Instructor-owner allowed**: `/instructor/dashboard/stats` (200), `/proctoring/sessions/monitor?assessmentId=1` (200), `/sessions/*/latest-frame` (204 — empty cache on terminated session), `/sessions/*/logs` (200), `/assessments/1/result-settings` (200), `/assessments/1/proctoring-policy/state` (200), `PUT /assessments/1/proctoring-policy` (400 — body validation before owner check).
+  - **Instructor-owner blocked from**: `/admin/users` (403), `POST /courses` (403 — ADMIN-only).
+  - **Instructor-non-owner blocked from**: `/sessions/*/latest-frame` (403 — new check), `/sessions/*/logs` (403), `/assessments/1/result-settings` (403), `/assessments/1/proctoring-policy/state` (403), `PUT /assessments/1/proctoring-policy` (400 then 403 on valid body). Monitor without assessmentId → 200 + empty list (scoped to their sessions only).
+  - **Admin allowed**: all endpoints 200.
+- **Verified ownership boundaries**: `assertAssessmentOwner` (result-settings, policy/state, policy PUT, latest-frame, logs), `assertCourseOwner` (modules, lessons, quizzes), `assertModuleOwner` (quizzes), `assertFacultyAccessToAssessment` (latest-frame, logs, monitor with assessmentId) — all correct.
+- Frontend route guards (`ProtectedRoute.jsx` allowedRoles + `AppRoutes.jsx` wrapping) verified correct — SPA returns 200 for all routes (index.html), client-side redirects by role. Test accounts cleaned up.

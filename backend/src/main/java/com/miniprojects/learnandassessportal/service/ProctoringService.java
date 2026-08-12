@@ -152,6 +152,7 @@ public class ProctoringService {
             "POLICY_MAX_VIOLATIONS_REACHED",
             "TAB_SWITCH_LIMIT_REACHED");
     private static final String INSTRUCTOR_REJOIN_ALLOWED_REASON = "INSTRUCTOR_REJOIN_ALLOWED";
+    private static final String REATTEMPT_ALLOWED_REASON = "REATTEMPT_ALLOWED";
     private static final Set<String> INSTRUCTOR_VISIBLE_TERMINATION_REASONS = REJOIN_BLOCK_TERMINATION_REASONS;
     private static final Set<String> AUTO_TERMINATION_EXCLUDED_VIOLATIONS = Set.of(
             "AI_SERVICE_UNAVAILABLE",
@@ -1592,8 +1593,7 @@ public class ProctoringService {
             row.put("studentName", session.getStudent() == null ? "Unknown" : session.getStudent().getFullName());
             row.put("status", status);
             row.put("rejectionReason", session.getRejectionReason());
-            String normalizedReason = normalizePolicyReason(session.getRejectionReason());
-            row.put("blocked", normalizedReason != null && REJOIN_BLOCK_TERMINATION_REASONS.contains(normalizedReason));
+            row.put("blocked", isRejoinBlockedTermination(session));
             row.put("totalViolations", sessionViolations);
             row.put("totalWarnings", sessionWarnings);
             row.put("riskScore", sessionRisk);
@@ -1814,11 +1814,7 @@ public class ProctoringService {
                     .findByAssessment_AssessmentIdOrderByStartedAtDesc(session.getAssessment().getAssessmentId())
                     .stream()
                     .filter(s -> Objects.equals(s.getStudent().getUserId(), session.getStudent().getUserId()))
-                    .filter(s -> s.getStatus() == ProctoringSession.SessionStatus.TERMINATED)
-                    .filter(s -> {
-                            String r = normalizePolicyReason(s.getRejectionReason());
-                            return r != null && REJOIN_BLOCK_TERMINATION_REASONS.contains(r);
-                        })
+                    .filter(this::isRejoinBlockedTermination)
                     .toList();
 
             for (ProctoringSession blocked : blockedSessions) {
@@ -1957,6 +1953,26 @@ public class ProctoringService {
                 null,
                 null,
                 reason);
+        return payload;
+    }
+
+    // ─── Frame Cache Methods (Faculty Live Feed) ──────────────────────
+
+    public Map<String, String> getLatestWebcamFrame(String sessionId, String instructorEmail) {
+        findFacultyByEmail(instructorEmail);
+
+        ProctoringSession session = sessionRepository.findBySessionId(sessionId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Session not found"));
+        assertFacultyAccessToAssessment(session.getAssessment().getAssessmentId(), instructorEmail);
+
+        String frame = frameCacheService.getWebcamFrame(sessionId);
+        String screenFrame = frameCacheService.getScreenFrame(sessionId);
+        if (frame == null && screenFrame == null) return Map.of();
+
+        Map<String, String> payload = new HashMap<>();
+        payload.put("sessionId", sessionId);
+        if (frame != null) payload.put("frame", frame);
+        if (screenFrame != null) payload.put("screenFrame", screenFrame);
         return payload;
     }
 
@@ -2292,7 +2308,7 @@ public class ProctoringService {
         if (blocked) {
             throw new ResponseStatusException(
                     HttpStatus.FORBIDDEN,
-                    "Assessment has already ended due to a violation. Rejoining is not allowed.");
+                    "Your assessment session was ended by an instructor. A reattempt must be granted before you can start again.");
         }
     }
 
@@ -2349,12 +2365,48 @@ public class ProctoringService {
     }
 
     private boolean isRejoinBlockedTermination(ProctoringSession session) {
-        if (session == null || session.getStatus() != ProctoringSession.SessionStatus.TERMINATED) {
+        if (session == null) {
             return false;
         }
 
-        String normalizedReason = normalizePolicyReason(session.getRejectionReason());
-        return normalizedReason != null && REJOIN_BLOCK_TERMINATION_REASONS.contains(normalizedReason);
+        String normalized = normalizePolicyReason(session.getRejectionReason());
+
+        // If the instructor has explicitly allowed a rejoin or a reattempt, the
+        // terminal session never locks the student out.
+        if (INSTRUCTOR_REJOIN_ALLOWED_REASON.equalsIgnoreCase(normalized)
+                || REATTEMPT_ALLOWED_REASON.equalsIgnoreCase(normalized)) {
+            return false;
+        }
+
+        // A REJECTED session is always an instructor rejection (the only place
+        // status is set to REJECTED is rejectSession). It must lock the student
+        // out by default until reattempt is granted.
+        if (session.getStatus() == ProctoringSession.SessionStatus.REJECTED) {
+            return true;
+        }
+
+        // An instructor TERMINATED session without a recorded reason locks the
+        // student out by default. Otherwise only configured rejoin-blocking
+        // termination reasons lock the student out (e.g. NEW_SESSION_STARTED from
+        // single-device enforcement is intentionally non-blocking).
+        if (session.getStatus() == ProctoringSession.SessionStatus.TERMINATED) {
+            if (normalized == null) return true;
+            return REJOIN_BLOCK_TERMINATION_REASONS.contains(normalized);
+        }
+
+        // Non-terminal statuses: block only when a rejoin-blocking reason is present.
+        return normalized != null && REJOIN_BLOCK_TERMINATION_REASONS.contains(normalized);
+    }
+
+    @Transactional(readOnly = true)
+    public boolean isStudentBlockedForAssessment(Long assessmentId, String studentEmail) {
+        if (assessmentId == null || studentEmail == null) return false;
+        User student = findStudentByEmail(studentEmail);
+        Integer studentId = student.getUserId();
+        return sessionRepository.findByAssessment_AssessmentIdOrderByStartedAtDesc(assessmentId)
+                .stream()
+                .filter(s -> Objects.equals(s.getStudent().getUserId(), studentId))
+                .anyMatch(this::isRejoinBlockedTermination);
     }
 
     private ProctoringSession terminateSessionWithReason(ProctoringSession session, String reason, String event) {
@@ -2594,8 +2646,7 @@ public class ProctoringService {
         Map<String, Object> payload = new HashMap<>();
         Map<String, Object> monitoringPolicy = buildMonitoringPolicyPayload(session);
         String rejectionReason = session.getRejectionReason();
-        String normalizedReason = normalizePolicyReason(rejectionReason);
-        boolean blocked = normalizedReason != null && REJOIN_BLOCK_TERMINATION_REASONS.contains(normalizedReason);
+        boolean blocked = isRejoinBlockedTermination(session);
 
         payload.put("event", event);
         payload.put("eventType", "SESSION_STATUS_CHANGE");
