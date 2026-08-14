@@ -7,6 +7,7 @@ import com.miniprojects.learnandassessportal.repository.AssessmentResultReposito
 import com.miniprojects.learnandassessportal.repository.AssessmentSlotRepository;
 import com.miniprojects.learnandassessportal.repository.AssessmentSubmissionRepository;
 import com.miniprojects.learnandassessportal.repository.CourseRepository;
+import com.miniprojects.learnandassessportal.repository.CourseEnrollmentRepository;
 import com.miniprojects.learnandassessportal.repository.ModuleRepository;
 import com.miniprojects.learnandassessportal.repository.ProctoringSessionRepository;
 import com.miniprojects.learnandassessportal.repository.ProctoringViolationRepository;
@@ -31,6 +32,7 @@ public class CourseService {
     private final CourseRepository courseRepository;
     private final UserRepository userRepository;
     private final ModuleRepository moduleRepository;
+    private final CourseEnrollmentRepository courseEnrollmentRepository;
     private final QuizRepository quizRepository;
     private final QuizAttemptRepository quizAttemptRepository;
     private final AssessmentRepository assessmentRepository;
@@ -92,6 +94,8 @@ public class CourseService {
         quizAttemptRepository.deleteByQuiz_Module_Course_CourseId(courseId);
         quizRepository.deleteByModule_Course_CourseId(courseId);
         moduleRepository.deleteByCourse_CourseId(courseId);
+
+        courseEnrollmentRepository.deleteByCourse_CourseId(courseId);
 
         courseRepository.delete(existingCourse);
     }

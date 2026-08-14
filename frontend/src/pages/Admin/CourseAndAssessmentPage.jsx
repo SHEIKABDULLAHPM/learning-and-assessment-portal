@@ -21,22 +21,46 @@ export default function CourseAndAssessmentPage() {
 
   // Assessment form
   const [assessForm, setAssessForm] = useState({
-    title: '', description: '', courseId: '', scheduledAt: '', durationMinutes: 60, totalSlots: 30
+    title: '', description: '', courseId: '', categoryId: '', typeId: '', scheduledAt: '', durationMinutes: 60, totalSlots: 30
   });
+  const [categories, setCategories] = useState([]);
+  const [typesForCategory, setTypesForCategory] = useState([]);
 
   useEffect(() => { fetchData(); }, []);
+
+  // Load the subtype list whenever the selected category changes (modal open).
+  useEffect(() => {
+    if (!assessForm.categoryId) {
+      setTypesForCategory([]);
+      if (assessForm.typeId) setAssessForm((p) => ({ ...p, typeId: '' }));
+      return;
+    }
+    let cancelled = false;
+    axios
+      .get(`/assessments/categories/${assessForm.categoryId}/types/enabled`)
+      .then((res) => {
+        if (!cancelled) setTypesForCategory(res.data || []);
+      })
+      .catch(() => {
+        if (!cancelled) setTypesForCategory([]);
+      });
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [assessForm.categoryId]);
 
   const fetchData = async () => {
     try {
       setLoading(true);
-      const [coursesRes, assessmentsRes, instructorsRes] = await Promise.all([
+      const [coursesRes, assessmentsRes, instructorsRes, categoriesRes] = await Promise.all([
         axios.get('/courses'),
         axios.get('/assessments'),
         axios.get('/admin/instructors'),
+        axios.get('/assessments/categories/enabled'),
       ]);
       setCourses(coursesRes.data);
       setAssessments(assessmentsRes.data);
       setInstructors(instructorsRes.data);
+      setCategories(categoriesRes.data || []);
     } catch {
       toast.error('Failed to load data');
     } finally {
@@ -103,7 +127,7 @@ export default function CourseAndAssessmentPage() {
   const openAssessCreate = () => {
     setModalType('assessment');
     setEditing(null);
-    setAssessForm({ title: '', description: '', courseId: '', scheduledAt: '', durationMinutes: 60, totalSlots: 30 });
+    setAssessForm({ title: '', description: '', courseId: '', categoryId: '', typeId: '', scheduledAt: '', durationMinutes: 60, totalSlots: 30 });
     setShowModal(true);
   };
 
@@ -114,6 +138,8 @@ export default function CourseAndAssessmentPage() {
       title: a.title,
       description: a.description || '',
       courseId: a.course?.courseId || '',
+      categoryId: a.category?.categoryId ? String(a.category.categoryId) : '',
+      typeId: a.type?.typeId ? String(a.type.typeId) : '',
       scheduledAt: a.scheduledAt ? a.scheduledAt.slice(0, 16) : '',
       durationMinutes: a.durationMinutes || 60,
       totalSlots: a.totalSlots || 30,
@@ -123,10 +149,16 @@ export default function CourseAndAssessmentPage() {
 
   const handleAssessSave = async () => {
     if (!assessForm.title.trim() || !assessForm.courseId) { toast.error('Title and course are required'); return; }
+    if (!assessForm.categoryId || !assessForm.typeId) {
+      toast.error('Category and subtype are required for the assessment');
+      return;
+    }
     const body = {
       title: assessForm.title,
       description: assessForm.description,
       courseId: Number(assessForm.courseId),
+      categoryId: Number(assessForm.categoryId),
+      typeId: Number(assessForm.typeId),
       scheduledAt: assessForm.scheduledAt || new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 16),
       durationMinutes: Number(assessForm.durationMinutes),
       totalSlots: Number(assessForm.totalSlots),
@@ -281,6 +313,8 @@ export default function CourseAndAssessmentPage() {
               <th className="text-left px-6 py-3 text-xs font-medium text-gray-500 uppercase">ID</th>
               <th className="text-left px-6 py-3 text-xs font-medium text-gray-500 uppercase">Title</th>
               <th className="text-left px-6 py-3 text-xs font-medium text-gray-500 uppercase">Course</th>
+              <th className="text-left px-6 py-3 text-xs font-medium text-gray-500 uppercase">Category</th>
+              <th className="text-left px-6 py-3 text-xs font-medium text-gray-500 uppercase">Subtype</th>
               <th className="text-left px-6 py-3 text-xs font-medium text-gray-500 uppercase">Instructor</th>
               <th className="text-left px-6 py-3 text-xs font-medium text-gray-500 uppercase">Duration</th>
               <th className="text-left px-6 py-3 text-xs font-medium text-gray-500 uppercase">Status</th>
@@ -297,6 +331,20 @@ export default function CourseAndAssessmentPage() {
                   {a.description && <p className="text-xs text-gray-400 mt-0.5 truncate max-w-xs">{a.description}</p>}
                 </td>
                 <td className="px-6 py-4 text-sm text-gray-600">{a.course?.title || '—'}</td>
+                <td className="px-6 py-4">
+                  {a.category ? (
+                    <span className="inline-flex px-2 py-1 text-xs font-medium bg-blue-50 text-blue-700 rounded-full">{a.category.name}</span>
+                  ) : (
+                    <span className="text-gray-400">—</span>
+                  )}
+                </td>
+                <td className="px-6 py-4">
+                  {a.type ? (
+                    <span className="inline-flex px-2 py-1 text-xs font-medium bg-indigo-50 text-indigo-700 rounded-full">{a.type.name}</span>
+                  ) : (
+                    <span className="text-gray-400">—</span>
+                  )}
+                </td>
                 <td className="px-6 py-4 text-sm text-gray-600">{a.instructor?.fullName || 'Unassigned'}</td>
                 <td className="px-6 py-4 text-sm text-gray-600">{a.durationMinutes} min</td>
                 <td className="px-6 py-4"><span className={getStatusBadge(a.status)}>{a.status}</span></td>
@@ -334,7 +382,7 @@ export default function CourseAndAssessmentPage() {
               </tr>
             ))}
             {assessments.length === 0 && (
-              <tr><td colSpan={8} className="text-center py-8 text-gray-500">No assessments yet</td></tr>
+              <tr><td colSpan={10} className="text-center py-8 text-gray-500">No assessments yet</td></tr>
             )}
           </tbody>
         </table>
@@ -408,6 +456,37 @@ export default function CourseAndAssessmentPage() {
                     >
                       <option value="">Select course...</option>
                       {courses.map((c) => <option key={c.courseId} value={c.courseId}>{c.title}</option>)}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700 mb-1">Category *</label>
+                    <select
+                      value={assessForm.categoryId}
+                      onChange={(e) => {
+                        const categoryId = e.target.value;
+                        const typeStillValid = typesForCategory.some((t) => String(t.typeId) === assessForm.typeId);
+                        setAssessForm((p) => ({
+                          ...p,
+                          categoryId,
+                          typeId: typeStillValid ? p.typeId : '',
+                        }));
+                      }}
+                      className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-purple-500 focus:border-purple-500 outline-none"
+                    >
+                      <option value="">Select category...</option>
+                      {categories.map((c) => <option key={c.categoryId} value={c.categoryId}>{c.name}</option>)}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700 mb-1">Subtype *</label>
+                    <select
+                      value={assessForm.typeId}
+                      onChange={(e) => setAssessForm((p) => ({ ...p, typeId: e.target.value }))}
+                      className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-purple-500 focus:border-purple-500 outline-none"
+                      disabled={!assessForm.categoryId}
+                    >
+                      <option value="">{assessForm.categoryId ? 'Select subtype...' : 'Select a category first'}</option>
+                      {typesForCategory.map((t) => <option key={t.typeId} value={t.typeId}>{t.name}</option>)}
                     </select>
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">

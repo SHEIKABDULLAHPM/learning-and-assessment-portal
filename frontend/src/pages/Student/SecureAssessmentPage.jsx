@@ -24,8 +24,10 @@ import {
   User,
   GraduationCap,
   ListChecks,
+  Terminal,
   ShieldCheck,
   Clock,
+  Layers,
 } from "lucide-react";
 import Editor from "@monaco-editor/react";
 import { useAuth } from "../../hooks/useAuth";
@@ -39,6 +41,9 @@ import {
   runAssessmentCode,
   submitAssessmentCode,
   finishAssessment,
+  saveMcqAnswer,
+  saveScriptAnswer,
+  stopLinuxEnvironment,
 } from "../../features/assessment/assessmentService";
 import { getProfile } from "../../features/user/userService";
 import { POPULAR_LANGUAGES } from "../../features/coding/codeService";
@@ -56,6 +61,8 @@ import ExamTimer from "../../components/assessment/ExamTimer";
 import AssessmentQuestionPanel from "../../components/assessment/AssessmentQuestionPanel";
 import AssessmentOutputPanel from "../../components/assessment/AssessmentOutputPanel";
 import QuestionNavigator from "../../components/assessment/QuestionNavigator";
+import McqAnswerPanel from "../../components/assessment/McqAnswerPanel";
+import LinuxTerminalPanel from "../../components/assessment/LinuxTerminalPanel";
 import toast from "react-hot-toast";
 import { cn } from "../../lib/utils";
 import { assetUrl } from "../../lib/assets";
@@ -132,6 +139,8 @@ export default function SecureAssessmentPage() {
   const [navigatorOpen, setNavigatorOpen] = useState(false);
   const [bookmarkSet, setBookmarkSet] = useState(new Set());
   const [reviewSet, setReviewSet] = useState(new Set());
+  const [visitedSet, setVisitedSet] = useState(new Set());
+  const [skippedSet, setSkippedSet] = useState(new Set());
   const [editorTheme, setEditorTheme] = useState(() => {
     try {
       return localStorage.getItem(EDITOR_THEME_KEY) || "light";
@@ -522,6 +531,8 @@ export default function SecureAssessmentPage() {
   const [langMap, setLangMap] = useState({});
   const [testResults, setTestResults] = useState({});
   const [submittedQuestions, setSubmittedQuestions] = useState(new Set());
+  const [mcqAnswers, setMcqAnswers] = useState({});
+  const [scriptAnswers, setScriptAnswers] = useState({});
   const [leftWidth, setLeftWidth] = useState(40);
   const [outputHeight, setOutputHeight] = useState(32);
 
@@ -542,7 +553,11 @@ export default function SecureAssessmentPage() {
             ),
             bookmarkSet: [...bookmarkSet],
             reviewSet: [...reviewSet],
+            visitedSet: [...visitedSet],
+            skippedSet: [...skippedSet],
             activeQuestionIdx,
+            mcqAnswers,
+            scriptAnswers,
           }),
         );
         setSaveStatus("saved");
@@ -554,7 +569,7 @@ export default function SecureAssessmentPage() {
       if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [codeMap, langMap, bookmarkSet, reviewSet, activeQuestionIdx]);
+  }, [codeMap, langMap, bookmarkSet, reviewSet, visitedSet, skippedSet, activeQuestionIdx]);
 
   // Flush the in-memory draft synchronously if the tab is closed/refreshed so
   // the debounced auto-save never loses the last keystrokes.
@@ -570,7 +585,11 @@ export default function SecureAssessmentPage() {
             ),
             bookmarkSet: [...bookmarkSet],
             reviewSet: [...reviewSet],
+            visitedSet: [...visitedSet],
+            skippedSet: [...skippedSet],
             activeQuestionIdx,
+            mcqAnswers,
+            scriptAnswers,
           }),
         );
       } catch {}
@@ -578,7 +597,7 @@ export default function SecureAssessmentPage() {
     window.addEventListener("beforeunload", flush);
     return () => window.removeEventListener("beforeunload", flush);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [codeMap, langMap, bookmarkSet, reviewSet, activeQuestionIdx]);
+  }, [codeMap, langMap, bookmarkSet, reviewSet, visitedSet, skippedSet, activeQuestionIdx]);
 
   useEffect(() => {
     try {
@@ -596,6 +615,14 @@ export default function SecureAssessmentPage() {
       }
       if (Array.isArray(draft.bookmarkSet)) setBookmarkSet(new Set(draft.bookmarkSet));
       if (Array.isArray(draft.reviewSet)) setReviewSet(new Set(draft.reviewSet));
+      if (Array.isArray(draft.visitedSet)) setVisitedSet(new Set(draft.visitedSet));
+      if (Array.isArray(draft.skippedSet)) setSkippedSet(new Set(draft.skippedSet));
+      if (draft.mcqAnswers && typeof draft.mcqAnswers === "object") {
+        setMcqAnswers(draft.mcqAnswers);
+      }
+      if (draft.scriptAnswers && typeof draft.scriptAnswers === "object") {
+        setScriptAnswers(draft.scriptAnswers);
+      }
       if (typeof draft.activeQuestionIdx === "number") {
         setActiveQuestionIdx(draft.activeQuestionIdx);
         setMaxReachedQuestionIdx(draft.activeQuestionIdx);
@@ -729,6 +756,76 @@ export default function SecureAssessmentPage() {
       toast.error(e.response?.data?.message || "Submission failed"),
   });
 
+  const parseQuestionOptions = (q) => {
+    if (!q?.optionsJson) return [];
+    try {
+      const parsed = JSON.parse(q.optionsJson);
+      return Array.isArray(parsed) ? parsed.map(String) : [];
+    } catch {
+      return [];
+    }
+  };
+
+  const mcqAnswerMutation = useMutation({
+    mutationFn: ({ questionId, selectedOption }) =>
+      saveMcqAnswer(Number(assessmentId), questionId, selectedOption),
+    onSuccess: (data, variables) => {
+      setMcqAnswers((prev) => {
+        const next = { ...prev };
+        if (data.selectedOption) {
+          next[variables.questionId] = data.selectedOption;
+        } else {
+          delete next[variables.questionId];
+        }
+        return next;
+      });
+      setSubmittedQuestions((prev) => {
+        const next = new Set(prev);
+        if (data.selectedOption) next.add(variables.questionId);
+        else next.delete(variables.questionId);
+        return next;
+      });
+      setSkippedSet((prev) => {
+        if (!data.selectedOption || !prev.has(variables.questionId)) return prev;
+        const next = new Set(prev);
+        next.delete(variables.questionId);
+        return next;
+      });
+    },
+    onError: (e) =>
+      toast.error(e.response?.data?.message || "Failed to save answer"),
+  });
+
+  const scriptAnswerMutation = useMutation({
+    mutationFn: ({ questionId, script }) =>
+      saveScriptAnswer(Number(assessmentId), questionId, script),
+    onSuccess: (data, variables) => {
+      setScriptAnswers((prev) => {
+        const next = { ...prev };
+        if (data.script) {
+          next[variables.questionId] = data.script;
+        } else {
+          delete next[variables.questionId];
+        }
+        return next;
+      });
+      setSubmittedQuestions((prev) => {
+        const next = new Set(prev);
+        if (data.script) next.add(variables.questionId);
+        else next.delete(variables.questionId);
+        return next;
+      });
+      setSkippedSet((prev) => {
+        if (!data.script || !prev.has(variables.questionId)) return prev;
+        const next = new Set(prev);
+        next.delete(variables.questionId);
+        return next;
+      });
+    },
+    onError: (e) =>
+      toast.error(e.response?.data?.message || "Failed to save answer"),
+  });
+
   const finishMutation = useMutation({
     mutationFn: () => finishAssessment(assessmentId, user.userId),
     onSuccess: async () => {
@@ -774,7 +871,9 @@ export default function SecureAssessmentPage() {
       questionId: currentQuestionId,
       userId: user.userId,
       sourceCode: codeMap[key],
-      language: langMap[currentQuestionId]?.id || "java",
+      // Send the language shown in the dropdown (already filtered to permitted compilers),
+      // never a stale default like java for an assessment that does not allow it.
+      language: currentLang.id,
     });
   };
 
@@ -791,7 +890,7 @@ export default function SecureAssessmentPage() {
           questionId: currentQuestionId,
           userId: user.userId,
           sourceCode: codeMap[key],
-          language: langMap[currentQuestionId]?.id || "java",
+          language: currentLang.id,
         });
   };
 
@@ -818,8 +917,12 @@ export default function SecureAssessmentPage() {
   };
 
   const handleFinish = () => {
-    if (submittedQuestions.size === 0) {
-      toast.error("Submit at least one question first.");
+    if (
+      submittedQuestions.size === 0 &&
+      Object.keys(mcqAnswers).length === 0 &&
+      Object.keys(scriptAnswers).length === 0
+    ) {
+      toast.error("Answer at least one question first.");
       return;
     }
     setFinishConfirmText("");
@@ -901,8 +1004,55 @@ export default function SecureAssessmentPage() {
         if (qid) set.add(qid);
       }
     });
+    Object.keys(mcqAnswers).forEach((qid) => set.add(qid));
+    Object.keys(scriptAnswers).forEach((qid) => set.add(qid));
     return set;
-  }, [codeMap, submittedQuestions]);
+  }, [codeMap, submittedQuestions, mcqAnswers, scriptAnswers]);
+
+  // Mark the active question as viewed so the palette can distinguish
+  // "Not Viewed" from "Viewed but unanswered".
+  useEffect(() => {
+    const qid = questions[activeQuestionIdx]?.questionId;
+    if (!qid) return;
+    setVisitedSet((prev) => (prev.has(qid) ? prev : new Set([...prev, qid])));
+  }, [activeQuestionIdx, questions]);
+
+  // ─── Sections: group questions by their section name ──────────────
+  const sections = useMemo(() => {
+    const names = [];
+    questions.forEach((q) => {
+      const name = q?.sectionName || assessment?.type?.name || "Section 1";
+      if (!names.includes(name)) names.push(name);
+    });
+    return names.length > 0 ? names : ["Section 1"];
+  }, [questions, assessment?.type?.name]);
+
+  const [activeSection, setActiveSection] = useState(null);
+
+  const handleSectionChange = useCallback(
+    (name) => {
+      setActiveSection(name);
+      const idx = questions.findIndex(
+        (q) => (q?.sectionName || assessment?.type?.name || "Section 1") === name,
+      );
+      if (idx >= 0) navigateQuestion(idx);
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [questions, assessment?.type?.name],
+  );
+
+  // Only the compilers the instructor/admin permitted are shown to the student.
+  const permittedLanguages = useMemo(() => {
+    const raw = assessment?.allowedCompilers;
+    if (!raw) return POPULAR_LANGUAGES;
+    const allowed = raw
+      .split(",")
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean);
+    if (allowed.length === 0 || allowed.includes("mcq")) return POPULAR_LANGUAGES;
+    const filtered = POPULAR_LANGUAGES.filter((l) => allowed.includes(l.id));
+    return filtered.length > 0 ? filtered : POPULAR_LANGUAGES;
+  }, [assessment?.allowedCompilers]);
 
   if (loadingAssessment || loadingQuestions) {
     return (
@@ -915,9 +1065,68 @@ export default function SecureAssessmentPage() {
     );
   }
 
-  const currentLang = langMap[currentQuestionId] || POPULAR_LANGUAGES[0];
+  const currentLang =
+    langMap[currentQuestionId] &&
+    permittedLanguages.some((l) => l.id === langMap[currentQuestionId].id)
+      ? langMap[currentQuestionId]
+      : permittedLanguages[0];
   const currentCode = currentQuestionId
     ? codeMap[codeKey(currentQuestionId, currentLang)] || ""
+    : "";
+  const currentQuestionOptions = currentQuestionId
+    ? parseQuestionOptions(currentQuestion)
+    : [];
+  // Question panel selection is driven by the question/assessment type:
+  //  - MCQ question (has options)               -> McqAnswerPanel
+  //  - Linux/script assessment (no options)     -> ScriptAnswerPanel
+  //  - Coding assessment                        -> editor + output
+  const assessmentKind = (() => {
+    const cat = (assessment?.category?.name || "").toLowerCase();
+    const type = (assessment?.type?.name || "").toLowerCase();
+    if (
+      cat.includes("mcq") ||
+      cat.includes("objective") ||
+      cat.includes("multiple choice") ||
+      type.includes("mcq") ||
+      type.includes("objective") ||
+      type.includes("multiple choice")
+    )
+      return "mcq";
+    if (
+      cat.includes("linux") ||
+      type.includes("linux") ||
+      type.includes("command line") ||
+      type.includes("system administration")
+    )
+      return "linux";
+    return "coding";
+  })();
+
+  // Stop the shared Linux environment when leaving the exam page. The backend
+  // also cleans up on finishAssessment; this is a best-effort safety net.
+  useEffect(() => {
+    return () => {
+      if (assessmentKind === "linux" && assessmentId) {
+        stopLinuxEnvironment(Number(assessmentId)).catch(() => {});
+      }
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const questionKind = currentQuestionId
+    ? currentQuestionOptions.length > 0
+      ? "mcq"
+      : assessmentKind === "linux"
+        ? "script"
+        : "coding"
+    : "coding";
+  const isCurrentMcq = questionKind === "mcq";
+  const isCurrentScript = questionKind === "script";
+  const currentMcqAnswer = currentQuestionId
+    ? mcqAnswers[currentQuestionId]
+    : null;
+  const currentScriptAnswer = currentQuestionId
+    ? scriptAnswers[currentQuestionId] || ""
     : "";
   const currentResult = testResults[currentQuestionId];
   const isRunning = runMutation.isPending || submitMutation.isPending;
@@ -932,6 +1141,8 @@ export default function SecureAssessmentPage() {
   const unansweredCount = questions.filter(
     (q) => !answeredSet.has(q.questionId),
   ).length;
+
+  const assessmentTypeName = (assessment?.type?.name || "").toLowerCase();
 
   return (
     <DesktopOnlyGate>
@@ -1302,6 +1513,43 @@ export default function SecureAssessmentPage() {
         </div>
       )}
 
+      {sections.length > 1 && (
+        <div className="shrink-0 px-4 py-2 bg-white border-b border-gray-200 flex items-center gap-1.5 overflow-x-auto">
+          <Layers className="h-4 w-4 text-indigo-400 shrink-0" />
+          {sections.map((name) => {
+            const count = questions.filter(
+              (q) => (q?.sectionName || assessment?.type?.name || "Section 1") === name,
+            ).length;
+            const active =
+              name ===
+              (activeSection || currentQuestion?.sectionName || assessment?.type?.name || "Section 1");
+            return (
+              <button
+                key={name}
+                type="button"
+                onClick={() => handleSectionChange(name)}
+                className={cn(
+                  "shrink-0 inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold border transition-colors",
+                  active
+                    ? "bg-indigo-600 text-white border-indigo-600 shadow-sm"
+                    : "bg-white text-gray-600 border-gray-200 hover:border-indigo-300 hover:text-indigo-600",
+                )}
+              >
+                {name}
+                <span
+                  className={cn(
+                    "text-[10px] font-bold rounded-full px-1.5 py-0.5",
+                    active ? "bg-white/20 text-white" : "bg-gray-100 text-gray-500",
+                  )}
+                >
+                  {count}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+
       {aiProctoringEnabled && webcamReady && (
         <div className="fixed bottom-4 right-4 z-40 w-44 rounded-xl overflow-hidden bg-white border border-gray-200 shadow-xl pointer-events-none">
           <video
@@ -1424,7 +1672,23 @@ export default function SecureAssessmentPage() {
           className="h-full flex flex-col min-w-0"
           style={{ width: `${100 - leftWidth}%` }}
         >
-          {/* Editor toolbar */}
+          {/* Type label / editor toolbar (MCQ & script questions show a type chip instead) */}
+          {isCurrentScript ? (
+            <div className="flex items-center justify-between px-3 py-2 bg-white border-b border-gray-200 shrink-0">
+              <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-indigo-600">
+                <Terminal className="h-4 w-4" />
+                Linux Environment
+              </span>
+            </div>
+          ) : isCurrentMcq ? (
+            <div className="flex items-center justify-between px-3 py-2 bg-white border-b border-gray-200 shrink-0">
+              <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-indigo-600">
+                <ListChecks className="h-4 w-4" />
+                {currentQuestion?.multipleAnswer ? "Multiple Answer" : "Standard MCQ"}
+              </span>
+              {/* Save state + clear are rendered inside the answer panel */}
+            </div>
+          ) : (
           <div className="flex items-center justify-between px-3 py-2 bg-white border-b border-gray-200 shrink-0">
             <div className="flex items-center gap-2.5">
               <div className="flex items-center gap-2 text-gray-400">
@@ -1434,7 +1698,7 @@ export default function SecureAssessmentPage() {
                 <select
                   value={currentLang.id}
                   onChange={(e) => {
-                    const lang = POPULAR_LANGUAGES.find(
+                    const lang = permittedLanguages.find(
                       (l) => l.id === e.target.value,
                     );
                     if (lang) {
@@ -1451,7 +1715,7 @@ export default function SecureAssessmentPage() {
                   }}
                   className="appearance-none bg-slate-50 text-gray-700 text-xs font-semibold rounded-lg pl-3 pr-8 py-2 border border-gray-200 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 cursor-pointer"
                 >
-                  {POPULAR_LANGUAGES.map((l) => (
+                  {permittedLanguages.map((l) => (
                     <option key={l.id} value={l.id}>
                       {l.name}
                     </option>
@@ -1501,7 +1765,35 @@ export default function SecureAssessmentPage() {
               </button>
             </div>
           </div>
+          )}
 
+          {isCurrentScript ? (
+            <LinuxTerminalPanel
+              question={currentQuestion}
+              assessmentId={Number(assessmentId)}
+              value={currentScriptAnswer}
+              isSaving={scriptAnswerMutation.isPending}
+              onSave={(questionId, script) =>
+                scriptAnswerMutation.mutate({ questionId, script })
+              }
+              onClear={(questionId) =>
+                scriptAnswerMutation.mutate({ questionId, script: "" })
+              }
+            />
+          ) : isCurrentMcq ? (
+            <McqAnswerPanel
+              question={currentQuestion}
+              value={currentMcqAnswer}
+              isSaving={mcqAnswerMutation.isPending}
+              onSave={(questionId, selectedOption) =>
+                mcqAnswerMutation.mutate({ questionId, selectedOption })
+              }
+              onClear={(questionId) =>
+                mcqAnswerMutation.mutate({ questionId, selectedOption: "" })
+              }
+            />
+          ) : (
+          <>
           <div
             className="flex-1 min-h-0"
             style={{ height: `calc(${100 - outputHeight}% - 4px)` }}
@@ -1552,11 +1844,14 @@ export default function SecureAssessmentPage() {
               onSubmitMode={lastActionRef.current === "submit"}
             />
           </div>
+          </>
+          )}
         </div>
       </div>
 
       <QuestionNavigator
         open={navigatorOpen}
+        assessmentTypeName={assessment?.type?.name}
         onClose={() => setNavigatorOpen(false)}
         questions={questions}
         activeQuestionIdx={activeQuestionIdx}

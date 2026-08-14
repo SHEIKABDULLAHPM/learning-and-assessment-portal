@@ -1,23 +1,78 @@
 import { useRef, useState } from 'react';
-import { Download, UploadCloud, Loader2, CheckCircle2, XCircle, AlertTriangle, X } from 'lucide-react';
+import {
+  Download, UploadCloud, Loader2, CheckCircle2, XCircle, AlertTriangle, X, FileSpreadsheet,
+} from 'lucide-react';
 import {
   uploadQuestionsCsv,
   downloadAssessmentQuestionTemplate,
   ASSESSMENT_QUESTION_CSV_HEADERS,
   ASSESSMENT_QUESTION_SAMPLE_ROW,
+  MCQ_QUESTION_CSV_HEADERS,
+  MCQ_QUESTION_SAMPLE_ROW,
+  LINUX_QUESTION_CSV_HEADERS,
+  LINUX_QUESTION_SAMPLE_ROW,
 } from '../../features/assessment/assessmentService';
 import Modal from '../ui/Modal';
 import toast from 'react-hot-toast';
 
 /**
- * CSV bulk upload toolbar for assessment coding questions.
- * Shows template download + upload button + result report modal.
+ * Category-specific CSV bulk upload interface for assessment questions.
+ *
+ * The "Bulk Upload CSV" button opens the bulk upload modal for the assessment's
+ * category: Coding → coding template (test cases), MCQ → options + correct answer,
+ * Linux Script → title/description/difficulty/marks format.
+ *
+ * @param {string|number} assessmentId
+ * @param {function} onUploadSuccess - called after a successful upload to refresh data
+ * @param {'coding'|'mcq'|'linux'} mode - question type derived from the assessment category/subtype
  */
-export default function AssessmentCSVUpload({ assessmentId, onUploadSuccess }) {
+const MODE_CONFIG = {
+  coding: {
+    title: 'Coding Bulk Upload',
+    badge: 'Coding Questions',
+    headers: ASSESSMENT_QUESTION_CSV_HEADERS,
+    sampleRow: ASSESSMENT_QUESTION_SAMPLE_ROW,
+    description:
+      'Upload coding questions with sample input/output and up to 6 test cases (2 visible, 4 hidden).',
+    requirements: [
+      'Question Title, Difficulty Level (Easy / Medium / Hard) and Problem Description are required.',
+      'Test case columns are optional — rows without test cases still import.',
+    ],
+  },
+  mcq: {
+    title: 'MCQ Bulk Upload',
+    badge: 'MCQ Questions',
+    headers: MCQ_QUESTION_CSV_HEADERS,
+    sampleRow: MCQ_QUESTION_SAMPLE_ROW,
+    description:
+      'Upload multiple-choice questions with up to five options and an optional code snippet.',
+    requirements: [
+      'Question and Answer are required; Code is optional.',
+      'Answer must exactly match one of the options.',
+      'At least two options are required.',
+    ],
+  },
+  linux: {
+    title: 'Linux Script Bulk Upload',
+    badge: 'Linux Script Questions',
+    headers: LINUX_QUESTION_CSV_HEADERS,
+    sampleRow: LINUX_QUESTION_SAMPLE_ROW,
+    description:
+      'Upload Linux script questions with a title, description, difficulty and marks.',
+    requirements: [
+      'Title and Description are required; Difficulty and Marks are optional.',
+      'Difficulty must be Easy, Medium, or Hard (defaults to Medium).',
+      'Marks must be a positive number (defaults to 1).',
+    ],
+  },};
+
+export default function AssessmentCSVUpload({ assessmentId, onUploadSuccess, mode = 'coding' }) {
   const fileInputRef = useRef(null);
   const [isUploading, setIsUploading] = useState(false);
   const [report, setReport] = useState(null);
-  const [showFormatModal, setShowFormatModal] = useState(false);
+  const [showUploadModal, setShowUploadModal] = useState(false);
+
+  const config = MODE_CONFIG[mode] || MODE_CONFIG.coding;
 
   const handleFileChange = async (event) => {
     const file = event.target.files[0];
@@ -41,6 +96,7 @@ export default function AssessmentCSVUpload({ assessmentId, onUploadSuccess }) {
     try {
       const result = await uploadQuestionsCsv(assessmentId, file);
       setReport(result);
+      setShowUploadModal(false);
 
       if (result.errorCount === 0) {
         toast.success(`${result.successCount} question(s) imported successfully!`);
@@ -68,23 +124,15 @@ export default function AssessmentCSVUpload({ assessmentId, onUploadSuccess }) {
       {/* Action buttons */}
       <div className="flex items-center gap-3">
         <button
-          onClick={() => downloadAssessmentQuestionTemplate()}
+          onClick={() => downloadAssessmentQuestionTemplate(mode)}
           className="inline-flex items-center gap-1.5 px-3.5 py-2 border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 font-medium text-sm transition-colors"
         >
           <Download className="h-4 w-4" />
           CSV Template
         </button>
 
-        <input
-          type="file"
-          accept=".csv"
-          ref={fileInputRef}
-          onChange={handleFileChange}
-          className="hidden"
-        />
-
         <button
-          onClick={() => setShowFormatModal(true)}
+          onClick={() => setShowUploadModal(true)}
           disabled={isUploading}
           className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 disabled:opacity-50 font-medium text-sm transition-colors shadow-sm"
         >
@@ -95,24 +143,37 @@ export default function AssessmentCSVUpload({ assessmentId, onUploadSuccess }) {
           )}
           {isUploading ? 'Uploading...' : 'Bulk Upload CSV'}
         </button>
+
+        <input
+          type="file"
+          accept=".csv"
+          ref={fileInputRef}
+          onChange={handleFileChange}
+          className="hidden"
+        />
       </div>
 
+      {/* Category-specific bulk upload interface */}
       <Modal
-        isOpen={showFormatModal}
-        onClose={() => setShowFormatModal(false)}
-        title="Assessment CSV Format Preview"
+        isOpen={showUploadModal}
+        onClose={() => setShowUploadModal(false)}
+        title={config.title}
         size="2xl"
       >
         <div className="space-y-4">
-          <p className="text-sm text-gray-600">
-            Review this sample format before upload. Keep headers unchanged and quote values containing commas or new lines.
-          </p>
+          <div className="flex items-center gap-2">
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-indigo-50 text-indigo-700 text-xs font-semibold rounded-full">
+              <FileSpreadsheet className="h-3.5 w-3.5" />
+              {config.badge}
+            </span>
+            <p className="text-sm text-gray-600">{config.description}</p>
+          </div>
 
           <div className="overflow-x-auto border border-gray-200 rounded-lg">
             <table className="min-w-full text-xs">
               <thead className="bg-gray-50">
                 <tr>
-                  {ASSESSMENT_QUESTION_CSV_HEADERS.map((header) => (
+                  {config.headers.map((header) => (
                     <th key={header} className="px-2 py-2 text-left font-semibold text-gray-600 whitespace-nowrap">
                       {header}
                     </th>
@@ -121,7 +182,7 @@ export default function AssessmentCSVUpload({ assessmentId, onUploadSuccess }) {
               </thead>
               <tbody>
                 <tr className="border-t border-gray-200">
-                  {ASSESSMENT_QUESTION_SAMPLE_ROW.map((cell, idx) => (
+                  {config.sampleRow.map((cell, idx) => (
                     <td key={idx} className="px-2 py-2 text-gray-600 whitespace-nowrap">
                       {cell}
                     </td>
@@ -131,30 +192,47 @@ export default function AssessmentCSVUpload({ assessmentId, onUploadSuccess }) {
             </table>
           </div>
 
-          <div className="flex items-center justify-end gap-2 pt-2">
+          <ul className="space-y-1.5 text-xs text-gray-500 bg-gray-50 border border-gray-100 rounded-lg p-3">
+            {config.requirements.map((req, idx) => (
+              <li key={idx} className="flex items-start gap-2">
+                <span className="text-indigo-400 mt-0.5">•</span>
+                {req}
+              </li>
+            ))}
+            <li className="flex items-start gap-2">
+              <span className="text-indigo-400 mt-0.5">•</span>
+              Keep headers unchanged and quote values containing commas or new lines.
+            </li>
+          </ul>
+
+          <div className="flex items-center justify-between gap-2 pt-2">
             <button
-              onClick={() => downloadAssessmentQuestionTemplate()}
+              onClick={() => downloadAssessmentQuestionTemplate(mode)}
               className="inline-flex items-center gap-1.5 px-3 py-2 border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 text-sm font-medium"
             >
               <Download className="h-4 w-4" />
               Download Template
             </button>
-            <button
-              onClick={() => setShowFormatModal(false)}
-              className="px-3 py-2 border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 text-sm font-medium"
-            >
-              Cancel
-            </button>
-            <button
-              onClick={() => {
-                setShowFormatModal(false);
-                fileInputRef.current?.click();
-              }}
-              className="inline-flex items-center gap-1.5 px-3 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 text-sm font-medium"
-            >
-              <UploadCloud className="h-4 w-4" />
-              Continue to Upload
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                onClick={() => setShowUploadModal(false)}
+                className="px-3 py-2 border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 text-sm font-medium"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={() => fileInputRef.current?.click()}
+                disabled={isUploading}
+                className="inline-flex items-center gap-1.5 px-3 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 disabled:opacity-50 text-sm font-medium"
+              >
+                {isUploading ? (
+                  <Loader2 className="animate-spin h-4 w-4" />
+                ) : (
+                  <UploadCloud className="h-4 w-4" />
+                )}
+                {isUploading ? 'Uploading...' : 'Upload CSV'}
+              </button>
+            </div>
           </div>
         </div>
       </Modal>

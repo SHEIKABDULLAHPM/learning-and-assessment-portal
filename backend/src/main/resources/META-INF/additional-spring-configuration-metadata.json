@@ -76,6 +76,11 @@
       "description": "Comma-separated admin email domains allowlist."
     },
     {
+      "name": "auth.login-allowed-domains",
+      "type": "java.lang.String",
+      "description": "Comma-separated email domains allowed to sign in via Google OAuth."
+    },
+    {
       "name": "proctoring.heartbeat-timeout-seconds",
       "type": "java.lang.Long",
       "description": "Session timeout window without heartbeat in seconds."

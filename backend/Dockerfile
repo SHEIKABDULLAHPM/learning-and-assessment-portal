@@ -19,6 +19,7 @@ WORKDIR /app
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
 	curl \
+	docker.io \
 	&& rm -rf /var/lib/apt/lists/*
 
 # Create upload directory

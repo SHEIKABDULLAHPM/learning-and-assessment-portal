@@ -47,6 +47,27 @@ public class AssessmentQuestion {
     @Column(columnDefinition = "TEXT")
     private String starterCode;
 
+    @Column(columnDefinition = "TEXT")
+    private String optionsJson;
+
+    @Column
+    private String correctAnswer;
+
+    /** Name of the section this question belongs to (e.g. "Section 1", "MCQ Part A"). */
+    @Column(name = "section_name")
+    private String sectionName;
+
+    /** True for "Multiple Answer" questions where several options can be correct. */
+    @Column(name = "multiple_answer", nullable = false)
+    @Builder.Default
+    private Boolean multipleAnswer = false;
+
+    /** Marks awarded for a correct answer (defaults to 1 per question). */
+    @Column(nullable = false)
+    @Builder.Default
+    private Integer marks = 1;
+
+
     @ManyToOne
     @JoinColumn(name = "assessment_id", nullable = false)
     @JsonIgnore

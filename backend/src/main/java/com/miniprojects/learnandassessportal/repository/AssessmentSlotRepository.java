@@ -18,6 +18,8 @@ public interface AssessmentSlotRepository extends JpaRepository<AssessmentSlot, 
             Long assessmentId, LocalDate slotDate, Integer slotIndex);
     Optional<AssessmentSlot> findTopByAssessment_AssessmentIdAndStudent_UserIdAndSlotDateAndStatusIn(
             Long assessmentId, Integer userId, LocalDate slotDate, Collection<AssessmentSlot.SlotStatus> statuses);
+    Optional<AssessmentSlot> findTopByAssessment_AssessmentIdAndStudent_UserIdAndSlotDateAndSlotIndex(
+            Long assessmentId, Integer userId, LocalDate slotDate, Integer slotIndex);
     List<AssessmentSlot> findByAssessment_AssessmentIdAndStatusIn(
             Long assessmentId, Collection<AssessmentSlot.SlotStatus> statuses);
     List<AssessmentSlot> findByStatusInAndSlotDateBefore(
@@ -30,5 +32,6 @@ public interface AssessmentSlotRepository extends JpaRepository<AssessmentSlot, 
             Long assessmentId, LocalDate slotDate, Integer slotIndex,
             Collection<AssessmentSlot.SlotStatus> statuses);
     void deleteByAssessment_Course_CourseId(Integer courseId);
+    void deleteByAssessment_AssessmentId(Long assessmentId);
     void deleteByStudent_UserId(Integer userId);
 }

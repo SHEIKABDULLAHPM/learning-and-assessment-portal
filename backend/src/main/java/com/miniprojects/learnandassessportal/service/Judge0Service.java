@@ -109,24 +109,55 @@ public class Judge0Service {
             body.put("enable_per_process_and_thread_time_limit", true);
             body.put("enable_per_process_and_thread_memory_limit", true);
 
-            String url = apiBaseUrl + "/submissions?base64_encoded=true&wait=true";
+            // Two-step flow: create the submission, then poll for the result.
+            // Judge0's single-call "wait=true" path drops stdout when base64
+            // encoding is combined with per-process (RLIMIT) resource limits on
+            // some versions, so we submit first and poll the result endpoint.
+            String submitUrl = apiBaseUrl + "/submissions?base64_encoded=true";
             String jsonBody = objectMapper.writeValueAsString(body);
-            HttpRequest httpReq = HttpRequest.newBuilder()
-                    .uri(URI.create(url))
+            HttpRequest submitReq = HttpRequest.newBuilder()
+                    .uri(URI.create(submitUrl))
                     .timeout(Duration.ofSeconds(45))
                     .header("Content-Type", "application/json")
                     .header("Accept", "application/json")
                     .POST(HttpRequest.BodyPublishers.ofString(jsonBody))
                     .build();
-            HttpResponse<String> apiResponse = httpClient.send(httpReq, HttpResponse.BodyHandlers.ofString());
-            if (apiResponse.statusCode() < 200 || apiResponse.statusCode() >= 300) {
-                throw new ResponseStatusException(HttpStatus.valueOf(apiResponse.statusCode()),
-                        "Judge0 responded with HTTP " + apiResponse.statusCode() + ": " + apiResponse.body());
+            HttpResponse<String> submitResponse = httpClient.send(submitReq, HttpResponse.BodyHandlers.ofString());
+            if (submitResponse.statusCode() < 200 || submitResponse.statusCode() >= 300) {
+                throw new ResponseStatusException(HttpStatus.valueOf(submitResponse.statusCode()),
+                        "Judge0 responded with HTTP " + submitResponse.statusCode() + ": " + submitResponse.body());
             }
-            Map<String, Object> result = objectMapper.readValue(apiResponse.body(),
+            Map<String, Object> created = objectMapper.readValue(submitResponse.body(),
                     new com.fasterxml.jackson.core.type.TypeReference<Map<String, Object>>() {});
+            String token = created != null ? strOf(created.get("token")) : null;
+            if (token == null || token.isBlank()) {
+                throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "Judge0 did not return a submission token");
+            }
+
+            // Poll until the submission leaves the queue/processing states.
+            long deadline = System.currentTimeMillis() + 45000L;
+            Map<String, Object> result = null;
+            while (System.currentTimeMillis() < deadline) {
+                HttpRequest resultReq = HttpRequest.newBuilder()
+                        .uri(URI.create(apiBaseUrl + "/submissions/" + token + "?base64_encoded=true"))
+                        .timeout(Duration.ofSeconds(20))
+                        .header("Accept", "application/json")
+                        .GET()
+                        .build();
+                HttpResponse<String> resultResponse = httpClient.send(resultReq, HttpResponse.BodyHandlers.ofString());
+                if (resultResponse.statusCode() >= 200 && resultResponse.statusCode() < 300) {
+                    result = objectMapper.readValue(resultResponse.body(),
+                            new com.fasterxml.jackson.core.type.TypeReference<Map<String, Object>>() {});
+                    Map<String, Object> pollStatus = result != null ? mapOf(result.get("status")) : null;
+                    Integer pollStatusId = pollStatus != null ? intOf(pollStatus.get("id")) : null;
+                    if (pollStatusId == null || (pollStatusId != 1 && pollStatusId != 2)) {
+                        break;
+                    }
+                }
+                Thread.sleep(500L);
+            }
             if (result == null) {
-                throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "Empty response from Judge0");
+                throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "Timed out waiting for Judge0 result");
             }
 
             Map<String, Object> status = mapOf(result.get("status"));

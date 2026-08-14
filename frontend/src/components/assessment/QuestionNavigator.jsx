@@ -24,6 +24,7 @@ export default function QuestionNavigator({
   answeredSet,
   bookmarkSet,
   reviewSet,
+  assessmentTypeName,
 }) {
   const answeredCount = questions.filter((q) =>
     answeredSet.has(q.questionId),
@@ -116,7 +117,24 @@ export default function QuestionNavigator({
             {questions.map((q, idx) => {
               const status = statusFor(idx);
               const number = idx + 1;
+              const sectionNameFor = (qq) =>
+                qq?.sectionName || assessmentTypeName || 'Section 1';
+              const name = sectionNameFor(q);
+              const prev = questions[idx - 1];
+              const isSectionStart = idx === 0 || name !== sectionNameFor(prev);
               return (
+                <>
+                  {isSectionStart && (
+                    <div className="col-span-4 flex items-center gap-2 mt-2 mb-0.5">
+                      <span className="text-[10px] font-bold text-gray-500 uppercase tracking-wide">
+                        {name}
+                      </span>
+                      <span className="text-[10px] text-gray-400 font-medium">
+                        {questions.filter((qq) => sectionNameFor(qq) === name).length} Q
+                      </span>
+                      <div className="flex-1 h-px bg-gray-200" />
+                    </div>
+                  )}
                 <button
                   key={q.questionId}
                   onClick={() => onSelect(idx)}
@@ -147,6 +165,7 @@ export default function QuestionNavigator({
                     <Star className="absolute -top-1 -right-1 h-3.5 w-3.5 text-amber-500 fill-amber-500" />
                   )}
                 </button>
+                </>
               );
             })}
           </div>

@@ -323,6 +323,7 @@ export default function ProctoringSetupPage() {
     webcamReady,
     screenReady,
     mediaErrors,
+    setupError,
     secureContext,
     mediaSupport,
     startSession,
@@ -1466,7 +1467,7 @@ export default function ProctoringSetupPage() {
                 <span
                   className={`text-sm font-medium ${status === "ERROR" || status?.includes("FAILED") ? "text-red-700" : status === "APPROVED" || status === "IN_PROGRESS" ? "text-emerald-700" : "text-gray-600"}`}
                 >
-                  {statusMessage[status] || status}
+                  {setupError || statusMessage[status] || status}
                 </span>
               )}
             </div>

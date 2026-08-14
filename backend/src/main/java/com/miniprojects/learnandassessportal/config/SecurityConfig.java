@@ -108,11 +108,14 @@ public class SecurityConfig {
                             "/api/assessments/*/questions/upload-csv",
                             "/api/assessments/review/feedback"
                         ).hasAnyRole("INSTRUCTOR", "ADMIN")
-                    .requestMatchers(HttpMethod.POST, "/api/assessments/*/book", "/api/assessments/run", "/api/assessments/submit", "/api/assessments/*/finish", "/api/assessments/review/request").hasRole("STUDENT")
+                    .requestMatchers(HttpMethod.POST, "/api/assessments/*/book", "/api/assessments/run", "/api/assessments/submit", "/api/assessments/*/finish", "/api/assessments/review/request", "/api/assessments/*/questions/*/mcq-answer", "/api/assessments/*/questions/*/script-answer").hasRole("STUDENT")
+                    .requestMatchers(HttpMethod.POST, "/api/linux-env/*/start", "/api/linux-env/*/exec", "/api/linux-env/*/stop").hasRole("STUDENT")
+                    .requestMatchers(HttpMethod.GET, "/api/linux-env/*/status").hasRole("STUDENT")
                     .requestMatchers(HttpMethod.POST, "/api/assessments/*/proctoring-policy/reset").hasAnyRole("INSTRUCTOR", "ADMIN")
                     .requestMatchers(HttpMethod.GET, "/api/assessments/*/proctoring-policy/state").hasAnyRole("INSTRUCTOR", "ADMIN")
                     .requestMatchers(HttpMethod.GET, "/api/assessments/*/unlock-status").hasRole("STUDENT")
                     .requestMatchers(HttpMethod.GET, "/api/assessments/*/my-questions", "/api/assessments/my-slots", "/api/assessments/my-results").hasRole("STUDENT")
+                    .requestMatchers(HttpMethod.GET, "/api/assessments/categories/enabled", "/api/assessments/categories/*/types/enabled").hasAnyRole("INSTRUCTOR", "ADMIN")
                         .requestMatchers(HttpMethod.GET, "/api/courses/mine", "/api/assessments/mine", "/api/assessments/review/submissions", "/api/assessments/*/results", "/api/assessments/*/report").hasAnyRole("INSTRUCTOR", "ADMIN")
                         .requestMatchers(HttpMethod.GET, "/api/assessments/*/slots").hasAnyRole("INSTRUCTOR", "ADMIN")
                         .requestMatchers(HttpMethod.GET, "/api/modules/*/quizzes/*/attempts").hasAnyRole("INSTRUCTOR", "ADMIN")

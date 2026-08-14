@@ -3,6 +3,8 @@ package com.miniprojects.learnandassessportal.controller;
 import com.miniprojects.learnandassessportal.dto.*;
 import com.miniprojects.learnandassessportal.model.*;
 import com.miniprojects.learnandassessportal.repository.UserRepository;
+import com.miniprojects.learnandassessportal.repository.AssessmentCategoryRepository;
+import com.miniprojects.learnandassessportal.repository.AssessmentTypeRepository;
 import com.miniprojects.learnandassessportal.service.AssessmentService;
 import com.miniprojects.learnandassessportal.service.AssessmentQuestionUploadService;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -32,6 +34,66 @@ public class AssessmentController {
 
     @Autowired
     private UserRepository userRepository;
+
+    @Autowired
+    private AssessmentCategoryRepository assessmentCategoryRepository;
+
+    @Autowired
+    private AssessmentTypeRepository assessmentTypeRepository;
+
+    @Autowired
+    private com.miniprojects.learnandassessportal.repository.InstructorTypeAssignmentRepository instructorTypeAssignmentRepository;
+
+    // ─── Assessment Category & Type (Instructor-accessible reads) ───
+
+    @GetMapping("/categories/enabled")
+    public List<AssessmentCategory> getEnabledCategories(@AuthenticationPrincipal UserDetails userDetails) {
+        List<AssessmentCategory> allEnabled = assessmentCategoryRepository.findByEnabledTrueOrderByDisplayOrderAsc();
+        if (userDetails == null) {
+            return allEnabled;
+        }
+        User user = userRepository.findByEmail(userDetails.getUsername()).orElse(null);
+        // ADMIN always sees all categories.
+        // Non-ADMIN (Instructor) sees ONLY categories that have at least one type explicitly assigned.
+        // There is no "allow all" fallback — an instructor with zero assignments sees nothing.
+        if (user == null || user.getRole() == User.Role.ADMIN) {
+            return allEnabled;
+        }
+        List<Long> assignedTypeIds = instructorTypeAssignmentRepository.findByUser_UserId(user.getUserId())
+                .stream().map(a -> a.getType().getTypeId()).collect(java.util.stream.Collectors.toList());
+        if (assignedTypeIds.isEmpty()) {
+            return java.util.Collections.emptyList();
+        }
+        return allEnabled.stream()
+                .filter(cat -> assessmentTypeRepository.findByCategory_CategoryIdAndEnabledTrueOrderByDisplayOrderAsc(cat.getCategoryId())
+                        .stream().anyMatch(t -> assignedTypeIds.contains(t.getTypeId())))
+                .collect(java.util.stream.Collectors.toList());
+    }
+
+    @GetMapping("/categories/{categoryId}/types/enabled")
+    public List<AssessmentType> getEnabledTypesByCategory(
+            @PathVariable Long categoryId,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        List<AssessmentType> allTypes = assessmentTypeRepository.findByCategory_CategoryIdAndEnabledTrueOrderByDisplayOrderAsc(categoryId);
+        if (userDetails == null) {
+            return allTypes;
+        }
+        User user = userRepository.findByEmail(userDetails.getUsername()).orElse(null);
+        // ADMIN always sees all types.
+        // Instructors see ONLY explicitly assigned types — no fallback.
+        if (user == null || user.getRole() == User.Role.ADMIN) {
+            return allTypes;
+        }
+        List<Long> assignedTypeIds = instructorTypeAssignmentRepository.findByUser_UserId(user.getUserId())
+                .stream().map(a -> a.getType().getTypeId()).collect(java.util.stream.Collectors.toList());
+        if (assignedTypeIds.isEmpty()) {
+            return java.util.Collections.emptyList();
+        }
+        return allTypes.stream()
+                .filter(t -> assignedTypeIds.contains(t.getTypeId()))
+                .collect(java.util.stream.Collectors.toList());
+    }
+
 
     // ─── Assessment CRUD (Instructor) ─────────────────────────────
 
@@ -240,10 +302,14 @@ public class AssessmentController {
     }
 
     @GetMapping(value = "/questions/template-csv", produces = "text/csv")
-    public ResponseEntity<String> downloadAssessmentTemplateCsv() {
-        String csv = assessmentQuestionUploadService.getTemplateCsv();
+    public ResponseEntity<String> downloadAssessmentTemplateCsv(
+            @RequestParam(value = "mode", required = false, defaultValue = "coding") String mode) {
+        String csv = assessmentQuestionUploadService.getTemplateCsv(mode);
+        String filename = "mcq".equalsIgnoreCase(mode) ? "mcq_questions_template.csv"
+                : "linux".equalsIgnoreCase(mode) ? "linux_script_questions_template.csv"
+                : "assessment_questions_template.csv";
         return ResponseEntity.ok()
-                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=assessment_questions_template.csv")
+                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=" + filename)
                 .contentType(new MediaType("text", "csv"))
                 .body(csv);
     }
@@ -344,6 +410,45 @@ public class AssessmentController {
         return ResponseEntity.ok(assessmentService.submitCode(request));
     }
 
+    /**
+     * Dedicated MCQ answer save endpoint.
+     * Saves the student's selected option without scoring — correctAnswer is never returned.
+     * Actual MCQ scoring happens in finishAssessment.
+     */
+    @PostMapping("/{assessmentId}/questions/{questionId}/mcq-answer")
+    public ResponseEntity<Map<String, Object>> saveMcqAnswer(
+            @PathVariable Long assessmentId,
+            @PathVariable Long questionId,
+            @RequestBody Map<String, String> body,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        if (userDetails == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        }
+        Integer userId = resolveStudentId(userDetails, null);
+        String selectedOption = body.get("selectedOption");
+        String saved = assessmentService.saveMcqAnswer(assessmentId, questionId, userId, selectedOption);
+        return ResponseEntity.ok(Map.of("saved", true, "selectedOption", saved));
+    }
+
+    /**
+     * Dedicated script-answer save endpoint for Linux/script assessment questions.
+     * Stores the student's written script/answer without scoring (manual review).
+     */
+    @PostMapping("/{assessmentId}/questions/{questionId}/script-answer")
+    public ResponseEntity<Map<String, Object>> saveScriptAnswer(
+            @PathVariable Long assessmentId,
+            @PathVariable Long questionId,
+            @RequestBody Map<String, String> body,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        if (userDetails == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        }
+        Integer userId = resolveStudentId(userDetails, null);
+        String script = body.get("script");
+        String saved = assessmentService.saveScriptAnswer(assessmentId, questionId, userId, script);
+        return ResponseEntity.ok(Map.of("saved", true, "script", saved));
+    }
+
     // ─── Finish Assessment (Student) ──────────────────────────────
 
     @PostMapping("/{assessmentId}/finish")
@@ -352,7 +457,13 @@ public class AssessmentController {
             @RequestParam(required = false) Integer userId,
             @AuthenticationPrincipal UserDetails userDetails) {
         Integer resolvedUserId = resolveStudentId(userDetails, userId);
-        return ResponseEntity.ok(assessmentService.finishAssessment(assessmentId, resolvedUserId));
+        AssessmentResultResponse result = assessmentService.finishAssessment(assessmentId, resolvedUserId);
+        try {
+            linuxEnvironmentService.stopEnvironment(assessmentId, resolvedUserId);
+        } catch (Exception ignored) {
+            // environment cleanup is best-effort; never break the result flow
+        }
+        return ResponseEntity.ok(result);
     }
 
     // ─── Results ──────────────────────────────────────────────────

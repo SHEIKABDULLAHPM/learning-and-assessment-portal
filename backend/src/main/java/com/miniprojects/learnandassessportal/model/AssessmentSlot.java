@@ -1,15 +1,18 @@
 package com.miniprojects.learnandassessportal.model;
 
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import jakarta.persistence.*;
 import lombok.*;
-import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 
 import java.time.LocalDate;
-import java.time.LocalDateTime;
 import java.time.LocalTime;
+import java.time.LocalDateTime;
 
 @Entity
-@Table(name = "assessment_slots")
+@Table(name = "assessment_slots", uniqueConstraints = {
+        @UniqueConstraint(name = "uq_slot_student_window",
+                columnNames = {"assessment_id", "slot_date", "slot_index", "student_id"})
+})
 @Data
 @Builder
 @NoArgsConstructor

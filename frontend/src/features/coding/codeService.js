@@ -77,3 +77,14 @@ export const POPULAR_LANGUAGES = [
   { id: 'c', name: 'C', monacoId: 'c' },
   { id: 'javascript', name: 'JavaScript', monacoId: 'javascript' },
 ];
+/**
+ * Compilers that an instructor may permit for coding assessments.
+ * (Plain list without Monaco ids — used by the Configure page.)
+ */
+export const POPULAR_COMPILERS = [
+  { id: 'java', name: 'Java' },
+  { id: 'python3', name: 'Python 3' },
+  { id: 'cpp', name: 'C++ 17' },
+  { id: 'c', name: 'C' },
+  { id: 'javascript', name: 'JavaScript' },
+];

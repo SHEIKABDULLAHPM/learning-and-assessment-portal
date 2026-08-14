@@ -8,3 +8,5 @@
 export { default as AssessmentQuestionPanel } from './AssessmentQuestionPanel';
 export { default as ExamTimer } from './ExamTimer';
 export { default as ViolationAlert } from './ViolationAlert';
+export { default as McqAnswerPanel } from './McqAnswerPanel';
+export { default as ScriptAnswerPanel } from './ScriptAnswerPanel';

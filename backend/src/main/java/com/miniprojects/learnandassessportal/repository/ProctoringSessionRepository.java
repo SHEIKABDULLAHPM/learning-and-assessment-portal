@@ -50,6 +50,7 @@ public interface ProctoringSessionRepository extends JpaRepository<ProctoringSes
             Long assessmentId, List<ProctoringSession.SessionStatus> statuses);
 
         void deleteByAssessment_Course_CourseId(Integer courseId);
+        void deleteByAssessment_AssessmentId(Long assessmentId);
         void deleteByStudent_UserId(Integer userId);
         void deleteByAssessment_AssessmentIdAndStudent_UserId(Long assessmentId, Integer userId);
         long countByAssessment_AssessmentIdAndStudent_UserId(Long assessmentId, Integer userId);

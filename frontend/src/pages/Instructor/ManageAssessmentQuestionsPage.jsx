@@ -1,7 +1,11 @@
 import { useParams } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Code2, Trash2, PlusCircle, Eye, EyeOff, Edit2 } from 'lucide-react';
-import { getAssessmentQuestions, deleteAssessmentQuestion } from '../../features/assessment/assessmentService';
+import {
+  getAssessmentQuestions,
+  getAssessment,
+  deleteAssessmentQuestion,
+} from '../../features/assessment/assessmentService';
 import AssessmentCSVUpload from '../../components/instructor/AssessmentCSVUpload';
 import AssessmentQuestionModal from '../../components/instructor/AssessmentQuestionModal';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
@@ -17,10 +21,34 @@ export default function ManageAssessmentQuestionsPage() {
   const [editingQuestion, setEditingQuestion] = useState(null);
   const [confirmDeleteQuestionId, setConfirmDeleteQuestionId] = useState(null);
 
+  const { data: assessment } = useQuery({
+    queryKey: ['assessment', assessmentId],
+    queryFn: () => getAssessment(assessmentId),
+  });
+
   const { data: questions = [], isLoading } = useQuery({
     queryKey: ['assessment-questions', assessmentId],
     queryFn: () => getAssessmentQuestions(assessmentId),
   });
+
+  // Derive the bulk-upload question type from the assessment's category/subtype.
+  const uploadMode = (() => {
+    const category = (assessment?.category?.name || '').toLowerCase();
+    const type = (assessment?.type?.name || '').toLowerCase();
+    if (
+      category.includes('mcq') || category.includes('objective') || category.includes('multiple choice') ||
+      type.includes('mcq') || type.includes('objective') || type.includes('multiple choice')
+    ) {
+      return 'mcq';
+    }
+    if (
+      category.includes('linux') || type.includes('linux') ||
+      type.includes('command line') || type.includes('system administration')
+    ) {
+      return 'linux';
+    }
+    return 'coding';
+  })();
 
   const deleteMutation = useMutation({
     mutationFn: (questionId) => deleteAssessmentQuestion(questionId),
@@ -64,6 +92,7 @@ export default function ManageAssessmentQuestionsPage() {
       {/* CSV Bulk Upload */}
       <AssessmentCSVUpload
         assessmentId={assessmentId}
+        mode={uploadMode}
         onUploadSuccess={() =>
           queryClient.invalidateQueries({ queryKey: ['assessment-questions', assessmentId] })
         }
@@ -208,6 +237,8 @@ export default function ManageAssessmentQuestionsPage() {
         <AssessmentQuestionModal
           assessmentId={assessmentId}
           question={editingQuestion}
+          kind={uploadMode}
+          isMultipleAnswer={/multiple\s*answer/i.test(assessment?.type?.name || "")}
           onClose={() => {
             setShowQuestionModal(false);
             setEditingQuestion(null);

@@ -33,6 +33,7 @@ const AssessmentResultPage = lazy(() => import('../pages/Student/AssessmentResul
 const ManageAssessmentsPage = lazy(() => import('../pages/Instructor/ManageAssessmentsPage'));
 const CreateAssessmentPage = lazy(() => import('../pages/Instructor/CreateAssessmentPage'));
 const AssessmentSettingsPage = lazy(() => import('../pages/Instructor/AssessmentSettingsPage'));
+const AssessmentConfigurationPage = lazy(() => import('../pages/Instructor/AssessmentConfigurationPage'));
 const ExamSecuritySettingsPage = lazy(() => import('../pages/Instructor/ExamSecuritySettingsPage'));
 const ManageAssessmentQuestionsPage = lazy(() => import('../pages/Instructor/ManageAssessmentQuestionsPage'));
 const StudentAllocationsPage = lazy(() => import('../pages/Instructor/StudentAllocationsPage'));
@@ -51,6 +52,7 @@ const UserManagementPage = lazy(() => import('../pages/Admin/UserManagementPage'
 const CourseAndAssessmentPage = lazy(() => import('../pages/Admin/CourseAndAssessmentPage'));
 const EnrollmentManagementPage = lazy(() => import('../pages/Admin/EnrollmentManagementPage'));
 const SystemSettingsPage = lazy(() => import('../pages/Admin/SystemSettingsPage'));
+const AssessmentCategoriesPage = lazy(() => import('../pages/Admin/AssessmentCategoriesPage'));
 const ProfilePage = lazy(() => import('../pages/ProfilePage'));
 
 function RouteFallback() {
@@ -78,6 +80,7 @@ export default function AppRoutes() {
             <Route path="dashboard" element={<AdminDashboard />} />
             <Route path="users" element={<UserManagementPage />} />
             <Route path="courses-assessments" element={<CourseAndAssessmentPage />} />
+            <Route path="assessment-categories" element={<AssessmentCategoriesPage />} />
             <Route path="enrollments" element={<EnrollmentManagementPage />} />
             <Route path="settings" element={<SystemSettingsPage />} />
             <Route path="profile" element={<ProfilePage />} />
@@ -120,6 +123,7 @@ export default function AppRoutes() {
             <Route path="assessments" element={<ManageAssessmentsPage />} />
             <Route path="assessments/create" element={<CreateAssessmentPage />} />
             <Route path="assessments/:assessmentId/settings" element={<AssessmentSettingsPage />} />
+            <Route path="assessments/:assessmentId/configure" element={<AssessmentConfigurationPage />} />
             <Route path="assessments/:assessmentId/security" element={<ExamSecuritySettingsPage />} />
             <Route path="assessments/:assessmentId/questions" element={<ManageAssessmentQuestionsPage />} />
             <Route path="assessments/:assessmentId/students" element={<StudentAllocationsPage />} />

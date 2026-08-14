@@ -161,7 +161,7 @@ export default function StudentDashboard() {
                   </p>
                   <p className="text-xs text-gray-500 mt-1">
                     {upcomingAssessment.slotDate
-                      ? new Date(`${upcomingAssessment.slotDate}T00:00:00`).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })
+                      ? new Date(`${upcomingAssessment.slotDate}T00:00:00Z`).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'Asia/Kolkata' })
                       : ''}
                     {upcomingAssessment.slotTime ? ` · ${upcomingAssessment.slotTime}` : ''}
                   </p>

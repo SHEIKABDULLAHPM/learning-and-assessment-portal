@@ -31,7 +31,7 @@ const STATUS_DOT = {
 
 export default function InstructorDashboard() {
   const { data: courses, isLoading: loadingCourses } = useQuery({
-    queryKey: ['my-courses'],
+    queryKey: ['instructor-courses'],
     queryFn: () => api.get('/courses/mine').then(r => r.data),
   });
   const courseList = Array.isArray(courses) ? courses : [];

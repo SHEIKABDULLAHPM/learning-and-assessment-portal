@@ -213,6 +213,32 @@ class ProctoringServiceWorkflowTest {
     }
 
     @Test
+    void terminateSessionByFacultyShouldCancelActiveSlotAndBlockReattempt() {
+        Assessment assessment = assessment(305L);
+        User student = student(32, "student-terminate@example.com");
+        User faculty = faculty(42, "faculty-terminate@example.com");
+
+        ProctoringSession session = session("session-terminate", assessment, student, ProctoringSession.SessionStatus.APPROVED);
+        AssessmentSlot slot = new AssessmentSlot();
+        slot.setAssessment(assessment);
+        slot.setStudent(student);
+        slot.setStatus(AssessmentSlot.SlotStatus.BOOKED);
+        slot.setSlotDate(LocalDate.now());
+        slot.setSlotTime(LocalTime.now());
+        slot.setSlotIndex(1);
+
+        when(userRepository.findByEmail(faculty.getEmail())).thenReturn(Optional.of(faculty));
+        when(sessionRepository.findBySessionId(session.getSessionId())).thenReturn(Optional.of(session));
+        when(slotRepository.findTopByAssessment_AssessmentIdAndStudent_UserIdOrderByBookedAtDesc(
+                assessment.getAssessmentId(), student.getUserId())).thenReturn(Optional.of(slot));
+
+        proctoringService.terminateSessionByFaculty(session.getSessionId(), faculty.getEmail());
+
+        assertEquals("TERMINATED_BY_INSTRUCTOR", session.getRejectionReason());
+        assertEquals(AssessmentSlot.SlotStatus.CANCELLED, slot.getStatus());
+    }
+
+    @Test
     void rejoinUnblockShouldPublishRejoinAllowedSignal() {
         Assessment assessment = assessment(305L);
         User student = student(32, "student-rejoin@example.com");

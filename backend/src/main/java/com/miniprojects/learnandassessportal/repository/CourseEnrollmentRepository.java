@@ -12,4 +12,5 @@ public interface CourseEnrollmentRepository extends JpaRepository<CourseEnrollme
     boolean existsByCourse_CourseIdAndStudent_UserId(Integer courseId, Integer userId);
     long countByCourse_CourseId(Integer courseId);
     void deleteByStudent_UserId(Integer userId);
+    void deleteByCourse_CourseId(Integer courseId);
 }

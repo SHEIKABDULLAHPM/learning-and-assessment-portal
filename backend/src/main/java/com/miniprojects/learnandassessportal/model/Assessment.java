@@ -1,7 +1,9 @@
 package com.miniprojects.learnandassessportal.model;
 
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import jakarta.persistence.*;
 import lombok.*;
+import java.util.Arrays;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 
 import java.time.LocalDate;
@@ -36,6 +38,20 @@ public class Assessment {
     @JoinColumn(name = "instructor_id", nullable = false)
     @JsonIgnoreProperties({"passwordHash", "accountStatus", "createdAt"})
     private User instructor;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "category_id")
+    @JsonIgnoreProperties({"types"})
+    private AssessmentCategory category;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "type_id")
+    @JsonIgnoreProperties({"category"})
+    private AssessmentType type;
+
+    @Column(columnDefinition = "TEXT")
+    private String allowedCompilers;
+
 
     @Column(nullable = false)
     private LocalDateTime scheduledAt;
@@ -103,6 +119,34 @@ public class Assessment {
     @Column(nullable = false)
     @Builder.Default
     private Boolean showDetailedResult = true;
+
+    /**
+     * Strict compiler check used at submit time: "mcq" always allowed (MCQ assessments
+     * have no compiler), otherwise the compiler must be in the allowed list (or list empty = all).
+     */
+    public boolean isCompilerAllowedStrict(String compiler) {
+        if (compiler == null || compiler.isBlank()) {
+            return false;
+        }
+        if ("mcq".equalsIgnoreCase(compiler.trim())) {
+            return true;
+        }
+        List<String> allowed = getAllowedCompilerList();
+        return allowed.isEmpty() || allowed.contains(compiler.toLowerCase().trim());
+    }
+
+    /**
+     * Parse the allowed compilers CSV into a normalized lowercase list.
+     */
+    public List<String> getAllowedCompilerList() {
+        if (this.allowedCompilers == null || this.allowedCompilers.isBlank()) {
+            return List.of();
+        }
+        return Arrays.stream(this.allowedCompilers.split(","))
+                .map(String::trim)
+                .map(String::toLowerCase)
+                .toList();
+    }
 
     public enum AssessmentStatus {
         DRAFT, SCHEDULED, IN_PROGRESS, COMPLETED, CANCELLED

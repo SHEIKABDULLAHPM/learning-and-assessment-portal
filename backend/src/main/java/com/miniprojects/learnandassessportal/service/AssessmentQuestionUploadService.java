@@ -6,6 +6,7 @@ import com.miniprojects.learnandassessportal.model.AssessmentTestCase;
 import com.miniprojects.learnandassessportal.repository.AssessmentQuestionRepository;
 import com.miniprojects.learnandassessportal.repository.AssessmentRepository;
 import com.miniprojects.learnandassessportal.repository.AssessmentTestCaseRepository;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.miniprojects.learnandassessportal.security.AuthorizationPolicyService;
 import org.apache.commons.csv.CSVFormat;
 import org.apache.commons.csv.CSVParser;
@@ -23,15 +24,24 @@ import java.nio.charset.StandardCharsets;
 import java.util.*;
 
 /**
- * Service for bulk-uploading assessment coding questions from CSV files.
+ * Service for bulk-uploading assessment questions from CSV files.
  *
- * Required CSV columns (20 columns):
+ * The expected CSV format depends on the assessment's category/subtype:
+ *
+ * Coding (20 columns):
  *   Question Title, Difficulty Level, Problem Description, Input Format, Output Format,
  *   Constraints, Sample Input, Sample Output,
  *   Test Case 1 Input, Test Case 1 Output, Test Case 2 Input, Test Case 2 Output,
  *   Hidden Test Case 1 Input, Hidden Test Case 1 Output, Hidden Test Case 2 Input, Hidden Test Case 2 Output,
  *   Hidden Test Case 3 Input, Hidden Test Case 3 Output, Hidden Test Case 4 Input, Hidden Test Case 4 Output
+ *
+ * MCQ (8 columns):
+ *   Question, Code (optional), Option 1 .. Option 5, Answer
+ *
+ * Linux (4 columns):
+ *   Title, Description, Difficulty, Marks
  */
+
 @Service
 public class AssessmentQuestionUploadService {
 
@@ -54,8 +64,27 @@ public class AssessmentQuestionUploadService {
             "hidden test case 4 input", "hidden test case 4 output"
     );
 
-            public String getTemplateCsv() {
-            String header = String.join(",", List.of(
+    private static final List<String> MCQ_REQUIRED_HEADERS = List.of(
+            "question", "code",
+            "option 1", "option 2", "option 3", "option 4", "option 5",
+            "answer"
+    );
+
+    private static final List<String> LINUX_REQUIRED_HEADERS = List.of(
+            "title", "description", "difficulty", "marks"
+    );
+
+
+    private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
+
+    public String getTemplateCsv(String mode) {
+        if ("mcq".equalsIgnoreCase(mode)) {
+            return getMcqTemplateCsv();
+        }
+        if ("linux".equalsIgnoreCase(mode)) {
+            return getLinuxTemplateCsv();
+        }
+        String header = String.join(",", List.of(
                 "Question Title",
                 "Difficulty Level",
                 "Problem Description",
@@ -76,33 +105,78 @@ public class AssessmentQuestionUploadService {
                 "Hidden Test Case 3 Output",
                 "Hidden Test Case 4 Input",
                 "Hidden Test Case 4 Output"
-            ));
+        ));
 
-            String row = String.join(",", List.of(
+        String row = String.join(",", List.of(
                 csv("Two Sum"),
                 csv("EASY"),
                 csv("Given an array of integers nums and an integer target, return indices of the two numbers such that they add up to target."),
-                csv("First line: n\\nSecond line: n space-separated integers\\nThird line: target"),
+                csv("First line: n\nSecond line: n space-separated integers\nThird line: target"),
                 csv("Two space-separated indices"),
-                csv("2 <= nums.length <= 10^4\\n-10^9 <= nums[i] <= 10^9"),
-                csv("4\\n2 7 11 15\\n9"),
+                csv("2 <= nums.length <= 10^4\n-10^9 <= nums[i] <= 10^9"),
+                csv("4\n2 7 11 15\n9"),
                 csv("0 1"),
-                csv("3\\n1 2 3\\n5"),
+                csv("3\n1 2 3\n5"),
                 csv("1 2"),
-                csv("5\\n3 2 4 1 5\\n6"),
+                csv("5\n3 2 4 1 5\n6"),
                 csv("1 2"),
-                csv("4\\n1 5 3 7\\n8"),
+                csv("4\n1 5 3 7\n8"),
                 csv("1 3"),
-                csv("6\\n0 1 2 3 4 5\\n9"),
+                csv("6\n0 1 2 3 4 5\n9"),
                 csv("4 5"),
-                csv("3\\n-1 0 1\\n0"),
+                csv("3\n-1 0 1\n0"),
                 csv("0 2"),
-                csv("2\\n1000000 999999\\n1999999"),
+                csv("2\n1000000 999999\n1999999"),
                 csv("0 1")
-            ));
+        ));
 
-            return header + "\n" + row + "\n";
-            }
+        return header + "\n" + row + "\n";
+    }
+
+    private String getMcqTemplateCsv() {
+        String header = String.join(",", List.of(
+                "Question",
+                "Code",
+                "Option 1",
+                "Option 2",
+                "Option 3",
+                "Option 4",
+                "Option 5",
+                "Answer"
+        ));
+        String row = String.join(",", List.of(
+                csv("Which command prints the current working directory?"),
+                csv(""),
+                csv("pwd"),
+                csv("cd"),
+                csv("ls"),
+                csv("mkdir"),
+                csv("cat"),
+                csv("pwd")
+        ));
+        return header + "\n" + row + "\n";
+    }
+
+    private String getLinuxTemplateCsv() {
+        String header = String.join(",", List.of(
+                "Title",
+                "Description",
+                "Difficulty",
+                "Marks"
+        ));
+        String row = String.join(",", List.of(
+                csv("Find large log files"),
+                csv("Write a command that lists the five largest files under /var/log."),
+                csv("MEDIUM"),
+                csv("5")
+        ));
+        return header + "\n" + row + "\n";
+    }
+
+    private String getCodingTemplateCsv() {
+        return getTemplateCsv("coding");
+    }
+
 
     /**
      * Validates the uploaded CSV file (type, size, non-empty).
@@ -137,6 +211,18 @@ public class AssessmentQuestionUploadService {
 
         validateFile(file);
 
+        String mode = determineMode(assessment);
+
+        List<String> requiredHeaders;
+        if ("mcq".equals(mode)) {
+            requiredHeaders = MCQ_REQUIRED_HEADERS;
+        } else if ("linux".equals(mode)) {
+            requiredHeaders = LINUX_REQUIRED_HEADERS;
+        } else {
+            requiredHeaders = REQUIRED_HEADERS;
+        }
+
+
         List<Map<String, Object>> rowErrors = new ArrayList<>();
         int successCount = 0;
         int totalRows = 0;
@@ -153,21 +239,28 @@ public class AssessmentQuestionUploadService {
                      .parse(reader)) {
 
             // Validate headers
-            Map<String, String> headerMap = resolveHeaders(parser.getHeaderNames());
-            List<String> missingHeaders = REQUIRED_HEADERS.stream()
+            Map<String, String> headerMap = resolveHeaders(parser.getHeaderNames(), requiredHeaders);
+            List<String> missingHeaders = requiredHeaders.stream()
                     .filter(h -> !headerMap.containsKey(h))
                     .toList();
 
             if (!missingHeaders.isEmpty()) {
                 throw new IllegalArgumentException(
-                        "CSV is missing required columns: " + String.join(", ", missingHeaders));
+                        "CSV is missing required columns for this question type: " + String.join(", ", missingHeaders));
             }
 
             for (CSVRecord record : parser) {
                 totalRows++;
                 int rowNum = totalRows + 1; // +1 for header row
                 try {
-                    processRow(record, headerMap, assessment, rowNum);
+                    if ("mcq".equals(mode)) {
+                        processMcqRow(record, headerMap, assessment, rowNum);
+                    } else if ("linux".equals(mode)) {
+                        processLinuxRow(record, headerMap, assessment, rowNum);
+                    } else {
+                        processRow(record, headerMap, assessment, rowNum);
+                    }
+
                     successCount++;
                 } catch (Exception e) {
                     rowErrors.add(Map.of("row", rowNum, "error", e.getMessage()));
@@ -275,16 +368,138 @@ public class AssessmentQuestionUploadService {
     /**
      * Maps actual CSV header names (case-insensitive, whitespace-normalized) to logical names.
      */
-    private Map<String, String> resolveHeaders(List<String> actualHeaders) {
+    private Map<String, String> resolveHeaders(List<String> actualHeaders, List<String> requiredHeaders) {
         Map<String, String> resolved = new LinkedHashMap<>();
         for (String actual : actualHeaders) {
             String normalized = actual.toLowerCase().replaceAll("\\s+", " ").trim();
-            if (REQUIRED_HEADERS.contains(normalized)) {
+            if (requiredHeaders.contains(normalized)) {
                 resolved.put(normalized, actual);
             }
         }
         return resolved;
     }
+
+    /**
+     * Determines the bulk-upload mode from the assessment's category/subtype:
+     * "mcq" for MCQ categories/types, "linux" for Linux categories/types, otherwise "coding".
+     */
+    private String determineMode(Assessment assessment) {
+        String category = assessment.getCategory() != null
+                ? assessment.getCategory().getName().toLowerCase() : "";
+        String type = assessment.getType() != null
+                ? assessment.getType().getName().toLowerCase() : "";
+        if (category.contains("mcq") || category.contains("objective") || category.contains("multiple choice")
+                || type.contains("mcq") || type.contains("objective") || type.contains("multiple choice")) {
+            return "mcq";
+        }
+        if (category.contains("linux") || type.contains("linux")
+                || type.contains("command line") || type.contains("system administration")) {
+            return "linux";
+        }
+        return "coding";
+    }
+
+    /**
+     * Processes an MCQ row: question text, optional code snippet, up to five options and
+     * the answer. Options are stored as optionsJson; no test cases are created.
+     * Difficulty is not part of the MCQ CSV format and defaults to MEDIUM.
+     */
+    private void processMcqRow(CSVRecord record, Map<String, String> headerMap,
+                               Assessment assessment, int rowNum) {
+        String title = getField(record, headerMap, "question");
+        if (title.isEmpty()) {
+            throw new IllegalArgumentException("Question is empty");
+        }
+
+        List<String> options = new ArrayList<>();
+        for (int i = 1; i <= 5; i++) {
+            String option = getField(record, headerMap, "option " + i);
+            if (!option.isEmpty()) {
+                options.add(option);
+            }
+        }
+        if (options.size() < 2) {
+            throw new IllegalArgumentException("At least two options are required");
+        }
+
+        String correctAnswer = getField(record, headerMap, "answer");
+        if (correctAnswer.isEmpty()) {
+            throw new IllegalArgumentException("Answer is empty");
+        }
+        if (!options.contains(correctAnswer)) {
+            throw new IllegalArgumentException("Answer must match one of the options");
+        }
+
+        String code = getField(record, headerMap, "code");
+
+        String optionsJson;
+        try {
+            optionsJson = OBJECT_MAPPER.writeValueAsString(options);
+        } catch (Exception e) {
+            throw new IllegalArgumentException("Failed to serialize options: " + e.getMessage());
+        }
+
+        AssessmentQuestion question = AssessmentQuestion.builder()
+                .title(title)
+                .description("")
+                .difficulty(AssessmentQuestion.Difficulty.MEDIUM)
+                .starterCode(code.isEmpty() ? null : code)
+                .optionsJson(optionsJson)
+                .correctAnswer(correctAnswer)
+                .assessment(assessment)
+                .build();
+
+        questionRepository.save(question);
+    }
+
+    /**
+     * Processes a Linux Script row: title, description, difficulty and marks.
+     * Script questions carry no test cases; marks default to 1 when blank.
+     */
+    private void processLinuxRow(CSVRecord record, Map<String, String> headerMap,
+                                 Assessment assessment, int rowNum) {
+        String title = getField(record, headerMap, "title");
+        String description = getField(record, headerMap, "description");
+        String difficulty = getField(record, headerMap, "difficulty").toUpperCase().trim();
+        String marksStr = getField(record, headerMap, "marks").trim();
+
+        if (title.isEmpty()) {
+            throw new IllegalArgumentException("Title is empty");
+        }
+        if (description.isEmpty()) {
+            throw new IllegalArgumentException("Description is empty");
+        }
+        if (difficulty.isEmpty()) {
+            difficulty = "MEDIUM";
+        }
+        if (!VALID_DIFFICULTIES.contains(difficulty)) {
+            throw new IllegalArgumentException(
+                    "Invalid Difficulty: '" + difficulty + "'. Must be Easy, Medium, or Hard");
+        }
+
+        int marks = 1;
+        if (!marksStr.isEmpty()) {
+            try {
+                marks = Integer.parseInt(marksStr);
+            } catch (NumberFormatException e) {
+                throw new IllegalArgumentException("Marks must be a number");
+            }
+            if (marks < 1) {
+                throw new IllegalArgumentException("Marks must be at least 1");
+            }
+        }
+
+        AssessmentQuestion question = AssessmentQuestion.builder()
+                .title(title)
+                .description(description)
+                .difficulty(AssessmentQuestion.Difficulty.valueOf(difficulty))
+                .marks(marks)
+                .assessment(assessment)
+                .build();
+
+        questionRepository.save(question);
+    }
+
 
     private String csv(String value) {
         return "\"" + value.replace("\"", "\"\"") + "\"";

@@ -50,6 +50,9 @@ public class AuthService {
     @Value("${google.client-id:}")
     private String googleClientId;
 
+    @Value("${auth.login-allowed-domains:@bitsathy.ac.in}")
+    private String loginAllowedDomains;
+
     private boolean isSelfRegistrationEnabled() {
         return systemSettingRepository.findById(1)
                 .map(SystemSetting::getEnableSelfRegistration)
@@ -182,6 +185,11 @@ public class AuthService {
                     throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Google account email is not verified");
                 }
 
+                if (!isAllowedLoginDomain(email)) {
+                    throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                            "Only @bitsathy.ac.in Google accounts are allowed to sign in");
+                }
+
                 User user = userRepository.findByEmail(email).orElse(null);
 
                 if (user == null) {
@@ -234,6 +242,20 @@ public class AuthService {
 
     private boolean shouldAutoPromoteToAdmin(String email, User.Role currentRole) {
         return currentRole != User.Role.ADMIN && email != null && isAdminEmail(email.trim().toLowerCase());
+    }
+
+    private boolean isAllowedLoginDomain(String email) {
+        Set<String> allowedDomains = parseCsvToSet(loginAllowedDomains);
+        if (allowedDomains.isEmpty()) {
+            return false;
+        }
+        for (String domain : allowedDomains) {
+            String normalizedDomain = domain.startsWith("@") ? domain : "@" + domain;
+            if (email.endsWith(normalizedDomain)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private boolean isAdminEmail(String email) {

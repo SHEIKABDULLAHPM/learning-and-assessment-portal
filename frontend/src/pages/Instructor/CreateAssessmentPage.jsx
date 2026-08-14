@@ -1,11 +1,17 @@
-﻿import { useState } from 'react';
+﻿import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQuery, useMutation } from '@tanstack/react-query';
 import {
   PlusCircle, Trash2, ChevronDown, ChevronUp,
-  Calendar, Clock, MapPin, Users, Save, Code2
+  Calendar, Clock, MapPin, Users, Save, Code2,
+  Layers, GitBranch, Monitor
 } from 'lucide-react';
-import { createAssessment } from '../../features/assessment/assessmentService';
+import {
+  createAssessment,
+  getEnabledAssessmentCategories,
+  getEnabledAssessmentTypesByCategory,
+} from '../../features/assessment/assessmentService';
+import { POPULAR_COMPILERS } from '../../features/coding/codeService';
 import api from '../../lib/axios';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
 import PageHeader from '../../components/common/PageHeader';
@@ -16,6 +22,10 @@ const emptyQuestion = {
   title: '', description: '', difficulty: 'EASY',
   inputFormat: '', outputFormat: '', constraints: '',
   sampleInput: '', sampleOutput: '', starterCode: '',
+  options: ['', '', '', ''],
+  correctAnswer: '',
+  multipleAnswer: false,
+  marks: 1,
   testCases: [
     { ...emptyTestCase },
     { ...emptyTestCase },
@@ -26,6 +36,23 @@ const emptyQuestion = {
   ],
 };
 
+// Maps the selected category/type to the question format shown in the editor.
+const resolveFormatKind = (categoryName, typeName) => {
+  const cat = (categoryName || '').toLowerCase();
+  const type = (typeName || '').toLowerCase();
+  if (
+    cat.includes('mcq') || cat.includes('objective') || cat.includes('multiple choice') ||
+    type.includes('mcq') || type.includes('objective') || type.includes('multiple choice')
+  )
+    return 'mcq';
+  if (
+    cat.includes('linux') ||
+    type.includes('linux') || type.includes('command line') || type.includes('system administration')
+  )
+    return 'linux';
+  return 'coding';
+};
+
 export default function CreateAssessmentPage() {
   const navigate = useNavigate();
 
@@ -33,6 +60,9 @@ export default function CreateAssessmentPage() {
     title: '',
     description: '',
     courseId: '',
+    categoryId: '',
+    typeId: '',
+    allowedCompilers: '',
     scheduledAt: '',
     durationMinutes: 60,
     venue: '',
@@ -53,6 +83,31 @@ export default function CreateAssessmentPage() {
       return res.data;
     },
   });
+
+  const { data: categories = [], isLoading: loadingCategories } = useQuery({
+    queryKey: ['assessment-categories-enabled'],
+    queryFn: getEnabledAssessmentCategories,
+  });
+
+  const [types, setTypes] = useState([]);
+  const [selectedCompilerIds, setSelectedCompilerIds] = useState([]);
+
+  const {
+    data: categoryTypes = [],
+    isLoading: loadingTypes,
+  } = useQuery({
+    queryKey: ['assessment-types-by-category', form.categoryId],
+    queryFn: () => getEnabledAssessmentTypesByCategory(form.categoryId),
+    enabled: !!form.categoryId,
+  });
+
+  // Keep the type dropdown in sync with the selected category.
+  useEffect(() => {
+    setTypes(categoryTypes);
+    if (form.categoryId && !categoryTypes.some((t) => t.typeId === form.typeId)) {
+      setForm((prev) => ({ ...prev, typeId: '' }));
+    }
+  }, [categoryTypes, form.categoryId]);
 
   const createMutation = useMutation({
     mutationFn: (data) => createAssessment(data),
@@ -117,6 +172,61 @@ export default function CreateAssessmentPage() {
     setQuestions((prev) => prev.filter((_, i) => i !== index));
   };
 
+  const selectedType = types.find((t) => t.typeId === form.typeId) || null;
+  const selectedCategory = categories.find((c) => String(c.categoryId) === String(form.categoryId)) || null;
+  const formatKind = resolveFormatKind(selectedCategory?.name, selectedType?.name);
+  const typePermittedCompilers = selectedType?.allowedCompilers
+    ? selectedType.allowedCompilers.split(',').map((s) => s.trim()).filter(Boolean)
+    : null;
+  const availableCompilers = typePermittedCompilers
+    ? POPULAR_COMPILERS.filter((c) => typePermittedCompilers.includes(c.id))
+    : POPULAR_COMPILERS;
+
+  // When a type is chosen, pre-select the compilers the Admin permitted for it.
+  useEffect(() => {
+    if (form.typeId) {
+      if (typePermittedCompilers) {
+        setSelectedCompilerIds(typePermittedCompilers);
+        setForm((prev) => ({ ...prev, allowedCompilers: typePermittedCompilers.join(',') }));
+      } else {
+        setSelectedCompilerIds([]);
+        setForm((prev) => ({ ...prev, allowedCompilers: '' }));
+      }
+    }
+  }, [form.typeId]);
+
+  // Clear compilers when the type is deselected.
+  useEffect(() => {
+    if (!form.typeId) {
+      setSelectedCompilerIds([]);
+      setForm((prev) => ({ ...prev, allowedCompilers: '' }));
+    }
+  }, [form.typeId]);
+
+  // Keep chips in sync with the submitted CSV value.
+  useEffect(() => {
+    if (form.allowedCompilers) {
+      setSelectedCompilerIds(
+        form.allowedCompilers.split(',').map((s) => s.trim()).filter(Boolean)
+      );
+    } else {
+      setSelectedCompilerIds([]);
+    }
+  }, [form.allowedCompilers]);
+
+  // When the Type is "Multiple Answer", default new questions to multi-select.
+  useEffect(() => {
+    const isMulti =
+      formatKind === 'mcq' &&
+      (selectedType?.name || '').toLowerCase().includes('multiple');
+    if (isMulti) {
+      setQuestions((prev) =>
+        prev.map((q) => (q.multipleAnswer ? q : { ...q, multipleAnswer: true })),
+      );
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [form.typeId]);
+
   const handleSubmit = (e) => {
     e.preventDefault();
     if (!form.title || !form.courseId || !form.scheduledAt) {
@@ -124,16 +234,62 @@ export default function CreateAssessmentPage() {
       return;
     }
 
-    const hasEmptyQuestions = questions.some((q) => !q.title || !q.description);
+    const payload = questions.map((q) => {
+      const base = { title: q.title, description: q.description, difficulty: q.difficulty };
+      if (formatKind === 'mcq') {
+        const options = (q.options || []).map((o) => (o || '').trim()).filter(Boolean);
+        return {
+          ...base,
+          options,
+          correctAnswer: q.correctAnswer || '',
+          multipleAnswer: !!q.multipleAnswer,
+        };
+      }
+      if (formatKind === 'linux') {
+        return {
+          ...base,
+          sectionName: q.sectionName || null,
+          marks: Number(q.marks) > 0 ? Number(q.marks) : 1,
+        };
+      }
+      return {
+        ...base,
+        inputFormat: q.inputFormat,
+        outputFormat: q.outputFormat,
+        constraints: q.constraints,
+        sampleInput: q.sampleInput,
+        sampleOutput: q.sampleOutput,
+        starterCode: q.starterCode,
+        testCases: q.testCases || [],
+      };
+    });
+
+    const hasEmptyQuestions = questions.some((q) => !q.title);
     if (hasEmptyQuestions) {
-      toast.error('Please fill in all question titles and descriptions');
+      toast.error('Please fill in all question titles');
       return;
+    }
+    if (formatKind === 'mcq') {
+      const badMcq = payload.some(
+        (q) => q.options.length < 2 || !q.correctAnswer.trim(),
+      );
+      if (badMcq) {
+        toast.error('Each MCQ question needs at least two options and a correct answer');
+        return;
+      }
+      const answerInOptions = payload.some(
+        (q) => !q.options.includes(q.correctAnswer.trim()),
+      );
+      if (answerInOptions) {
+        toast.error('The correct answer must match one of the options');
+        return;
+      }
     }
 
     createMutation.mutate({
       ...form,
       courseId: Number(form.courseId),
-      questions,
+      questions: payload,
     });
   };
 
@@ -190,6 +346,130 @@ export default function CreateAssessmentPage() {
                   <option key={c.courseId} value={c.courseId}>{c.title}</option>
                 ))}
               </select>
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">
+                <Layers className="h-3.5 w-3.5 inline mr-1" />
+                Category *
+              </label>
+              <select
+                value={form.categoryId}
+                onChange={(e) => setForm({ ...form, categoryId: e.target.value })}
+                className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
+                required
+              >
+                <option value="">Select a category</option>
+                {categories.map((cat) => (
+                  <option key={cat.categoryId} value={cat.categoryId}>{cat.name}</option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">
+                <GitBranch className="h-3.5 w-3.5 inline mr-1" />
+                Type *
+              </label>
+              <select
+                value={form.typeId}
+                onChange={(e) => setForm({ ...form, typeId: e.target.value })}
+                className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
+                required
+              >
+                <option value="">Select a type</option>
+                {types.map((type) => (
+                  <option key={type.typeId} value={type.typeId}>{type.name}</option>
+                ))}
+              </select>
+            </div>
+            <div className="md:col-span-2">
+              <label className="block text-sm font-medium text-gray-700 mb-1">
+                <Monitor className="h-3.5 w-3.5 inline mr-1" />
+                Compilers
+              </label>
+              {form.typeId ? (
+                typePermittedCompilers && availableCompilers.length === 0 ? (
+                  <p className="text-sm text-amber-600 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+                    The Admin has not permitted any supported compilers for this Type.
+                  </p>
+                ) : (
+                  <>
+                    <div className="flex flex-wrap gap-2">
+                      {availableCompilers.map((compiler) => (
+                        <label
+                          key={compiler.id}
+                          className="inline-flex items-center gap-2 px-3 py-1.5 border rounded-lg cursor-pointer hover:bg-gray-50 transition-colors"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={selectedCompilerIds.includes(compiler.id)}
+                            onChange={(e) => {
+                              const next = e.target.checked
+                                ? [...selectedCompilerIds, compiler.id]
+                                : selectedCompilerIds.filter((id) => id !== compiler.id);
+                              setSelectedCompilerIds(next);
+                              setForm((prev) => ({ ...prev, allowedCompilers: next.join(',') }));
+                            }}
+                            className="w-4 h-4 text-indigo-600 border-gray-300 rounded focus:ring-indigo-500"
+                          />
+                          <span className="text-sm font-medium text-gray-700">{compiler.name}</span>
+                        </label>
+                      ))}
+                      {typePermittedCompilers && availableCompilers.length > 1 && (
+                        <label className="inline-flex items-center gap-2 px-3 py-1.5 border rounded-lg cursor-pointer hover:bg-gray-50 transition-colors">
+                          <input
+                            type="checkbox"
+                            checked={availableCompilers.length > 0 && availableCompilers.every((c) => selectedCompilerIds.includes(c.id))}
+                            onChange={(e) => {
+                              if (e.target.checked) {
+                                const all = availableCompilers.map((c) => c.id);
+                                setSelectedCompilerIds(all);
+                                setForm((prev) => ({ ...prev, allowedCompilers: all.join(',') }));
+                              } else {
+                                setSelectedCompilerIds([]);
+                                setForm((prev) => ({ ...prev, allowedCompilers: '' }));
+                              }
+                            }}
+                            className="w-4 h-4 text-indigo-600 border-gray-300 rounded focus:ring-indigo-500"
+                          />
+                          <span className="text-sm font-medium text-gray-700">All</span>
+                        </label>
+                      )}
+                      {!typePermittedCompilers && (
+                        <label className="inline-flex items-center gap-2 px-3 py-1.5 border rounded-lg cursor-pointer hover:bg-gray-50 transition-colors">
+                          <input
+                            type="checkbox"
+                            checked={selectedCompilerIds.length === 0}
+                            onChange={(e) => {
+                              if (e.target.checked) {
+                                setSelectedCompilerIds([]);
+                                setForm((prev) => ({ ...prev, allowedCompilers: '' }));
+                              } else {
+                                const all = availableCompilers.map((c) => c.id);
+                                setSelectedCompilerIds(all);
+                                setForm((prev) => ({ ...prev, allowedCompilers: all.join(',') }));
+                              }
+                            }}
+                            className="w-4 h-4 text-indigo-600 border-gray-300 rounded focus:ring-indigo-500"
+                          />
+                          <span className="text-sm font-medium text-gray-700">All</span>
+                        </label>
+                      )}
+                    </div>
+                    {typePermittedCompilers && (
+                      <p className="mt-1 text-xs text-amber-600">
+                        Admin has restricted this Type to: {typePermittedCompilers.join(', ')}
+                      </p>
+                    )}
+                    <p className="mt-1 text-xs text-gray-500">
+                      Students may use only the compilers you select. Selecting none when the Admin allows all compilers grants access to every supported compiler.
+                    </p>
+                  </>
+                )
+              ) : (
+                <p className="text-sm text-gray-400 py-2">
+                  Select a Type to configure the permitted compilers.
+                </p>
+              )}
             </div>
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1">
@@ -253,7 +533,9 @@ export default function CreateAssessmentPage() {
           <div className="flex items-center justify-between">
             <h2 className="text-lg font-semibold text-gray-900 flex items-center gap-2">
               <Code2 className="h-5 w-5 text-gray-400" />
-              Coding Questions ({questions.length})
+              {formatKind === 'mcq' ? `MCQ Questions (${questions.length})`
+                : formatKind === 'linux' ? `Script Questions (${questions.length})`
+                : `Coding Questions (${questions.length})`}
             </h2>
             <button
               type="button"
@@ -344,6 +626,88 @@ export default function CreateAssessmentPage() {
                     />
                   </div>
 
+                  {formatKind === 'mcq' && (
+                    <>
+                      <div>
+                        <div className="flex items-center justify-between mb-1">
+                          <label className="block text-sm font-medium text-gray-700">Options *</label>
+                          <label className="inline-flex items-center gap-1.5 text-xs text-gray-500 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={!!q.multipleAnswer}
+                              onChange={(e) => updateQuestion(qIdx, 'multipleAnswer', e.target.checked)}
+                              className="w-3.5 h-3.5 text-indigo-600 rounded focus:ring-indigo-500"
+                            />
+                            Multiple answers allowed
+                          </label>
+                        </div>
+                        <div className="space-y-2">
+                          {(q.options || []).map((opt, optIdx) => (
+                            <div key={optIdx} className="flex items-center gap-2">
+                              <span className="text-xs font-bold text-gray-400 w-5">
+                                {String.fromCharCode(65 + optIdx)}.
+                              </span>
+                              <input
+                                type="text"
+                                value={opt}
+                                onChange={(e) => {
+                                  const options = [...q.options];
+                                  options[optIdx] = e.target.value;
+                                  updateQuestion(qIdx, 'options', options);
+                                }}
+                                className="flex-1 border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
+                                placeholder={`Option ${optIdx + 1}`}
+                              />
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                      <div>
+                        <label className="block text-sm font-medium text-gray-700 mb-1">Correct Answer *</label>
+                        <select
+                          value={q.correctAnswer}
+                          onChange={(e) => updateQuestion(qIdx, 'correctAnswer', e.target.value)}
+                          className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
+                        >
+                          <option value="">Select the correct option</option>
+                          {(q.options || [])
+                            .map((o) => (o || '').trim())
+                            .filter(Boolean)
+                            .map((option) => (
+                              <option key={option} value={option}>{option}</option>
+                            ))}
+                        </select>
+                      </div>
+                    </>
+                  )}
+
+                  {formatKind === 'linux' && (
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                      <div>
+                        <label className="block text-sm font-medium text-gray-700 mb-1">Marks</label>
+                        <input
+                          type="number"
+                          value={q.marks}
+                          onChange={(e) => updateQuestion(qIdx, 'marks', Number(e.target.value))}
+                          className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
+                          min="1"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-sm font-medium text-gray-700 mb-1">Section</label>
+                        <input
+                          type="text"
+                          value={q.sectionName || ''}
+                          onChange={(e) => updateQuestion(qIdx, 'sectionName', e.target.value)}
+                          className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
+                          placeholder="e.g., Command Line"
+                        />
+                      </div>
+                    </div>
+                  )}
+
+                  {formatKind === 'coding' && (
+                  <>
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                     <div>
                       <label className="block text-sm font-medium text-gray-700 mb-1">Input Format</label>
@@ -468,6 +832,8 @@ export default function CreateAssessmentPage() {
                       ))}
                     </div>
                   </div>
+                  </>
+                  )}
                 </div>
               )}
             </div>

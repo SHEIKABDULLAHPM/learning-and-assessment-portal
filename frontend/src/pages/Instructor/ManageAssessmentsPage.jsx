@@ -2,7 +2,8 @@ import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
-  Calendar, Clock, MapPin, Users, Trash2, Search, Code2, Eye, BookOpen, Settings, FileText, Upload, Shield
+  Calendar, Clock, MapPin, Users, Trash2, Search, Code2, Eye, BookOpen, Settings, FileText, Upload, Shield,
+  Layers, Tag,
 } from 'lucide-react';
 import {
   getMyAssessments, deleteAssessment, ensureAssessmentForCourse,
@@ -49,6 +50,7 @@ export default function ManageAssessmentsPage() {
     mutationFn: (id) => deleteAssessment(id),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['instructor-assessments'] });
+      queryClient.invalidateQueries({ queryKey: ['instructor-dashboard-stats'] });
       toast.success('Assessment deleted');
     },
     onError: (err) => toast.error(err.response?.data?.message || 'Delete failed'),
@@ -160,6 +162,21 @@ export default function ManageAssessmentsPage() {
                       {course.category && (
                         <p className="text-xs text-gray-400 mt-1 ml-12">{course.category}</p>
                       )}
+                      {assessment && (assessment.category || assessment.type) && (
+                        <div className="flex flex-wrap items-center gap-2 mt-2 ml-12">
+                          {assessment.category && (
+                            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 text-[11px] font-semibold bg-blue-50 text-blue-700 rounded-full border border-blue-100">
+                              <Layers className="h-3 w-3" /> {assessment.category.name}
+                            </span>
+                          )}
+                          {assessment.type && (
+                            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 text-[11px] font-semibold bg-indigo-50 text-indigo-700 rounded-full border border-indigo-100">
+                              <Tag className="h-3 w-3" /> {assessment.type.name}
+                            </span>
+                          )}
+                          <span className="text-[11px] text-gray-400">Assigned by Admin</span>
+                        </div>
+                      )}
                     </div>
                   </div>
 
@@ -195,6 +212,15 @@ export default function ManageAssessmentsPage() {
 
                   {/* Actions */}
                   <div className="flex flex-wrap items-center gap-2 ml-12 pt-2">
+                    {assessment && (
+                      <button
+                        onClick={() => handleAction(course.courseId, 'configure')}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white shadow-sm shadow-indigo-600/25 transition-all hover:-translate-y-0.5"
+                        title="Configure this assessment (assigned type and permitted compilers)"
+                      >
+                        <Settings className="h-3.5 w-3.5" /> Configure
+                      </button>
+                    )}
                     {actionButtons.map(({ key, label, icon: Icon, classes }) => (
                       <button
                         key={key}

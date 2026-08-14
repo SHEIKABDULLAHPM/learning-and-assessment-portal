@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import { useParams, Link } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Loader2, AlertCircle, ArrowLeft } from 'lucide-react';
 import api from '../../lib/axios';
 import toast from 'react-hot-toast';
@@ -13,6 +13,7 @@ export default function StudentQuizPage() {
   const { courseId, moduleId } = useParams();
   const { user } = useAuth();
   const userId = user?.userId;
+  const queryClient = useQueryClient();
   const [selectedAnswers, setSelectedAnswers] = useState({});
   const [submitted, setSubmitted] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -118,6 +119,10 @@ export default function StudentQuizPage() {
       refetchAttempts();
       // Re-check pass status so UI updates if this attempt was a pass
       // (queryClient will refetch on next render)
+      await queryClient.invalidateQueries({ queryKey: ['quiz-pass-status', moduleId, userId] });
+      await queryClient.invalidateQueries({ queryKey: ['course-module-attempts', courseId, userId] });
+      await queryClient.invalidateQueries({ queryKey: ['assessment-unlock'] });
+      await queryClient.invalidateQueries({ queryKey: ['course-player', courseId] });
 
       const pct = data.percentage;
       if (pct >= 80) toast.success(`Excellent! You scored ${pct}%`);

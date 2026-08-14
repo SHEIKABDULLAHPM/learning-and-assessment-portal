@@ -19,5 +19,10 @@ public class AssessmentQuestionRequest {
     private String sampleInput;
     private String sampleOutput;
     private String starterCode;
+    private List<String> options;
+    private String correctAnswer;
+    private String sectionName;
+    private Boolean multipleAnswer;
+    private Integer marks;
     private List<TestCaseRequest> testCases;
 }

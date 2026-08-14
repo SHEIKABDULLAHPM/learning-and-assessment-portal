@@ -50,6 +50,7 @@ import {
   overrideSession,
   getAssessmentLogs,
   getAssessmentSummary,
+  getLatestFrame,
 } from "../../features/proctoring/proctoringService";
 import {
   getMyAssessments,
@@ -1431,13 +1432,25 @@ function StudentMonitorPanel({
   const riskBorderColor = getRiskBorderColor(riskScore);
   const riskTextColor = getRiskTextColor(riskScore);
 
-  const feedCount = [showWebcam, showScreen].filter(Boolean).length;
+  // Only render a stream when it is ENABLED by the policy AND the student's
+  // device actually has that stream connected (backend reports
+  // webcamReady/screenReady and enforces webcam staleness, so disconnected
+  // cameras flip to false automatically).
+  const webcamActive = showWebcam && Boolean(s.webcamReady);
+  const screenActive = showScreen && Boolean(s.screenReady);
+  const feedCount = [webcamActive, screenActive].filter(Boolean).length;
   const feedGridClass =
     feedCount === 2
       ? "grid-cols-1 md:grid-cols-2"
       : feedCount === 1
         ? "grid-cols-1 max-w-2xl mx-auto"
         : "hidden";
+
+  const streamLive = s.status === "IN_PROGRESS" || s.status === "RECONNECTED";
+  const { webcamFrame, screenFrame } = useLiveFrames(
+    s.sessionId,
+    streamLive && (webcamActive || screenActive),
+  );
 
   const webcamConnected = Boolean(s.webcamReady);
   const screenConnected = Boolean(s.screenReady);
@@ -1536,10 +1549,11 @@ function StudentMonitorPanel({
         </div>
       </div>
 
-      {/* Live Feeds */}
+      {/* Live Feeds — only streams that are connected AND active are shown.
+          Disabled (policy off) or disconnected streams render nothing. */}
       {feedCount > 0 && (
         <div className={`p-3 grid ${feedGridClass} gap-3`}>
-          {showWebcam && (
+          {webcamActive && (
             <div className="space-y-1">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-1 text-xs font-medium text-gray-600">
@@ -1547,26 +1561,25 @@ function StudentMonitorPanel({
                   <span>Webcam Feed</span>
                   {isActive && <LiveDot />}
                 </div>
-                {!webcamConnected && (
-                  <span className="text-[10px] text-amber-600 font-medium">
-                    Disconnected
-                  </span>
-                )}
               </div>
               <div className="relative aspect-video bg-gray-900 rounded-lg overflow-hidden ring-1 ring-gray-800">
-                <FeedPlaceholder
-                  label={
-                    webcamConnected
-                      ? "Webcam is connected"
-                      : "Waiting for webcam..."
-                  }
-                  icon={Camera}
-                />
+                {webcamFrame ? (
+                  <img
+                    src={webcamFrame}
+                    alt="Student webcam feed"
+                    className="h-full w-full object-contain"
+                  />
+                ) : (
+                  <FeedPlaceholder
+                    label="Connecting to webcam..."
+                    icon={Camera}
+                  />
+                )}
               </div>
             </div>
           )}
 
-          {showScreen && (
+          {screenActive && (
             <div className="space-y-1">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-1 text-xs font-medium text-gray-600">
@@ -1574,21 +1587,20 @@ function StudentMonitorPanel({
                   <span>Screen View</span>
                   {isActive && <LiveDot />}
                 </div>
-                {!screenConnected && (
-                  <span className="text-[10px] text-amber-600 font-medium">
-                    Disconnected
-                  </span>
-                )}
               </div>
               <div className="relative aspect-video bg-gray-900 rounded-lg overflow-hidden ring-1 ring-gray-800">
-                <FeedPlaceholder
-                  label={
-                    screenConnected
-                      ? "Screen share is connected"
-                      : "Waiting for screen share..."
-                  }
-                  icon={Monitor}
-                />
+                {screenFrame ? (
+                  <img
+                    src={screenFrame}
+                    alt="Student screen feed"
+                    className="h-full w-full object-contain"
+                  />
+                ) : (
+                  <FeedPlaceholder
+                    label="Connecting to screen..."
+                    icon={Monitor}
+                  />
+                )}
               </div>
             </div>
           )}
@@ -2122,6 +2134,43 @@ function AlertBanner({ alerts, onClear }) {
 }
 
 // ─── Tiny UI Helpers ─────────────────────────────────────────
+
+// Polls the backend `latest-frame` cache for a session while it is live and
+// monitoring is enabled, and returns the latest webcam/screen frames as data
+// URIs. Returns null for a stream that has not produced a frame yet.
+function useLiveFrames(sessionId, active) {
+  const [frames, setFrames] = useState({ webcam: null, screen: null });
+  const activeRef = useRef(active);
+  activeRef.current = active;
+
+  useEffect(() => {
+    if (!sessionId || !activeRef.current) return undefined;
+
+    let cancelled = false;
+    const load = async () => {
+      try {
+        const data = await getLatestFrame(sessionId);
+        if (cancelled || !data) return;
+        const prefix = "data:image/jpeg;base64,";
+        setFrames((prev) => ({
+          webcam: data.frame ? `${prefix}${data.frame}` : prev.webcam,
+          screen: data.screenFrame ? `${prefix}${data.screenFrame}` : prev.screen,
+        }));
+      } catch {
+        /* session ended or no frames cached yet — keep last frames */
+      }
+    };
+
+    load();
+    const id = setInterval(load, 2500);
+    return () => {
+      cancelled = true;
+      clearInterval(id);
+    };
+  }, [sessionId]);
+
+  return frames;
+}
 
 function FeedPlaceholder({ label, icon }) {
   return (

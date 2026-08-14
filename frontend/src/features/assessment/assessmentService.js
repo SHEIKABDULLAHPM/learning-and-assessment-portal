@@ -134,6 +134,42 @@ export const ASSESSMENT_QUESTION_CSV_HEADERS = [
   'Hidden Test Case 4 Output',
 ];
 
+export const MCQ_QUESTION_CSV_HEADERS = [
+  'Question',
+  'Code',
+  'Option 1',
+  'Option 2',
+  'Option 3',
+  'Option 4',
+  'Option 5',
+  'Answer',
+];
+
+export const MCQ_QUESTION_SAMPLE_ROW = [
+  'Which command prints the current working directory?',
+  '',
+  'pwd',
+  'cd',
+  'ls',
+  'mkdir',
+  'cat',
+  'pwd',
+];
+
+export const LINUX_QUESTION_CSV_HEADERS = [
+  'Title',
+  'Description',
+  'Difficulty',
+  'Marks',
+];
+
+export const LINUX_QUESTION_SAMPLE_ROW = [
+  'Find large log files',
+  'Write a command that lists the five largest files under /var/log.',
+  'Medium',
+  '5',
+];
+
 export const ASSESSMENT_QUESTION_SAMPLE_ROW = [
   'Two Sum',
   'Easy',
@@ -157,16 +193,28 @@ export const ASSESSMENT_QUESTION_SAMPLE_ROW = [
   '0 1',
 ];
 
-export const downloadAssessmentQuestionTemplate = async () => {
+/**
+ * Download the bulk-upload CSV template for the given question type.
+ * @param {'coding'|'mcq'|'linux'} mode - defaults to 'coding'
+ */
+export const downloadAssessmentQuestionTemplate = async (mode = 'coding') => {
   const response = await api.get('/assessments/questions/template-csv', {
+    params: { mode },
     responseType: 'blob',
   });
+
+  const filename =
+    mode === 'mcq'
+      ? 'mcq_questions_template.csv'
+      : mode === 'linux'
+        ? 'linux_script_questions_template.csv'
+        : 'assessment_questions_template.csv';
 
   const blob = new Blob([response.data], { type: 'text/csv;charset=utf-8;' });
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;
-  link.download = 'assessment_questions_template.csv';
+  link.download = filename;
   link.click();
   URL.revokeObjectURL(url);
 };
@@ -241,6 +289,26 @@ export const submitAssessmentCode = async (data) => {
 };
 
 // ─── Finish Assessment ────────────────────────────────────────
+
+// ─── MCQ Answer Save ─────────────────────────────────────────
+
+export const saveMcqAnswer = async (assessmentId, questionId, selectedOption) => {
+  const response = await api.post(
+    `/assessments/${assessmentId}/questions/${questionId}/mcq-answer`,
+    { selectedOption },
+  );
+  return response.data;
+};
+
+// ─── Script (Linux) Answer Save ──────────────────────────────
+
+export const saveScriptAnswer = async (assessmentId, questionId, script) => {
+  const response = await api.post(
+    `/assessments/${assessmentId}/questions/${questionId}/script-answer`,
+    { script },
+  );
+  return response.data;
+};
 
 export const finishAssessment = async (assessmentId, userId) => {
   const response = await api.post(`/assessments/${assessmentId}/finish`, null, {
@@ -353,3 +421,103 @@ export const EXAM_GUIDELINES = [
   { icon: '🖱️', text: 'Right-click is disabled during the assessment.' },
   { icon: '🔒', text: 'The exam runs in full-screen mode. Exiting fullscreen is flagged.' },
 ];
+
+// ─── Assessment Categories & Types (Admin) ───────────────────────
+
+export const getAssessmentCategories = async () => {
+  const response = await api.get('/admin/assessment-categories');
+  return response.data;
+};
+
+export const getEnabledAssessmentCategories = async () => {
+  const response = await api.get('/assessments/categories/enabled');
+  return response.data;
+};
+
+export const createAssessmentCategory = async (data) => {
+  const response = await api.post('/admin/assessment-categories', data);
+  return response.data;
+};
+
+export const updateAssessmentCategory = async (categoryId, data) => {
+  const response = await api.put(`/admin/assessment-categories/${categoryId}`, data);
+  return response.data;
+};
+
+export const deleteAssessmentCategory = async (categoryId) => {
+  const response = await api.delete(`/admin/assessment-categories/${categoryId}`);
+  return response.data;
+};
+
+export const getAssessmentTypes = async () => {
+  const response = await api.get('/admin/assessment-types');
+  return response.data;
+};
+
+export const getAssessmentTypesByCategory = async (categoryId) => {
+  const response = await api.get(`/admin/assessment-categories/${categoryId}/types`);
+  return response.data;
+};
+
+export const getEnabledAssessmentTypesByCategory = async (categoryId) => {
+  const response = await api.get(`/assessments/categories/${categoryId}/types/enabled`);
+  return response.data;
+};
+
+export const createAssessmentType = async (categoryId, data) => {
+  const response = await api.post(`/admin/assessment-categories/${categoryId}/types`, data);
+  return response.data;
+};
+
+export const updateAssessmentType = async (typeId, data) => {
+  const response = await api.put(`/admin/assessment-types/${typeId}`, data);
+  return response.data;
+};
+
+export const deleteAssessmentType = async (typeId) => {
+  const response = await api.delete(`/admin/assessment-types/${typeId}`);
+  return response.data;
+};
+
+// ─── Instructor Assignments (Admin) ──────────────────────────────
+
+export const getInstructorsWithAssignedTypes = async () => {
+  const response = await api.get('/admin/instructors/with-assigned-types');
+  return response.data;
+};
+
+export const getInstructorAssignedTypes = async (instructorId) => {
+  const response = await api.get(`/admin/instructors/${instructorId}/assigned-types`);
+  return response.data;
+};
+
+export const updateInstructorAssignedTypes = async (instructorId, typeIds) => {
+  const response = await api.put(`/admin/instructors/${instructorId}/assigned-types`, { typeIds });
+  return response.data;
+};
+
+// ─── Linux Assessment Environment ────────────────────────────
+
+export const startLinuxEnvironment = async (assessmentId) => {
+  const response = await api.post(`/linux-env/${assessmentId}/start`);
+  return response.data;
+};
+
+export const execLinuxCommand = async (assessmentId, command) => {
+  const response = await api.post(
+    `/linux-env/${assessmentId}/exec`,
+    { command },
+    { timeout: 120000 },
+  );
+  return response.data;
+};
+
+export const getLinuxEnvironmentStatus = async (assessmentId) => {
+  const response = await api.get(`/linux-env/${assessmentId}/status`);
+  return response.data;
+};
+
+export const stopLinuxEnvironment = async (assessmentId) => {
+  const response = await api.post(`/linux-env/${assessmentId}/stop`);
+  return response.data;
+};

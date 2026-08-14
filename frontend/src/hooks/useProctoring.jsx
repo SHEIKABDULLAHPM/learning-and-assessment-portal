@@ -53,6 +53,10 @@ export default function useProctoring({
   const initialShared = getMediaSessionSnapshot();
   const [session, setSession] = useState(null);
   const [status, setStatus] = useState('IDLE');
+  // The real reason setup failed (e.g. outside the booked slot window). The
+  // UI shows this instead of mislabeling every start failure as an identity
+  // verification problem.
+  const [setupError, setSetupError] = useState(null);
   const [sessionToken, setSessionToken] = useState(existingSessionToken || null);
   const [webcamReady, setWebcamReady] = useState(
     Boolean(initialShared?.webcam?.stream && initialShared.webcam.status === 'ready')
@@ -212,6 +216,7 @@ export default function useProctoring({
     [policy]
   );
   const aiProctoringEnabled = isAiProctoringEnabled(effectivePolicy);
+  const webcamMonitoringEnabled = policy?.webcamMonitoring !== false;
 
   useEffect(() => {
     if (existingSessionToken && !sessionToken) {
@@ -598,7 +603,7 @@ track.addEventListener('unmute', () => {
     startHeartbeat(sid, token);
     startWebcamWatchdog();
     analysisIntervalRef.current = setInterval(async () => {
-      if (analysisInFlightRef.current || !aiProctoringEnabled) return;
+      if (analysisInFlightRef.current || (!aiProctoringEnabled && !webcamMonitoringEnabled)) return;
       const frame = captureFrame();
       if (!frame) return;
       frameCounterRef.current += 1;
@@ -707,6 +712,7 @@ track.addEventListener('unmute', () => {
   const startSession = useCallback(async () => {
     if (!assessmentId) return false;
     setStatus('STARTING');
+    setSetupError(null);
     setIdentityVerification({ verified: null, confidence: null, threshold: null, quality: null, errorCode: null, errorMessage: null, profileSimilarity: null });
     try {
       const screenShareEnabled = policy?.screenSharingRequired === true
@@ -715,9 +721,13 @@ track.addEventListener('unmute', () => {
       if (aiProctoringEnabled) {
         if (!await initWebcam()) { setStatus('WEBCAM_DENIED'); return false; }
         if (!await initScreenShare()) { releaseAllMediaStreams(); setStatus('MEDIA_SETUP_REQUIRED'); return false; }
-      } else if (screenShareEnabled) {
-        // Non-AI mode: only initialize screen share when the instructor enabled it.
-        if (!await initScreenShare()) { setStatus('MEDIA_SETUP_REQUIRED'); return false; }
+      } else if (screenShareEnabled || webcamMonitoringEnabled) {
+        // Non-AI mode: initialize media according to what the instructor enabled
+        // (screen share and/or webcam). Webcam frames are still streamed to the
+        // monitor but never AI-analyzed. Webcam init is best-effort — a non-AI
+        // session must not hard-block a student who has no camera.
+        if (webcamMonitoringEnabled) await initWebcam();
+        if (screenShareEnabled && !await initScreenShare()) { releaseAllMediaStreams(); setStatus('MEDIA_SETUP_REQUIRED'); return false; }
       }
 
       const data = await startProctoringSession(assessmentId, {
@@ -749,7 +759,12 @@ track.addEventListener('unmute', () => {
       await new Promise((r) => setTimeout(r, FACE_CAPTURE_STABILIZE_DELAY_MS));
       return true;
     } catch (err) {
-      setStatus('IDENTITY_CHECK_FAILED');
+      setSetupError(
+        err?.response?.data?.message ||
+          err?.message ||
+          'Setup failed. Please check the details and retry.',
+      );
+      setStatus('ERROR');
       return false;
     }
   }, [assessmentId, studentId, aiProctoringEnabled, policy, initWebcam, initScreenShare, buildDeviceContext]);
@@ -806,7 +821,7 @@ track.addEventListener('unmute', () => {
     const { startAnalysis = true } = options;
     const targetId = existingSessionId || session?.sessionId;
     if (!targetId) return startSession();
-    if (aiProctoringEnabled) await initWebcam();
+    if (aiProctoringEnabled || webcamMonitoringEnabled) await initWebcam();
     const screenShareEnabled = policy?.screenSharingRequired === true
       || policy?.screenMonitoring === true
       || policy?.optionalScreenSharingRequired === true;
@@ -905,7 +920,7 @@ track.addEventListener('unmute', () => {
       webcam: typeof navigator !== 'undefined' && !!navigator.mediaDevices?.getUserMedia,
       screen: typeof navigator !== 'undefined' && !!navigator.mediaDevices?.getDisplayMedia,
     }), []),
-    mediaErrors, identityVerification, identityLive, retryIdentityVerification,
+    mediaErrors, setupError, identityVerification, identityLive, retryIdentityVerification,
     remainingMinutes, startSession, startExamSession, startAnalysisLoop, endSession, videoRef,
     canvasRef,
     attachVideoRef, captureAndVerifyIdentity, capturing, profilePhotoUrl,

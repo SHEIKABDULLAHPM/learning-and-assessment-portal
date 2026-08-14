@@ -63,7 +63,7 @@ export const getMyActiveSession = async (assessmentId) => {
 };
 
 export const getProctoringIntegrationHealth = async () => {
-  const response = await api.get('/proctoring/integration/health');
+  const response = await api.get("/proctoring/integration/health");
   return response.data;
 };
 
@@ -123,7 +123,7 @@ export const analyzeAudio = async (
 
 export const updateMediaStatus = async (sessionId, payload, sessionToken) => {
   const config = sessionToken
-    ? { headers: { 'X-Session-Token': sessionToken } }
+    ? { headers: { "X-Session-Token": sessionToken } }
     : {};
   const response = await api.patch(
     `/proctoring/sessions/${sessionId}/media-status`,
@@ -200,11 +200,21 @@ export const allowSessionRejoin = async (sessionId) => {
   return response.data;
 };
 
+export const isStudentBlockedForAssessment = async (assessmentId) => {
+  const response = await api.get(
+    `/proctoring/assessments/${assessmentId}/blocked`,
+  );
+  return response.data;
+};
+
 export const overrideSession = async (sessionId, action, reason) => {
-  const response = await api.post(`/proctoring/sessions/${sessionId}/override`, {
-    action,
-    reason,
-  });
+  const response = await api.post(
+    `/proctoring/sessions/${sessionId}/override`,
+    {
+      action,
+      reason,
+    },
+  );
   return response.data;
 };
 
@@ -214,7 +224,11 @@ export const reportViolation = async (data, sessionToken) => {
   const requestConfig = sessionToken
     ? { headers: { "X-Session-Token": sessionToken } }
     : undefined;
-  const response = await api.post("/proctoring/violations/report", data, requestConfig);
+  const response = await api.post(
+    "/proctoring/violations/report",
+    data,
+    requestConfig,
+  );
   return response.data;
 };
 
@@ -242,6 +256,13 @@ export const heartbeat = async (sessionId, sessionToken, payload = {}) => {
     `/proctoring/sessions/${sessionId}/heartbeat`,
     payload,
     { headers: { "X-Session-Token": sessionToken } },
+  );
+  return response.data;
+};
+
+export const getLatestFrame = async (sessionId) => {
+  const response = await api.get(
+    `/proctoring/sessions/${sessionId}/latest-frame`,
   );
   return response.data;
 };

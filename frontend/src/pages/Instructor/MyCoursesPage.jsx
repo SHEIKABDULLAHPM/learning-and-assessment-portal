@@ -29,6 +29,7 @@ export default function MyCoursesPage() {
     onSuccess: () => {
       toast.success('Course deleted');
       queryClient.invalidateQueries({ queryKey: ['instructor-courses'] });
+      queryClient.invalidateQueries({ queryKey: ['instructor-dashboard-stats'] });
       setDeletingCourse(null);
     },
     onError: (error) => {

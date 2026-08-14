@@ -1,29 +1,88 @@
 package com.miniprojects.learnandassessportal.service;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.miniprojects.learnandassessportal.dto.*;
-import com.miniprojects.learnandassessportal.model.*;
-import com.miniprojects.learnandassessportal.repository.*;
-import com.miniprojects.learnandassessportal.security.AuthorizationPolicyService;
+import com.miniprojects.learnandassessportal.dto.AssessmentCodeRunResponse;
+import com.miniprojects.learnandassessportal.dto.AssessmentCodeSubmitRequest;
+import com.miniprojects.learnandassessportal.dto.AssessmentQuestionRequest;
+import com.miniprojects.learnandassessportal.dto.AssessmentReportResponse;
+import com.miniprojects.learnandassessportal.dto.AssessmentResultResponse;
+import com.miniprojects.learnandassessportal.dto.AssessmentResultSettingsRequest;
+import com.miniprojects.learnandassessportal.dto.AssessmentResultSettingsResponse;
+import com.miniprojects.learnandassessportal.dto.AssessmentSlotRequest;
+import com.miniprojects.learnandassessportal.dto.CodeExecutionRequest;
+import com.miniprojects.learnandassessportal.dto.CodeExecutionResponse;
+import com.miniprojects.learnandassessportal.dto.CreateAssessmentRequest;
+import com.miniprojects.learnandassessportal.dto.ProctoringDetailsDto;
+import com.miniprojects.learnandassessportal.dto.ProctoringPolicyRequest;
+import com.miniprojects.learnandassessportal.dto.TestCaseRequest;
+import com.miniprojects.learnandassessportal.model.Assessment;
+import com.miniprojects.learnandassessportal.model.AssessmentCategory;
+import com.miniprojects.learnandassessportal.model.AssessmentQuestion;
+import com.miniprojects.learnandassessportal.model.AssessmentResult;
+import com.miniprojects.learnandassessportal.model.AssessmentSlot;
+import com.miniprojects.learnandassessportal.model.AssessmentSubmission;
+import com.miniprojects.learnandassessportal.model.AssessmentTestCase;
+import com.miniprojects.learnandassessportal.model.AssessmentType;
+import com.miniprojects.learnandassessportal.model.Course;
+import com.miniprojects.learnandassessportal.model.Module;
+import com.miniprojects.learnandassessportal.model.ProctoringPolicy;
+import com.miniprojects.learnandassessportal.model.ProctoringSession;
+import com.miniprojects.learnandassessportal.model.Quiz;
+import com.miniprojects.learnandassessportal.model.User;
+import com.miniprojects.learnandassessportal.repository.AssessmentCategoryRepository;
+import com.miniprojects.learnandassessportal.repository.AssessmentQuestionRepository;
+import com.miniprojects.learnandassessportal.repository.AssessmentRepository;
+import com.miniprojects.learnandassessportal.repository.AssessmentResultRepository;
+import com.miniprojects.learnandassessportal.repository.AssessmentSlotRepository;
+import com.miniprojects.learnandassessportal.repository.AssessmentSubmissionRepository;
+import com.miniprojects.learnandassessportal.repository.AssessmentTestCaseRepository;
+import com.miniprojects.learnandassessportal.repository.AssessmentTypeRepository;
+import com.miniprojects.learnandassessportal.repository.CourseEnrollmentRepository;
+import com.miniprojects.learnandassessportal.repository.CourseRepository;
+import com.miniprojects.learnandassessportal.repository.InstructorTypeAssignmentRepository;
+import com.miniprojects.learnandassessportal.repository.ModuleRepository;
+import com.miniprojects.learnandassessportal.repository.ProctoringPolicyRepository;
+import com.miniprojects.learnandassessportal.repository.ProctoringSessionRepository;
+import com.miniprojects.learnandassessportal.repository.ProctoringViolationRepository;
+import com.miniprojects.learnandassessportal.repository.QuizAttemptRepository;
+import com.miniprojects.learnandassessportal.repository.QuizRepository;
+import com.miniprojects.learnandassessportal.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.beans.factory.annotation.Value;
-import org.springframework.context.annotation.Lazy;
-import org.springframework.messaging.simp.SimpMessagingTemplate;
-import org.springframework.http.HttpStatus;
-import org.springframework.security.access.prepost.PreAuthorize;
-import org.springframework.scheduling.annotation.Scheduled;
-import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
-import org.springframework.web.server.ResponseStatusException;
-
+import com.miniprojects.learnandassessportal.security.AuthorizationPolicyService;
+import com.miniprojects.learnandassessportal.service.AuditLogService;
+import com.miniprojects.learnandassessportal.service.Judge0Service;
+import com.miniprojects.learnandassessportal.service.ProctoringService;
+import com.miniprojects.learnandassessportal.util.AssessmentSlotTimeUtil;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
-import java.util.*;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Random;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.annotation.Lazy;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.HttpStatusCode;
+import org.springframework.messaging.simp.SimpMessagingTemplate;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
 
 @Service
 @RequiredArgsConstructor
@@ -62,8 +121,6 @@ public class AssessmentService {
     private static final String KEY_HIDDEN_TEST_CASES = "hiddenTestCasesEnabled";
     private static final String KEY_WEBCAM_MONITORING = "webcamMonitoring";
     private static final String KEY_SCREEN_MONITORING = "screenMonitoring";
-
-    // V007 fields
     private static final String KEY_MICROPHONE_REQUIRED = "microphoneRequired";
     private static final String KEY_FACE_VISIBILITY_CHECK = "faceVisibilityCheck";
     private static final String KEY_IDENTITY_VERIFICATION = "identityVerification";
@@ -83,21 +140,7 @@ public class AssessmentService {
     private static final String KEY_CONTINUOUS_IDENTITY_VERIFICATION = "continuousIdentityVerification";
     private static final String KEY_CAPTURE_EVIDENCE_ON_VIOLATION = "captureEvidenceOnViolation";
     private static final String KEY_ASSESSMENT_MONITORING_ENABLED = "assessmentMonitoringEnabled";
-
-    private static final List<AssessmentSlot.SlotStatus> ACTIVE_SLOT_STATUSES = List.of(
-            AssessmentSlot.SlotStatus.BOOKED,
-            AssessmentSlot.SlotStatus.CONFIRMED,
-            AssessmentSlot.SlotStatus.IN_PROGRESS);
-
-    private Assessment.ResultVisibility parseResultVisibility(String value) {
-        if (value == null || value.isBlank()) return Assessment.ResultVisibility.IMMEDIATE;
-        try {
-            return Assessment.ResultVisibility.valueOf(value.trim().toUpperCase());
-        } catch (IllegalArgumentException e) {
-            return Assessment.ResultVisibility.IMMEDIATE;
-        }
-    }
-
+    private static final List<AssessmentSlot.SlotStatus> ACTIVE_SLOT_STATUSES = List.of(AssessmentSlot.SlotStatus.BOOKED, AssessmentSlot.SlotStatus.CONFIRMED, AssessmentSlot.SlotStatus.IN_PROGRESS);
     private final AssessmentRepository assessmentRepository;
     private final AssessmentQuestionRepository questionRepository;
     private final AssessmentTestCaseRepository testCaseRepository;
@@ -112,8 +155,10 @@ public class AssessmentService {
     private final Judge0Service judge0Service;
     private final ObjectMapper objectMapper;
     private final SimpMessagingTemplate messagingTemplate;
-
-    @Value("${judge0.max-tests-per-execution:20}")
+    private final AssessmentCategoryRepository categoryRepository;
+    private final AssessmentTypeRepository typeRepository;
+    private final InstructorTypeAssignmentRepository instructorTypeAssignmentRepository;
+    @Value(value="${judge0.max-tests-per-execution:20}")
     private int maxTestsPerExecution;
     private final AuthorizationPolicyService authorizationPolicyService;
     private final AuditLogService auditLogService;
@@ -124,148 +169,123 @@ public class AssessmentService {
     @Autowired
     @Lazy
     private ProctoringService proctoringService;
+    private final Map<String, Object> resultFinalizationLocks = new ConcurrentHashMap<String, Object>();
+    private static final List<ProctoringSession.SessionStatus> POLICY_LOCK_STATUSES = List.of(ProctoringSession.SessionStatus.PENDING_APPROVAL, ProctoringSession.SessionStatus.APPROVED, ProctoringSession.SessionStatus.IN_PROGRESS, ProctoringSession.SessionStatus.RECONNECTED);
 
-    // Per-process guard to keep result finalisation idempotent/unique under concurrent
-    // instructor + student + scheduler actions on the same (assessment, student) pair.
-    private final Map<String, Object> resultFinalizationLocks = new ConcurrentHashMap<>();
+    private Assessment.ResultVisibility parseResultVisibility(String value) {
+        if (value == null || value.isBlank()) {
+            return Assessment.ResultVisibility.IMMEDIATE;
+        }
+        try {
+            return Assessment.ResultVisibility.valueOf(value.trim().toUpperCase());
+        }
+        catch (IllegalArgumentException e) {
+            return Assessment.ResultVisibility.IMMEDIATE;
+        }
+    }
 
     private String actorRoleFor(String email) {
-        return userRepository.findByEmail(email)
-                .map(u -> u.getRole().name()).orElse(null);
+        return this.userRepository.findByEmail(email).map(u -> u.getRole().name()).orElse(null);
     }
-
-    private static final List<ProctoringSession.SessionStatus> POLICY_LOCK_STATUSES = List.of(
-            ProctoringSession.SessionStatus.PENDING_APPROVAL,
-            ProctoringSession.SessionStatus.APPROVED,
-            ProctoringSession.SessionStatus.IN_PROGRESS,
-            ProctoringSession.SessionStatus.RECONNECTED);
-
-    // ─── Assessment CRUD ──────────────────────────────────────────
 
     @Transactional
-    @PreAuthorize("hasAnyAuthority('COURSE_CREATE','COURSE_EDIT')")
+    @PreAuthorize(value="hasAnyAuthority('COURSE_CREATE','COURSE_EDIT')")
     public Assessment createAssessment(CreateAssessmentRequest request, String instructorEmail) {
-        User instructor = authorizationPolicyService.requireUser(instructorEmail);
-        authorizationPolicyService.assertInstructorOrAdmin(instructor);
-
-        Course course = courseRepository.findById(request.getCourseId())
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Course not found"));
-
-        Assessment assessment = Assessment.builder()
-                .title(request.getTitle())
-                .description(request.getDescription())
-                .course(course)
-                .instructor(instructor)
-                .scheduledAt(request.getScheduledAt())
-                .durationMinutes(request.getDurationMinutes())
-                .venue(VENUE_ONLINE)
-                .totalSlots(request.getTotalSlots())
-                .slotStartDate(request.getSlotStartDate() != null
-                        ? request.getSlotStartDate()
-                        : request.getScheduledAt().toLocalDate())
-                .slotEndDate(request.getSlotEndDate() != null
-                        ? request.getSlotEndDate()
-                        : request.getScheduledAt().toLocalDate())
-                .slotStartHour(request.getSlotStartHour() != null ? request.getSlotStartHour() : 9)
-                .slotEndHour(request.getSlotEndHour() != null ? request.getSlotEndHour() : 18)
-                .passMarks(request.getPassMarks() != null ? request.getPassMarks() : 100)
-                .attemptLimit(request.getAttemptLimit())
-                .resultVisibility(parseResultVisibility(request.getResultVisibility()))
-                .showProctoringInfo(request.getShowProctoringInfo() != null
-                        ? request.getShowProctoringInfo() : true)
-                .showDetailedResult(request.getShowDetailedResult() != null
-                        ? request.getShowDetailedResult() : true)
-                .status(Assessment.AssessmentStatus.SCHEDULED)
-                .build();
-
-        assessment = assessmentRepository.save(assessment);
-        ensureDefaultProctoringPolicy(assessment);
-
-        if (request.getQuestions() != null) {
-            for (AssessmentQuestionRequest qReq : request.getQuestions()) {
-                addQuestionToAssessment(assessment, qReq);
+        User instructor = this.authorizationPolicyService.requireUser(instructorEmail);
+        this.authorizationPolicyService.assertInstructorOrAdmin(instructor);
+        Course course = (Course)this.courseRepository.findById(request.getCourseId()).orElseThrow(() -> new ResponseStatusException((HttpStatusCode)HttpStatus.NOT_FOUND, "Course not found"));
+        AssessmentCategory category = null;
+        if (request.getCategoryId() != null && !(category = (AssessmentCategory)this.categoryRepository.findById(request.getCategoryId()).orElseThrow(() -> new ResponseStatusException((HttpStatusCode)HttpStatus.NOT_FOUND, "Category not found"))).getEnabled().booleanValue()) {
+            throw new ResponseStatusException((HttpStatusCode)HttpStatus.BAD_REQUEST, "Category is disabled");
+        }
+        AssessmentType type = null;
+        if (request.getTypeId() != null) {
+            type = (AssessmentType)this.typeRepository.findById(request.getTypeId()).orElseThrow(() -> new ResponseStatusException((HttpStatusCode)HttpStatus.NOT_FOUND, "Type not found"));
+            if (!type.getEnabled().booleanValue()) {
+                throw new ResponseStatusException((HttpStatusCode)HttpStatus.BAD_REQUEST, "Type is disabled");
+            }
+            if (category != null && !type.getCategory().getCategoryId().equals(category.getCategoryId())) {
+                throw new ResponseStatusException((HttpStatusCode)HttpStatus.BAD_REQUEST, "Type does not belong to the selected category");
+            }
+            if (instructor.getRole() != User.Role.ADMIN && !this.instructorTypeAssignmentRepository.existsByUser_UserIdAndType_TypeId(instructor.getUserId(), type.getTypeId())) {
+                throw new ResponseStatusException((HttpStatusCode)HttpStatus.FORBIDDEN, "You are not permitted to create assessments of this type. Contact your administrator.");
             }
         }
-
-        return assessmentRepository.findById(assessment.getAssessmentId()).orElse(assessment);
-    }
-
-    @Transactional(readOnly = true)
-    public List<Assessment> getAllAssessments() {
-        return stripHiddenTestCases(assessmentRepository.findAllByOrderByScheduledAtDesc());
-    }
-
-    @Transactional(readOnly = true)
-    public List<Assessment> getAllAssessmentsFor(String email) {
-        User caller = authorizationPolicyService.requireUser(email);
-        if (caller.getRole() == User.Role.ADMIN) {
-            return getAllAssessments();
+        String allowedCompilers = null;
+        if (request.getAllowedCompilers() != null && !request.getAllowedCompilers().isBlank()) {
+            allowedCompilers = Arrays.stream(request.getAllowedCompilers().split(",")).map(String::trim).map(String::toLowerCase).distinct().collect(Collectors.joining(","));
         }
-        return getAssessmentsByInstructor(email);
+        this.validateCompilersWithinType(type, allowedCompilers);
+        Assessment assessment = Assessment.builder().title(request.getTitle()).description(request.getDescription()).course(course).instructor(instructor).category(category).type(type).allowedCompilers(allowedCompilers).scheduledAt(request.getScheduledAt()).durationMinutes(request.getDurationMinutes()).venue(VENUE_ONLINE).totalSlots(request.getTotalSlots()).slotStartDate(request.getSlotStartDate() != null ? request.getSlotStartDate() : request.getScheduledAt().toLocalDate()).slotEndDate(request.getSlotEndDate() != null ? request.getSlotEndDate() : request.getScheduledAt().toLocalDate()).slotStartHour(request.getSlotStartHour() != null ? request.getSlotStartHour() : 9).slotEndHour(request.getSlotEndHour() != null ? request.getSlotEndHour() : 18).passMarks(request.getPassMarks() != null ? request.getPassMarks() : 100).attemptLimit(request.getAttemptLimit()).resultVisibility(this.parseResultVisibility(request.getResultVisibility())).showProctoringInfo(request.getShowProctoringInfo() != null ? request.getShowProctoringInfo() : true).showDetailedResult(request.getShowDetailedResult() != null ? request.getShowDetailedResult() : true).status(Assessment.AssessmentStatus.SCHEDULED).build();
+        assessment = (Assessment)this.assessmentRepository.save(assessment);
+        this.ensureDefaultProctoringPolicy(assessment);
+        if (request.getQuestions() != null) {
+            for (AssessmentQuestionRequest qReq : request.getQuestions()) {
+                this.addQuestionToAssessment(assessment, qReq);
+            }
+        }
+        return this.assessmentRepository.findById(assessment.getAssessmentId()).orElse(assessment);
     }
 
-    @Transactional(readOnly = true)
+    @Transactional(readOnly=true)
+    public List<Assessment> getAllAssessments() {
+        return this.stripHiddenTestCases(this.assessmentRepository.findAllByOrderByScheduledAtDesc());
+    }
+
+    @Transactional(readOnly=true)
+    public List<Assessment> getAllAssessmentsFor(String email) {
+        User caller = this.authorizationPolicyService.requireUser(email);
+        if (caller.getRole() == User.Role.ADMIN) {
+            return this.getAllAssessments();
+        }
+        return this.getAssessmentsByInstructor(email);
+    }
+
+    @Transactional(readOnly=true)
     public List<Assessment> getAssessmentsByInstructor(String instructorEmail) {
-        return stripHiddenTestCases(
-                assessmentRepository.findByInstructor_EmailOrderByScheduledAtDesc(instructorEmail));
+        return this.stripHiddenTestCases(this.assessmentRepository.findByInstructor_EmailOrderByScheduledAtDesc(instructorEmail));
     }
 
-    @Transactional(readOnly = true)
+    @Transactional(readOnly=true)
     public Assessment getAssessmentById(Long assessmentId) {
-        return assessmentRepository.findById(assessmentId)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Assessment not found"));
+        return (Assessment)this.assessmentRepository.findById(assessmentId).orElseThrow(() -> new ResponseStatusException((HttpStatusCode)HttpStatus.NOT_FOUND, "Assessment not found"));
     }
 
-    /**
-     * Reader-gated variant for the public {@code GET /api/assessments/{id}} endpoint:
-     * only an enrolled student, the owning course's instructor, or an admin may read an
-     * assessment (its questions, pass marks, schedule and proctoring policy). Prevents a
-     * non-enrolled authenticated user from harvesting exam metadata by iterating IDs.
-     */
-    @Transactional(readOnly = true)
+    @Transactional(readOnly=true)
     public Assessment getAssessmentForReader(Long assessmentId, String email) {
-        Assessment assessment = getAssessmentById(assessmentId);
+        Assessment assessment = this.getAssessmentById(assessmentId);
         if (assessment.getCourse() != null) {
-            authorizationPolicyService.assertCourseAccess(assessment.getCourse().getCourseId(), email);
+            this.authorizationPolicyService.assertCourseAccess(assessment.getCourse().getCourseId(), email);
         }
         return assessment;
     }
 
-    @Transactional(readOnly = true)
+    @Transactional(readOnly=true)
     public void assertReadCourseAccess(Integer courseId, String email) {
-        authorizationPolicyService.assertCourseAccess(courseId, email);
+        this.authorizationPolicyService.assertCourseAccess(courseId, email);
     }
 
-    @Transactional(readOnly = true)
+    @Transactional(readOnly=true)
     public List<Assessment> getAvailableAssessments() {
-        return stripHiddenTestCases(
-                assessmentRepository.findByStatusOrderByScheduledAtAsc(Assessment.AssessmentStatus.SCHEDULED));
+        return this.stripHiddenTestCases(this.assessmentRepository.findByStatusOrderByScheduledAtAsc(Assessment.AssessmentStatus.SCHEDULED));
     }
 
     public Assessment getAssessmentByCourse(Integer courseId) {
-        return assessmentRepository.findFirstByCourse_CourseIdOrderByCreatedAtDesc(courseId)
-                .orElse(null);
+        return this.assessmentRepository.findFirstByCourse_CourseIdOrderByCreatedAtDesc(courseId).orElse(null);
     }
 
-    /**
-     * Returns a copy of the assessment whose embedded questions carry ONLY the
-     * VISIBLE (non-hidden) test cases. Hidden/answer data (hidden inputs and their
-     * expected outputs) must never be serialized to browsers/students through the
-     * assessment read endpoints. The internal model (grades, reports, execution)
-     * still uses the full entity via {@link #getAssessmentById}.
-     */
     public List<Assessment> stripHiddenTestCases(List<Assessment> assessments) {
         if (assessments == null) {
             return null;
         }
-        return assessments.stream().map(this::stripHiddenTestCases).collect(java.util.stream.Collectors.toList());
+        return assessments.stream().map(this::stripHiddenTestCases).collect(Collectors.toList());
     }
 
     public Assessment stripHiddenTestCases(Assessment a) {
         if (a == null) {
             return null;
         }
-        List<AssessmentQuestion> sanitized = new ArrayList<>();
+        ArrayList<AssessmentQuestion> sanitized = new ArrayList<AssessmentQuestion>();
         if (a.getQuestions() != null) {
             for (AssessmentQuestion q : a.getQuestions()) {
                 AssessmentQuestion copy = new AssessmentQuestion();
@@ -279,140 +299,138 @@ public class AssessmentService {
                 copy.setSampleInput(q.getSampleInput());
                 copy.setSampleOutput(q.getSampleOutput());
                 copy.setStarterCode(q.getStarterCode());
-
-                List<AssessmentTestCase> visible = new ArrayList<>();
+                copy.setOptionsJson(q.getOptionsJson());
+                copy.setCorrectAnswer(null);
+                copy.setSectionName(q.getSectionName());
+                copy.setMultipleAnswer(q.getMultipleAnswer());
+ 
+                copy.setMarks(q.getMarks());               ArrayList<AssessmentTestCase> visible = new ArrayList<AssessmentTestCase>();
                 if (q.getTestCases() != null) {
                     for (AssessmentTestCase tc : q.getTestCases()) {
-                        if (Boolean.TRUE.equals(tc.getIsHidden())) {
-                            continue;
-                        }
-                        visible.add(AssessmentTestCase.builder()
-                                .testCaseId(tc.getTestCaseId())
-                                .input(tc.getInput())
-                                .expectedOutput(tc.getExpectedOutput())
-                                .isHidden(false)
-                                .testCaseOrder(tc.getTestCaseOrder())
-                                .build());
+                        if (Boolean.TRUE.equals(tc.getIsHidden())) continue;
+                        visible.add(AssessmentTestCase.builder().testCaseId(tc.getTestCaseId()).input(tc.getInput()).expectedOutput(tc.getExpectedOutput()).isHidden(false).testCaseOrder(tc.getTestCaseOrder()).build());
                     }
                 }
                 copy.setTestCases(visible);
                 sanitized.add(copy);
             }
         }
-
-        Assessment copy = Assessment.builder()
-                .assessmentId(a.getAssessmentId())
-                .title(a.getTitle())
-                .description(a.getDescription())
-                .course(a.getCourse())
-                .instructor(a.getInstructor())
-                .scheduledAt(a.getScheduledAt())
-                .durationMinutes(a.getDurationMinutes())
-                .venue(a.getVenue())
-                .totalSlots(a.getTotalSlots())
-                .slotStartDate(a.getSlotStartDate())
-                .slotEndDate(a.getSlotEndDate())
-                .slotStartHour(a.getSlotStartHour())
-                .slotEndHour(a.getSlotEndHour())
-                .bookedSlots(a.getBookedSlots())
-                .status(a.getStatus())
-                .createdAt(a.getCreatedAt())
-                .proctoringPolicy(a.getProctoringPolicy())
-                .passMarks(a.getPassMarks())
-                .attemptLimit(a.getAttemptLimit())
-                .resultVisibility(a.getResultVisibility())
-                .showProctoringInfo(a.getShowProctoringInfo())
-                .showDetailedResult(a.getShowDetailedResult())
-                .questions(sanitized)
-                .build();
+        Assessment copy = Assessment.builder().assessmentId(a.getAssessmentId()).title(a.getTitle()).description(a.getDescription()).course(a.getCourse()).instructor(a.getInstructor()).category(a.getCategory()).type(a.getType()).allowedCompilers(a.getAllowedCompilers()).scheduledAt(a.getScheduledAt()).durationMinutes(a.getDurationMinutes()).venue(a.getVenue()).totalSlots(a.getTotalSlots()).slotStartDate(a.getSlotStartDate()).slotEndDate(a.getSlotEndDate()).slotStartHour(a.getSlotStartHour()).slotEndHour(a.getSlotEndHour()).bookedSlots(a.getBookedSlots()).status(a.getStatus()).createdAt(a.getCreatedAt()).proctoringPolicy(a.getProctoringPolicy()).passMarks(a.getPassMarks()).attemptLimit(a.getAttemptLimit()).resultVisibility(a.getResultVisibility()).showProctoringInfo(a.getShowProctoringInfo()).showDetailedResult(a.getShowDetailedResult()).questions(sanitized).build();
         return copy;
     }
 
     @Transactional
-    @PreAuthorize("hasAnyAuthority('COURSE_CREATE','COURSE_EDIT')")
+    @PreAuthorize(value="hasAnyAuthority('COURSE_CREATE','COURSE_EDIT')")
     public Assessment ensureAssessmentForCourse(Integer courseId, String instructorEmail) {
-        // Return existing assessment if one exists for this course
-        Assessment existing = getAssessmentByCourse(courseId);
-        if (existing != null)
+        Assessment existing = this.getAssessmentByCourse(courseId);
+        if (existing != null) {
             return existing;
-
-        // Otherwise create a DRAFT assessment with sensible defaults
-        User instructor = authorizationPolicyService.requireUser(instructorEmail);
-        authorizationPolicyService.assertInstructorOrAdmin(instructor);
-        Course course = courseRepository.findById(courseId)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Course not found"));
-
-        Assessment assessment = Assessment.builder()
-                .title(course.getTitle() + " Assessment")
-                .description("Assessment for " + course.getTitle())
-                .course(course)
-                .instructor(instructor)
-                .scheduledAt(java.time.LocalDateTime.now().plusDays(7))
-                .durationMinutes(60)
-                .venue(VENUE_ONLINE)
-                .totalSlots(30)
-                .slotStartDate(java.time.LocalDate.now().plusDays(7))
-                .slotEndDate(java.time.LocalDate.now().plusDays(7))
-                .slotStartHour(9)
-                .slotEndHour(18)
-                .status(Assessment.AssessmentStatus.DRAFT)
-                .passMarks(100)
-                .resultVisibility(Assessment.ResultVisibility.IMMEDIATE)
-                .showProctoringInfo(true)
-                .showDetailedResult(true)
-                .build();
-
-        assessment = assessmentRepository.save(assessment);
-        ensureDefaultProctoringPolicy(assessment);
+        }
+        User instructor = this.authorizationPolicyService.requireUser(instructorEmail);
+        this.authorizationPolicyService.assertInstructorOrAdmin(instructor);
+        Course course = (Course)this.courseRepository.findById(courseId).orElseThrow(() -> new ResponseStatusException((HttpStatusCode)HttpStatus.NOT_FOUND, "Course not found"));
+        Assessment assessment = Assessment.builder().title(course.getTitle() + " Assessment").description("Assessment for " + course.getTitle()).course(course).instructor(instructor).scheduledAt(LocalDateTime.now().plusDays(7L)).durationMinutes(60).venue(VENUE_ONLINE).totalSlots(30).slotStartDate(AssessmentSlotTimeUtil.today().plusDays(7L)).slotEndDate(AssessmentSlotTimeUtil.today().plusDays(7L)).slotStartHour(9).slotEndHour(18).status(Assessment.AssessmentStatus.DRAFT).passMarks(100).resultVisibility(Assessment.ResultVisibility.IMMEDIATE).showProctoringInfo(true).showDetailedResult(true).build();
+        assessment = (Assessment)this.assessmentRepository.save(assessment);
+        this.ensureDefaultProctoringPolicy(assessment);
         return assessment;
     }
 
     @Transactional
-    @PreAuthorize("hasAuthority('COURSE_DELETE')")
+    @PreAuthorize(value="hasAuthority('COURSE_DELETE')")
     public void deleteAssessment(Long assessmentId, String instructorEmail) {
-        authorizationPolicyService.assertAssessmentOwner(assessmentId, instructorEmail);
-        Assessment assessment = getAssessmentById(assessmentId);
-        assessmentRepository.delete(assessment);
+        this.authorizationPolicyService.assertAssessmentOwner(assessmentId, instructorEmail);
+        Assessment assessment = this.getAssessmentById(assessmentId);
+        this.proctoringViolationRepository.deleteBySession_Assessment_AssessmentId(assessmentId);
+        this.proctoringSessionRepository.deleteByAssessment_AssessmentId(assessmentId);
+        this.submissionRepository.deleteByAssessment_AssessmentId(assessmentId);
+        this.resultRepository.deleteByAssessment_AssessmentId(assessmentId);
+        this.slotRepository.deleteByAssessment_AssessmentId(assessmentId);
+        this.assessmentRepository.delete(assessment);
     }
 
     @Transactional
-    @PreAuthorize("hasAuthority('COURSE_EDIT')")
-    public Assessment updateAssessmentSettings(Long assessmentId, CreateAssessmentRequest request,
-            String instructorEmail) {
-        authorizationPolicyService.assertAssessmentOwner(assessmentId, instructorEmail);
-        Assessment assessment = getAssessmentById(assessmentId);
-
-        if (request.getTitle() != null)
+    @PreAuthorize(value="hasAuthority('COURSE_EDIT')")
+    public Assessment updateAssessmentSettings(Long assessmentId, CreateAssessmentRequest request, String instructorEmail) {
+        this.authorizationPolicyService.assertAssessmentOwner(assessmentId, instructorEmail);
+        Assessment assessment = this.getAssessmentById(assessmentId);
+        User caller = this.authorizationPolicyService.requireUser(instructorEmail);
+        if (caller.getRole() != User.Role.ADMIN && (request.getCategoryId() != null || request.getTypeId() != null)) {
+            boolean typeChanged;
+            boolean categoryChanged = request.getCategoryId() != null && (assessment.getCategory() == null || !assessment.getCategory().getCategoryId().equals(request.getCategoryId()));
+            boolean bl = typeChanged = request.getTypeId() != null && (assessment.getType() == null || !assessment.getType().getTypeId().equals(request.getTypeId()));
+            if (categoryChanged || typeChanged) {
+                throw new ResponseStatusException((HttpStatusCode)HttpStatus.FORBIDDEN, "Only administrators can change the assessment category and subtype. Contact your administrator.");
+            }
+        }
+        if (request.getTitle() != null) {
             assessment.setTitle(request.getTitle());
-        if (request.getDescription() != null)
+        }
+        if (request.getDescription() != null) {
             assessment.setDescription(request.getDescription());
-        if (request.getScheduledAt() != null)
+        }
+        if (request.getCategoryId() != null) {
+            AssessmentCategory category = (AssessmentCategory)this.categoryRepository.findById(request.getCategoryId()).orElseThrow(() -> new ResponseStatusException((HttpStatusCode)HttpStatus.NOT_FOUND, "Category not found"));
+            if (!category.getEnabled().booleanValue()) {
+                throw new ResponseStatusException((HttpStatusCode)HttpStatus.BAD_REQUEST, "Category is disabled");
+            }
+            assessment.setCategory(category);
+        }
+        if (request.getTypeId() != null) {
+            AssessmentType type = (AssessmentType)this.typeRepository.findById(request.getTypeId()).orElseThrow(() -> new ResponseStatusException((HttpStatusCode)HttpStatus.NOT_FOUND, "Type not found"));
+            if (!type.getEnabled().booleanValue()) {
+                throw new ResponseStatusException((HttpStatusCode)HttpStatus.BAD_REQUEST, "Type is disabled");
+            }
+            if (assessment.getCategory() != null && !type.getCategory().getCategoryId().equals(assessment.getCategory().getCategoryId())) {
+                throw new ResponseStatusException((HttpStatusCode)HttpStatus.BAD_REQUEST, "Type does not belong to the selected category");
+            }
+            assessment.setType(type);
+        }
+        if (request.getAllowedCompilers() != null) {
+            if (request.getAllowedCompilers().isBlank()) {
+                assessment.setAllowedCompilers(null);
+            } else {
+                String allowedCompilers = Arrays.stream(request.getAllowedCompilers().split(",")).map(String::trim).map(String::toLowerCase).distinct().collect(Collectors.joining(","));
+                assessment.setAllowedCompilers(allowedCompilers);
+            }
+        }
+        this.validateCompilersWithinType(assessment.getType(), assessment.getAllowedCompilers());
+        if (request.getScheduledAt() != null) {
             assessment.setScheduledAt(request.getScheduledAt());
-        if (request.getDurationMinutes() != null)
+        }
+        if (request.getDurationMinutes() != null) {
             assessment.setDurationMinutes(request.getDurationMinutes());
+        }
         assessment.setVenue(VENUE_ONLINE);
-        if (request.getTotalSlots() != null)
+        if (request.getTotalSlots() != null) {
             assessment.setTotalSlots(request.getTotalSlots());
-        if (request.getSlotStartDate() != null)
+        }
+        if (request.getSlotStartDate() != null) {
             assessment.setSlotStartDate(request.getSlotStartDate());
-        if (request.getSlotEndDate() != null)
+        }
+        if (request.getSlotEndDate() != null) {
             assessment.setSlotEndDate(request.getSlotEndDate());
-        if (request.getSlotStartHour() != null)
+        }
+        if (request.getSlotStartHour() != null) {
             assessment.setSlotStartHour(request.getSlotStartHour());
-        if (request.getSlotEndHour() != null)
+        }
+        if (request.getSlotEndHour() != null) {
             assessment.setSlotEndHour(request.getSlotEndHour());
-
-        if (request.getPassMarks() != null)
+        }
+        if (request.getPassMarks() != null) {
             assessment.setPassMarks(request.getPassMarks());
-        if (request.getAttemptLimit() != null)
+        }
+        if (request.getAttemptLimit() != null) {
             assessment.setAttemptLimit(request.getAttemptLimit());
-        if (request.getResultVisibility() != null)
-            assessment.setResultVisibility(parseResultVisibility(request.getResultVisibility()));
-        if (request.getShowProctoringInfo() != null)
+        }
+        if (request.getResultVisibility() != null) {
+            assessment.setResultVisibility(this.parseResultVisibility(request.getResultVisibility()));
+        }
+        if (request.getShowProctoringInfo() != null) {
             assessment.setShowProctoringInfo(request.getShowProctoringInfo());
-        if (request.getShowDetailedResult() != null)
+        }
+        if (request.getShowDetailedResult() != null) {
             assessment.setShowDetailedResult(request.getShowDetailedResult());
-
+        }
         if (assessment.getSlotStartDate() == null && assessment.getScheduledAt() != null) {
             assessment.setSlotStartDate(assessment.getScheduledAt().toLocalDate());
         }
@@ -425,93 +443,103 @@ public class AssessmentService {
         if (assessment.getSlotEndHour() == null) {
             assessment.setSlotEndHour(18);
         }
-
-        if (assessment.getSlotEndDate() != null && assessment.getSlotStartDate() != null
-                && assessment.getSlotEndDate().isBefore(assessment.getSlotStartDate())) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Slot end date cannot be before slot start date");
+        if (assessment.getSlotEndDate() != null && assessment.getSlotStartDate() != null && assessment.getSlotEndDate().isBefore(assessment.getSlotStartDate())) {
+            throw new ResponseStatusException((HttpStatusCode)HttpStatus.BAD_REQUEST, "Slot end date cannot be before slot start date");
         }
-
-        // If all scheduling fields are set, promote from DRAFT to SCHEDULED
-        if (assessment.getStatus() == Assessment.AssessmentStatus.DRAFT
-                && assessment.getScheduledAt() != null
-                && assessment.getDurationMinutes() != null
-                && assessment.getTotalSlots() != null) {
+        if (assessment.getStatus() == Assessment.AssessmentStatus.DRAFT && assessment.getScheduledAt() != null && assessment.getDurationMinutes() != null && assessment.getTotalSlots() != null) {
             assessment.setStatus(Assessment.AssessmentStatus.SCHEDULED);
         }
-
-        return assessmentRepository.save(assessment);
+        return (Assessment)this.assessmentRepository.save(assessment);
     }
-
-    // ─── Question Management ──────────────────────────────────────
 
     @Transactional
     public AssessmentQuestion addQuestionToAssessment(Assessment assessment, AssessmentQuestionRequest qReq) {
-        AssessmentQuestion question = AssessmentQuestion.builder()
-                .title(qReq.getTitle())
-                .description(qReq.getDescription())
-                .difficulty(AssessmentQuestion.Difficulty.valueOf(qReq.getDifficulty().toUpperCase()))
-                .inputFormat(qReq.getInputFormat())
-                .outputFormat(qReq.getOutputFormat())
-                .constraints(qReq.getConstraints())
-                .sampleInput(qReq.getSampleInput())
-                .sampleOutput(qReq.getSampleOutput())
-                .starterCode(qReq.getStarterCode())
-                .assessment(assessment)
-                .build();
-
-        question = questionRepository.save(question);
-
-        if (qReq.getTestCases() != null) {
-            int order = 1;
-            for (TestCaseRequest tcReq : qReq.getTestCases()) {
-                AssessmentTestCase tc = AssessmentTestCase.builder()
-                        .input(tcReq.getInput())
-                        .expectedOutput(tcReq.getExpectedOutput())
-                        .isHidden(Boolean.TRUE.equals(tcReq.getIsHidden()))
-                        .testCaseOrder(order++)
-                        .question(question)
-                        .build();
-                testCaseRepository.save(tc);
+        String kind = this.determineAssessmentKind(assessment);
+        boolean typed = assessment.getCategory() != null || assessment.getType() != null;
+        boolean hasOptions = qReq.getOptions() != null && !qReq.getOptions().isEmpty();
+        boolean hasAnswer = qReq.getCorrectAnswer() != null && !qReq.getCorrectAnswer().isBlank();
+        boolean hasTestCases = qReq.getTestCases() != null && !qReq.getTestCases().isEmpty();
+        if (typed) {
+            if ("mcq".equals(kind)) {
+                if (qReq.getOptions() == null || qReq.getOptions().size() < 2) {
+                    throw new ResponseStatusException((HttpStatusCode)HttpStatus.BAD_REQUEST, "A Multiple Choice assessment requires questions with at least two options");
+                }
+                if (!hasAnswer) {
+                    throw new ResponseStatusException((HttpStatusCode)HttpStatus.BAD_REQUEST, "A Multiple Choice assessment requires a correct answer to be set for each question");
+                }
+            } else if ("linux".equals(kind)) {
+                if (hasOptions) {
+                    throw new ResponseStatusException((HttpStatusCode)HttpStatus.BAD_REQUEST, "Script (Linux) questions do not use options — this is not a multiple choice assessment");
+                }
+                if (hasAnswer) {
+                    throw new ResponseStatusException((HttpStatusCode)HttpStatus.BAD_REQUEST, "Script (Linux) questions do not use a correct answer field");
+                }
+                if (hasTestCases) {
+                    throw new ResponseStatusException((HttpStatusCode)HttpStatus.BAD_REQUEST, "Script (Linux) questions do not use test cases — they are manually reviewed");
+                }
+            } else {
+                if (hasOptions) {
+                    throw new ResponseStatusException((HttpStatusCode)HttpStatus.BAD_REQUEST, "A Coding assessment requires coding questions — multiple choice options are not supported here");
+                }
+                if (hasAnswer) {
+                    throw new ResponseStatusException((HttpStatusCode)HttpStatus.BAD_REQUEST, "A Coding assessment does not support the multiple choice 'correct answer' field");
+                }
             }
         }
-
+        String optionsJson = null;
+        if (hasOptions) {
+            try {
+                optionsJson = this.objectMapper.writeValueAsString(qReq.getOptions());
+            }
+            catch (Exception e) {
+                optionsJson = null;
+            }
+        }
+        AssessmentQuestion question = AssessmentQuestion.builder().title(qReq.getTitle()).description(qReq.getDescription()).difficulty(AssessmentQuestion.Difficulty.valueOf(qReq.getDifficulty().toUpperCase())).inputFormat(qReq.getInputFormat()).outputFormat(qReq.getOutputFormat()).constraints(qReq.getConstraints()).sampleInput(qReq.getSampleInput()).sampleOutput(qReq.getSampleOutput()).starterCode(qReq.getStarterCode()).optionsJson(optionsJson).correctAnswer(qReq.getCorrectAnswer()).sectionName(qReq.getSectionName()).multipleAnswer(qReq.getMultipleAnswer() != null ? qReq.getMultipleAnswer() : false).marks(qReq.getMarks() != null ? qReq.getMarks() : 1).assessment(assessment).build();
+        question = (AssessmentQuestion)this.questionRepository.save(question);
+        if (!"mcq".equals(kind) && !"linux".equals(kind) && qReq.getTestCases() != null) {
+            int order = 1;
+            for (TestCaseRequest tcReq : qReq.getTestCases()) {
+                AssessmentTestCase tc = AssessmentTestCase.builder().input(tcReq.getInput()).expectedOutput(tcReq.getExpectedOutput()).isHidden(Boolean.TRUE.equals(tcReq.getIsHidden())).testCaseOrder(order++).question(question).build();
+                this.testCaseRepository.save(tc);
+            }
+        }
         return question;
     }
 
     @Transactional
     public AssessmentQuestion addQuestion(Long assessmentId, AssessmentQuestionRequest qReq, String instructorEmail) {
-        authorizationPolicyService.assertAssessmentOwner(assessmentId, instructorEmail);
-        Assessment assessment = getAssessmentById(assessmentId);
-        return addQuestionToAssessment(assessment, qReq);
+        this.authorizationPolicyService.assertAssessmentOwner(assessmentId, instructorEmail);
+        Assessment assessment = this.getAssessmentById(assessmentId);
+        return this.addQuestionToAssessment(assessment, qReq);
     }
 
     public List<AssessmentQuestion> getQuestions(Long assessmentId) {
-        return questionRepository.findByAssessment_AssessmentIdOrderByDifficultyAsc(assessmentId);
+        return this.questionRepository.findByAssessment_AssessmentIdOrderByDifficultyAsc(assessmentId);
     }
 
     public List<AssessmentQuestion> getQuestions(Long assessmentId, String instructorEmail) {
-        authorizationPolicyService.assertAssessmentOwner(assessmentId, instructorEmail);
-        return getQuestions(assessmentId);
+        this.authorizationPolicyService.assertAssessmentOwner(assessmentId, instructorEmail);
+        return this.getQuestions(assessmentId);
     }
 
     @Transactional
     public void deleteQuestion(Long questionId, String instructorEmail) {
-        AssessmentQuestion question = questionRepository.findById(questionId)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, QUESTION_NOT_FOUND));
-        authorizationPolicyService.assertAssessmentOwner(question.getAssessment().getAssessmentId(), instructorEmail);
-        questionRepository.deleteById(questionId);
+        AssessmentQuestion question = (AssessmentQuestion)this.questionRepository.findById(questionId).orElseThrow(() -> new ResponseStatusException((HttpStatusCode)HttpStatus.NOT_FOUND, QUESTION_NOT_FOUND));
+        this.authorizationPolicyService.assertAssessmentOwner(question.getAssessment().getAssessmentId(), instructorEmail);
+        this.questionRepository.deleteById(questionId);
     }
 
     @Transactional
     public AssessmentQuestion updateQuestion(Long questionId, AssessmentQuestionRequest request, String instructorEmail) {
-        AssessmentQuestion question = questionRepository.findById(questionId)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, QUESTION_NOT_FOUND));
-        authorizationPolicyService.assertAssessmentOwner(question.getAssessment().getAssessmentId(), instructorEmail);
-
-        if (request.getTitle() != null)
+        AssessmentQuestion question = (AssessmentQuestion)this.questionRepository.findById(questionId).orElseThrow(() -> new ResponseStatusException((HttpStatusCode)HttpStatus.NOT_FOUND, QUESTION_NOT_FOUND));
+        this.authorizationPolicyService.assertAssessmentOwner(question.getAssessment().getAssessmentId(), instructorEmail);
+        if (request.getTitle() != null) {
             question.setTitle(request.getTitle());
-        if (request.getDescription() != null)
+        }
+        if (request.getDescription() != null) {
             question.setDescription(request.getDescription());
+        }
         if (request.getDifficulty() != null) {
             question.setDifficulty(AssessmentQuestion.Difficulty.valueOf(request.getDifficulty().toUpperCase()));
         }
@@ -521,74 +549,56 @@ public class AssessmentService {
         question.setSampleInput(request.getSampleInput());
         question.setSampleOutput(request.getSampleOutput());
         question.setStarterCode(request.getStarterCode());
-
-        AssessmentQuestion saved = questionRepository.save(question);
-
+        if (request.getSectionName() != null) {
+            question.setSectionName(request.getSectionName());
+        }
+        if (request.getMultipleAnswer() != null) {
+            question.setMultipleAnswer(request.getMultipleAnswer());
+        }
+        if (request.getMarks() != null) {
+            question.setMarks(request.getMarks());
+        }
+        AssessmentQuestion saved = (AssessmentQuestion)this.questionRepository.save(question);
         if (request.getTestCases() != null) {
-            List<AssessmentTestCase> existingCases = testCaseRepository
-                    .findByQuestion_QuestionIdOrderByTestCaseOrderAsc(questionId);
+            List<AssessmentTestCase> existingCases = this.testCaseRepository.findByQuestion_QuestionIdOrderByTestCaseOrderAsc(questionId);
             if (!existingCases.isEmpty()) {
-                testCaseRepository.deleteAll(existingCases);
+                this.testCaseRepository.deleteAll(existingCases);
             }
-
             int order = 1;
             for (TestCaseRequest tcReq : request.getTestCases()) {
-                if (tcReq.getInput() == null || tcReq.getExpectedOutput() == null
-                        || tcReq.getInput().isBlank() || tcReq.getExpectedOutput().isBlank()) {
-                    continue;
-                }
-
-                AssessmentTestCase tc = AssessmentTestCase.builder()
-                        .input(tcReq.getInput())
-                        .expectedOutput(tcReq.getExpectedOutput())
-                        .isHidden(Boolean.TRUE.equals(tcReq.getIsHidden()))
-                        .testCaseOrder(order++)
-                        .question(saved)
-                        .build();
-                testCaseRepository.save(tc);
+                if (tcReq.getInput() == null || tcReq.getExpectedOutput() == null || tcReq.getInput().isBlank() || tcReq.getExpectedOutput().isBlank()) continue;
+                AssessmentTestCase tc = AssessmentTestCase.builder().input(tcReq.getInput()).expectedOutput(tcReq.getExpectedOutput()).isHidden(Boolean.TRUE.equals(tcReq.getIsHidden())).testCaseOrder(order++).question(saved).build();
+                this.testCaseRepository.save(tc);
             }
         }
-
-        return questionRepository.findById(questionId).orElse(saved);
+        return this.questionRepository.findById(questionId).orElse(saved);
     }
-
-    // ─── Student Question Assignment (1 Easy + 1 Medium) ─────────
 
     public List<AssessmentQuestion> getStudentQuestions(Long assessmentId, Integer userId, String email) {
-        Assessment assessment = getAssessmentById(assessmentId);
+        Assessment assessment = this.getAssessmentById(assessmentId);
         if (assessment.getCourse() != null) {
-            authorizationPolicyService.assertCourseAccess(assessment.getCourse().getCourseId(), email);
+            this.authorizationPolicyService.assertCourseAccess(assessment.getCourse().getCourseId(), email);
         }
-        return getAssignedQuestions(assessmentId, userId).stream()
-            .map(this::toStudentSafeQuestion)
-            .toList();
+        return this.getAssignedQuestions(assessmentId, userId).stream().map(this::toStudentSafeQuestion).toList();
     }
 
-    /**
-     * Core per-student question assignment. When "Randomize Questions" is
-     * enabled in the assessment's proctoring policy, each student receives a
-     * stable (seeded by student + assessment) random selection of one EASY and
-     * one MEDIUM question. When disabled, all students get the lowest-Id EASY
-     * and MEDIUM questions. The same assignment drives both the exam view and
-     * the instructor report so a report only ever shows the questions that
-     * student was actually given.
-     */
     private List<AssessmentQuestion> getAssignedQuestions(Long assessmentId, Integer userId) {
-        List<AssessmentQuestion> easyQuestions = questionRepository
-                .findByAssessment_AssessmentIdAndDifficulty(assessmentId, AssessmentQuestion.Difficulty.EASY);
-        List<AssessmentQuestion> mediumQuestions = questionRepository
-                .findByAssessment_AssessmentIdAndDifficulty(assessmentId, AssessmentQuestion.Difficulty.MEDIUM);
-
-        Assessment assessment = getAssessmentById(assessmentId);
-        ProctoringPolicy policy = ensureDefaultProctoringPolicy(assessment);
-        boolean questionRandomizationEnabled = policy == null
-                || Boolean.TRUE.equals(policy.getQuestionRandomizationEnabled());
-
-        List<AssessmentQuestion> assigned = new ArrayList<>();
-
+        Assessment assessment = this.getAssessmentById(assessmentId);
+        List<AssessmentQuestion> allQuestions = this.questionRepository.findByAssessment_AssessmentIdOrderByDifficultyAsc(assessmentId);
+        // MCQ, Mixed and Linux (script) assessments always present every question to
+        // the student — the 1-EASY + 1-MEDIUM random draw below applies ONLY to pure
+        // coding assessments.
+        String kind = this.determineAssessmentKind(assessment);
+        if ("mcq".equals(kind) || "linux".equals(kind) || this.hasMcqQuestions(allQuestions)) {
+            return this.orderBySection(allQuestions);
+        }
+        List<AssessmentQuestion> easyQuestions = this.questionRepository.findByAssessment_AssessmentIdAndDifficulty(assessmentId, AssessmentQuestion.Difficulty.EASY);
+        List<AssessmentQuestion> mediumQuestions = this.questionRepository.findByAssessment_AssessmentIdAndDifficulty(assessmentId, AssessmentQuestion.Difficulty.MEDIUM);
+        ProctoringPolicy policy = this.ensureDefaultProctoringPolicy(assessment);
+        boolean questionRandomizationEnabled = policy == null || Boolean.TRUE.equals(policy.getQuestionRandomizationEnabled());
+        ArrayList<AssessmentQuestion> assigned = new ArrayList<AssessmentQuestion>();
         if (questionRandomizationEnabled) {
-            // Use userId as seed for deterministic but varied assignment.
-            long seed = ((long) userId.hashCode()) + assessmentId.hashCode();
+            long seed = (long)userId.hashCode() + (long)assessmentId.hashCode();
             Random random = new Random(seed);
             if (!easyQuestions.isEmpty()) {
                 assigned.add(easyQuestions.get(random.nextInt(easyQuestions.size())));
@@ -597,30 +607,85 @@ public class AssessmentService {
                 assigned.add(mediumQuestions.get(random.nextInt(mediumQuestions.size())));
             }
         } else {
-            easyQuestions.stream()
-                    .min(Comparator.comparing(AssessmentQuestion::getQuestionId))
-                    .ifPresent(assigned::add);
-            mediumQuestions.stream()
-                    .min(Comparator.comparing(AssessmentQuestion::getQuestionId))
-                    .ifPresent(assigned::add);
+            easyQuestions.stream().min(Comparator.comparing(AssessmentQuestion::getQuestionId)).ifPresent(assigned::add);
+            mediumQuestions.stream().min(Comparator.comparing(AssessmentQuestion::getQuestionId)).ifPresent(assigned::add);
         }
+        return this.orderBySection(assigned);
+    }
 
-        return assigned;
+    /**
+     * Evaluates an MCQ answer. For Multiple Answer questions both the stored
+     * correctAnswer and the student answer are JSON arrays of option texts and
+     * must match exactly (order-insensitive). Standard MCQ compares case-insensitively.
+     */
+    private boolean isMcqAnswerCorrect(AssessmentQuestion question, String studentAnswer) {
+        String student = studentAnswer == null ? "" : studentAnswer.trim();
+        if (Boolean.TRUE.equals(question.getMultipleAnswer())) {
+            String correct = question.getCorrectAnswer() == null ? "" : question.getCorrectAnswer().trim();
+            if (correct.isEmpty() || student.isEmpty()) return false;
+            try {
+                Set<String> correctSet = new HashSet<String>(this.objectMapper.readValue(correct, new TypeReference<List<String>>() {}));
+                Set<String> studentSet = new HashSet<String>(this.objectMapper.readValue(student, new TypeReference<List<String>>() {}));
+                return !studentSet.isEmpty() && studentSet.equals(correctSet);
+            }
+            catch (Exception ex) {
+                return false;
+            }
+        }
+        String correct = question.getCorrectAnswer() == null ? "" : question.getCorrectAnswer().trim();
+        return !student.isEmpty() && student.equalsIgnoreCase(correct);
+    }
+
+    /**
+     * Orders questions by section in feed/creation order — the section sequence is
+     * determined by each section's earliest questionId (how the instructor built the
+     * assessment), then by id within a section for stability. Section-less questions
+     * participate by their own position in that sequence.
+     */
+    private List<AssessmentQuestion> orderBySection(List<AssessmentQuestion> input) {
+        if (input == null || input.isEmpty()) return input;
+        List<AssessmentQuestion> byId = new ArrayList<>(input);
+        byId.sort(Comparator.comparing(AssessmentQuestion::getQuestionId));
+        Map<String, Integer> rank = new HashMap<>();
+        for (AssessmentQuestion q : byId) {
+            String section = q.getSectionName() == null ? "" : q.getSectionName().trim();
+            if (!rank.containsKey(section)) {
+                rank.put(section, rank.size());
+            }
+        }
+        List<AssessmentQuestion> ordered = new ArrayList<AssessmentQuestion>(input);
+        ordered.sort(Comparator.comparingInt((AssessmentQuestion q) -> rank.get(q.getSectionName() == null ? "" : q.getSectionName().trim()).intValue())
+                .thenComparing(AssessmentQuestion::getQuestionId));
+        return ordered;
+    }
+
+    /** True when at least one question is MCQ (has selectable options or is marked multiple-answer). */
+    private boolean hasMcqQuestions(List<AssessmentQuestion> questions) {
+        if (questions == null) return false;
+        return questions.stream().anyMatch(q -> (q.getOptionsJson() != null && !q.getOptionsJson().isBlank()) || Boolean.TRUE.equals(q.getMultipleAnswer()));
+    }
+
+    /**
+     * Determines the canonical question format of an assessment from its category/type:
+     * "mcq", "linux", or "coding". Assessments without a category AND type are generic
+     * and fall back to "coding" (they may still hold a mix of question formats).
+     */
+    private String determineAssessmentKind(Assessment assessment) {
+        String category = assessment.getCategory() != null ? assessment.getCategory().getName().toLowerCase() : "";
+        String type = assessment.getType() != null ? assessment.getType().getName().toLowerCase() : "";
+        if (category.contains("mcq") || category.contains("objective") || category.contains("multiple choice")
+                || type.contains("mcq") || type.contains("objective") || type.contains("multiple choice")) {
+            return "mcq";
+        }
+        if (category.contains("linux") || type.contains("linux")
+                || type.contains("command line") || type.contains("system administration")) {
+            return "linux";
+        }
+        return "coding";
     }
 
     private AssessmentQuestion toStudentSafeQuestion(AssessmentQuestion question) {
-        List<AssessmentTestCase> visibleCases = testCaseRepository
-                .findByQuestion_QuestionIdAndIsHiddenOrderByTestCaseOrderAsc(question.getQuestionId(), false)
-                .stream()
-                .map(tc -> AssessmentTestCase.builder()
-                        .testCaseId(tc.getTestCaseId())
-                        .input(tc.getInput())
-                        .expectedOutput(tc.getExpectedOutput())
-                        .isHidden(false)
-                        .testCaseOrder(tc.getTestCaseOrder())
-                        .build())
-                .toList();
-
+        List visibleCases = this.testCaseRepository.findByQuestion_QuestionIdAndIsHiddenOrderByTestCaseOrderAsc(question.getQuestionId(), false).stream().map(tc -> AssessmentTestCase.builder().testCaseId(tc.getTestCaseId()).input(tc.getInput()).expectedOutput(tc.getExpectedOutput()).isHidden(false).testCaseOrder(tc.getTestCaseOrder()).build()).toList();
         AssessmentQuestion safeQuestion = new AssessmentQuestion();
         safeQuestion.setQuestionId(question.getQuestionId());
         safeQuestion.setTitle(question.getTitle());
@@ -632,1124 +697,774 @@ public class AssessmentService {
         safeQuestion.setSampleInput(question.getSampleInput());
         safeQuestion.setSampleOutput(question.getSampleOutput());
         safeQuestion.setStarterCode(question.getStarterCode());
+        safeQuestion.setOptionsJson(question.getOptionsJson());
+        safeQuestion.setCorrectAnswer(null);
+        safeQuestion.setSectionName(question.getSectionName());
+        safeQuestion.setMultipleAnswer(question.getMultipleAnswer());
         safeQuestion.setTestCases(visibleCases);
         return safeQuestion;
     }
 
-    // ─── Assessment Unlock / Prerequisite Check ───────────────────
-
     public Map<String, Object> checkAssessmentUnlock(Long assessmentId, Integer userId) {
-        Assessment assessment = getAssessmentById(assessmentId);
-
+        Assessment assessment = this.getAssessmentById(assessmentId);
         if (assessment.getStatus() != Assessment.AssessmentStatus.SCHEDULED) {
             return Map.of("unlocked", false, "reason", "Assessment is not currently scheduled");
         }
-
         Course course = assessment.getCourse();
         if (course == null) {
             return Map.of("unlocked", false, "reason", "Assessment is not linked to a course");
         }
-
-        boolean enrolled = courseEnrollmentRepository
-                .existsByCourse_CourseIdAndStudent_UserId(course.getCourseId(), userId);
+        boolean enrolled = this.courseEnrollmentRepository.existsByCourse_CourseIdAndStudent_UserId(course.getCourseId(), userId);
         if (!enrolled) {
             return Map.of("unlocked", false, "reason", "You must enroll in the course first");
         }
-
-        List<com.miniprojects.learnandassessportal.model.Module> modules =
-                moduleRepository.findByCourse_CourseIdOrderByModuleOrderAsc(course.getCourseId());
+        List<Module> modules = this.moduleRepository.findByCourse_CourseIdOrderByModuleOrderAsc(course.getCourseId());
         if (!modules.isEmpty()) {
-            for (var module : modules) {
-                List<Quiz> quizzes = quizRepository.findByModule_ModuleId(module.getModuleId());
-                if (!quizzes.isEmpty()) {
-                    boolean passed = quizAttemptRepository
-                            .existsByStudent_UserIdAndQuiz_Module_ModuleIdAndPercentageGreaterThanEqual(
-                                    userId, module.getModuleId(), 50.0);
-                    if (!passed) {
-                        return Map.of("unlocked", false, "reason",
-                                "You must pass the quiz for module: " + module.getTitle());
-                    }
-                }
+            for (Module module : modules) {
+                boolean passed;
+                List<Quiz> quizzes = this.quizRepository.findByModule_ModuleId(module.getModuleId());
+                if (quizzes.isEmpty() || (passed = this.quizAttemptRepository.existsByStudent_UserIdAndQuiz_Module_ModuleIdAndPercentageGreaterThanEqual(userId, module.getModuleId(), 50.0))) continue;
+                return Map.of("unlocked", false, "reason", "You must pass the quiz for module: " + module.getTitle());
             }
         }
-
         return Map.of("unlocked", true, "reason", "All prerequisites met");
     }
 
-    // ─── Slot Booking ─────────────────────────────────────────────
-
-    @Transactional(isolation = org.springframework.transaction.annotation.Isolation.SERIALIZABLE)
+    @Transactional(isolation=Isolation.SERIALIZABLE)
     public AssessmentSlot bookSlot(Long assessmentId, Integer userId, AssessmentSlotRequest request) {
-        Assessment assessment = getAssessmentById(assessmentId);
-
+        int capacity;
+        Assessment assessment = this.getAssessmentById(assessmentId);
         if (request == null || request.getSlotDate() == null || request.getSlotIndex() == null) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "slotDate and slotIndex are required");
+            throw new ResponseStatusException((HttpStatusCode)HttpStatus.BAD_REQUEST, "slotDate and slotIndex are required");
         }
-
-        int capacity = assessment.getTotalSlots() != null ? assessment.getTotalSlots() : Integer.MAX_VALUE;
-        if (slotRepository.countByAssessment_AssessmentIdAndStatusIn(assessmentId, ACTIVE_SLOT_STATUSES) >= capacity) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "All slots are full");
+        int n = capacity = assessment.getTotalSlots() != null ? assessment.getTotalSlots() : Integer.MAX_VALUE;
+        if (this.slotRepository.countByAssessment_AssessmentIdAndStatusIn(assessmentId, ACTIVE_SLOT_STATUSES) >= (long)capacity) {
+            throw new ResponseStatusException((HttpStatusCode)HttpStatus.CONFLICT, "All slots are full");
         }
-
-        Map<String, Object> unlockStatus = checkAssessmentUnlock(assessmentId, userId);
+        Map<String, Object> unlockStatus = this.checkAssessmentUnlock(assessmentId, userId);
         if (!Boolean.TRUE.equals(unlockStatus.get("unlocked"))) {
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
-                    "Assessment is locked. " + unlockStatus.get("reason"));
+            throw new ResponseStatusException((HttpStatusCode)HttpStatus.FORBIDDEN, "Assessment is locked. " + String.valueOf(unlockStatus.get("reason")));
         }
-
-        // A completed attempt blocks rebooking only when a finite attempt limit is
-        // reached. An empty/absent attempt limit means unlimited attempts, so
-        // re-booking must still be allowed (matches finishAssessment's gate).
         Integer attemptLimit = assessment.getAttemptLimit();
-        if (attemptLimit != null
-                && attemptLimit >= 1
-                && resultRepository.countByAssessment_AssessmentIdAndStudent_UserId(assessmentId, userId) >= attemptLimit) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT,
-                    "Assessment already completed. Reattempt is not allowed.");
+        if (attemptLimit != null && attemptLimit >= 1 && this.resultRepository.countByAssessment_AssessmentIdAndStudent_UserId(assessmentId, userId) >= (long)attemptLimit.intValue()) {
+            throw new ResponseStatusException((HttpStatusCode)HttpStatus.CONFLICT, "Assessment already completed. Reattempt is not allowed.");
         }
-
-        if (slotRepository.existsByAssessment_AssessmentIdAndStudent_UserIdAndStatusIn(
-                assessmentId, userId, ACTIVE_SLOT_STATUSES)) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT,
-                "You already have an active booking for this assessment");
+        if (this.slotRepository.existsByAssessment_AssessmentIdAndStudent_UserIdAndStatusIn(assessmentId, userId, ACTIVE_SLOT_STATUSES)) {
+            throw new ResponseStatusException((HttpStatusCode)HttpStatus.CONFLICT, "You already have an active booking for this assessment");
         }
-
-        validateSlotSelection(assessment, request.getSlotDate(), request.getSlotIndex());
-
-        // Enforce per-window capacity: a time slot can hold up to totalSlots
-        // students. CANCELLED rows are stale history and do not count against capacity.
+        this.validateSlotSelection(assessment, request.getSlotDate(), request.getSlotIndex());
         int windowCapacity = assessment.getTotalSlots() != null ? assessment.getTotalSlots() : Integer.MAX_VALUE;
-        long windowActiveCount = slotRepository.countByAssessment_AssessmentIdAndSlotDateAndSlotIndexAndStatusIn(
-                assessmentId, request.getSlotDate(), request.getSlotIndex(), ACTIVE_SLOT_STATUSES);
-        if (windowActiveCount >= windowCapacity) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "This time slot is full");
+        long windowActiveCount = this.slotRepository.countByAssessment_AssessmentIdAndSlotDateAndSlotIndexAndStatusIn(assessmentId, request.getSlotDate(), request.getSlotIndex(), ACTIVE_SLOT_STATUSES);
+        if (windowActiveCount >= (long)windowCapacity) {
+            throw new ResponseStatusException((HttpStatusCode)HttpStatus.CONFLICT, "This time slot is full");
         }
-
-        User student = userRepository.findById(userId)
-            .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, STUDENT_NOT_FOUND));
-
-        AssessmentSlot slot = AssessmentSlot.builder()
-                .assessment(assessment)
-                .student(student)
-                .status(AssessmentSlot.SlotStatus.BOOKED)
-                .slotDate(request.getSlotDate())
-                .slotIndex(request.getSlotIndex())
-                .slotTime(resolveSlotTime(assessment, request.getSlotIndex()))
-                .build();
-
-        slot = slotRepository.save(slot);
-
-        assessment.setBookedSlots(
-                (int) slotRepository.countByAssessment_AssessmentIdAndStatusIn(assessmentId, ACTIVE_SLOT_STATUSES));
-        assessmentRepository.save(assessment);
-
+        User student = (User)this.userRepository.findById(userId).orElseThrow(() -> new ResponseStatusException((HttpStatusCode)HttpStatus.NOT_FOUND, STUDENT_NOT_FOUND));
+        AssessmentSlot slot = AssessmentSlot.builder().assessment(assessment).student(student).status(AssessmentSlot.SlotStatus.BOOKED).slotDate(request.getSlotDate()).slotIndex(request.getSlotIndex()).slotTime(this.resolveSlotTime(assessment, request.getSlotIndex())).build();
+        try {
+            slot = (AssessmentSlot)this.slotRepository.save(slot);
+        }
+        catch (DataIntegrityViolationException ex) {
+            AssessmentSlot existing = this.slotRepository.findTopByAssessment_AssessmentIdAndStudent_UserIdAndSlotDateAndSlotIndex(assessmentId, userId, request.getSlotDate(), request.getSlotIndex()).orElseThrow(() -> new ResponseStatusException((HttpStatusCode)HttpStatus.CONFLICT, "This slot is no longer available. Please refresh and try again."));
+            if (!ACTIVE_SLOT_STATUSES.contains((Object)existing.getStatus())) {
+                existing.setStatus(AssessmentSlot.SlotStatus.BOOKED);
+                existing.setBookedAt(LocalDateTime.now());
+                existing = (AssessmentSlot)this.slotRepository.save(existing);
+            }
+            return existing;
+        }
+        assessment.setBookedSlots((int)this.slotRepository.countByAssessment_AssessmentIdAndStatusIn(assessmentId, ACTIVE_SLOT_STATUSES));
+        this.assessmentRepository.save(assessment);
         return slot;
     }
 
     public List<AssessmentSlot> getStudentSlots(Integer userId) {
-        return slotRepository.findByStudent_UserIdOrderByBookedAtDesc(userId);
+        return this.slotRepository.findByStudent_UserIdOrderByBookedAtDesc(userId);
     }
 
     public List<AssessmentSlot> getAssessmentSlots(Long assessmentId) {
-        List<AssessmentSlot> slots = slotRepository.findByAssessment_AssessmentIdOrderByBookedAtDesc(assessmentId);
-        populateAttemptCounts(assessmentId, slots);
+        List<AssessmentSlot> slots = this.slotRepository.findByAssessment_AssessmentIdOrderByBookedAtDesc(assessmentId);
+        this.populateAttemptCounts(assessmentId, slots);
         return slots;
     }
 
-    public List<AssessmentSlot> getAssessmentSlots(Long assessmentId, String search, String status,
-            LocalDate slotDate, String instructorEmail) {
-        authorizationPolicyService.assertAssessmentOwner(assessmentId, instructorEmail);
-        List<AssessmentSlot> slots = slotRepository.findByAssessment_AssessmentIdOrderByBookedAtDesc(assessmentId);
-        populateAttemptCounts(assessmentId, slots);
-
-        return slots.stream()
-                .filter(slot -> {
-                    if (search == null || search.isBlank())
-                        return true;
-                    String q = search.toLowerCase();
-                    String name = slot.getStudent() != null && slot.getStudent().getFullName() != null
-                            ? slot.getStudent().getFullName().toLowerCase()
-                            : "";
-                    String email = slot.getStudent() != null && slot.getStudent().getEmail() != null
-                            ? slot.getStudent().getEmail().toLowerCase()
-                            : "";
-                    return name.contains(q) || email.contains(q);
-                })
-                .filter(slot -> {
-                    if (status == null || status.isBlank())
-                        return true;
-                    return slot.getStatus().name().equalsIgnoreCase(status);
-                })
-                .filter(slot -> slotDate == null || slotDate.equals(slot.getSlotDate()))
-                .toList();
+    public List<AssessmentSlot> getAssessmentSlots(Long assessmentId, String search, String status, LocalDate slotDate, String instructorEmail) {
+        this.authorizationPolicyService.assertAssessmentOwner(assessmentId, instructorEmail);
+        List<AssessmentSlot> slots = this.slotRepository.findByAssessment_AssessmentIdOrderByBookedAtDesc(assessmentId);
+        this.populateAttemptCounts(assessmentId, slots);
+        return slots.stream().filter(slot -> {
+            if (search == null || search.isBlank()) {
+                return true;
+            }
+            String q = search.toLowerCase();
+            String name = slot.getStudent() != null && slot.getStudent().getFullName() != null ? slot.getStudent().getFullName().toLowerCase() : "";
+            String email = slot.getStudent() != null && slot.getStudent().getEmail() != null ? slot.getStudent().getEmail().toLowerCase() : "";
+            return name.contains(q) || email.contains(q);
+        }).filter(slot -> {
+            if (status == null || status.isBlank()) {
+                return true;
+            }
+            return slot.getStatus().name().equalsIgnoreCase(status);
+        }).filter(slot -> slotDate == null || slotDate.equals(slot.getSlotDate())).toList();
     }
 
-    /** Populates attempt counts for all slots with a single grouped query (no N+1). */
     private void populateAttemptCounts(Long assessmentId, List<AssessmentSlot> slots) {
         if (slots.isEmpty()) {
             return;
         }
-        Map<Integer, Long> counts = resultRepository.countByStudentForAssessment(assessmentId).stream()
-                .collect(java.util.stream.Collectors.toMap(
-                        row -> ((Number) row[0]).intValue(),
-                        row -> ((Number) row[1]).longValue()));
+        Map<Integer, Long> counts = this.resultRepository.countByStudentForAssessment(assessmentId).stream().collect(Collectors.toMap(row -> ((Number)row[0]).intValue(), row -> ((Number)row[1]).longValue()));
         for (AssessmentSlot slot : slots) {
-            if (slot.getStudent() != null) {
-                slot.setAttemptCount(counts.getOrDefault(slot.getStudent().getUserId(), 0L));
-            }
+            if (slot.getStudent() == null) continue;
+            slot.setAttemptCount(counts.getOrDefault(slot.getStudent().getUserId(), 0L));
         }
     }
 
     public List<Map<String, Object>> getSlotSchedule(Long assessmentId) {
-        Assessment assessment = getAssessmentById(assessmentId);
-        List<Map<String, Object>> days = new ArrayList<>();
-
-        LocalDate startDate = assessment.getSlotStartDate() != null
-                ? assessment.getSlotStartDate()
-                : assessment.getScheduledAt().toLocalDate();
-        LocalDate endDate = assessment.getSlotEndDate() != null
-                ? assessment.getSlotEndDate()
-                : startDate;
-
-        LocalDate today = LocalDate.now();
-
-        LocalDate effectiveStart = startDate.isBefore(today) ? today : startDate;
+        int windowCapacity;
+        LocalDate effectiveStart;
+        Assessment assessment = this.getAssessmentById(assessmentId);
+        ArrayList<Map<String, Object>> days = new ArrayList<Map<String, Object>>();
+        LocalDate startDate = assessment.getSlotStartDate() != null ? assessment.getSlotStartDate() : assessment.getScheduledAt().toLocalDate();
+        LocalDate endDate = assessment.getSlotEndDate() != null ? assessment.getSlotEndDate() : startDate;
+        LocalDate today = AssessmentSlotTimeUtil.today();
+        LocalDate localDate = effectiveStart = startDate.isBefore(today) ? today : startDate;
         if (effectiveStart.isAfter(endDate)) {
             return days;
         }
-
         LocalDate dateCursor = effectiveStart;
-        int slotMinutes = effectiveSlotMinutes(assessment);
-
-        // Load active booking counts per (date, slotIndex) window to avoid
-        // a per-slot count query. CANCELLED rows do not count against capacity.
-        Map<String, Long> windowCounts = slotRepository
-                .findByAssessment_AssessmentIdAndStatusIn(assessmentId, ACTIVE_SLOT_STATUSES)
-                .stream()
-                .collect(Collectors.groupingBy(
-                        slot -> slot.getSlotDate() + "|" + slot.getSlotIndex(),
-                        Collectors.counting()));
-
-        int windowCapacity = assessment.getTotalSlots() != null ? assessment.getTotalSlots() : Integer.MAX_VALUE;
-
+        int slotMinutes = this.effectiveSlotMinutes(assessment);
+        Map<String, Long> windowCounts = this.slotRepository.findByAssessment_AssessmentIdAndStatusIn(assessmentId, ACTIVE_SLOT_STATUSES).stream().collect(Collectors.groupingBy(slot -> String.valueOf(slot.getSlotDate()) + "|" + slot.getSlotIndex(), Collectors.counting()));
+        int n = windowCapacity = assessment.getTotalSlots() != null ? assessment.getTotalSlots() : Integer.MAX_VALUE;
         while (!dateCursor.isAfter(endDate)) {
-            List<Map<String, Object>> slots = new ArrayList<>();
-            for (int idx = 1; idx <= effectiveSlotCount(assessment); idx++) {
-                LocalTime slotTime = resolveSlotTime(assessment, idx);
+            ArrayList slots = new ArrayList();
+            for (int idx = 1; idx <= this.effectiveSlotCount(assessment); ++idx) {
+                LocalTime slotTime = this.resolveSlotTime(assessment, idx);
                 LocalTime slotEnd = slotTime.plusMinutes(slotMinutes);
-
-                // Skip slots that wrap past midnight (e.g. 20:00 - 01:00). Cross-day
-                // windows are confusing and clash with the next day's schedule.
-                if (slotEnd.isBefore(slotTime) || slotEnd.equals(slotTime)) {
-                    continue;
-                }
-
-                long bookedCount = windowCounts.getOrDefault(dateCursor + "|" + idx, 0L);
-
-                boolean slotIsPast = dateCursor.equals(today) && slotEnd.isBefore(LocalTime.now());
-                boolean available = bookedCount < windowCapacity && !slotIsPast;
-
-                Map<String, Object> slot = new LinkedHashMap<>();
-                slot.put("slotIndex", idx);
-                slot.put("slotTime", slotTime.toString());
-                slot.put("label", slotTime + " - " + slotEnd);
-                slot.put("bookedCount", bookedCount);
-                slot.put("capacity", windowCapacity);
-                slot.put("available", available);
-                slots.add(slot);
+                if (slotEnd.isBefore(slotTime) || slotEnd.equals(slotTime)) continue;
+                long bookedCount = windowCounts.getOrDefault(String.valueOf(dateCursor) + "|" + idx, 0L);
+                boolean slotIsPast = dateCursor.equals(today) && slotEnd.isBefore(AssessmentSlotTimeUtil.now());
+                boolean available = bookedCount < (long)windowCapacity && !slotIsPast;
+                LinkedHashMap<String, Object> slot2 = new LinkedHashMap<String, Object>();
+                slot2.put("slotIndex", idx);
+                slot2.put("slotTime", slotTime.toString());
+                slot2.put("label", String.valueOf(slotTime) + " - " + String.valueOf(slotEnd));
+                slot2.put("bookedCount", bookedCount);
+                slot2.put("capacity", windowCapacity);
+                slot2.put("available", available);
+                slots.add(slot2);
             }
-
-            Map<String, Object> day = new LinkedHashMap<>();
+            LinkedHashMap<String, Object> day = new LinkedHashMap<String, Object>();
             day.put("date", dateCursor.toString());
             day.put("slots", slots);
             days.add(day);
-            dateCursor = dateCursor.plusDays(1);
+            dateCursor = dateCursor.plusDays(1L);
         }
         return days;
     }
 
     @Transactional
     public AssessmentSlot createSlotBookingByInstructor(Long assessmentId, AssessmentSlotRequest request, String instructorEmail) {
-        authorizationPolicyService.assertAssessmentOwner(assessmentId, instructorEmail);
+        this.authorizationPolicyService.assertAssessmentOwner(assessmentId, instructorEmail);
         if (request == null || request.getSlotDate() == null || request.getSlotIndex() == null) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "slotDate and slotIndex are required");
+            throw new ResponseStatusException((HttpStatusCode)HttpStatus.BAD_REQUEST, "slotDate and slotIndex are required");
         }
-
         Integer userId = request.getUserId();
         if (userId == null && request.getStudentEmail() != null && !request.getStudentEmail().isBlank()) {
-                userId = userRepository.findByEmail(request.getStudentEmail())
-                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, STUDENT_NOT_FOUND))
-                    .getUserId();
+            userId = this.userRepository.findByEmail(request.getStudentEmail()).orElseThrow(() -> new ResponseStatusException((HttpStatusCode)HttpStatus.NOT_FOUND, STUDENT_NOT_FOUND)).getUserId();
         }
-
         if (userId == null) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "userId or studentEmail is required");
+            throw new ResponseStatusException((HttpStatusCode)HttpStatus.BAD_REQUEST, "userId or studentEmail is required");
         }
-
-        return bookSlot(assessmentId, userId, request);
+        return this.bookSlot(assessmentId, userId, request);
     }
 
     @Transactional
     public AssessmentSlot updateAssessmentSlot(Long slotId, AssessmentSlotRequest request, String instructorEmail) {
-        AssessmentSlot slot = slotRepository.findById(slotId)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Slot booking not found"));
-        authorizationPolicyService.assertAssessmentOwner(slot.getAssessment().getAssessmentId(), instructorEmail);
-
+        AssessmentSlot slot = (AssessmentSlot)this.slotRepository.findById(slotId).orElseThrow(() -> new ResponseStatusException((HttpStatusCode)HttpStatus.NOT_FOUND, "Slot booking not found"));
+        this.authorizationPolicyService.assertAssessmentOwner(slot.getAssessment().getAssessmentId(), instructorEmail);
         Assessment assessment = slot.getAssessment();
-
         if (request.getSlotDate() != null || request.getSlotIndex() != null) {
+            boolean sameSlot;
             LocalDate targetDate = request.getSlotDate() != null ? request.getSlotDate() : slot.getSlotDate();
             Integer targetIndex = request.getSlotIndex() != null ? request.getSlotIndex() : slot.getSlotIndex();
-
-            validateSlotSelection(assessment, targetDate, targetIndex);
-
-            boolean sameSlot = targetDate.equals(slot.getSlotDate()) && targetIndex.equals(slot.getSlotIndex());
+            this.validateSlotSelection(assessment, targetDate, targetIndex);
+            boolean bl = sameSlot = targetDate.equals(slot.getSlotDate()) && targetIndex.equals(slot.getSlotIndex());
             if (!sameSlot) {
-                // Enforce per-window capacity when moving to a different window.
                 int cap = assessment.getTotalSlots() != null ? assessment.getTotalSlots() : Integer.MAX_VALUE;
-                long occ = slotRepository.countByAssessment_AssessmentIdAndSlotDateAndSlotIndexAndStatusIn(
-                        assessment.getAssessmentId(), targetDate, targetIndex, ACTIVE_SLOT_STATUSES);
-                if (occ >= cap) {
-                    throw new ResponseStatusException(HttpStatus.CONFLICT, "This time slot is full");
+                long occ = this.slotRepository.countByAssessment_AssessmentIdAndSlotDateAndSlotIndexAndStatusIn(assessment.getAssessmentId(), targetDate, targetIndex, ACTIVE_SLOT_STATUSES);
+                if (occ >= (long)cap) {
+                    throw new ResponseStatusException((HttpStatusCode)HttpStatus.CONFLICT, "This time slot is full");
                 }
             }
-
             slot.setSlotDate(targetDate);
             slot.setSlotIndex(targetIndex);
-            slot.setSlotTime(resolveSlotTime(assessment, targetIndex));
+            slot.setSlotTime(this.resolveSlotTime(assessment, targetIndex));
         }
-
         AssessmentSlot.SlotStatus previousStatus = slot.getStatus();
-
         if (request.getStatus() != null && !request.getStatus().isBlank()) {
             slot.setStatus(AssessmentSlot.SlotStatus.valueOf(request.getStatus().toUpperCase()));
         }
-
-        AssessmentSlot saved = slotRepository.save(slot);
-
-        assessment.setBookedSlots((int) slotRepository
-                .countByAssessment_AssessmentIdAndStatusIn(assessment.getAssessmentId(), ACTIVE_SLOT_STATUSES));
-        assessmentRepository.save(assessment);
-
-        // Instructor-driven status change: keep proctoring sessions, results and submissions
-        // consistent with the new slot state. (Pre-exam slots BOOKED/CONFIRMED have no
-        // active proctoring session in practice; COMPLETED also finalizes a result if the
-        // student never submitted their own finish.)
+        AssessmentSlot saved = (AssessmentSlot)this.slotRepository.save(slot);
+        assessment.setBookedSlots((int)this.slotRepository.countByAssessment_AssessmentIdAndStatusIn(assessment.getAssessmentId(), ACTIVE_SLOT_STATUSES));
+        this.assessmentRepository.save(assessment);
         if (slot.getStatus() != previousStatus) {
-            auditLogService.logEvent(
-                    instructorEmail,
-                    actorRoleFor(instructorEmail),
-                    "ASSESSMENT_SLOT",
-                    String.valueOf(slot.getSlotId()),
-                    "SLOT_STATUS_CHANGED",
-                    Map.of("status", previousStatus.name(), "studentId", saved.getStudent().getUserId()),
-                    Map.of("status", slot.getStatus().name(), "studentId", saved.getStudent().getUserId()),
-                    null, null,
-                    "Instructor changed slot status on the Student Allocations page");
-            // Reconcile related data: close/terminate the proctoring session so the
-            // monitor stops capturing evidence and new violations stop accruing, and
-            // (for COMPLETED) materialise a result from the student's submissions if one
-            // does not exist yet. BOOKED/CONFIRMED are pre-exam: a no-op here.
-            proctoringService.syncActiveSessionToSlotStatus(
-                    assessment.getAssessmentId(), saved.getStudent().getUserId(), slot.getStatus());
+            this.auditLogService.logEvent(instructorEmail, this.actorRoleFor(instructorEmail), "ASSESSMENT_SLOT", String.valueOf(slot.getSlotId()), "SLOT_STATUS_CHANGED", Map.of("status", previousStatus.name(), "studentId", saved.getStudent().getUserId()), Map.of("status", slot.getStatus().name(), "studentId", saved.getStudent().getUserId()), null, null, "Instructor changed slot status on the Student Allocations page");
+            this.proctoringService.syncActiveSessionToSlotStatus(assessment.getAssessmentId(), saved.getStudent().getUserId(), slot.getStatus());
             if (slot.getStatus() == AssessmentSlot.SlotStatus.COMPLETED) {
-                finalizeResultFromSubmissions(assessment, saved.getStudent());
+                this.finalizeResultFromSubmissions(assessment, saved.getStudent());
             }
         }
-
         return saved;
     }
 
     @Transactional
     public void deleteAssessmentSlot(Long slotId, String instructorEmail) {
-        AssessmentSlot slot = slotRepository.findById(slotId)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Slot booking not found"));
-        authorizationPolicyService.assertAssessmentOwner(slot.getAssessment().getAssessmentId(), instructorEmail);
-
+        AssessmentSlot slot = (AssessmentSlot)this.slotRepository.findById(slotId).orElseThrow(() -> new ResponseStatusException((HttpStatusCode)HttpStatus.NOT_FOUND, "Slot booking not found"));
+        this.authorizationPolicyService.assertAssessmentOwner(slot.getAssessment().getAssessmentId(), instructorEmail);
         Long assessmentId = slot.getAssessment().getAssessmentId();
         Integer studentId = slot.getStudent().getUserId();
         AssessmentSlot.SlotStatus statusBeforeDelete = slot.getStatus();
-
-        // A slot is the parent record of the student's attempt for this assessment.
-        // When the slot is actively in use (student mid-exam / pending), tear down the
-        // related proctoring session first so the AI engine session is released, cached
-        // frames are dropped and the monitor surface reflects the cancellation.
-        if (ACTIVE_SLOT_STATUSES.contains(statusBeforeDelete)) {
-            proctoringService.syncActiveSessionToSlotStatus(
-                    assessmentId, studentId, AssessmentSlot.SlotStatus.CANCELLED);
+        if (ACTIVE_SLOT_STATUSES.contains((Object)statusBeforeDelete)) {
+            this.proctoringService.syncActiveSessionToSlotStatus(assessmentId, studentId, AssessmentSlot.SlotStatus.CANCELLED);
         }
-
-        // Cascade: every record directly tied to this booking/attempt is removed so no
-        // orphaned submissions, violations, results or monitoring sessions survive the
-        // deletion. Deleting the results also resets the student's attempt gate, so the
-        // student may re-book and reattempt per the assessment's attempt rules.
-        proctoringViolationRepository
-                .deleteBySession_Assessment_AssessmentIdAndSession_Student_UserId(assessmentId, studentId);
-        proctoringSessionRepository.deleteByAssessment_AssessmentIdAndStudent_UserId(assessmentId, studentId);
-        submissionRepository.deleteByAssessment_AssessmentIdAndStudent_UserId(assessmentId, studentId);
-        resultRepository.deleteByAssessment_AssessmentIdAndStudent_UserId(assessmentId, studentId);
-
-        slotRepository.delete(slot);
-
-        Assessment assessment = getAssessmentById(assessmentId);
-        assessment.setBookedSlots((int) slotRepository
-                .countByAssessment_AssessmentIdAndStatusIn(assessmentId, ACTIVE_SLOT_STATUSES));
-        assessmentRepository.save(assessment);
-
-        auditLogService.logEvent(
-                instructorEmail,
-                actorRoleFor(instructorEmail),
-                "ASSESSMENT_SLOT",
-                String.valueOf(slot.getSlotId()),
-                "SLOT_DELETED",
-                Map.of("status", statusBeforeDelete.name(), "studentId", studentId,
-                        "cascade", "submissions, results, violations, sessions"),
-                null,
-                null, null,
-                "Instructor deleted an assessment slot booking and its related attempt data");
+        this.proctoringViolationRepository.deleteBySession_Assessment_AssessmentIdAndSession_Student_UserId(assessmentId, studentId);
+        this.proctoringSessionRepository.deleteByAssessment_AssessmentIdAndStudent_UserId(assessmentId, studentId);
+        this.submissionRepository.deleteByAssessment_AssessmentIdAndStudent_UserId(assessmentId, studentId);
+        this.resultRepository.deleteByAssessment_AssessmentIdAndStudent_UserId(assessmentId, studentId);
+        this.slotRepository.delete(slot);
+        Assessment assessment = this.getAssessmentById(assessmentId);
+        assessment.setBookedSlots((int)this.slotRepository.countByAssessment_AssessmentIdAndStatusIn(assessmentId, ACTIVE_SLOT_STATUSES));
+        this.assessmentRepository.save(assessment);
+        this.auditLogService.logEvent(instructorEmail, this.actorRoleFor(instructorEmail), "ASSESSMENT_SLOT", String.valueOf(slot.getSlotId()), "SLOT_DELETED", Map.of("status", statusBeforeDelete.name(), "studentId", studentId, "cascade", "submissions, results, violations, sessions"), null, null, null, "Instructor deleted an assessment slot booking and its related attempt data");
     }
 
-    /**
-     * Ensures an assessment attempt has a result record when a slot is marked COMPLETED by an
-     * instructor (the student may never have called finish). Idempotent: if a result already
-     * exists (the normal student-finish path, or a concurrent finalisation), it is left
-     * untouched — this is guarded by an in-process lock keyed on (assessment, student) so
-     * concurrent instructor/student/scheduler actions cannot create duplicate attempts.
-     *
-     * Scoring mirrors finishAssessment: latest submission per question, score = passed/total*100.
-     * When the student submitted nothing (no valid submissions) the materialised result is the
-     * "Not Attempted / Absent" attempt (maxScore and totalScore both 0, percentage 0, not passed)
-     * rather than a fabricated 0-of-N score — i.e. it is explicitly an absent attempt.
+    /*
+     * WARNING - Removed try catching itself - possible behaviour change.
      */
     private void finalizeResultFromSubmissions(Assessment assessment, User student) {
         Long assessmentId = assessment.getAssessmentId();
         Integer userId = student.getUserId();
         String lockKey = assessmentId + "|" + userId;
-        synchronized (resultFinalizationLocks.computeIfAbsent(lockKey, k -> new Object())) {
-            // Re-check after acquiring the lock: another thread may have created the result.
-            if (resultRepository
-                    .findTopByAssessment_AssessmentIdAndStudent_UserIdOrderByAttemptNumberDesc(
-                            assessmentId, userId)
-                    .isPresent()) {
+        Object object = this.resultFinalizationLocks.computeIfAbsent(lockKey, k -> new Object());
+        synchronized (object) {
+            if (this.resultRepository.findTopByAssessment_AssessmentIdAndStudent_UserIdOrderByAttemptNumberDesc(assessmentId, userId).isPresent()) {
                 return;
             }
-
-            List<AssessmentSubmission> submissions = submissionRepository
-                    .findByAssessment_AssessmentIdAndStudent_UserIdOrderBySubmittedAtDesc(
-                            assessmentId, userId);
-            Map<Long, AssessmentSubmission> latestPerQuestion = new LinkedHashMap<>();
+            List<AssessmentSubmission> submissions = this.submissionRepository.findByAssessment_AssessmentIdAndStudent_UserIdOrderBySubmittedAtDesc(assessmentId, userId);
+            LinkedHashMap<Long, AssessmentSubmission> latestPerQuestion = new LinkedHashMap<Long, AssessmentSubmission>();
             for (AssessmentSubmission sub : submissions) {
                 latestPerQuestion.putIfAbsent(sub.getQuestion().getQuestionId(), sub);
             }
-
             double totalScore = 0.0;
             for (AssessmentSubmission sub : latestPerQuestion.values()) {
                 totalScore += sub.getScore() != null ? sub.getScore() : 0.0;
             }
-            double maxScore = latestPerQuestion.isEmpty() ? 0.0 : latestPerQuestion.size() * 100.0;
-            double percentage = maxScore > 0 ? (totalScore / maxScore) * 100.0 : 0.0;
-
-            long existingAttempts = resultRepository
-                    .countByAssessment_AssessmentIdAndStudent_UserId(assessmentId, userId);
-
-            AssessmentResult result = AssessmentResult.builder()
-                    .assessment(assessment)
-                    .student(student)
-                    .attemptNumber((int) existingAttempts + 1)
-                    .totalScore(totalScore)
-                    .maxScore(maxScore)
-                    .percentage(percentage)
-                    .codeReviewEligible(percentage >= 90)
-                    .published(assessment.getResultVisibility() == Assessment.ResultVisibility.IMMEDIATE)
-                    .build();
-            resultRepository.save(result);
+            double maxScore = latestPerQuestion.isEmpty() ? 0.0 : (double)latestPerQuestion.size() * 100.0;
+            double percentage = maxScore > 0.0 ? totalScore / maxScore * 100.0 : 0.0;
+            long existingAttempts = this.resultRepository.countByAssessment_AssessmentIdAndStudent_UserId(assessmentId, userId);
+            AssessmentResult result = AssessmentResult.builder().assessment(assessment).student(student).attemptNumber((int)existingAttempts + 1).totalScore(totalScore).maxScore(maxScore).percentage(percentage).codeReviewEligible(percentage >= 90.0).published(assessment.getResultVisibility() == Assessment.ResultVisibility.IMMEDIATE).build();
+            this.resultRepository.save(result);
         }
     }
 
-    @Scheduled(cron = "0 0 * * * *")
+    @Scheduled(cron="0 0 * * * *")
     @Transactional
     public void cleanupExpiredSlotBookings() {
-        LocalDate today = LocalDate.now();
-        LocalTime now = LocalTime.now();
-        Set<Long> affectedAssessmentIds = new HashSet<>();
-
-        // 1) Overdue active slots: keep as COMPLETED when the student has a result
-        //    (exam history), otherwise drop the no-show so the slot frees up.
-        List<AssessmentSlot> overdueActive = slotRepository
-                .findByStatusInAndSlotDateBefore(ACTIVE_SLOT_STATUSES, today);
-        overdueActive.addAll(slotRepository
-                .findByStatusInAndSlotDateAndSlotTimeBefore(ACTIVE_SLOT_STATUSES, today, now));
-
+        LocalDate today = AssessmentSlotTimeUtil.today();
+        LocalTime now = AssessmentSlotTimeUtil.now();
+        HashSet<Long> affectedAssessmentIds = new HashSet<Long>();
+        List<AssessmentSlot> overdueActive = this.slotRepository.findByStatusInAndSlotDateBefore(ACTIVE_SLOT_STATUSES, today);
+        overdueActive.addAll(this.slotRepository.findByStatusInAndSlotDateAndSlotTimeBefore(ACTIVE_SLOT_STATUSES, today, now));
         for (AssessmentSlot slot : overdueActive) {
             Long assessmentId = slot.getAssessment().getAssessmentId();
             Integer studentId = slot.getStudent().getUserId();
             affectedAssessmentIds.add(assessmentId);
-            boolean hasResult = resultRepository
-                    .findTopByAssessment_AssessmentIdAndStudent_UserIdOrderByAttemptNumberDesc(assessmentId, studentId)
-                    .isPresent();
+            boolean hasResult = this.resultRepository.findTopByAssessment_AssessmentIdAndStudent_UserIdOrderByAttemptNumberDesc(assessmentId, studentId).isPresent();
             if (hasResult) {
                 slot.setStatus(AssessmentSlot.SlotStatus.COMPLETED);
-                slotRepository.save(slot);
-            } else {
-                slotRepository.delete(slot);
+                this.slotRepository.save(slot);
+                continue;
             }
+            this.slotRepository.delete(slot);
         }
-
-        // 2) Drop CANCELLED rows whose window already passed — they are stale history
-        //    that would otherwise lock the (date, slotIndex) combination forever.
-        List<AssessmentSlot> staleCancelled = slotRepository
-                .findByStatusInAndSlotDateBefore(
-                        List.of(AssessmentSlot.SlotStatus.CANCELLED), today);
-        staleCancelled.addAll(slotRepository
-                .findByStatusInAndSlotDateAndSlotTimeBefore(
-                        List.of(AssessmentSlot.SlotStatus.CANCELLED), today, now));
+        List<AssessmentSlot> staleCancelled = this.slotRepository.findByStatusInAndSlotDateBefore(List.of(AssessmentSlot.SlotStatus.CANCELLED), today);
+        staleCancelled.addAll(this.slotRepository.findByStatusInAndSlotDateAndSlotTimeBefore(List.of(AssessmentSlot.SlotStatus.CANCELLED), today, now));
         if (!staleCancelled.isEmpty()) {
             staleCancelled.forEach(s -> affectedAssessmentIds.add(s.getAssessment().getAssessmentId()));
-            slotRepository.deleteAll(staleCancelled);
+            this.slotRepository.deleteAll(staleCancelled);
         }
-
         for (Long assessmentId : affectedAssessmentIds) {
-            Assessment assessment = getAssessmentById(assessmentId);
-            assessment.setBookedSlots((int) slotRepository
-                    .countByAssessment_AssessmentIdAndStatusIn(assessmentId, ACTIVE_SLOT_STATUSES));
-            assessmentRepository.save(assessment);
+            Assessment assessment = this.getAssessmentById(assessmentId);
+            assessment.setBookedSlots((int)this.slotRepository.countByAssessment_AssessmentIdAndStatusIn(assessmentId, ACTIVE_SLOT_STATUSES));
+            this.assessmentRepository.save(assessment);
         }
     }
-
-    // ─── Code Run (visible test cases only) ──────────────────────
 
     public AssessmentCodeRunResponse runCode(AssessmentCodeSubmitRequest request) {
+        boolean belongs;
         if (request.getAssessmentId() == null) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                    "assessmentId is required to run code");
+            throw new ResponseStatusException((HttpStatusCode)HttpStatus.BAD_REQUEST, "assessmentId is required to run code");
         }
-        Assessment assessment = getAssessmentById(request.getAssessmentId());
-        AssessmentQuestion question = questionRepository.findById(request.getQuestionId())
-            .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, QUESTION_NOT_FOUND));
-
-        // The question must belong to the assessment the caller claims to be working on,
-        // so a candidate cannot run a question from a different assessment via /run.
-        boolean belongs = question.getAssessment() != null
-                && question.getAssessment().getAssessmentId().equals(request.getAssessmentId());
+        Assessment assessment = this.getAssessmentById(request.getAssessmentId());
+        AssessmentQuestion question = (AssessmentQuestion)this.questionRepository.findById(request.getQuestionId()).orElseThrow(() -> new ResponseStatusException((HttpStatusCode)HttpStatus.NOT_FOUND, QUESTION_NOT_FOUND));
+        boolean bl = belongs = question.getAssessment() != null && question.getAssessment().getAssessmentId().equals(request.getAssessmentId());
         if (!belongs) {
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
-                    "The question does not belong to the given assessment");
+            throw new ResponseStatusException((HttpStatusCode)HttpStatus.FORBIDDEN, "The question does not belong to the given assessment");
         }
-
-        // Hard-gate the slot window for /run too (mirrors submitCode), so direct calls
-        // cannot run code once the exam slot has ended.
+        String runKind = this.determineAssessmentKind(assessment);
+        if (!"coding".equals(runKind)) {
+            throw new ResponseStatusException((HttpStatusCode)HttpStatus.FORBIDDEN, "This assessment does not use a code editor — code run is not available");
+        }
+        if (!assessment.isCompilerAllowedStrict(request.getLanguage())) {
+            throw new ResponseStatusException((HttpStatusCode)HttpStatus.FORBIDDEN, "The selected compiler is not allowed for this assessment");
+        }
         if (request.getUserId() != null) {
-            enforceSlotTimeOrProctoring(assessment, request.getUserId());
+            this.enforceSlotTimeOrProctoring(assessment, request.getUserId());
         }
-
-        List<AssessmentTestCase> visibleTests = testCaseRepository
-                .findByQuestion_QuestionIdAndIsHiddenOrderByTestCaseOrderAsc(question.getQuestionId(), false);
-
-        return executeAgainstTestCases(request.getSourceCode(), request.getLanguage(), visibleTests, false);
+        List<AssessmentTestCase> visibleTests = this.testCaseRepository.findByQuestion_QuestionIdAndIsHiddenOrderByTestCaseOrderAsc(question.getQuestionId(), false);
+        return this.executeAgainstTestCases(request.getSourceCode(), request.getLanguage(), visibleTests, false);
     }
 
-    // ─── Code Submit (all test cases) ────────────────────────────
+    @Transactional
+    public String saveMcqAnswer(Long assessmentId, Long questionId, Integer userId, String selectedOption) {
+        User student;
+        AssessmentQuestion question;
+        Assessment assessment;
+        block5: {
+            block4: {
+                assessment = this.getAssessmentById(assessmentId);
+                question = (AssessmentQuestion)this.questionRepository.findById(questionId).orElseThrow(() -> new ResponseStatusException((HttpStatusCode)HttpStatus.NOT_FOUND, QUESTION_NOT_FOUND));
+                student = (User)this.userRepository.findById(userId).orElseThrow(() -> new ResponseStatusException((HttpStatusCode)HttpStatus.NOT_FOUND, STUDENT_NOT_FOUND));
+                if (!this.courseEnrollmentRepository.existsByCourse_CourseIdAndStudent_UserId(assessment.getCourse().getCourseId(), student.getUserId())) {
+                    throw new ResponseStatusException((HttpStatusCode)HttpStatus.FORBIDDEN, "Not enrolled in this course");
+                }
+                this.enforceSlotTimeOrProctoring(assessment, student.getUserId());
+                if (selectedOption == null) break block4;
+                if (!selectedOption.isBlank()) break block5;
+            }
+            this.submissionRepository.findByAssessment_AssessmentIdAndQuestion_QuestionIdAndStudent_UserId(assessmentId, questionId, userId).ifPresent(arg_0 -> ((AssessmentSubmissionRepository)this.submissionRepository).delete(arg_0));
+            return "";
+        }
+        AssessmentSubmission submission = this.submissionRepository.findByAssessment_AssessmentIdAndQuestion_QuestionIdAndStudent_UserId(assessmentId, questionId, userId).orElse(AssessmentSubmission.builder().assessment(assessment).question(question).student(student).build());
+        submission.setSourceCode(selectedOption.trim());
+        submission.setLanguage("mcq");
+        submission.setStatus(AssessmentSubmission.SubmissionStatus.PENDING);
+        submission.setOutput(null);
+        submission.setError(null);
+        submission.setScore(0.0);
+        submission.setTotalTestCases(1);
+        submission.setTotalPassed(0);
+        submission.setVisibleTestsPassed(0);
+        submission.setHiddenTestsPassed(0);
+        this.submissionRepository.save(submission);
+        return selectedOption.trim();
+    }
+
+    @Transactional
+    public String saveScriptAnswer(Long assessmentId, Long questionId, Integer userId, String script) {
+        User student;
+        AssessmentQuestion question;
+        Assessment assessment;
+        block5: {
+            block4: {
+                assessment = this.getAssessmentById(assessmentId);
+                question = (AssessmentQuestion)this.questionRepository.findById(questionId).orElseThrow(() -> new ResponseStatusException((HttpStatusCode)HttpStatus.NOT_FOUND, QUESTION_NOT_FOUND));
+                student = (User)this.userRepository.findById(userId).orElseThrow(() -> new ResponseStatusException((HttpStatusCode)HttpStatus.NOT_FOUND, STUDENT_NOT_FOUND));
+                if (!this.courseEnrollmentRepository.existsByCourse_CourseIdAndStudent_UserId(assessment.getCourse().getCourseId(), student.getUserId())) {
+                    throw new ResponseStatusException((HttpStatusCode)HttpStatus.FORBIDDEN, "Not enrolled in this course");
+                }
+                this.enforceSlotTimeOrProctoring(assessment, student.getUserId());
+                if (script == null) break block4;
+                if (!script.isBlank()) break block5;
+            }
+            this.submissionRepository.findByAssessment_AssessmentIdAndQuestion_QuestionIdAndStudent_UserId(assessmentId, questionId, userId).ifPresent(arg_0 -> ((AssessmentSubmissionRepository)this.submissionRepository).delete(arg_0));
+            return "";
+        }
+        AssessmentSubmission submission = this.submissionRepository.findByAssessment_AssessmentIdAndQuestion_QuestionIdAndStudent_UserId(assessmentId, questionId, userId).orElse(AssessmentSubmission.builder().assessment(assessment).question(question).student(student).build());
+        submission.setSourceCode(script);
+        submission.setLanguage("script");
+        submission.setStatus(AssessmentSubmission.SubmissionStatus.PENDING);
+        submission.setOutput(null);
+        submission.setError(null);
+        submission.setScore(0.0);
+        submission.setTotalTestCases(0);
+        submission.setTotalPassed(0);
+        submission.setVisibleTestsPassed(0);
+        submission.setHiddenTestsPassed(0);
+        this.submissionRepository.save(submission);
+        return script;
+    }
 
     @Transactional
     public AssessmentCodeRunResponse submitCode(AssessmentCodeSubmitRequest request) {
-        // Serialize runs per (assessment, question, student): a double-click on Run or
-        // Submit while a run is in-flight must not compile/execute twice concurrently
-        // or interleave submission writes.
-        Object submitLock = SUBMIT_LOCKS.computeIfAbsent(
-                request.getAssessmentId() + ":" + request.getQuestionId() + ":" + request.getUserId(),
-                k -> new Object());
-        synchronized (submitLock) {
-        Assessment assessment = getAssessmentById(request.getAssessmentId());
-        AssessmentQuestion question = questionRepository.findById(request.getQuestionId())
-            .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, QUESTION_NOT_FOUND));
-        User student = userRepository.findById(request.getUserId())
-            .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, STUDENT_NOT_FOUND));
-
-        if (!courseEnrollmentRepository.existsByCourse_CourseIdAndStudent_UserId(
-                assessment.getCourse().getCourseId(), student.getUserId())) {
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Not enrolled in this course");
-        }
-
-        enforceSlotTimeOrProctoring(assessment, student.getUserId());
-
-        ProctoringPolicy policy = ensureDefaultProctoringPolicy(assessment);
-        boolean hiddenTestCasesEnabled = policy == null || Boolean.TRUE.equals(policy.getHiddenTestCasesEnabled());
-
-        List<AssessmentTestCase> evaluationTests = hiddenTestCasesEnabled
-                ? testCaseRepository.findByQuestion_QuestionIdOrderByTestCaseOrderAsc(question.getQuestionId())
-                : testCaseRepository
-                        .findByQuestion_QuestionIdAndIsHiddenOrderByTestCaseOrderAsc(question.getQuestionId(), false);
-
-        // Save or update submission
-        AssessmentSubmission submission = submissionRepository
-                .findByAssessment_AssessmentIdAndQuestion_QuestionIdAndStudent_UserId(
-                        assessment.getAssessmentId(), question.getQuestionId(), student.getUserId())
-                .orElse(AssessmentSubmission.builder()
-                        .assessment(assessment)
-                        .question(question)
-                        .student(student)
-                        .build());
-
-        // Step 1: Persist submitted code before compilation/execution
-        submission.setSourceCode(request.getSourceCode());
-        submission.setLanguage(request.getLanguage());
-        submission.setStatus(AssessmentSubmission.SubmissionStatus.RUNNING);
-        submission.setOutput(null);
-        submission.setError(null);
-        submission = submissionRepository.save(submission);
-
-        try {
-            // Step 2: Compile and execute against all test cases (visible + hidden)
-            AssessmentCodeRunResponse result = executeAgainstTestCases(
-                    request.getSourceCode(), request.getLanguage(), evaluationTests, hiddenTestCasesEnabled);
-
-            int visiblePassed = 0;
-            int hiddenPassed = 0;
-            for (AssessmentCodeRunResponse.TestCaseResult tcr : result.getTestResults()) {
-                if (tcr.getPassed()) {
-                    if (tcr.getIsHidden())
-                        hiddenPassed++;
-                    else
-                        visiblePassed++;
-                }
+        Object submitLock;
+        Object object = submitLock = SUBMIT_LOCKS.computeIfAbsent(request.getAssessmentId() + ":" + request.getQuestionId() + ":" + request.getUserId(), k -> new Object());
+        synchronized (object) {
+            Assessment assessment = this.getAssessmentById(request.getAssessmentId());
+            AssessmentQuestion question = (AssessmentQuestion)this.questionRepository.findById(request.getQuestionId()).orElseThrow(() -> new ResponseStatusException((HttpStatusCode)HttpStatus.NOT_FOUND, QUESTION_NOT_FOUND));
+            User student = (User)this.userRepository.findById(request.getUserId()).orElseThrow(() -> new ResponseStatusException((HttpStatusCode)HttpStatus.NOT_FOUND, STUDENT_NOT_FOUND));
+            if (!this.courseEnrollmentRepository.existsByCourse_CourseIdAndStudent_UserId(assessment.getCourse().getCourseId(), student.getUserId())) {
+                throw new ResponseStatusException((HttpStatusCode)HttpStatus.FORBIDDEN, "Not enrolled in this course");
             }
-
-            // Step 3: Update saved submission with evaluation outcome
-            submission.setVisibleTestsPassed(visiblePassed);
-            submission.setHiddenTestsPassed(hiddenPassed);
-            submission.setTotalTestCases(evaluationTests.size());
-            submission.setTotalPassed(visiblePassed + hiddenPassed);
-            submission.setScore(evaluationTests.isEmpty() ? 0.0
-                    : (double) (visiblePassed + hiddenPassed) / evaluationTests.size() * 100);
-            submission.setStatus(determineStatus(submission));
-            submission.setOutput(result.getOutput());
-            submission.setError(result.getError());
-
-            submissionRepository.save(submission);
-            return result;
-        } catch (Exception ex) {
-            submission.setStatus(AssessmentSubmission.SubmissionStatus.ERROR);
-            submission.setError(ex.getMessage());
-            submissionRepository.save(submission);
-            throw ex;
-        }
+            this.enforceSlotTimeOrProctoring(assessment, student.getUserId());
+            String submitKind = this.determineAssessmentKind(assessment);
+            if (!"coding".equals(submitKind)) {
+                throw new ResponseStatusException((HttpStatusCode)HttpStatus.FORBIDDEN, "This assessment does not use a code editor — code submission is not available");
+            }
+            if (!assessment.isCompilerAllowedStrict(request.getLanguage())) {
+                throw new ResponseStatusException((HttpStatusCode)HttpStatus.FORBIDDEN, "The selected compiler is not allowed for this assessment");
+            }
+            ProctoringPolicy policy = this.ensureDefaultProctoringPolicy(assessment);
+            boolean hiddenTestCasesEnabled = policy == null || Boolean.TRUE.equals(policy.getHiddenTestCasesEnabled());
+            List<AssessmentTestCase> evaluationTests = hiddenTestCasesEnabled ? this.testCaseRepository.findByQuestion_QuestionIdOrderByTestCaseOrderAsc(question.getQuestionId()) : this.testCaseRepository.findByQuestion_QuestionIdAndIsHiddenOrderByTestCaseOrderAsc(question.getQuestionId(), false);
+            AssessmentSubmission submission = this.submissionRepository.findByAssessment_AssessmentIdAndQuestion_QuestionIdAndStudent_UserId(assessment.getAssessmentId(), question.getQuestionId(), student.getUserId()).orElse(AssessmentSubmission.builder().assessment(assessment).question(question).student(student).build());
+            submission.setSourceCode(request.getSourceCode());
+            submission.setLanguage(request.getLanguage());
+            submission.setStatus(AssessmentSubmission.SubmissionStatus.RUNNING);
+            submission.setOutput(null);
+            submission.setError(null);
+            submission = (AssessmentSubmission)this.submissionRepository.save(submission);
+            if ("mcq".equalsIgnoreCase(request.getLanguage()) || question.getCorrectAnswer() != null && !question.getCorrectAnswer().isBlank()) {
+                String studentAnswer = request.getSourceCode() != null ? request.getSourceCode().trim() : "";
+                boolean isCorrect = this.isMcqAnswerCorrect(question, studentAnswer);
+                submission.setVisibleTestsPassed(isCorrect ? 1 : 0);
+                submission.setHiddenTestsPassed(0);
+                submission.setTotalTestCases(1);
+                submission.setTotalPassed(isCorrect ? 1 : 0);
+                submission.setScore(isCorrect ? 100.0 : 0.0);
+                submission.setStatus(isCorrect ? AssessmentSubmission.SubmissionStatus.PASSED : AssessmentSubmission.SubmissionStatus.FAILED);
+                submission.setOutput(isCorrect ? "Correct answer selected." : "Incorrect answer selected.");
+                submission.setError(null);
+                this.submissionRepository.save(submission);
+                return AssessmentCodeRunResponse.builder().status(isCorrect ? "PASSED" : "FAILED").score(isCorrect ? 100.0 : 0.0).output(submission.getOutput()).totalTests(1).passedTests(isCorrect ? 1 : 0).testResults(List.of()).build();
+            }
+            try {
+                AssessmentCodeRunResponse result = this.executeAgainstTestCases(request.getSourceCode(), request.getLanguage(), evaluationTests, hiddenTestCasesEnabled);
+                int visiblePassed = 0;
+                int hiddenPassed = 0;
+                for (AssessmentCodeRunResponse.TestCaseResult tcr : result.getTestResults()) {
+                    if (!tcr.getPassed().booleanValue()) continue;
+                    if (tcr.getIsHidden().booleanValue()) {
+                        ++hiddenPassed;
+                        continue;
+                    }
+                    ++visiblePassed;
+                }
+                submission.setVisibleTestsPassed(visiblePassed);
+                submission.setHiddenTestsPassed(hiddenPassed);
+                submission.setTotalTestCases(evaluationTests.size());
+                submission.setTotalPassed(visiblePassed + hiddenPassed);
+                submission.setScore(evaluationTests.isEmpty() ? 0.0 : (double)(visiblePassed + hiddenPassed) / (double)evaluationTests.size() * 100.0);
+                submission.setStatus(this.determineStatus(submission));
+                submission.setOutput(result.getOutput());
+                submission.setError(result.getError());
+                this.submissionRepository.save(submission);
+                return result;
+            }
+            catch (Exception ex) {
+                submission.setStatus(AssessmentSubmission.SubmissionStatus.ERROR);
+                submission.setError(ex.getMessage());
+                this.submissionRepository.save(submission);
+                throw ex;
+            }
         }
     }
 
-    // ─── Finish Assessment ───────────────────────────────────────
-
+    /*
+     * WARNING - Removed try catching itself - possible behaviour change.
+     */
     @Transactional
     public AssessmentResultResponse finishAssessment(Long assessmentId, Integer userId) {
-        Assessment assessment = getAssessmentById(assessmentId);
-        User student = userRepository.findById(userId)
-            .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, STUDENT_NOT_FOUND));
-
-        enforceSlotTimeOrProctoring(assessment, userId);
-
-        // Serialize finish per (assessment, student) so a double-submit (manual + auto
-        // time-up, or a double-click) can only ever create ONE result for this attempt.
-        Object finishLock = FINISH_LOCKS.computeIfAbsent(assessmentId + ":" + userId, k -> new Object());
-        synchronized (finishLock) {
-        // Idempotency: if a result already exists for an active/completed slot, return it
-        // (prevents duplicate results from repeated finish calls within the same slot)
-        boolean alreadyFinished = slotRepository
-                .findTopByAssessment_AssessmentIdAndStudent_UserIdOrderByBookedAtDesc(assessmentId, userId)
-                .filter(slot -> slot.getStatus() == AssessmentSlot.SlotStatus.COMPLETED)
-                .isPresent();
-        if (alreadyFinished) {
-            AssessmentResult existingResult = resultRepository
-                    .findTopByAssessment_AssessmentIdAndStudent_UserIdOrderByAttemptNumberDesc(assessmentId, userId)
-                    .orElse(null);
-            if (existingResult != null) {
-                return buildResultResponse(existingResult, assessment);
+        Object finishLock;
+        Assessment assessment = this.getAssessmentById(assessmentId);
+        User student = (User)this.userRepository.findById(userId).orElseThrow(() -> new ResponseStatusException((HttpStatusCode)HttpStatus.NOT_FOUND, STUDENT_NOT_FOUND));
+        this.enforceSlotTimeOrProctoring(assessment, userId);
+        Object object = finishLock = FINISH_LOCKS.computeIfAbsent(assessmentId + ":" + userId, k -> new Object());
+        synchronized (object) {
+            boolean passed;
+            AssessmentResult existingResult;
+            boolean alreadyFinished = this.slotRepository.findTopByAssessment_AssessmentIdAndStudent_UserIdOrderByBookedAtDesc(assessmentId, userId).filter(slot -> slot.getStatus() == AssessmentSlot.SlotStatus.COMPLETED).isPresent();
+            if (alreadyFinished && (existingResult = (AssessmentResult)this.resultRepository.findTopByAssessment_AssessmentIdAndStudent_UserIdOrderByAttemptNumberDesc(assessmentId, userId).orElse(null)) != null) {
+                return this.buildResultResponse(existingResult, assessment);
             }
-        }
-
-        // Load all submissions and take only the latest per question (deduped)
-        List<AssessmentSubmission> submissions = submissionRepository
-                .findByAssessment_AssessmentIdAndStudent_UserIdOrderBySubmittedAtDesc(assessmentId, userId);
-
-        Map<Long, AssessmentSubmission> latestPerQuestion = new LinkedHashMap<>();
-        for (AssessmentSubmission sub : submissions) {
-            latestPerQuestion.putIfAbsent(sub.getQuestion().getQuestionId(), sub);
-        }
-
-        double totalScore = 0;
-        double maxScore = latestPerQuestion.size() * 100.0;
-        List<AssessmentResultResponse.QuestionSubmissionDetail> details = new ArrayList<>();
-
-        for (AssessmentSubmission sub : latestPerQuestion.values()) {
-            totalScore += sub.getScore();
-            details.add(AssessmentResultResponse.QuestionSubmissionDetail.builder()
-                    .questionId(sub.getQuestion().getQuestionId())
-                    .questionTitle(sub.getQuestion().getTitle())
-                    .difficulty(sub.getQuestion().getDifficulty().name())
-                    .sourceCode(sub.getSourceCode())
-                    .language(sub.getLanguage())
-                    .totalTestCases(sub.getTotalTestCases())
-                    .totalPassed(sub.getTotalPassed())
-                    .score(sub.getScore())
-                    .status(sub.getStatus().name())
-                    .build());
-        }
-
-        double percentage = maxScore > 0 ? (totalScore / maxScore) * 100 : 0;
-        boolean codeReviewEligible = percentage >= 90;
-
-        // Attempt limit enforcement
-        Integer attemptLimit = assessment.getAttemptLimit();
-        long existingAttempts = resultRepository
-                .countByAssessment_AssessmentIdAndStudent_UserId(assessmentId, userId);
-        if (attemptLimit != null && existingAttempts >= attemptLimit) {
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
-                    "Attempt limit reached. You have used all " + attemptLimit + " allowed attempt(s).");
-        }
-
-        // Mark slot as completed
-        slotRepository.findTopByAssessment_AssessmentIdAndStudent_UserIdOrderByBookedAtDesc(assessmentId, userId)
-                .ifPresent(slot -> {
-                    slot.setStatus(AssessmentSlot.SlotStatus.COMPLETED);
-                    slotRepository.save(slot);
-                    // COMPLETED is excluded from ACTIVE_SLOT_STATUSES, so re-sync the
-                    // counter here or assessment.bookedSlots over-counts until a later
-                    // cleanup/delete/rebook path happens to resync it.
-                    assessment.setBookedSlots((int) slotRepository
-                            .countByAssessment_AssessmentIdAndStatusIn(assessmentId, ACTIVE_SLOT_STATUSES));
+            List<AssessmentSubmission> submissions = this.submissionRepository.findByAssessment_AssessmentIdAndStudent_UserIdOrderBySubmittedAtDesc(assessmentId, userId);
+            LinkedHashMap<Long, AssessmentSubmission> latestPerQuestion = new LinkedHashMap<Long, AssessmentSubmission>();
+            for (AssessmentSubmission sub : submissions) {
+                latestPerQuestion.putIfAbsent(sub.getQuestion().getQuestionId(), sub);
+            }
+            for (AssessmentSubmission sub : latestPerQuestion.values()) {
+                if (!"mcq".equalsIgnoreCase(sub.getLanguage())) continue;
+                AssessmentQuestion question = this.questionRepository.findById(sub.getQuestion().getQuestionId()).orElse(null);
+                String studentAnswer = sub.getSourceCode() != null ? sub.getSourceCode().trim() : "";
+                boolean isCorrect = question != null && this.isMcqAnswerCorrect(question, studentAnswer);
+                sub.setScore(isCorrect ? 100.0 : 0.0);
+                sub.setTotalTestCases(1);
+                sub.setTotalPassed(isCorrect ? 1 : 0);
+                sub.setVisibleTestsPassed(isCorrect ? 1 : 0);
+                sub.setHiddenTestsPassed(0);
+                sub.setStatus(isCorrect ? AssessmentSubmission.SubmissionStatus.PASSED : AssessmentSubmission.SubmissionStatus.FAILED);
+                sub.setOutput(isCorrect ? "Correct" : "Incorrect");
+                this.submissionRepository.save(sub);
+            }
+            double totalScore = 0.0;
+            double scorable = 0.0;
+            ArrayList<AssessmentResultResponse.QuestionSubmissionDetail> details = new ArrayList<AssessmentResultResponse.QuestionSubmissionDetail>();
+            for (AssessmentSubmission sub : latestPerQuestion.values()) {
+                if ("script".equalsIgnoreCase(sub.getLanguage())) {
+                    // Script (Linux) answers are recorded but not auto-scored — they need
+                    // manual/instructor review. They are excluded from the pass percentage.
+                    details.add(AssessmentResultResponse.QuestionSubmissionDetail.builder().questionId(sub.getQuestion().getQuestionId()).questionTitle(sub.getQuestion().getTitle()).difficulty(sub.getQuestion().getDifficulty().name()).sourceCode(sub.getSourceCode()).language(sub.getLanguage()).totalTestCases(sub.getTotalTestCases()).totalPassed(sub.getTotalPassed()).score(sub.getScore()).status(sub.getStatus().name()).build());
+                    continue;
+                }
+                totalScore += sub.getScore().doubleValue();
+                scorable += 100.0;
+                details.add(AssessmentResultResponse.QuestionSubmissionDetail.builder().questionId(sub.getQuestion().getQuestionId()).questionTitle(sub.getQuestion().getTitle()).difficulty(sub.getQuestion().getDifficulty().name()).sourceCode(sub.getSourceCode()).language(sub.getLanguage()).totalTestCases(sub.getTotalTestCases()).totalPassed(sub.getTotalPassed()).score(sub.getScore()).status(sub.getStatus().name()).build());
+            }
+            double maxScore = scorable;
+            double percentage = maxScore > 0.0 ? totalScore / maxScore * 100.0 : 0.0;
+            boolean codeReviewEligible = percentage >= 90.0;
+            Integer attemptLimit = assessment.getAttemptLimit();
+            long existingAttempts = this.resultRepository.countByAssessment_AssessmentIdAndStudent_UserId(assessmentId, userId);
+            if (attemptLimit != null && existingAttempts >= (long)attemptLimit.intValue()) {
+                throw new ResponseStatusException((HttpStatusCode)HttpStatus.FORBIDDEN, "Attempt limit reached. You have used all " + attemptLimit + " allowed attempt(s).");
+            }
+            this.slotRepository.findTopByAssessment_AssessmentIdAndStudent_UserIdOrderByBookedAtDesc(assessmentId, userId).ifPresent(slot -> {
+                slot.setStatus(AssessmentSlot.SlotStatus.COMPLETED);
+                this.slotRepository.save(slot);
+                assessment.setBookedSlots((int)this.slotRepository.countByAssessment_AssessmentIdAndStatusIn(assessmentId, ACTIVE_SLOT_STATUSES));
+            });
+            AssessmentResult result = AssessmentResult.builder().assessment(assessment).student(student).attemptNumber((int)existingAttempts + 1).published(assessment.getResultVisibility() == Assessment.ResultVisibility.IMMEDIATE).build();
+            result.setTotalScore(totalScore);
+            result.setMaxScore(maxScore);
+            result.setPercentage(percentage);
+            result.setCodeReviewEligible(codeReviewEligible);
+            this.resultRepository.save(result);
+            boolean bl = passed = percentage >= (double)(assessment.getPassMarks() != null ? assessment.getPassMarks() : 100);
+            if (passed) {
+                this.courseEnrollmentRepository.findByCourse_CourseIdAndStudent_UserId(assessment.getCourse().getCourseId(), userId).ifPresent(enrollment -> {
+                    if (!Boolean.TRUE.equals(enrollment.getCompleted())) {
+                        enrollment.setCompleted(true);
+                        enrollment.setCompletedAt(LocalDateTime.now());
+                        this.courseEnrollmentRepository.save(enrollment);
+                    }
                 });
-
-        AssessmentResult result = AssessmentResult.builder()
-                .assessment(assessment)
-                .student(student)
-                .attemptNumber((int) existingAttempts + 1)
-                .published(assessment.getResultVisibility() == Assessment.ResultVisibility.IMMEDIATE)
-                .build();
-
-        result.setTotalScore(totalScore);
-        result.setMaxScore(maxScore);
-        result.setPercentage(percentage);
-        result.setCodeReviewEligible(codeReviewEligible);
-        resultRepository.save(result);
-
-        // Automatically mark the course enrollment complete when the student
-        // passes the assessment (Module → Quiz → Assessment → Unlock next).
-        boolean passed = percentage >= (assessment.getPassMarks() != null ? assessment.getPassMarks() : 100);
-        if (passed) {
-            courseEnrollmentRepository
-                    .findByCourse_CourseIdAndStudent_UserId(assessment.getCourse().getCourseId(), userId)
-                    .ifPresent(enrollment -> {
-                        if (!Boolean.TRUE.equals(enrollment.getCompleted())) {
-                            enrollment.setCompleted(true);
-                            enrollment.setCompletedAt(LocalDateTime.now());
-                            courseEnrollmentRepository.save(enrollment);
-                        }
-                    });
-        }
-
-        return buildResultResponse(result, assessment, details);
+            }
+            return this.buildResultResponse(result, assessment, details);
         }
     }
 
     private AssessmentResultResponse buildResultResponse(AssessmentResult result, Assessment assessment) {
-        return buildResultResponse(result, assessment, null);
+        return this.buildResultResponse(result, assessment, null);
     }
 
-    private AssessmentResultResponse buildResultResponse(AssessmentResult result, Assessment assessment,
-            List<AssessmentResultResponse.QuestionSubmissionDetail> details) {
-        AssessmentResultResponse.ExecutionSummary executionSummary =
-                buildExecutionSummary(details);
-
-        boolean passed = result.getPercentage() >= (assessment.getPassMarks() != null
-                ? assessment.getPassMarks() : 100);
-
-        return AssessmentResultResponse.builder()
-                .resultId(result.getResultId())
-                .assessmentId(assessment.getAssessmentId())
-                .assessmentTitle(assessment.getTitle())
-                .totalScore(result.getTotalScore())
-                .maxScore(result.getMaxScore())
-                .percentage(result.getPercentage())
-                .passed(passed)
-                .passMarks(assessment.getPassMarks())
-                .attemptNumber(result.getAttemptNumber())
-                .attemptLimit(assessment.getAttemptLimit())
-                .resultVisibility(assessment.getResultVisibility().name())
-                .published(result.getPublished())
-                .codeReviewEligible(result.getCodeReviewEligible())
-                .reviewStatus(result.getReviewStatus().name())
-                .instructorFeedback(result.getInstructorFeedback())
-                .completedAt(result.getCompletedAt())
-                .executionSummary(executionSummary)
-                .questionDetails(details)
-                .build();
+    private AssessmentResultResponse buildResultResponse(AssessmentResult result, Assessment assessment, List<AssessmentResultResponse.QuestionSubmissionDetail> details) {
+        AssessmentResultResponse.ExecutionSummary executionSummary = this.buildExecutionSummary(details);
+        boolean passed = result.getPercentage() >= (double)(assessment.getPassMarks() != null ? assessment.getPassMarks() : 100);
+        return AssessmentResultResponse.builder().resultId(result.getResultId()).assessmentId(assessment.getAssessmentId()).assessmentTitle(assessment.getTitle()).totalScore(result.getTotalScore()).maxScore(result.getMaxScore()).percentage(result.getPercentage()).passed(passed).passMarks(assessment.getPassMarks()).attemptNumber(result.getAttemptNumber()).attemptLimit(assessment.getAttemptLimit()).resultVisibility(assessment.getResultVisibility().name()).published(result.getPublished()).codeReviewEligible(result.getCodeReviewEligible()).reviewStatus(result.getReviewStatus().name()).instructorFeedback(result.getInstructorFeedback()).completedAt(result.getCompletedAt()).executionSummary(executionSummary).questionDetails(details).build();
     }
 
-    private AssessmentResultResponse.ExecutionSummary buildExecutionSummary(
-            List<AssessmentResultResponse.QuestionSubmissionDetail> details) {
-        if (details == null) return null;
+    private AssessmentResultResponse.ExecutionSummary buildExecutionSummary(List<AssessmentResultResponse.QuestionSubmissionDetail> details) {
+        if (details == null) {
+            return null;
+        }
         int totalQuestions = details.size();
         int fullyPassed = 0;
         int partiallyPassed = 0;
         int failed = 0;
         int totalTestCases = 0;
         int passedTestCases = 0;
-        for (var d : details) {
+        for (AssessmentResultResponse.QuestionSubmissionDetail d : details) {
             totalTestCases += d.getTotalTestCases() != null ? d.getTotalTestCases() : 0;
             passedTestCases += d.getTotalPassed() != null ? d.getTotalPassed() : 0;
-            if ("PASSED".equals(d.getStatus())) fullyPassed++;
-            else if ("PARTIAL".equals(d.getStatus())) partiallyPassed++;
-            else failed++;
+            if ("PASSED".equals(d.getStatus())) {
+                ++fullyPassed;
+                continue;
+            }
+            if ("PARTIAL".equals(d.getStatus())) {
+                ++partiallyPassed;
+                continue;
+            }
+            ++failed;
         }
-        double accuracy = totalTestCases > 0 ? ((double) passedTestCases / totalTestCases) * 100 : 0;
-        return AssessmentResultResponse.ExecutionSummary.builder()
-                .totalQuestions(totalQuestions)
-                .answeredQuestions(totalQuestions)
-                .totalTestCases(totalTestCases)
-                .passedTestCases(passedTestCases)
-                .fullyPassed(fullyPassed)
-                .partiallyPassed(partiallyPassed)
-                .failed(failed)
-                .accuracyPercent(Math.round(accuracy * 100.0) / 100.0)
-                .build();
+        double accuracy = totalTestCases > 0 ? (double)passedTestCases / (double)totalTestCases * 100.0 : 0.0;
+        return AssessmentResultResponse.ExecutionSummary.builder().totalQuestions(totalQuestions).answeredQuestions(totalQuestions).totalTestCases(totalTestCases).passedTestCases(passedTestCases).fullyPassed(fullyPassed).partiallyPassed(partiallyPassed).failed(failed).accuracyPercent((double)Math.round(accuracy * 100.0) / 100.0).build();
     }
 
-    // ─── Results ─────────────────────────────────────────────────
-
     public AssessmentResultResponse getResult(Long assessmentId, Integer userId) {
-        AssessmentResult result = resultRepository
-            .findTopByAssessment_AssessmentIdAndStudent_UserIdOrderByAttemptNumberDesc(assessmentId, userId)
-            .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, RESULT_NOT_FOUND));
-
+        AssessmentResult result = this.resultRepository.findTopByAssessment_AssessmentIdAndStudent_UserIdOrderByAttemptNumberDesc(assessmentId, userId).orElseThrow(() -> new ResponseStatusException((HttpStatusCode)HttpStatus.NOT_FOUND, RESULT_NOT_FOUND));
         Assessment assessment = result.getAssessment();
-
-        // Delayed-release gating: the result only appears to the student once the
-        // instructor publishes it (MANUAL visibility) — otherwise it's IMMEDIATE.
-        if (assessment.getResultVisibility() == Assessment.ResultVisibility.MANUAL
-                && !Boolean.TRUE.equals(result.getPublished())) {
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
-                    "Your result has not been published yet. Please check back later.");
+        if (assessment.getResultVisibility() == Assessment.ResultVisibility.MANUAL && !Boolean.TRUE.equals(result.getPublished())) {
+            throw new ResponseStatusException((HttpStatusCode)HttpStatus.FORBIDDEN, "Your result has not been published yet. Please check back later.");
         }
-
-        List<AssessmentSubmission> submissions = submissionRepository
-                .findByAssessment_AssessmentIdAndStudent_UserIdOrderBySubmittedAtDesc(assessmentId, userId);
-
-        Map<Long, AssessmentSubmission> latest = new LinkedHashMap<>();
-        for (AssessmentSubmission sub : submissions) {
-            latest.putIfAbsent(sub.getQuestion().getQuestionId(), sub);
+        List<AssessmentSubmission> submissions = this.submissionRepository.findByAssessment_AssessmentIdAndStudent_UserIdOrderBySubmittedAtDesc(assessmentId, userId);
+        LinkedHashMap<Long, AssessmentSubmission> latest = new LinkedHashMap<Long, AssessmentSubmission>();
+        for (AssessmentSubmission sub2 : submissions) {
+            latest.putIfAbsent(sub2.getQuestion().getQuestionId(), sub2);
         }
-
-        List<AssessmentResultResponse.QuestionSubmissionDetail> details = latest.values().stream()
-                .map(sub -> AssessmentResultResponse.QuestionSubmissionDetail.builder()
-                        .questionId(sub.getQuestion().getQuestionId())
-                        .questionTitle(sub.getQuestion().getTitle())
-                        .difficulty(sub.getQuestion().getDifficulty().name())
-                        .sourceCode(Boolean.TRUE.equals(assessment.getShowDetailedResult()) ? sub.getSourceCode() : null)
-                        .language(sub.getLanguage())
-                        .totalTestCases(sub.getTotalTestCases())
-                        .totalPassed(sub.getTotalPassed())
-                        .score(Boolean.TRUE.equals(assessment.getShowDetailedResult()) ? sub.getScore() : null)
-                        .status(sub.getStatus().name())
-                        .build())
-            .toList();
-
+        List details = latest.values().stream().map(sub -> AssessmentResultResponse.QuestionSubmissionDetail.builder().questionId(sub.getQuestion().getQuestionId()).questionTitle(sub.getQuestion().getTitle()).difficulty(sub.getQuestion().getDifficulty().name()).sourceCode(Boolean.TRUE.equals(assessment.getShowDetailedResult()) ? sub.getSourceCode() : null).language(sub.getLanguage()).totalTestCases(sub.getTotalTestCases()).totalPassed(sub.getTotalPassed()).score(Boolean.TRUE.equals(assessment.getShowDetailedResult()) ? sub.getScore() : null).status(sub.getStatus().name()).build()).toList();
         Long durationSeconds = null;
         ProctoringDetailsDto proctoring = null;
-        if (Boolean.TRUE.equals(assessment.getShowProctoringInfo())) {
-            proctoring = proctoringService.getStudentProctoringDetails(assessmentId, userId);
-            if (proctoring != null) durationSeconds = proctoring.getDurationSeconds();
+        if (Boolean.TRUE.equals(assessment.getShowProctoringInfo()) && (proctoring = this.proctoringService.getStudentProctoringDetails(assessmentId, userId)) != null) {
+            durationSeconds = proctoring.getDurationSeconds();
         }
-
-        AssessmentResultResponse response = buildResultResponse(result, assessment, details);
+        AssessmentResultResponse response = this.buildResultResponse(result, assessment, details);
         response.setProctoring(proctoring);
         response.setDurationSeconds(durationSeconds);
         return response;
     }
 
-    // ─── Instructor Report ────────────────────────────────────────
-
-    /**
-     * Builds the instructor-facing report for a single student's attempt on an
-     * assessment: result summary, per-question submissions with expected outputs,
-     * proctoring session details and violations (with captured evidence).
-     */
-    @Transactional(readOnly = true)
-    @PreAuthorize("hasAnyAuthority('ASSESSMENT_REVIEW','COURSE_EDIT','COURSE_CREATE')")
+    @Transactional(readOnly=true)
+    @PreAuthorize(value="hasAnyAuthority('ASSESSMENT_REVIEW','COURSE_EDIT','COURSE_CREATE')")
     public AssessmentReportResponse getStudentReport(Long assessmentId, Integer studentId, String instructorEmail) {
-        authorizationPolicyService.assertAssessmentOwner(assessmentId, instructorEmail);
-
-        Assessment assessment = assessmentRepository.findById(assessmentId)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Assessment not found"));
-        User student = userRepository.findById(studentId)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, STUDENT_NOT_FOUND));
-
-        AssessmentResult result = resultRepository
-                .findTopByAssessment_AssessmentIdAndStudent_UserIdOrderByAttemptNumberDesc(assessmentId, studentId)
-                .orElse(null);
-
-        List<AssessmentSubmission> submissions = submissionRepository
-                .findByAssessment_AssessmentIdAndStudent_UserIdOrderBySubmittedAtDesc(assessmentId, studentId);
-
-        Map<Long, AssessmentSubmission> latestSubmissions = new LinkedHashMap<>();
-        for (AssessmentSubmission sub : submissions) {
-            latestSubmissions.putIfAbsent(sub.getQuestion().getQuestionId(), sub);
+        this.authorizationPolicyService.assertAssessmentOwner(assessmentId, instructorEmail);
+        Assessment assessment = (Assessment)this.assessmentRepository.findById(assessmentId).orElseThrow(() -> new ResponseStatusException((HttpStatusCode)HttpStatus.NOT_FOUND, "Assessment not found"));
+        User student = (User)this.userRepository.findById(studentId).orElseThrow(() -> new ResponseStatusException((HttpStatusCode)HttpStatus.NOT_FOUND, STUDENT_NOT_FOUND));
+        AssessmentResult result = this.resultRepository.findTopByAssessment_AssessmentIdAndStudent_UserIdOrderByAttemptNumberDesc(assessmentId, studentId).orElse(null);
+        List<AssessmentSubmission> submissions = this.submissionRepository.findByAssessment_AssessmentIdAndStudent_UserIdOrderBySubmittedAtDesc(assessmentId, studentId);
+        LinkedHashMap<Long, AssessmentSubmission> latestSubmissions = new LinkedHashMap<Long, AssessmentSubmission>();
+        for (AssessmentSubmission sub2 : submissions) {
+            latestSubmissions.putIfAbsent(sub2.getQuestion().getQuestionId(), sub2);
         }
-
-        // Report shows ONLY the questions that were assigned to this student
-        // (randomized selection when "Randomize Questions" is enabled), so the
-        // report is scoped to what the student actually received.
-        List<AssessmentQuestion> questions = getAssignedQuestions(assessmentId, studentId);
+        List<AssessmentQuestion> questions = this.getAssignedQuestions(assessmentId, studentId);
         boolean showDetailedResult = Boolean.TRUE.equals(assessment.getShowDetailedResult());
-
-        List<AssessmentReportResponse.ReportQuestionDetail> questionDetails = new ArrayList<>();
+        ArrayList<AssessmentReportResponse.ReportQuestionDetail> questionDetails = new ArrayList<AssessmentReportResponse.ReportQuestionDetail>();
         for (AssessmentQuestion question : questions) {
-            AssessmentReportResponse.ReportQuestionDetail.ReportQuestionDetailBuilder detail =
-                    AssessmentReportResponse.ReportQuestionDetail.builder()
-                            .questionId(question.getQuestionId())
-                            .questionTitle(question.getTitle())
-                            .difficulty(question.getDifficulty().name())
-                            .description(question.getDescription())
-                            .inputFormat(question.getInputFormat())
-                            .outputFormat(question.getOutputFormat())
-                            .constraints(question.getConstraints())
-                            .sampleInput(question.getSampleInput())
-                            .sampleOutput(question.getSampleOutput())
-                            .starterCode(question.getStarterCode());
-
-            List<AssessmentReportResponse.ExpectedTestCase> expectedTestCases = testCaseRepository
-                    .findByQuestion_QuestionIdOrderByTestCaseOrderAsc(question.getQuestionId())
-                    .stream()
-                    .map(tc -> AssessmentReportResponse.ExpectedTestCase.builder()
-                            .testCaseId(tc.getTestCaseId())
-                            .input(tc.getInput())
-                            .expectedOutput(tc.getExpectedOutput())
-                            .hidden(tc.getIsHidden())
-                            .testCaseOrder(tc.getTestCaseOrder())
-                            .build())
-                    .toList();
+            AssessmentReportResponse.ReportQuestionDetail.ReportQuestionDetailBuilder detail = AssessmentReportResponse.ReportQuestionDetail.builder().questionId(question.getQuestionId()).questionTitle(question.getTitle()).difficulty(question.getDifficulty().name()).description(question.getDescription()).inputFormat(question.getInputFormat()).outputFormat(question.getOutputFormat()).constraints(question.getConstraints()).sampleInput(question.getSampleInput()).sampleOutput(question.getSampleOutput()).starterCode(question.getStarterCode());
+            List expectedTestCases = this.testCaseRepository.findByQuestion_QuestionIdOrderByTestCaseOrderAsc(question.getQuestionId()).stream().map(tc -> AssessmentReportResponse.ExpectedTestCase.builder().testCaseId(tc.getTestCaseId()).input(tc.getInput()).expectedOutput(tc.getExpectedOutput()).hidden(tc.getIsHidden()).testCaseOrder(tc.getTestCaseOrder()).build()).toList();
             detail.expectedTestCases(expectedTestCases);
-
-            AssessmentSubmission sub = latestSubmissions.get(question.getQuestionId());
-            if (sub != null) {
-                detail.submissionId(sub.getSubmissionId())
-                        .sourceCode(showDetailedResult ? sub.getSourceCode() : null)
-                        .language(sub.getLanguage())
-                        .visibleTestsPassed(sub.getVisibleTestsPassed())
-                        .hiddenTestsPassed(sub.getHiddenTestsPassed())
-                        .totalTestCases(sub.getTotalTestCases())
-                        .totalPassed(sub.getTotalPassed())
-                        .score(showDetailedResult ? sub.getScore() : null)
-                        .status(sub.getStatus().name())
-                        .output(sub.getOutput())
-                        .error(sub.getError())
-                        .submittedAt(sub.getSubmittedAt());
+            AssessmentSubmission sub3 = (AssessmentSubmission)latestSubmissions.get(question.getQuestionId());
+            if (sub3 != null) {
+                detail.submissionId(sub3.getSubmissionId()).sourceCode(showDetailedResult ? sub3.getSourceCode() : null).language(sub3.getLanguage()).visibleTestsPassed(sub3.getVisibleTestsPassed()).hiddenTestsPassed(sub3.getHiddenTestsPassed()).totalTestCases(sub3.getTotalTestCases()).totalPassed(sub3.getTotalPassed()).score(showDetailedResult ? sub3.getScore() : null).status(sub3.getStatus().name()).output(sub3.getOutput()).error(sub3.getError()).submittedAt(sub3.getSubmittedAt());
             }
-
             questionDetails.add(detail.build());
         }
-
-        ProctoringDetailsDto proctoring = Boolean.TRUE.equals(assessment.getShowProctoringInfo())
-                ? proctoringService.getStudentProctoringDetails(assessmentId, studentId)
-                : null;
-
+        ProctoringDetailsDto proctoring = Boolean.TRUE.equals(assessment.getShowProctoringInfo()) ? this.proctoringService.getStudentProctoringDetails(assessmentId, studentId) : null;
         AssessmentResultResponse resultResponse = null;
         if (result != null) {
-            List<AssessmentResultResponse.QuestionSubmissionDetail> detailList = latestSubmissions.values().stream()
-                    .map(sub -> AssessmentResultResponse.QuestionSubmissionDetail.builder()
-                            .questionId(sub.getQuestion().getQuestionId())
-                            .questionTitle(sub.getQuestion().getTitle())
-                            .difficulty(sub.getQuestion().getDifficulty().name())
-                            .sourceCode(showDetailedResult ? sub.getSourceCode() : null)
-                            .language(sub.getLanguage())
-                            .totalTestCases(sub.getTotalTestCases())
-                            .totalPassed(sub.getTotalPassed())
-                            .score(showDetailedResult ? sub.getScore() : null)
-                            .status(sub.getStatus().name())
-                            .build())
-                    .toList();
-            resultResponse = buildResultResponse(result, assessment, detailList);
+            List detailList = latestSubmissions.values().stream().map(sub -> AssessmentResultResponse.QuestionSubmissionDetail.builder().questionId(sub.getQuestion().getQuestionId()).questionTitle(sub.getQuestion().getTitle()).difficulty(sub.getQuestion().getDifficulty().name()).sourceCode(showDetailedResult ? sub.getSourceCode() : null).language(sub.getLanguage()).totalTestCases(sub.getTotalTestCases()).totalPassed(sub.getTotalPassed()).score(showDetailedResult ? sub.getScore() : null).status(sub.getStatus().name()).build()).toList();
+            resultResponse = this.buildResultResponse(result, assessment, detailList);
             resultResponse.setDurationSeconds(proctoring != null ? proctoring.getDurationSeconds() : null);
         }
-
-        return AssessmentReportResponse.builder()
-                .assessmentId(assessment.getAssessmentId())
-                .assessmentTitle(assessment.getTitle())
-                .assessmentDescription(assessment.getDescription())
-                .courseTitle(assessment.getCourse() != null ? assessment.getCourse().getTitle() : null)
-                .assessmentStatus(assessment.getStatus().name())
-                .scheduledAt(assessment.getScheduledAt())
-                .durationMinutes(assessment.getDurationMinutes())
-                .venue(assessment.getVenue())
-                .passMarks(assessment.getPassMarks())
-                .attemptLimit(assessment.getAttemptLimit())
-                .resultVisibility(assessment.getResultVisibility().name())
-                .studentId(student.getUserId())
-                .studentName(student.getFullName())
-                .studentEmail(student.getEmail())
-                .rollNumber(student.getRollNumber())
-                .department(student.getDepartment())
-                .program(student.getProgram())
-                .year(student.getYear())
-                .semester(student.getSemester())
-                .avatarUrl(student.getAvatarUrl())
-                .result(resultResponse)
-                .proctoring(proctoring)
-                .questions(questionDetails)
-                .build();
+        return AssessmentReportResponse.builder().assessmentId(assessment.getAssessmentId()).assessmentTitle(assessment.getTitle()).assessmentDescription(assessment.getDescription()).courseTitle(assessment.getCourse() != null ? assessment.getCourse().getTitle() : null).assessmentStatus(assessment.getStatus().name()).scheduledAt(assessment.getScheduledAt()).durationMinutes(assessment.getDurationMinutes()).venue(assessment.getVenue()).passMarks(assessment.getPassMarks()).attemptLimit(assessment.getAttemptLimit()).resultVisibility(assessment.getResultVisibility().name()).studentId(student.getUserId()).studentName(student.getFullName()).studentEmail(student.getEmail()).rollNumber(student.getRollNumber()).department(student.getDepartment()).program(student.getProgram()).year(student.getYear()).semester(student.getSemester()).avatarUrl(student.getAvatarUrl()).result(resultResponse).proctoring(proctoring).questions(questionDetails).build();
     }
 
     public List<AssessmentResult> getStudentResults(Integer userId) {
-        return resultRepository.findByStudent_UserIdOrderByCompletedAtDesc(userId);
+        return this.resultRepository.findByStudent_UserIdOrderByCompletedAtDesc(userId);
     }
 
     public boolean hasCompletedAttempt(Long assessmentId, Integer userId) {
-        Assessment assessment = assessmentRepository.findById(assessmentId).orElse(null);
+        Assessment assessment = this.assessmentRepository.findById(assessmentId).orElse(null);
         if (assessment == null || assessment.getAttemptLimit() == null || assessment.getAttemptLimit() < 1) {
-            // No finite attempt limit configured => unlimited attempts allowed.
             return false;
         }
-        return resultRepository
-                .countByAssessment_AssessmentIdAndStudent_UserId(assessmentId, userId) >= assessment.getAttemptLimit();
+        return this.resultRepository.countByAssessment_AssessmentIdAndStudent_UserId(assessmentId, userId) >= (long)assessment.getAttemptLimit().intValue();
     }
 
-    @PreAuthorize("hasAuthority('ASSESSMENT_REVIEW')")
+    @PreAuthorize(value="hasAuthority('ASSESSMENT_REVIEW')")
     public List<AssessmentResult> getAssessmentResults(Long assessmentId, String instructorEmail) {
-        authorizationPolicyService.assertAssessmentOwner(assessmentId, instructorEmail);
-        return resultRepository.findByAssessment_AssessmentIdOrderByPercentageDesc(assessmentId);
+        this.authorizationPolicyService.assertAssessmentOwner(assessmentId, instructorEmail);
+        return this.resultRepository.findByAssessment_AssessmentIdOrderByPercentageDesc(assessmentId);
     }
-
-    // ─── Result Settings (Instructor) ─────────────────────────────
 
     public AssessmentResultSettingsResponse getResultSettings(Long assessmentId) {
-        Assessment assessment = getAssessmentById(assessmentId);
-        return buildResultSettings(assessment);
+        Assessment assessment = this.getAssessmentById(assessmentId);
+        return this.buildResultSettings(assessment);
     }
 
     public AssessmentResultSettingsResponse getOwnedResultSettings(Long assessmentId, String instructorEmail) {
-        authorizationPolicyService.assertAssessmentOwner(assessmentId, instructorEmail);
-        return getResultSettings(assessmentId);
+        this.authorizationPolicyService.assertAssessmentOwner(assessmentId, instructorEmail);
+        return this.getResultSettings(assessmentId);
     }
 
     private AssessmentResultSettingsResponse buildResultSettings(Assessment assessment) {
         Long assessmentId = assessment.getAssessmentId();
-        return AssessmentResultSettingsResponse.builder()
-                .assessmentId(assessmentId)
-                .passMarks(assessment.getPassMarks())
-                .attemptLimit(assessment.getAttemptLimit())
-                .resultVisibility(assessment.getResultVisibility().name())
-                .showProctoringInfo(assessment.getShowProctoringInfo())
-                .showDetailedResult(assessment.getShowDetailedResult())
-                .build();
+        return AssessmentResultSettingsResponse.builder().assessmentId(assessmentId).passMarks(assessment.getPassMarks()).attemptLimit(assessment.getAttemptLimit()).resultVisibility(assessment.getResultVisibility().name()).showProctoringInfo(assessment.getShowProctoringInfo()).showDetailedResult(assessment.getShowDetailedResult()).build();
     }
 
     @Transactional
-    @PreAuthorize("hasAuthority('COURSE_EDIT')")
-    public AssessmentResultSettingsResponse updateResultSettings(Long assessmentId,
-            AssessmentResultSettingsRequest request, String instructorEmail) {
-        authorizationPolicyService.assertAssessmentOwner(assessmentId, instructorEmail);
-        Assessment assessment = getAssessmentById(assessmentId);
-
+    @PreAuthorize(value="hasAuthority('COURSE_EDIT')")
+    public AssessmentResultSettingsResponse updateResultSettings(Long assessmentId, AssessmentResultSettingsRequest request, String instructorEmail) {
+        this.authorizationPolicyService.assertAssessmentOwner(assessmentId, instructorEmail);
+        Assessment assessment = this.getAssessmentById(assessmentId);
         if (request.getPassMarks() != null) {
             if (request.getPassMarks() < 0 || request.getPassMarks() > 100) {
-                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Pass marks must be between 0 and 100");
+                throw new ResponseStatusException((HttpStatusCode)HttpStatus.BAD_REQUEST, "Pass marks must be between 0 and 100");
             }
             assessment.setPassMarks(request.getPassMarks());
         }
         if (request.getAttemptLimit() != null) {
             if (request.getAttemptLimit() < 1) {
-                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Attempt limit must be at least 1");
+                throw new ResponseStatusException((HttpStatusCode)HttpStatus.BAD_REQUEST, "Attempt limit must be at least 1");
             }
             assessment.setAttemptLimit(request.getAttemptLimit());
         }
         if (request.getResultVisibility() != null) {
-            assessment.setResultVisibility(parseResultVisibility(request.getResultVisibility()));
+            assessment.setResultVisibility(this.parseResultVisibility(request.getResultVisibility()));
         }
-        if (request.getShowProctoringInfo() != null)
+        if (request.getShowProctoringInfo() != null) {
             assessment.setShowProctoringInfo(request.getShowProctoringInfo());
-        if (request.getShowDetailedResult() != null)
+        }
+        if (request.getShowDetailedResult() != null) {
             assessment.setShowDetailedResult(request.getShowDetailedResult());
-
-        assessmentRepository.save(assessment);
-        return getResultSettings(assessmentId);
+        }
+        this.assessmentRepository.save(assessment);
+        return this.getResultSettings(assessmentId);
     }
 
     @Transactional
-    @PreAuthorize("hasAuthority('COURSE_EDIT')")
-    public AssessmentResult publishStudentResult(Long assessmentId, Integer studentId, Boolean published,
-            String instructorEmail) {
-        authorizationPolicyService.assertAssessmentOwner(assessmentId, instructorEmail);
-        AssessmentResult result = resultRepository
-                .findTopByAssessment_AssessmentIdAndStudent_UserIdOrderByAttemptNumberDesc(assessmentId, studentId)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, RESULT_NOT_FOUND));
-        result.setPublished(published != null && published);
-        return resultRepository.save(result);
+    @PreAuthorize(value="hasAuthority('COURSE_EDIT')")
+    public AssessmentResult publishStudentResult(Long assessmentId, Integer studentId, Boolean published, String instructorEmail) {
+        this.authorizationPolicyService.assertAssessmentOwner(assessmentId, instructorEmail);
+        AssessmentResult result = this.resultRepository.findTopByAssessment_AssessmentIdAndStudent_UserIdOrderByAttemptNumberDesc(assessmentId, studentId).orElseThrow(() -> new ResponseStatusException((HttpStatusCode)HttpStatus.NOT_FOUND, RESULT_NOT_FOUND));
+        result.setPublished(published != null && published != false);
+        return (AssessmentResult)this.resultRepository.save(result);
     }
-
-    // ─── Code Review ─────────────────────────────────────────────
 
     @Transactional
     public AssessmentResult submitCodeReviewRequest(Long resultId, String studentEmail, String studentComment) {
-        AssessmentResult result = resultRepository.findById(resultId)
-            .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, RESULT_NOT_FOUND));
-
+        AssessmentResult result = (AssessmentResult)this.resultRepository.findById(resultId).orElseThrow(() -> new ResponseStatusException((HttpStatusCode)HttpStatus.NOT_FOUND, RESULT_NOT_FOUND));
         if (result.getStudent() == null || !studentEmail.equalsIgnoreCase(result.getStudent().getEmail())) {
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
-                    "You can only request a review on your own result");
+            throw new ResponseStatusException((HttpStatusCode)HttpStatus.FORBIDDEN, "You can only request a review on your own result");
         }
-
-        if (!result.getCodeReviewEligible()) {
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Score must be >= 90% for code review");
+        if (!result.getCodeReviewEligible().booleanValue()) {
+            throw new ResponseStatusException((HttpStatusCode)HttpStatus.FORBIDDEN, "Score must be >= 90% for code review");
         }
-
         result.setStudentComment(studentComment);
         result.setReviewStatus(AssessmentResult.ReviewStatus.REVIEW_REQUESTED);
-        return resultRepository.save(result);
+        return (AssessmentResult)this.resultRepository.save(result);
     }
 
     @Transactional
-    @PreAuthorize("hasAuthority('ASSESSMENT_REVIEW')")
+    @PreAuthorize(value="hasAuthority('ASSESSMENT_REVIEW')")
     public AssessmentResult submitInstructorFeedback(Long resultId, String feedback, String instructorEmail) {
-        AssessmentResult result = resultRepository.findById(resultId)
-            .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, RESULT_NOT_FOUND));
-
-        authorizationPolicyService.assertAssessmentOwner(
-                result.getAssessment().getAssessmentId(), instructorEmail);
-
+        AssessmentResult result = (AssessmentResult)this.resultRepository.findById(resultId).orElseThrow(() -> new ResponseStatusException((HttpStatusCode)HttpStatus.NOT_FOUND, RESULT_NOT_FOUND));
+        this.authorizationPolicyService.assertAssessmentOwner(result.getAssessment().getAssessmentId(), instructorEmail);
         result.setInstructorFeedback(feedback);
         result.setReviewStatus(AssessmentResult.ReviewStatus.REVIEWED);
-        return resultRepository.save(result);
+        return (AssessmentResult)this.resultRepository.save(result);
     }
 
-    @PreAuthorize("hasAuthority('ASSESSMENT_REVIEW')")
+    @PreAuthorize(value="hasAuthority('ASSESSMENT_REVIEW')")
     public List<AssessmentResult> getReviewableSubmissions(String instructorEmail) {
-        return resultRepository.findByAssessment_Instructor_EmailOrderByCompletedAtDesc(instructorEmail)
-                .stream()
-                .filter(r -> r.getCodeReviewEligible() &&
-                        r.getReviewStatus() != AssessmentResult.ReviewStatus.PENDING)
-                .toList();
+        return this.resultRepository.findByAssessment_Instructor_EmailOrderByCompletedAtDesc(instructorEmail).stream().filter(r -> r.getCodeReviewEligible() != false && r.getReviewStatus() != AssessmentResult.ReviewStatus.PENDING).toList();
     }
-
-    // ─── Proctoring Policy ──────────────────────────────────────
 
     @Transactional
     public ProctoringPolicy getOrCreateProctoringPolicy(Long assessmentId) {
-        Assessment assessment = getAssessmentById(assessmentId);
-        return ensureDefaultProctoringPolicy(assessment);
+        Assessment assessment = this.getAssessmentById(assessmentId);
+        return this.ensureDefaultProctoringPolicy(assessment);
     }
 
     @Transactional
-    @PreAuthorize("hasAuthority('COURSE_EDIT')")
-    public ProctoringPolicy updateProctoringPolicy(
-            Long assessmentId,
-            ProctoringPolicyRequest request,
-            String instructorEmail) {
-        authorizationPolicyService.assertAssessmentOwner(assessmentId, instructorEmail);
-        Assessment assessment = getAssessmentById(assessmentId);
-        assertPolicyEditable(assessmentId);
-
-        ProctoringPolicy policy = ensureDefaultProctoringPolicy(assessment);
-        String beforeSnapshot = buildPolicySnapshotJson(policy);
-
-        if (request.getAiProctoring() != null)
+    @PreAuthorize(value="hasAuthority('COURSE_EDIT')")
+    public ProctoringPolicy updateProctoringPolicy(Long assessmentId, ProctoringPolicyRequest request, String instructorEmail) {
+        this.authorizationPolicyService.assertAssessmentOwner(assessmentId, instructorEmail);
+        Assessment assessment = this.getAssessmentById(assessmentId);
+        this.assertPolicyEditable(assessmentId);
+        ProctoringPolicy policy = this.ensureDefaultProctoringPolicy(assessment);
+        String beforeSnapshot = this.buildPolicySnapshotJson(policy);
+        if (request.getAiProctoring() != null) {
             policy.setAiProctoring(request.getAiProctoring());
+        }
         if (request.getTabSwitchDetectionEnabled() != null) {
             policy.setTabSwitchDetectionEnabled(request.getTabSwitchDetectionEnabled());
         }
@@ -1759,39 +1474,48 @@ public class AssessmentService {
         if (request.getTabSwitchLimit() != null) {
             policy.setTabSwitchLimit(Math.max(1, request.getTabSwitchLimit()));
         }
-        if (request.getCopyPasteAllowed() != null)
+        if (request.getCopyPasteAllowed() != null) {
             policy.setCopyPasteAllowed(request.getCopyPasteAllowed());
+        }
         if (request.getPasteInAnswersAllowed() != null) {
             policy.setPasteInAnswersAllowed(request.getPasteInAnswersAllowed());
         }
-        if (request.getFullscreenRequired() != null)
+        if (request.getFullscreenRequired() != null) {
             policy.setFullscreenRequired(request.getFullscreenRequired());
-        if (request.getClipboardMonitoring() != null)
+        }
+        if (request.getClipboardMonitoring() != null) {
             policy.setClipboardMonitoring(request.getClipboardMonitoring());
-        if (request.getRightClickDisabled() != null)
+        }
+        if (request.getRightClickDisabled() != null) {
             policy.setRightClickDisabled(request.getRightClickDisabled());
+        }
         if (request.getKeyboardBlockingEnabled() != null) {
             policy.setKeyboardBlockingEnabled(request.getKeyboardBlockingEnabled());
         }
         if (request.getTextSelectionDisabled() != null) {
             policy.setTextSelectionDisabled(request.getTextSelectionDisabled());
         }
-        if (request.getWebcamMonitoring() != null)
+        if (request.getWebcamMonitoring() != null) {
             policy.setWebcamMonitoring(request.getWebcamMonitoring());
-        if (request.getScreenMonitoring() != null)
+        }
+        if (request.getScreenMonitoring() != null) {
             policy.setScreenMonitoring(request.getScreenMonitoring());
-        if (request.getFaceDetectionEnabled() != null)
+        }
+        if (request.getFaceDetectionEnabled() != null) {
             policy.setFaceDetectionEnabled(request.getFaceDetectionEnabled());
+        }
         if (request.getMultipleFaceDetection() != null) {
             policy.setMultipleFaceDetection(request.getMultipleFaceDetection());
         }
-        if (request.getAudioMonitoring() != null)
+        if (request.getAudioMonitoring() != null) {
             policy.setAudioMonitoring(request.getAudioMonitoring());
+        }
         if (request.getWarningThreshold() != null) {
             policy.setWarningThreshold(Math.max(1, request.getWarningThreshold()));
         }
-        if (request.getAutoTerminate() != null)
+        if (request.getAutoTerminate() != null) {
             policy.setAutoTerminate(request.getAutoTerminate());
+        }
         if (request.getMaxViolationLimit() != null) {
             policy.setMaxViolationLimit(Math.max(1, request.getMaxViolationLimit()));
         }
@@ -1816,57 +1540,80 @@ public class AssessmentService {
         if (request.getHiddenTestCasesEnabled() != null) {
             policy.setHiddenTestCasesEnabled(request.getHiddenTestCasesEnabled());
         }
-
-        // V007 fields
-        if (request.getMicrophoneRequired() != null) policy.setMicrophoneRequired(request.getMicrophoneRequired());
-        if (request.getFaceVisibilityCheck() != null) policy.setFaceVisibilityCheck(request.getFaceVisibilityCheck());
-        if (request.getIdentityVerification() != null) policy.setIdentityVerification(request.getIdentityVerification());
-        if (request.getProfilePhotoMatching() != null) policy.setProfilePhotoMatching(request.getProfilePhotoMatching());
-        if (request.getPersonDetection() != null) policy.setPersonDetection(request.getPersonDetection());
-        if (request.getMobilePhoneDetection() != null) policy.setMobilePhoneDetection(request.getMobilePhoneDetection());
-        if (request.getProhibitedObjectDetection() != null) policy.setProhibitedObjectDetection(request.getProhibitedObjectDetection());
-        if (request.getLookingAwayDetection() != null) policy.setLookingAwayDetection(request.getLookingAwayDetection());
-        if (request.getBrowserFocusDetection() != null) policy.setBrowserFocusDetection(request.getBrowserFocusDetection());
-        if (request.getScreenshotOnViolation() != null) policy.setScreenshotOnViolation(request.getScreenshotOnViolation());
-        if (request.getRealTimeMonitoring() != null) policy.setRealTimeMonitoring(request.getRealTimeMonitoring());
-        if (request.getLiveNotifications() != null) policy.setLiveNotifications(request.getLiveNotifications());
-        if (request.getOptionalWebcamRequired() != null) policy.setOptionalWebcamRequired(request.getOptionalWebcamRequired());
-        if (request.getOptionalScreenSharingRequired() != null) policy.setOptionalScreenSharingRequired(request.getOptionalScreenSharingRequired());
-        if (request.getWebcamRequired() != null) policy.setWebcamRequired(request.getWebcamRequired());
-        if (request.getScreenSharingRequired() != null) policy.setScreenSharingRequired(request.getScreenSharingRequired());
-        if (request.getContinuousIdentityVerification() != null) policy.setContinuousIdentityVerification(request.getContinuousIdentityVerification());
-        if (request.getCaptureEvidenceOnViolation() != null) policy.setCaptureEvidenceOnViolation(request.getCaptureEvidenceOnViolation());
-        if (request.getAssessmentMonitoringEnabled() != null) policy.setAssessmentMonitoringEnabled(request.getAssessmentMonitoringEnabled());
-
+        if (request.getMicrophoneRequired() != null) {
+            policy.setMicrophoneRequired(request.getMicrophoneRequired());
+        }
+        if (request.getFaceVisibilityCheck() != null) {
+            policy.setFaceVisibilityCheck(request.getFaceVisibilityCheck());
+        }
+        if (request.getIdentityVerification() != null) {
+            policy.setIdentityVerification(request.getIdentityVerification());
+        }
+        if (request.getProfilePhotoMatching() != null) {
+            policy.setProfilePhotoMatching(request.getProfilePhotoMatching());
+        }
+        if (request.getPersonDetection() != null) {
+            policy.setPersonDetection(request.getPersonDetection());
+        }
+        if (request.getMobilePhoneDetection() != null) {
+            policy.setMobilePhoneDetection(request.getMobilePhoneDetection());
+        }
+        if (request.getProhibitedObjectDetection() != null) {
+            policy.setProhibitedObjectDetection(request.getProhibitedObjectDetection());
+        }
+        if (request.getLookingAwayDetection() != null) {
+            policy.setLookingAwayDetection(request.getLookingAwayDetection());
+        }
+        if (request.getBrowserFocusDetection() != null) {
+            policy.setBrowserFocusDetection(request.getBrowserFocusDetection());
+        }
+        if (request.getScreenshotOnViolation() != null) {
+            policy.setScreenshotOnViolation(request.getScreenshotOnViolation());
+        }
+        if (request.getRealTimeMonitoring() != null) {
+            policy.setRealTimeMonitoring(request.getRealTimeMonitoring());
+        }
+        if (request.getLiveNotifications() != null) {
+            policy.setLiveNotifications(request.getLiveNotifications());
+        }
+        if (request.getOptionalWebcamRequired() != null) {
+            policy.setOptionalWebcamRequired(request.getOptionalWebcamRequired());
+        }
+        if (request.getOptionalScreenSharingRequired() != null) {
+            policy.setOptionalScreenSharingRequired(request.getOptionalScreenSharingRequired());
+        }
+        if (request.getWebcamRequired() != null) {
+            policy.setWebcamRequired(request.getWebcamRequired());
+        }
+        if (request.getScreenSharingRequired() != null) {
+            policy.setScreenSharingRequired(request.getScreenSharingRequired());
+        }
+        if (request.getContinuousIdentityVerification() != null) {
+            policy.setContinuousIdentityVerification(request.getContinuousIdentityVerification());
+        }
+        if (request.getCaptureEvidenceOnViolation() != null) {
+            policy.setCaptureEvidenceOnViolation(request.getCaptureEvidenceOnViolation());
+        }
+        if (request.getAssessmentMonitoringEnabled() != null) {
+            policy.setAssessmentMonitoringEnabled(request.getAssessmentMonitoringEnabled());
+        }
         policy.setPolicyVersion((policy.getPolicyVersion() == null ? 0 : policy.getPolicyVersion()) + 1);
-        ProctoringPolicy savedPolicy = proctoringPolicyRepository.save(policy);
-        List<ProctoringSession> updatedSessions = syncPolicyToNonTerminalSessions(assessment, savedPolicy);
-        publishPolicyUpdateEvents(assessment, savedPolicy, updatedSessions);
-        auditLogService.logEvent(
-                instructorEmail,
-                assessment.getInstructor() == null ? null : assessment.getInstructor().getRole().name(),
-                "PROCTORING_POLICY",
-                String.valueOf(assessmentId),
-                "POLICY_UPDATED",
-                beforeSnapshot,
-                buildPolicySnapshotJson(savedPolicy),
-                null,
-                null,
-                "Policy change");
+        ProctoringPolicy savedPolicy = (ProctoringPolicy)this.proctoringPolicyRepository.save(policy);
+        List<ProctoringSession> updatedSessions = this.syncPolicyToNonTerminalSessions(assessment, savedPolicy);
+        this.publishPolicyUpdateEvents(assessment, savedPolicy, updatedSessions);
+        this.auditLogService.logEvent(instructorEmail, assessment.getInstructor() == null ? null : assessment.getInstructor().getRole().name(), "PROCTORING_POLICY", String.valueOf(assessmentId), "POLICY_UPDATED", beforeSnapshot, this.buildPolicySnapshotJson(savedPolicy), null, null, "Policy change");
         return savedPolicy;
     }
 
     @Transactional
-    @PreAuthorize("hasAuthority('COURSE_EDIT')")
+    @PreAuthorize(value="hasAuthority('COURSE_EDIT')")
     public ProctoringPolicy resetProctoringPolicy(Long assessmentId, String instructorEmail) {
-        authorizationPolicyService.assertAssessmentOwner(assessmentId, instructorEmail);
-        Assessment assessment = getAssessmentById(assessmentId);
-        assertPolicyEditable(assessmentId);
-
-        ProctoringPolicy policy = ensureDefaultProctoringPolicy(assessment);
-        String beforeSnapshot = buildPolicySnapshotJson(policy);
+        this.authorizationPolicyService.assertAssessmentOwner(assessmentId, instructorEmail);
+        Assessment assessment = this.getAssessmentById(assessmentId);
+        this.assertPolicyEditable(assessmentId);
+        ProctoringPolicy policy = this.ensureDefaultProctoringPolicy(assessment);
+        String beforeSnapshot = this.buildPolicySnapshotJson(policy);
         int nextVersion = (policy.getPolicyVersion() == null ? 0 : policy.getPolicyVersion()) + 1;
-
         policy.setAiProctoring(true);
         policy.setTabSwitchDetectionEnabled(true);
         policy.setMultiTabDetectionEnabled(true);
@@ -1893,8 +1640,6 @@ public class AssessmentService {
         policy.setOneQuestionAtATimeMode(false);
         policy.setNoBackNavigationEnabled(false);
         policy.setHiddenTestCasesEnabled(true);
-
-        // V007 reset to defaults
         policy.setMicrophoneRequired(false);
         policy.setFaceVisibilityCheck(true);
         policy.setIdentityVerification(true);
@@ -1914,38 +1659,23 @@ public class AssessmentService {
         policy.setContinuousIdentityVerification(true);
         policy.setCaptureEvidenceOnViolation(true);
         policy.setAssessmentMonitoringEnabled(true);
-
         policy.setPolicyVersion(nextVersion);
-
-        ProctoringPolicy savedPolicy = proctoringPolicyRepository.save(policy);
-        List<ProctoringSession> updatedSessions = syncPolicyToNonTerminalSessions(assessment, savedPolicy);
-        publishPolicyUpdateEvents(assessment, savedPolicy, updatedSessions);
-        auditLogService.logEvent(
-                instructorEmail,
-                assessment.getInstructor() == null ? null : assessment.getInstructor().getRole().name(),
-                "PROCTORING_POLICY",
-                String.valueOf(assessmentId),
-                "POLICY_RESET",
-                beforeSnapshot,
-                buildPolicySnapshotJson(savedPolicy),
-                null,
-                null,
-                "Policy reset");
+        ProctoringPolicy savedPolicy = (ProctoringPolicy)this.proctoringPolicyRepository.save(policy);
+        List<ProctoringSession> updatedSessions = this.syncPolicyToNonTerminalSessions(assessment, savedPolicy);
+        this.publishPolicyUpdateEvents(assessment, savedPolicy, updatedSessions);
+        this.auditLogService.logEvent(instructorEmail, assessment.getInstructor() == null ? null : assessment.getInstructor().getRole().name(), "PROCTORING_POLICY", String.valueOf(assessmentId), "POLICY_RESET", beforeSnapshot, this.buildPolicySnapshotJson(savedPolicy), null, null, "Policy reset");
         return savedPolicy;
     }
 
-    @Transactional(readOnly = true)
+    @Transactional(readOnly=true)
     public Map<String, Object> previewProctoringPolicy(Long assessmentId) {
-        // Read-only: must not persist a default policy (avoid write-on-read).
-        Assessment assessment = getAssessmentById(assessmentId);
-        ProctoringPolicy policy = proctoringPolicyRepository
-                .findByAssessment_AssessmentId(assessmentId)
-                .orElse(buildDefaultPolicy());
-        Map<String, Object> summary = new LinkedHashMap<>();
+        Assessment assessment = this.getAssessmentById(assessmentId);
+        ProctoringPolicy policy = this.proctoringPolicyRepository.findByAssessment_AssessmentId(assessmentId).orElse(this.buildDefaultPolicy());
+        LinkedHashMap<String, Object> summary = new LinkedHashMap<String, Object>();
         summary.put(KEY_ASSESSMENT_ID, assessmentId);
         summary.put(KEY_POLICY_VERSION, policy.getPolicyVersion());
         summary.put(KEY_AI_PROCTORING, policy.getAiProctoring());
-        Map<String, Object> securityControls = new LinkedHashMap<>();
+        LinkedHashMap<String, Object> securityControls = new LinkedHashMap<String, Object>();
         securityControls.put(KEY_FULLSCREEN_REQUIRED, policy.getFullscreenRequired());
         securityControls.put(KEY_TAB_SWITCH_DETECTION, policy.getTabSwitchDetectionEnabled());
         securityControls.put(KEY_MULTI_TAB_DETECTION, policy.getMultiTabDetectionEnabled());
@@ -1960,146 +1690,69 @@ public class AssessmentService {
         securityControls.put(KEY_HEARTBEAT_TIMEOUT, policy.getHeartbeatTimeoutSeconds());
         securityControls.put(KEY_DISCONNECT_AUTO_SUBMIT, policy.getDisconnectAutoSubmit());
         summary.put("securityControls", securityControls);
-        summary.put("aiMonitoring", Map.of(
-            KEY_FACE_DETECTION, policy.getFaceDetectionEnabled(),
-            KEY_MULTIPLE_FACE_DETECTION, policy.getMultipleFaceDetection(),
-            KEY_AUDIO_MONITORING, policy.getAudioMonitoring()));
-        summary.put("violationRules", Map.of(
-            KEY_WARNING_THRESHOLD, policy.getWarningThreshold(),
-            KEY_AUTO_TERMINATE, policy.getAutoTerminate(),
-            KEY_MAX_VIOLATION_LIMIT, policy.getMaxViolationLimit()));
-        summary.put("assessmentFlow", Map.of(
-            KEY_QUESTION_RANDOMIZATION, policy.getQuestionRandomizationEnabled(),
-            KEY_ONE_QUESTION_MODE, policy.getOneQuestionAtATimeMode(),
-            KEY_NO_BACK_NAVIGATION, policy.getNoBackNavigationEnabled(),
-            KEY_HIDDEN_TEST_CASES, policy.getHiddenTestCasesEnabled()));
-        Map<String, Object> aiConfig = new LinkedHashMap<>();
-        aiConfig.put("microphoneRequired", policy.getMicrophoneRequired());
-        aiConfig.put("faceVisibilityCheck", policy.getFaceVisibilityCheck());
-        aiConfig.put("identityVerification", policy.getIdentityVerification());
-        aiConfig.put("profilePhotoMatching", policy.getProfilePhotoMatching());
-        aiConfig.put("personDetection", policy.getPersonDetection());
-        aiConfig.put("mobilePhoneDetection", policy.getMobilePhoneDetection());
-        aiConfig.put("prohibitedObjectDetection", policy.getProhibitedObjectDetection());
-        aiConfig.put("lookingAwayDetection", policy.getLookingAwayDetection());
-        aiConfig.put("browserFocusDetection", policy.getBrowserFocusDetection());
-        aiConfig.put("screenshotOnViolation", policy.getScreenshotOnViolation());
-        aiConfig.put("realTimeMonitoring", policy.getRealTimeMonitoring());
-        aiConfig.put("liveNotifications", policy.getLiveNotifications());
-        aiConfig.put("continuousIdentityVerification", policy.getContinuousIdentityVerification());
-        aiConfig.put("captureEvidenceOnViolation", policy.getCaptureEvidenceOnViolation());
+        summary.put("aiMonitoring", Map.of(KEY_FACE_DETECTION, policy.getFaceDetectionEnabled(), KEY_MULTIPLE_FACE_DETECTION, policy.getMultipleFaceDetection(), KEY_AUDIO_MONITORING, policy.getAudioMonitoring()));
+        summary.put("violationRules", Map.of(KEY_WARNING_THRESHOLD, policy.getWarningThreshold(), KEY_AUTO_TERMINATE, policy.getAutoTerminate(), KEY_MAX_VIOLATION_LIMIT, policy.getMaxViolationLimit()));
+        summary.put("assessmentFlow", Map.of(KEY_QUESTION_RANDOMIZATION, policy.getQuestionRandomizationEnabled(), KEY_ONE_QUESTION_MODE, policy.getOneQuestionAtATimeMode(), KEY_NO_BACK_NAVIGATION, policy.getNoBackNavigationEnabled(), KEY_HIDDEN_TEST_CASES, policy.getHiddenTestCasesEnabled()));
+        LinkedHashMap<String, Boolean> aiConfig = new LinkedHashMap<String, Boolean>();
+        aiConfig.put(KEY_MICROPHONE_REQUIRED, policy.getMicrophoneRequired());
+        aiConfig.put(KEY_FACE_VISIBILITY_CHECK, policy.getFaceVisibilityCheck());
+        aiConfig.put(KEY_IDENTITY_VERIFICATION, policy.getIdentityVerification());
+        aiConfig.put(KEY_PROFILE_PHOTO_MATCHING, policy.getProfilePhotoMatching());
+        aiConfig.put(KEY_PERSON_DETECTION, policy.getPersonDetection());
+        aiConfig.put(KEY_MOBILE_PHONE_DETECTION, policy.getMobilePhoneDetection());
+        aiConfig.put(KEY_PROHIBITED_OBJECT_DETECTION, policy.getProhibitedObjectDetection());
+        aiConfig.put(KEY_LOOKING_AWAY_DETECTION, policy.getLookingAwayDetection());
+        aiConfig.put(KEY_BROWSER_FOCUS_DETECTION, policy.getBrowserFocusDetection());
+        aiConfig.put(KEY_SCREENSHOT_ON_VIOLATION, policy.getScreenshotOnViolation());
+        aiConfig.put(KEY_REAL_TIME_MONITORING, policy.getRealTimeMonitoring());
+        aiConfig.put(KEY_LIVE_NOTIFICATIONS, policy.getLiveNotifications());
+        aiConfig.put(KEY_CONTINUOUS_IDENTITY_VERIFICATION, policy.getContinuousIdentityVerification());
+        aiConfig.put(KEY_CAPTURE_EVIDENCE_ON_VIOLATION, policy.getCaptureEvidenceOnViolation());
         summary.put("aiProctoringConfig", aiConfig);
-        summary.put("nonAiProctoringConfig", Map.of(
-            "optionalWebcamRequired", policy.getOptionalWebcamRequired(),
-            "optionalScreenSharingRequired", policy.getOptionalScreenSharingRequired(),
-            "assessmentMonitoringEnabled", policy.getAssessmentMonitoringEnabled()));
-        summary.put("state", buildPolicyMutabilityState(assessmentId, policy));
+        summary.put("nonAiProctoringConfig", Map.of(KEY_OPTIONAL_WEBCAM_REQUIRED, policy.getOptionalWebcamRequired(), KEY_OPTIONAL_SCREEN_SHARING_REQUIRED, policy.getOptionalScreenSharingRequired(), KEY_ASSESSMENT_MONITORING_ENABLED, policy.getAssessmentMonitoringEnabled()));
+        summary.put("state", this.buildPolicyMutabilityState(assessmentId, policy));
         summary.put("updatedAt", policy.getUpdatedAt());
         return summary;
     }
 
-    @Transactional(readOnly = true)
+    @Transactional(readOnly=true)
     public Map<String, Object> getProctoringPolicyState(Long assessmentId, String instructorEmail) {
-        authorizationPolicyService.assertAssessmentOwner(assessmentId, instructorEmail);
-        Assessment assessment = getAssessmentById(assessmentId);
-
-        ProctoringPolicy policy = ensureDefaultProctoringPolicy(assessment);
-        return buildPolicyMutabilityState(assessmentId, policy);
+        this.authorizationPolicyService.assertAssessmentOwner(assessmentId, instructorEmail);
+        Assessment assessment = this.getAssessmentById(assessmentId);
+        ProctoringPolicy policy = this.ensureDefaultProctoringPolicy(assessment);
+        return this.buildPolicyMutabilityState(assessmentId, policy);
     }
 
     private ProctoringPolicy ensureDefaultProctoringPolicy(Assessment assessment) {
-        return proctoringPolicyRepository.findByAssessment_AssessmentId(assessment.getAssessmentId())
-                .orElseGet(() -> {
-                    ProctoringPolicy policy = buildDefaultPolicy();
-                    policy.setAssessment(assessment);
-                    assessment.setProctoringPolicy(policy);
-                    return proctoringPolicyRepository.save(policy);
-                });
+        return this.proctoringPolicyRepository.findByAssessment_AssessmentId(assessment.getAssessmentId()).orElseGet(() -> {
+            ProctoringPolicy policy = this.buildDefaultPolicy();
+            policy.setAssessment(assessment);
+            assessment.setProctoringPolicy(policy);
+            return (ProctoringPolicy)this.proctoringPolicyRepository.save(policy);
+        });
     }
 
-    /** Builds a detached default proctoring policy (used by read-only previews without persisting). */
     private ProctoringPolicy buildDefaultPolicy() {
-        return ProctoringPolicy.builder()
-                .aiProctoring(true)
-                .tabSwitchDetectionEnabled(true)
-                .multiTabDetectionEnabled(true)
-                .tabSwitchLimit(2)
-                .copyPasteAllowed(false)
-                .pasteInAnswersAllowed(false)
-                .fullscreenRequired(true)
-                .clipboardMonitoring(true)
-                .rightClickDisabled(true)
-                .keyboardBlockingEnabled(true)
-                .textSelectionDisabled(true)
-                .webcamMonitoring(true)
-                .screenMonitoring(true)
-                .faceDetectionEnabled(true)
-                .multipleFaceDetection(true)
-                .audioMonitoring(true)
-                .warningThreshold(3)
-                .autoTerminate(true)
-                .maxViolationLimit(5)
-                .heartbeatTimeoutSeconds(30)
-                .disconnectAutoSubmit(true)
-                .singleDeviceLogin(true)
-                .questionRandomizationEnabled(true)
-                .oneQuestionAtATimeMode(false)
-                .noBackNavigationEnabled(false)
-                .hiddenTestCasesEnabled(true)
-                .microphoneRequired(false)
-                .faceVisibilityCheck(true)
-                .identityVerification(true)
-                .profilePhotoMatching(true)
-                .personDetection(true)
-                .mobilePhoneDetection(true)
-                .prohibitedObjectDetection(true)
-                .lookingAwayDetection(true)
-                .browserFocusDetection(true)
-                .screenshotOnViolation(true)
-                .realTimeMonitoring(true)
-                .liveNotifications(true)
-                .optionalWebcamRequired(false)
-                .optionalScreenSharingRequired(false)
-                .webcamRequired(true)
-                .screenSharingRequired(true)
-                .continuousIdentityVerification(true)
-                .captureEvidenceOnViolation(true)
-                .assessmentMonitoringEnabled(true)
-                .policyVersion(1)
-                .build();
+        return ProctoringPolicy.builder().aiProctoring(true).tabSwitchDetectionEnabled(true).multiTabDetectionEnabled(true).tabSwitchLimit(2).copyPasteAllowed(false).pasteInAnswersAllowed(false).fullscreenRequired(true).clipboardMonitoring(true).rightClickDisabled(true).keyboardBlockingEnabled(true).textSelectionDisabled(true).webcamMonitoring(true).screenMonitoring(true).faceDetectionEnabled(true).multipleFaceDetection(true).audioMonitoring(true).warningThreshold(3).autoTerminate(true).maxViolationLimit(5).heartbeatTimeoutSeconds(30).disconnectAutoSubmit(true).singleDeviceLogin(true).questionRandomizationEnabled(true).oneQuestionAtATimeMode(false).noBackNavigationEnabled(false).hiddenTestCasesEnabled(true).microphoneRequired(false).faceVisibilityCheck(true).identityVerification(true).profilePhotoMatching(true).personDetection(true).mobilePhoneDetection(true).prohibitedObjectDetection(true).lookingAwayDetection(true).browserFocusDetection(true).screenshotOnViolation(true).realTimeMonitoring(true).liveNotifications(true).optionalWebcamRequired(false).optionalScreenSharingRequired(false).webcamRequired(true).screenSharingRequired(true).continuousIdentityVerification(true).captureEvidenceOnViolation(true).assessmentMonitoringEnabled(true).policyVersion(1).build();
     }
 
     private List<ProctoringSession> syncPolicyToNonTerminalSessions(Assessment assessment, ProctoringPolicy policy) {
-        List<ProctoringSession.SessionStatus> syncStatuses = List.of(
-                ProctoringSession.SessionStatus.PENDING_APPROVAL,
-                ProctoringSession.SessionStatus.APPROVED,
-                ProctoringSession.SessionStatus.IN_PROGRESS,
-                ProctoringSession.SessionStatus.RECONNECTED);
-
-        List<ProctoringSession> sessions = proctoringSessionRepository
-                .findByAssessment_AssessmentIdAndStatusInOrderByStartedAtDesc(
-                        assessment.getAssessmentId(),
-                        syncStatuses);
-
+        List<ProctoringSession.SessionStatus> syncStatuses = List.of(ProctoringSession.SessionStatus.PENDING_APPROVAL, ProctoringSession.SessionStatus.APPROVED, ProctoringSession.SessionStatus.IN_PROGRESS, ProctoringSession.SessionStatus.RECONNECTED);
+        List<ProctoringSession> sessions = this.proctoringSessionRepository.findByAssessment_AssessmentIdAndStatusInOrderByStartedAtDesc(assessment.getAssessmentId(), syncStatuses);
         if (sessions.isEmpty()) {
             return List.of();
         }
-
-        String snapshotJson = buildPolicySnapshotJson(policy);
+        String snapshotJson = this.buildPolicySnapshotJson(policy);
         Integer policyVersion = policy.getPolicyVersion();
-
         sessions.forEach(session -> {
             session.setPolicySnapshotJson(snapshotJson);
             session.setPolicyVersion(policyVersion);
         });
-        return proctoringSessionRepository.saveAll(sessions);
+        return this.proctoringSessionRepository.saveAll(sessions);
     }
 
-    private void publishPolicyUpdateEvents(
-            Assessment assessment,
-            ProctoringPolicy policy,
-            List<ProctoringSession> updatedSessions) {
-        Map<String, Object> policyPayload = new LinkedHashMap<>();
+    private void publishPolicyUpdateEvents(Assessment assessment, ProctoringPolicy policy, List<ProctoringSession> updatedSessions) {
+        LinkedHashMap<String, Object> policyPayload = new LinkedHashMap<String, Object>();
         policyPayload.put(KEY_ASSESSMENT_ID, assessment.getAssessmentId());
         policyPayload.put(KEY_POLICY_VERSION, policy.getPolicyVersion());
         policyPayload.put(KEY_AI_PROCTORING, Boolean.TRUE.equals(policy.getAiProctoring()));
@@ -2115,12 +1768,10 @@ public class AssessmentService {
         policyPayload.put(KEY_SINGLE_DEVICE_LOGIN, Boolean.TRUE.equals(policy.getSingleDeviceLogin()));
         policyPayload.put(KEY_HEARTBEAT_TIMEOUT, policy.getHeartbeatTimeoutSeconds());
         policyPayload.put(KEY_DISCONNECT_AUTO_SUBMIT, Boolean.TRUE.equals(policy.getDisconnectAutoSubmit()));
-        policyPayload.put(KEY_QUESTION_RANDOMIZATION,
-            Boolean.TRUE.equals(policy.getQuestionRandomizationEnabled()));
+        policyPayload.put(KEY_QUESTION_RANDOMIZATION, Boolean.TRUE.equals(policy.getQuestionRandomizationEnabled()));
         policyPayload.put(KEY_ONE_QUESTION_MODE, Boolean.TRUE.equals(policy.getOneQuestionAtATimeMode()));
         policyPayload.put(KEY_NO_BACK_NAVIGATION, Boolean.TRUE.equals(policy.getNoBackNavigationEnabled()));
         policyPayload.put(KEY_HIDDEN_TEST_CASES, Boolean.TRUE.equals(policy.getHiddenTestCasesEnabled()));
-        // V007 fields
         policyPayload.put(KEY_MICROPHONE_REQUIRED, Boolean.TRUE.equals(policy.getMicrophoneRequired()));
         policyPayload.put(KEY_FACE_VISIBILITY_CHECK, Boolean.TRUE.equals(policy.getFaceVisibilityCheck()));
         policyPayload.put(KEY_IDENTITY_VERIFICATION, Boolean.TRUE.equals(policy.getIdentityVerification()));
@@ -2141,37 +1792,27 @@ public class AssessmentService {
         policyPayload.put(KEY_CAPTURE_EVIDENCE_ON_VIOLATION, Boolean.TRUE.equals(policy.getCaptureEvidenceOnViolation()));
         policyPayload.put(KEY_ASSESSMENT_MONITORING_ENABLED, Boolean.TRUE.equals(policy.getAssessmentMonitoringEnabled()));
         policyPayload.put("timestamp", LocalDateTime.now().toString());
-
-        String aiEvent = Boolean.TRUE.equals(policy.getAiProctoring())
-                ? "AI_MONITORING_ENABLED"
-                : "AI_MONITORING_DISABLED";
-
-        Map<String, Object> assessmentEvent = new LinkedHashMap<>(policyPayload);
+        String aiEvent = Boolean.TRUE.equals(policy.getAiProctoring()) ? "AI_MONITORING_ENABLED" : "AI_MONITORING_DISABLED";
+        LinkedHashMap<String, Object> assessmentEvent = new LinkedHashMap<String, Object>(policyPayload);
         assessmentEvent.put("event", aiEvent);
         assessmentEvent.put("eventType", aiEvent);
         assessmentEvent.put("policy", policyPayload);
-        messagingTemplate.convertAndSend(
-                "/topic/proctoring/assessment/" + assessment.getAssessmentId() + "/alerts",
-                assessmentEvent);
-
+        this.messagingTemplate.convertAndSend("/topic/proctoring/assessment/" + assessment.getAssessmentId() + "/alerts", assessmentEvent);
         if (updatedSessions == null || updatedSessions.isEmpty()) {
             return;
         }
-
         for (ProctoringSession session : updatedSessions) {
-            Map<String, Object> sessionEvent = new LinkedHashMap<>(assessmentEvent);
+            LinkedHashMap<String, Object> sessionEvent = new LinkedHashMap<String, Object>(assessmentEvent);
             sessionEvent.put("sessionId", session.getSessionId());
             sessionEvent.put("studentId", session.getStudent() == null ? null : session.getStudent().getUserId());
             sessionEvent.put("studentName", session.getStudent() == null ? null : session.getStudent().getFullName());
             sessionEvent.put("status", session.getStatus() == null ? null : session.getStatus().name());
-            messagingTemplate.convertAndSend(
-                    "/topic/proctoring/session/" + session.getSessionId() + "/status",
-                    sessionEvent);
+            this.messagingTemplate.convertAndSend("/topic/proctoring/session/" + session.getSessionId() + "/status", sessionEvent);
         }
     }
 
     private String buildPolicySnapshotJson(ProctoringPolicy policy) {
-        Map<String, Object> snapshot = new LinkedHashMap<>();
+        LinkedHashMap<String, Object> snapshot = new LinkedHashMap<String, Object>();
         snapshot.put(KEY_AI_PROCTORING, policy.getAiProctoring());
         snapshot.put(KEY_TAB_SWITCH_DETECTION, policy.getTabSwitchDetectionEnabled());
         snapshot.put(KEY_MULTI_TAB_DETECTION, policy.getMultiTabDetectionEnabled());
@@ -2198,7 +1839,6 @@ public class AssessmentService {
         snapshot.put(KEY_ONE_QUESTION_MODE, policy.getOneQuestionAtATimeMode());
         snapshot.put(KEY_NO_BACK_NAVIGATION, policy.getNoBackNavigationEnabled());
         snapshot.put(KEY_HIDDEN_TEST_CASES, policy.getHiddenTestCasesEnabled());
-        // V007 fields
         snapshot.put(KEY_MICROPHONE_REQUIRED, policy.getMicrophoneRequired());
         snapshot.put(KEY_FACE_VISIBILITY_CHECK, policy.getFaceVisibilityCheck());
         snapshot.put(KEY_IDENTITY_VERIFICATION, policy.getIdentityVerification());
@@ -2219,149 +1859,93 @@ public class AssessmentService {
         snapshot.put(KEY_CAPTURE_EVIDENCE_ON_VIOLATION, policy.getCaptureEvidenceOnViolation());
         snapshot.put(KEY_ASSESSMENT_MONITORING_ENABLED, policy.getAssessmentMonitoringEnabled());
         snapshot.put(KEY_POLICY_VERSION, policy.getPolicyVersion());
-
         try {
-            return objectMapper.writeValueAsString(snapshot);
-        } catch (JsonProcessingException ex) {
-            throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "Failed to build policy snapshot");
+            return this.objectMapper.writeValueAsString(snapshot);
+        }
+        catch (JsonProcessingException ex) {
+            throw new ResponseStatusException((HttpStatusCode)HttpStatus.INTERNAL_SERVER_ERROR, "Failed to build policy snapshot");
         }
     }
 
     private Map<String, Object> buildPolicyMutabilityState(Long assessmentId, ProctoringPolicy policy) {
-        boolean hasActiveSession = hasPolicyLockingSession(assessmentId);
+        boolean hasActiveSession = this.hasPolicyLockingSession(assessmentId);
         boolean editable = !hasActiveSession;
-
-        Map<String, Object> state = new LinkedHashMap<>();
+        LinkedHashMap<String, Object> state = new LinkedHashMap<String, Object>();
         state.put(KEY_ASSESSMENT_ID, assessmentId);
         state.put("editable", editable);
         state.put("status", editable ? "EDITABLE" : "LOCKED");
         state.put("activeSessionInProgress", hasActiveSession);
-        state.put(
-                "message",
-                editable
-                        ? "Policy can be updated until an exam session starts."
-                        : "Policy updates are locked while sessions are active for this assessment.");
-
+        state.put("message", editable ? "Policy can be updated until an exam session starts." : "Policy updates are locked while sessions are active for this assessment.");
         if (policy != null) {
             state.put(KEY_POLICY_VERSION, policy.getPolicyVersion());
             state.put("updatedAt", policy.getUpdatedAt());
         }
-
         return state;
     }
 
     private boolean hasPolicyLockingSession(Long assessmentId) {
-        return proctoringSessionRepository.existsByAssessment_AssessmentIdAndStatusIn(
-                assessmentId,
-                POLICY_LOCK_STATUSES);
+        return this.proctoringSessionRepository.existsByAssessment_AssessmentIdAndStatusIn(assessmentId, POLICY_LOCK_STATUSES);
     }
 
     private void assertPolicyEditable(Long assessmentId) {
-        if (hasPolicyLockingSession(assessmentId)) {
-            throw new ResponseStatusException(
-                    HttpStatus.CONFLICT,
-                    "Policy updates are locked while sessions are active for this assessment");
+        if (this.hasPolicyLockingSession(assessmentId)) {
+            throw new ResponseStatusException((HttpStatusCode)HttpStatus.CONFLICT, "Policy updates are locked while sessions are active for this assessment");
         }
     }
 
-    // ─── Private Helpers ─────────────────────────────────────────
-
-    private AssessmentCodeRunResponse executeAgainstTestCases(
-            String sourceCode, String language, List<AssessmentTestCase> testCases, boolean includeHidden) {
-
-        List<AssessmentCodeRunResponse.TestCaseResult> results = new ArrayList<>();
+    private AssessmentCodeRunResponse executeAgainstTestCases(String sourceCode, String language, List<AssessmentTestCase> testCases, boolean includeHidden) {
+        ArrayList<AssessmentCodeRunResponse.TestCaseResult> results = new ArrayList<AssessmentCodeRunResponse.TestCaseResult>();
         int passed = 0;
         String lastOutput = "";
         String lastError = "";
         String maxCpuTime = null;
         String maxMemory = null;
-
-        // Cap the number of remote executions per request so a single submit cannot
-        // bombard Judge0 with one HTTP call per test case (DoS / resource burn).
-        int maxTests = maxTestsPerExecution > 0 ? maxTestsPerExecution : testCases.size();
+        int maxTests = this.maxTestsPerExecution > 0 ? this.maxTestsPerExecution : testCases.size();
         int executed = 0;
-
         for (AssessmentTestCase tc : testCases) {
             if (executed >= maxTests) {
-                AssessmentCodeRunResponse.TestCaseResult skipped = AssessmentCodeRunResponse.TestCaseResult.builder()
-                        .testCaseId(tc.getTestCaseId())
-                        .testCaseOrder(tc.getTestCaseOrder())
-                        .isHidden(tc.getIsHidden())
-                        .passed(false)
-                        .expectedOutput(tc.getIsHidden() && !includeHidden ? "Hidden" : tc.getExpectedOutput())
-                        .actualOutput("")
-                        .build();
+                AssessmentCodeRunResponse.TestCaseResult skipped = AssessmentCodeRunResponse.TestCaseResult.builder().testCaseId(tc.getTestCaseId()).testCaseOrder(tc.getTestCaseOrder()).isHidden(tc.getIsHidden()).passed(false).expectedOutput(tc.getIsHidden() != false && !includeHidden ? "Hidden" : tc.getExpectedOutput()).actualOutput("").build();
                 results.add(skipped);
                 continue;
             }
-            executed++;
-
+            ++executed;
             CodeExecutionRequest execReq = new CodeExecutionRequest();
             execReq.setSourceCode(sourceCode);
             execReq.setLanguage(language);
             execReq.setStdin(tc.getInput());
-
-            CodeExecutionResponse execResp = judge0Service.executeCode(execReq, null);
-
+            CodeExecutionResponse execResp = this.judge0Service.executeCode(execReq, null);
             String actualOutput = execResp.getOutput() != null ? execResp.getOutput().trim() : "";
             String expectedOutput = tc.getExpectedOutput() != null ? tc.getExpectedOutput().trim() : "";
             boolean testPassed = actualOutput.equals(expectedOutput);
-
-            if (testPassed)
-                passed++;
+            if (testPassed) {
+                ++passed;
+            }
             lastOutput = actualOutput;
-            if (execResp.getError() != null)
+            if (execResp.getError() != null) {
                 lastError = execResp.getError();
-
-            maxCpuTime = pickMaxNumeric(maxCpuTime, execResp.getCpuTime());
-            maxMemory = pickMaxNumeric(maxMemory, execResp.getMemory());
-
-            AssessmentCodeRunResponse.TestCaseResult tcResult = AssessmentCodeRunResponse.TestCaseResult.builder()
-                    .testCaseId(tc.getTestCaseId())
-                    .testCaseOrder(tc.getTestCaseOrder())
-                    .isHidden(tc.getIsHidden())
-                    .passed(testPassed)
-                    .expectedOutput(tc.getIsHidden() && !includeHidden ? "Hidden" : expectedOutput)
-                    .actualOutput(actualOutput)
-                    .cpuTime(execResp.getCpuTime())
-                    .memory(execResp.getMemory())
-                    .build();
-
+            }
+            maxCpuTime = this.pickMaxNumeric(maxCpuTime, execResp.getCpuTime());
+            maxMemory = this.pickMaxNumeric(maxMemory, execResp.getMemory());
+            AssessmentCodeRunResponse.TestCaseResult tcResult = AssessmentCodeRunResponse.TestCaseResult.builder().testCaseId(tc.getTestCaseId()).testCaseOrder(tc.getTestCaseOrder()).isHidden(tc.getIsHidden()).passed(testPassed).expectedOutput(tc.getIsHidden() != false && !includeHidden ? "Hidden" : expectedOutput).actualOutput(actualOutput).cpuTime(execResp.getCpuTime()).memory(execResp.getMemory()).build();
             results.add(tcResult);
         }
-
-        String status;
-        if (passed == testCases.size())
-            status = "PASSED";
-        else if (passed > 0)
-            status = "PARTIAL";
-        else if (!lastError.isEmpty())
-            status = "ERROR";
-        else
-            status = "FAILED";
-
-        return AssessmentCodeRunResponse.builder()
-                .totalTests(testCases.size())
-                .passedTests(passed)
-                .score(testCases.isEmpty() ? 0.0 : (double) passed / testCases.size() * 100)
-                .status(status)
-                .testResults(results)
-                .output(lastOutput)
-                .error(lastError.isEmpty() ? null : lastError)
-                .cpuTime(maxCpuTime)
-                .memory(maxMemory)
-                .build();
+        String status = passed == testCases.size() ? "PASSED" : (passed > 0 ? "PARTIAL" : (!lastError.isEmpty() ? "ERROR" : "FAILED"));
+        return AssessmentCodeRunResponse.builder().totalTests(testCases.size()).passedTests(passed).score(testCases.isEmpty() ? 0.0 : (double)passed / (double)testCases.size() * 100.0).status(status).testResults(results).output(lastOutput).error(lastError.isEmpty() ? null : lastError).cpuTime(maxCpuTime).memory(maxMemory).build();
     }
 
-    /** Returns the numerically larger of two String numbers (e.g. "0.05", "8127"). */
     private String pickMaxNumeric(String current, String candidate) {
-        if (candidate == null || candidate.isBlank()) return current;
-        if (current == null || current.isBlank()) return candidate;
+        if (candidate == null || candidate.isBlank()) {
+            return current;
+        }
+        if (current == null || current.isBlank()) {
+            return candidate;
+        }
         try {
             double cur = Double.parseDouble(current.trim());
             double cand = Double.parseDouble(candidate.trim());
             return cand > cur ? candidate : current;
-        } catch (NumberFormatException e) {
+        }
+        catch (NumberFormatException e) {
             return current;
         }
     }
@@ -2369,49 +1953,41 @@ public class AssessmentService {
     private AssessmentSubmission.SubmissionStatus determineStatus(AssessmentSubmission submission) {
         if (submission.getTotalPassed().equals(submission.getTotalTestCases())) {
             return AssessmentSubmission.SubmissionStatus.PASSED;
-        } else if (submission.getTotalPassed() > 0) {
-            return AssessmentSubmission.SubmissionStatus.PARTIAL;
-        } else {
-            return AssessmentSubmission.SubmissionStatus.FAILED;
         }
+        if (submission.getTotalPassed() > 0) {
+            return AssessmentSubmission.SubmissionStatus.PARTIAL;
+        }
+        return AssessmentSubmission.SubmissionStatus.FAILED;
     }
 
     private void validateSlotSelection(Assessment assessment, LocalDate slotDate, Integer slotIndex) {
-        LocalDate startDate = assessment.getSlotStartDate() != null
-                ? assessment.getSlotStartDate()
-                : assessment.getScheduledAt().toLocalDate();
-        LocalDate endDate = assessment.getSlotEndDate() != null
-                ? assessment.getSlotEndDate()
-                : startDate;
-
+        LocalDate endDate;
+        LocalDate startDate = assessment.getSlotStartDate() != null ? assessment.getSlotStartDate() : assessment.getScheduledAt().toLocalDate();
+        LocalDate localDate = endDate = assessment.getSlotEndDate() != null ? assessment.getSlotEndDate() : startDate;
         if (slotDate.isBefore(startDate) || slotDate.isAfter(endDate)) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Selected date is outside allowed slot schedule");
+            throw new ResponseStatusException((HttpStatusCode)HttpStatus.BAD_REQUEST, "Selected date is outside allowed slot schedule");
         }
-        int slotCount = effectiveSlotCount(assessment);
+        int slotCount = this.effectiveSlotCount(assessment);
         if (slotIndex < 1 || slotIndex > slotCount) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                    "slotIndex must be between 1 and " + slotCount);
+            throw new ResponseStatusException((HttpStatusCode)HttpStatus.BAD_REQUEST, "slotIndex must be between 1 and " + slotCount);
         }
-        LocalTime slotTime = resolveSlotTime(assessment, slotIndex);
-        LocalTime slotEnd = slotTime.plusMinutes(effectiveSlotMinutes(assessment));
+        LocalTime slotTime = this.resolveSlotTime(assessment, slotIndex);
+        LocalTime slotEnd = slotTime.plusMinutes(this.effectiveSlotMinutes(assessment));
         if (slotEnd.isBefore(slotTime) || slotEnd.equals(slotTime)) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                    "Selected slot crosses midnight and is not available");
+            throw new ResponseStatusException((HttpStatusCode)HttpStatus.BAD_REQUEST, "Selected slot crosses midnight and is not available");
         }
-        LocalDate today = LocalDate.now();
+        LocalDate today = AssessmentSlotTimeUtil.today();
         if (slotDate.isBefore(today)) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Cannot book a slot in the past");
+            throw new ResponseStatusException((HttpStatusCode)HttpStatus.BAD_REQUEST, "Cannot book a slot in the past");
         }
-        if (slotDate.equals(today)) {
-            if (slotEnd.isBefore(LocalTime.now())) {
-                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Selected slot time has already passed");
-            }
+        if (slotDate.equals(today) && slotEnd.isBefore(AssessmentSlotTimeUtil.now())) {
+            throw new ResponseStatusException((HttpStatusCode)HttpStatus.BAD_REQUEST, "Selected slot time has already passed");
         }
     }
 
     private LocalTime resolveSlotTime(Assessment assessment, Integer slotIndex) {
         int startHour = assessment.getSlotStartHour() != null ? assessment.getSlotStartHour() : 9;
-        return LocalTime.of(startHour, 0).plusHours(slotIndex - 1L);
+        return LocalTime.of(startHour, 0).plusHours((long)slotIndex.intValue() - 1L);
     }
 
     private int effectiveSlotCount(Assessment assessment) {
@@ -2421,31 +1997,34 @@ public class AssessmentService {
     }
 
     private int effectiveSlotMinutes(Assessment assessment) {
-        return assessment.getDurationMinutes() != null && assessment.getDurationMinutes() > 0
-                ? assessment.getDurationMinutes()
-                : 60;
+        return assessment.getDurationMinutes() != null && assessment.getDurationMinutes() > 0 ? assessment.getDurationMinutes() : 60;
     }
 
     private void enforceSlotTimeOrProctoring(Assessment assessment, Integer userId) {
-        List<AssessmentSlot.SlotStatus> activeStatuses = List.of(
-                AssessmentSlot.SlotStatus.BOOKED,
-                AssessmentSlot.SlotStatus.CONFIRMED,
-                AssessmentSlot.SlotStatus.IN_PROGRESS);
-        // No active booking today => nothing to enforce (seat not reserved yet).
-        AssessmentSlot slot = slotRepository
-                .findTopByAssessment_AssessmentIdAndStudent_UserIdAndSlotDateAndStatusIn(
-                        assessment.getAssessmentId(), userId, LocalDate.now(), activeStatuses)
-                .orElse(null);
+        boolean wrapsMidnight;
+        List<AssessmentSlot.SlotStatus> activeStatuses = List.of(AssessmentSlot.SlotStatus.BOOKED, AssessmentSlot.SlotStatus.CONFIRMED, AssessmentSlot.SlotStatus.IN_PROGRESS);
+        AssessmentSlot slot = this.slotRepository.findTopByAssessment_AssessmentIdAndStudent_UserIdAndSlotDateAndStatusIn(assessment.getAssessmentId(), userId, AssessmentSlotTimeUtil.today(), activeStatuses).orElse(null);
         if (slot == null || assessment.getSlotStartHour() == null) {
             return;
         }
-        LocalTime slotEnd = slot.getSlotTime().plusMinutes(effectiveSlotMinutes(assessment));
-        boolean wrapsMidnight = slotEnd.isBefore(slot.getSlotTime()) || slotEnd.equals(slot.getSlotTime());
-        if (!wrapsMidnight && LocalTime.now().isAfter(slotEnd)) {
+        LocalTime slotEnd = slot.getSlotTime().plusMinutes(this.effectiveSlotMinutes(assessment));
+        boolean bl = wrapsMidnight = slotEnd.isBefore(slot.getSlotTime()) || slotEnd.equals(slot.getSlotTime());
+        if (!wrapsMidnight && AssessmentSlotTimeUtil.now().isAfter(slotEnd)) {
             slot.setStatus(AssessmentSlot.SlotStatus.COMPLETED);
-            slotRepository.save(slot);
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
-                    "Exam slot has ended. Submission is closed.");
+            this.slotRepository.save(slot);
+            throw new ResponseStatusException((HttpStatusCode)HttpStatus.FORBIDDEN, "Exam slot has ended. Submission is closed.");
+        }
+    }
+
+    private void validateCompilersWithinType(AssessmentType type, String allowedCompilers) {
+        if (type == null || type.getAllowedCompilerList().isEmpty() || allowedCompilers == null || allowedCompilers.isBlank()) {
+            return;
+        }
+        List<String> permitted = type.getAllowedCompilerList();
+        List<String> chosen = Arrays.stream(allowedCompilers.split(",")).map(String::trim).filter(s -> !s.isEmpty()).collect(Collectors.toList());
+        for (String c : chosen) {
+            if (permitted.contains(c.toLowerCase())) continue;
+            throw new ResponseStatusException((HttpStatusCode)HttpStatus.BAD_REQUEST, "Compiler not permitted for this assessment type (configured by Admin): " + c);
         }
     }
 }

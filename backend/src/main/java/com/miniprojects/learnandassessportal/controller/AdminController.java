@@ -36,7 +36,11 @@ public class AdminController {
     private final ProctoringViolationRepository proctoringViolationRepository;
     private final CodingProfileRepository codingProfileRepository;
     private final SystemSettingRepository systemSettingRepository;
+    private final AssessmentCategoryRepository categoryRepository;
+    private final AssessmentTypeRepository typeRepository;
+    private final InstructorTypeAssignmentRepository instructorTypeAssignmentRepository;
     private final PasswordEncoder passwordEncoder;
+
 
     // ─── Dashboard ──────────────────────────────────────────────
 
@@ -284,4 +288,239 @@ public class AdminController {
                 "enableGoogleAuth", s.getEnableGoogleAuth()
         ));
     }
+
+    // ─── Assessment Categories & Types ────────────────────────────
+
+    @GetMapping("/assessment-categories")
+    public List<AssessmentCategory> getAllCategories() {
+        return categoryRepository.findAllByOrderByDisplayOrderAsc();
+    }
+
+    @GetMapping("/assessment-categories/enabled")
+    public List<AssessmentCategory> getEnabledCategories() {
+        return categoryRepository.findByEnabledTrueOrderByDisplayOrderAsc();
+    }
+
+    @PostMapping("/assessment-categories")
+    public ResponseEntity<AssessmentCategory> createCategory(@RequestBody Map<String, Object> body) {
+        String name = (String) body.get("name");
+        String description = (String) body.get("description");
+        Integer displayOrder = body.get("displayOrder") != null ? ((Number) body.get("displayOrder")).intValue() : 0;
+        Boolean enabled = body.get("enabled") != null ? (Boolean) body.get("enabled") : true;
+
+        if (name == null || name.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Category name is required");
+        }
+        if (categoryRepository.existsByName(name)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Category already exists");
+        }
+
+        AssessmentCategory category = AssessmentCategory.builder()
+                .name(name)
+                .description(description)
+                .displayOrder(displayOrder)
+                .enabled(enabled)
+                .build();
+
+        return ResponseEntity.status(HttpStatus.CREATED).body(categoryRepository.save(category));
+    }
+
+    @PutMapping("/assessment-categories/{categoryId}")
+    public ResponseEntity<AssessmentCategory> updateCategory(
+            @PathVariable Long categoryId,
+            @RequestBody Map<String, Object> body) {
+        AssessmentCategory category = categoryRepository.findById(categoryId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Category not found"));
+
+        if (body.containsKey("name")) {
+            String newName = (String) body.get("name");
+            if (newName != null && !newName.isBlank() && !newName.equals(category.getName())) {
+                if (categoryRepository.existsByName(newName)) {
+                    throw new ResponseStatusException(HttpStatus.CONFLICT, "Category name already exists");
+                }
+                category.setName(newName);
+            }
+        }
+        if (body.containsKey("description")) {
+            category.setDescription((String) body.get("description"));
+        }
+        if (body.containsKey("displayOrder")) {
+            category.setDisplayOrder(((Number) body.get("displayOrder")).intValue());
+        }
+        if (body.containsKey("enabled")) {
+            category.setEnabled((Boolean) body.get("enabled"));
+        }
+
+        return ResponseEntity.ok(categoryRepository.save(category));
+    }
+
+    @DeleteMapping("/assessment-categories/{categoryId}")
+    public ResponseEntity<?> deleteCategory(@PathVariable Long categoryId) {
+        if (!categoryRepository.existsById(categoryId)) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Category not found");
+        }
+        categoryRepository.deleteById(categoryId);
+        return ResponseEntity.ok(Map.of("message", "Category deleted"));
+    }
+
+    @GetMapping("/assessment-types")
+    public List<AssessmentType> getAllTypes() {
+        return typeRepository.findAll();
+    }
+
+    @GetMapping("/assessment-categories/{categoryId}/types")
+    public List<AssessmentType> getTypesByCategory(@PathVariable Long categoryId) {
+        return typeRepository.findByCategory_CategoryIdOrderByDisplayOrderAsc(categoryId);
+    }
+
+    @GetMapping("/assessment-categories/{categoryId}/types/enabled")
+    public List<AssessmentType> getEnabledTypesByCategory(@PathVariable Long categoryId) {
+        return typeRepository.findByCategory_CategoryIdAndEnabledTrueOrderByDisplayOrderAsc(categoryId);
+    }
+
+    @PostMapping("/assessment-categories/{categoryId}/types")
+    public ResponseEntity<AssessmentType> createType(
+            @PathVariable Long categoryId,
+            @RequestBody Map<String, Object> body) {
+        AssessmentCategory category = categoryRepository.findById(categoryId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Category not found"));
+
+        String name = (String) body.get("name");
+        String description = (String) body.get("description");
+        String configJson = (String) body.get("configJson");
+        String allowedCompilers = normalizeAllowedCompilers((String) body.get("allowedCompilers"));
+        Integer displayOrder = body.get("displayOrder") != null ? ((Number) body.get("displayOrder")).intValue() : 0;
+        Boolean enabled = body.get("enabled") != null ? (Boolean) body.get("enabled") : true;
+
+        if (name == null || name.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Type name is required");
+        }
+        if (typeRepository.existsByCategory_CategoryIdAndName(categoryId, name)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Type already exists in this category");
+        }
+
+        AssessmentType type = AssessmentType.builder()
+                .category(category)
+                .name(name)
+                .description(description)
+                .configJson(configJson)
+                .allowedCompilers(allowedCompilers)
+                .displayOrder(displayOrder)
+                .enabled(enabled)
+                .build();
+
+        return ResponseEntity.status(HttpStatus.CREATED).body(typeRepository.save(type));
+    }
+
+    @PutMapping("/assessment-types/{typeId}")
+    public ResponseEntity<AssessmentType> updateType(
+            @PathVariable Long typeId,
+            @RequestBody Map<String, Object> body) {
+        AssessmentType type = typeRepository.findById(typeId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Type not found"));
+
+        if (body.containsKey("name")) {
+            String newName = (String) body.get("name");
+            if (newName != null && !newName.isBlank() && !newName.equals(type.getName())) {
+                if (typeRepository.existsByCategory_CategoryIdAndName(type.getCategory().getCategoryId(), newName)) {
+                    throw new ResponseStatusException(HttpStatus.CONFLICT, "Type name already exists in this category");
+                }
+                type.setName(newName);
+            }
+        }
+        if (body.containsKey("description")) {
+            type.setDescription((String) body.get("description"));
+        }
+        if (body.containsKey("configJson")) {
+            type.setConfigJson((String) body.get("configJson"));
+        }
+        if (body.containsKey("allowedCompilers")) {
+            type.setAllowedCompilers(normalizeAllowedCompilers((String) body.get("allowedCompilers")));
+        }
+        if (body.containsKey("displayOrder")) {
+            type.setDisplayOrder(((Number) body.get("displayOrder")).intValue());
+        }
+        if (body.containsKey("enabled")) {
+            type.setEnabled((Boolean) body.get("enabled"));
+        }
+
+        return ResponseEntity.ok(typeRepository.save(type));
+    }
+
+    @DeleteMapping("/assessment-types/{typeId}")
+    public ResponseEntity<?> deleteType(@PathVariable Long typeId) {
+        if (!typeRepository.existsById(typeId)) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Type not found");
+        }
+        typeRepository.deleteById(typeId);
+        return ResponseEntity.ok(Map.of("message", "Type deleted"));
+    }
+
+    /** Normalize a comma-separated compiler list to lowercase CSV; null if blank. */
+    private String normalizeAllowedCompilers(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        return java.util.Arrays.stream(raw.split(","))
+                .map(String::trim)
+                .filter(s -> !s.isEmpty())
+                .map(String::toLowerCase)
+                .distinct()
+                .collect(java.util.stream.Collectors.joining(","));
+    }
+
+    // ─── Instructor Category & Subtype Assignment Endpoints ───
+
+    @GetMapping("/instructors/with-assigned-types")
+    public List<Map<String, Object>> getInstructorsWithAssignedTypes() {
+        List<User> instructors = userRepository.findByRole(User.Role.INSTRUCTOR);
+        return instructors.stream().map(inst -> {
+            List<InstructorTypeAssignment> assignments = instructorTypeAssignmentRepository.findByUser_UserId(inst.getUserId());
+            List<Long> typeIds = assignments.stream().map(a -> a.getType().getTypeId()).collect(Collectors.toList());
+            return Map.of(
+                "userId", inst.getUserId(),
+                "fullName", inst.getFullName(),
+                "email", inst.getEmail(),
+                "assignedTypeIds", typeIds
+            );
+        }).collect(Collectors.toList());
+    }
+
+    @GetMapping("/instructors/{instructorId}/assigned-types")
+    public List<Long> getInstructorAssignedTypeIds(@PathVariable Integer instructorId) {
+        List<InstructorTypeAssignment> assignments = instructorTypeAssignmentRepository.findByUser_UserId(instructorId);
+        return assignments.stream().map(a -> a.getType().getTypeId()).collect(Collectors.toList());
+    }
+
+    @PutMapping("/instructors/{instructorId}/assigned-types")
+    @org.springframework.transaction.annotation.Transactional
+    public ResponseEntity<?> updateInstructorAssignedTypes(
+            @PathVariable Integer instructorId,
+            @RequestBody Map<String, Object> body) {
+        User instructor = userRepository.findById(instructorId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Instructor user not found"));
+        if (instructor.getRole() != User.Role.INSTRUCTOR && instructor.getRole() != User.Role.ADMIN) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Target user is not an Instructor");
+        }
+
+        instructorTypeAssignmentRepository.deleteByUser_UserId(instructorId);
+
+        @SuppressWarnings("unchecked")
+        List<Number> typeIds = (List<Number>) body.get("typeIds");
+        if (typeIds != null && !typeIds.isEmpty()) {
+            for (Number num : typeIds) {
+                Long typeId = num.longValue();
+                AssessmentType type = typeRepository.findById(typeId)
+                        .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Type ID " + typeId + " not found"));
+                InstructorTypeAssignment assignment = InstructorTypeAssignment.builder()
+                        .user(instructor)
+                        .type(type)
+                        .build();
+                instructorTypeAssignmentRepository.save(assignment);
+            }
+        }
+
+        return ResponseEntity.ok(Map.of("message", "Instructor assigned types updated successfully"));
+    }
 }
+

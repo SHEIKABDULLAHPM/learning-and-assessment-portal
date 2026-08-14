@@ -3,6 +3,7 @@ import { useParams, useNavigate } from 'react-router-dom';
 import { useForm, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { courseSchema } from '../../features/instructor/schemas';
+import { useQueryClient } from '@tanstack/react-query';
 import api from '../../lib/axios';
 import toast from 'react-hot-toast';
 import { Save, Loader2, Image } from 'lucide-react';
@@ -12,6 +13,7 @@ import PageHeader from '../../components/common/PageHeader';
 export default function EditCoursePage() {
   const { courseId } = useParams();
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
 
   const {
     register,
@@ -46,6 +48,10 @@ export default function EditCoursePage() {
     try {
       await api.put(`/courses/${courseId}`, data);
       toast.success('Course updated successfully!');
+      queryClient.invalidateQueries({ queryKey: ['instructor-courses'] });
+      queryClient.invalidateQueries({ queryKey: ['course-details', courseId] });
+      queryClient.invalidateQueries({ queryKey: ['course-player', courseId] });
+      queryClient.invalidateQueries({ queryKey: ['my-courses'] });
       navigate('/instructor/courses');
     } catch {
       toast.error('Failed to update course');

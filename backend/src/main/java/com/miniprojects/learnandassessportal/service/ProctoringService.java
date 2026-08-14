@@ -50,6 +50,7 @@ import java.time.Duration;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import java.time.ZoneOffset;
+import com.miniprojects.learnandassessportal.util.AssessmentSlotTimeUtil;
 
 @Service
 @RequiredArgsConstructor
@@ -376,7 +377,7 @@ public class ProctoringService {
                 AssessmentSlot.SlotStatus.CONFIRMED);
         AssessmentSlot bookedSlot = slotRepository
                 .findTopByAssessment_AssessmentIdAndStudent_UserIdAndSlotDateAndStatusIn(
-                        assessment.getAssessmentId(), student.getUserId(), LocalDate.now(), activeSlotStatuses)
+                        assessment.getAssessmentId(), student.getUserId(), AssessmentSlotTimeUtil.today(), activeSlotStatuses)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.FORBIDDEN,
                         "No active slot booking for today. Please book a slot first."));
 
@@ -384,7 +385,7 @@ public class ProctoringService {
         int slotMinutes = assessment.getDurationMinutes() != null && assessment.getDurationMinutes() > 0
                 ? assessment.getDurationMinutes() : 60;
         LocalTime slotEnd = slotStart.plusMinutes(slotMinutes);
-        LocalTime now = LocalTime.now();
+        LocalTime now = AssessmentSlotTimeUtil.now();
         if (now.isBefore(slotStart) || now.isAfter(slotEnd)) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN,
                     "You can only start the exam during your booked slot time ("
@@ -761,13 +762,13 @@ public class ProctoringService {
             AssessmentSlot bookedSlot = slotRepository
                     .findTopByAssessment_AssessmentIdAndStudent_UserIdAndSlotDateAndStatusIn(
                             assessment.getAssessmentId(), session.getStudent().getUserId(),
-                            LocalDate.now(), activeSlotStatuses)
+                            AssessmentSlotTimeUtil.today(), activeSlotStatuses)
                     .orElse(null);
             if (bookedSlot != null) {
                 int slotMinutes = assessment.getDurationMinutes() != null && assessment.getDurationMinutes() > 0
                         ? assessment.getDurationMinutes() : 60;
                 LocalTime slotEnd = bookedSlot.getSlotTime().plusMinutes(slotMinutes);
-                long remainingSlotMinutes = Duration.between(LocalTime.now(), slotEnd).toMinutes();
+                long remainingSlotMinutes = Duration.between(AssessmentSlotTimeUtil.now(), slotEnd).toMinutes();
                 cappedDuration = Math.min(cappedDuration, Math.max(1, (int) remainingSlotMinutes));
             }
         } catch (Exception e) {

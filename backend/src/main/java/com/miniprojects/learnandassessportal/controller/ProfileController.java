@@ -29,6 +29,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.*;
 import java.util.stream.Collectors;
+import com.miniprojects.learnandassessportal.util.AssessmentSlotTimeUtil;
 
 @RestController
 @RequestMapping("/api/profile")
@@ -425,7 +426,7 @@ public class ProfileController {
 
         List<AssessmentSlot> upcomingSlots = assessmentSlotRepository.findByStudent_UserIdOrderByBookedAtDesc(user.getUserId())
                 .stream()
-                .filter(s -> s.getSlotDate() != null && s.getSlotDate().isAfter(LocalDate.now()))
+                .filter(s -> s.getSlotDate() != null && s.getSlotDate().isAfter(AssessmentSlotTimeUtil.today()))
                 .collect(Collectors.toList());
 
         return ResponseEntity.ok(Map.of(
@@ -507,7 +508,7 @@ public class ProfileController {
                 .collect(Collectors.toSet());
 
         int streak = 0;
-        LocalDate check = LocalDate.now();
+        LocalDate check = AssessmentSlotTimeUtil.today();
         while (completedDates.contains(check.toString())) {
             streak++;
             check = check.minusDays(1);
