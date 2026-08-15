@@ -276,6 +276,11 @@ export const deleteAssessmentSlot = async (slotId) => {
   return response.data;
 };
 
+export const deleteAllAssessmentSlots = async (assessmentId) => {
+  const response = await api.delete(`/assessments/${assessmentId}/slots`);
+  return response.data;
+};
+
 // ─── Code Execution ───────────────────────────────────────────
 
 export const runAssessmentCode = async (data) => {
@@ -335,6 +340,14 @@ export const getMyResults = async (userId) => {
 
 export const getAssessmentResults = async (assessmentId) => {
   const response = await api.get(`/assessments/${assessmentId}/results`);
+  return response.data;
+};
+
+export const downloadAssessmentResultsCsv = async (assessmentId, userId) => {
+  const response = await api.get(`/assessments/${assessmentId}/results/download`, {
+    params: userId ? { userId } : undefined,
+    responseType: 'blob',
+  });
   return response.data;
 };
 
@@ -411,16 +424,106 @@ export const DIFFICULTY_BADGE = {
   HARD: { label: 'Hard', color: 'text-red-400', bg: 'bg-red-500/10', border: 'border-red-500/30' },
 };
 
-export const EXAM_GUIDELINES = [
-  { icon: '🖥️', text: 'Do not switch browser tabs during the assessment.' },
-  { icon: '📋', text: 'Copy and paste is disabled throughout the exam.' },
-  { icon: '👁️', text: 'Screen activity is continuously monitored.' },
-  { icon: '📷', text: 'Camera monitoring is enabled during the assessment.' },
-  { icon: '🌐', text: 'Internet restrictions apply — only the exam portal is accessible.' },
-  { icon: '⌨️', text: 'Keyboard shortcuts are restricted during the exam.' },
-  { icon: '🖱️', text: 'Right-click is disabled during the assessment.' },
-  { icon: '🔒', text: 'The exam runs in full-screen mode. Exiting fullscreen is flagged.' },
-];
+/**
+ * Builds the assessment guideline list dynamically from the assessment's type
+ * and its proctoring policy, so students only see rules that actually apply
+ * (e.g. no "camera is monitored" line for an assessment with webcam monitoring
+ * turned off). Falls back to a safe baseline when the policy is unavailable.
+ */
+export function buildAssessmentGuidelines(assessment, policy = null) {
+  const p = policy || assessment?.proctoringPolicy || {};
+  const cat = (assessment?.category?.name || '').toLowerCase();
+  const type = (assessment?.type?.name || '').toLowerCase();
+  const isMcq =
+    cat.includes('mcq') || cat.includes('objective') || cat.includes('multiple choice')
+    || type.includes('mcq') || type.includes('objective') || type.includes('multiple choice');
+  const isLinux =
+    cat.includes('linux') || type.includes('linux') || type.includes('command line')
+    || type.includes('system administration');
+
+  const guidelines = [
+    {
+      icon: '⏱️',
+      text: `The assessment is timed at ${assessment?.durationMinutes ?? 'the configured'} minutes. The timer starts once you begin and the exam auto-submits when time expires.`,
+    },
+  ];
+
+  if (isMcq) {
+    guidelines.push({
+      icon: '☑️',
+      text: 'Select the best answer for each question. Questions marked "Multiple Answer" allow more than one selection.',
+    });
+  } else if (isLinux) {
+    guidelines.push({
+      icon: '💻',
+      text: 'Complete each task in the Linux terminal workspace. Tasks are auto-graded from the actual state of your environment.',
+    });
+  } else {
+    guidelines.push({
+      icon: '🧩',
+      text: 'Write your solution in the code editor. Use Run to test against the sample inputs before submitting.',
+    });
+  }
+
+  const flag = (value, defaultsTo = false) => (p[value] ?? defaultsTo) === true;
+
+  if (flag('tabSwitchDetectionEnabled', true)) {
+    guidelines.push({ icon: '🖥️', text: 'Do not switch browser tabs during the assessment. Tab switching is monitored and flagged.' });
+  }
+  if (!flag('copyPasteAllowed')) {
+    guidelines.push({ icon: '📋', text: 'Copy and paste is disabled throughout the exam.' });
+  }
+  if (flag('screenMonitoring', true)) {
+    guidelines.push({ icon: '👁️', text: 'Screen activity is continuously monitored.' });
+  }
+  if (flag('webcamMonitoring', true)) {
+    guidelines.push({
+      icon: '📷',
+      text: `Camera monitoring is enabled during the assessment${flag('webcamRequired', true) ? '. A working webcam is required' : ''}.`,
+    });
+  }
+  if (flag('audioMonitoring', true)) {
+    guidelines.push({ icon: '🎙️', text: 'Audio is monitored during the assessment.' });
+  }
+  if (flag('identityVerification', true) || flag('continuousIdentityVerification', true)) {
+    guidelines.push({ icon: '🪪', text: 'Your identity is verified against your profile photo before and continuously during the exam.' });
+  }
+  if (flag('multipleFaceDetection', true)) {
+    guidelines.push({ icon: '👥', text: 'Only one person may appear in the camera frame at any time.' });
+  }
+  if (flag('mobilePhoneDetection', true) || flag('prohibitedObjectDetection', true)) {
+    guidelines.push({ icon: '📵', text: 'Use of mobile phones, books, notes or other unauthorized materials is monitored and flagged.' });
+  }
+  if (flag('fullscreenRequired', true)) {
+    guidelines.push({ icon: '🔒', text: 'The exam runs in full-screen mode. Exiting fullscreen is flagged.' });
+  }
+  if (flag('rightClickDisabled', true)) {
+    guidelines.push({ icon: '🖱️', text: 'Right-click is disabled during the assessment.' });
+  }
+  if (flag('keyboardBlockingEnabled', true)) {
+    guidelines.push({ icon: '⌨️', text: 'Keyboard shortcuts are restricted during the exam.' });
+  }
+  if (flag('textSelectionDisabled', true)) {
+    guidelines.push({ icon: '✂️', text: 'Text selection is disabled during the assessment.' });
+  }
+  if (flag('singleDeviceLogin', true)) {
+    guidelines.push({ icon: '📱', text: 'Only one device/session is allowed at a time for this assessment.' });
+  }
+  if (flag('oneQuestionAtATimeMode')) {
+    guidelines.push({ icon: '➡️', text: 'Questions are shown one at a time. You must save your answer before moving to the next question.' });
+  }
+  if (flag('noBackNavigationEnabled')) {
+    guidelines.push({ icon: '🚫', text: 'You cannot navigate back to previously answered questions.' });
+  }
+  if (flag('disconnectAutoSubmit', true)) {
+    guidelines.push({ icon: '⚠️', text: 'If your connection drops, your work so far is auto-submitted.' });
+  }
+  if (!isMcq && flag('hiddenTestCasesEnabled', true)) {
+    guidelines.push({ icon: '🧪', text: 'Some questions are graded against hidden test cases in addition to the visible ones.' });
+  }
+
+  return guidelines;
+}
 
 // ─── Assessment Categories & Types (Admin) ───────────────────────
 

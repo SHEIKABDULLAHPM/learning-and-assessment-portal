@@ -1,9 +1,12 @@
 package com.miniprojects.learnandassessportal.repository;
 
 import com.miniprojects.learnandassessportal.model.Assessment;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 
 import java.util.List;
 
@@ -14,6 +17,18 @@ public interface AssessmentRepository extends JpaRepository<Assessment, Long> {
     List<Assessment> findAllByOrderByScheduledAtDesc();
     java.util.Optional<Assessment> findFirstByCourse_CourseIdOrderByCreatedAtDesc(Integer courseId);
     void deleteByCourse_CourseId(Integer courseId);
+    List<Assessment> findByCategory_CategoryId(Long categoryId);
+    List<Assessment> findByType_TypeId(Long typeId);
+
+    /**
+     * Serializes concurrent bookings (and other write transactions) against the
+     * SAME assessment row. bookSlot takes this lock before its SERIALIZABLE
+     * capacity/active-booking reads and the slot INSERT, which removes the
+     * shared-gap-lock vs insert-intention deadlock between simultaneous bookers.
+     */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select a from Assessment a where a.assessmentId = :assessmentId")
+    java.util.Optional<Assessment> findByIdForUpdate(@Param("assessmentId") Long assessmentId);
 
     @Modifying
     @Query("UPDATE Assessment a SET a.instructor = null WHERE a.instructor.userId = :userId")

@@ -6,7 +6,8 @@ import {
 } from 'lucide-react';
 import {
   getAssessment,
-  EXAM_GUIDELINES,
+  getAssessmentProctoringPolicy,
+  buildAssessmentGuidelines,
 } from '../../features/assessment/assessmentService';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
 import Button from '../../components/ui/Button';
@@ -22,9 +23,26 @@ export default function AssessmentGuidelinesPage() {
     enabled: !!assessmentId,
   });
 
+  // The assessment detail already embeds its proctoring policy, but fetch it
+  // explicitly so the guideline list is correct even if it is missing.
+  const { data: policy } = useQuery({
+    queryKey: ['assessment-proctoring-policy', assessmentId],
+    queryFn: () => getAssessmentProctoringPolicy(assessmentId),
+    enabled: !!assessmentId,
+  });
+
   if (isLoading) {
     return <LoadingSpinner message="Loading assessment details..." className="h-screen" />;
   }
+
+  const guidelines = buildAssessmentGuidelines(assessment, policy);
+  // When the instructor configured a per-attempt question count, each student gets
+  // a random draw of that many questions — show the drawn size, not the full bank.
+  const drawnCount =
+    assessment?.questionCount != null && assessment?.questions?.length != null
+      ? Math.min(Number(assessment.questionCount), assessment.questions.length)
+      : null;
+  const questionCount = drawnCount ?? assessment?.questions?.length ?? null;
 
   const handleStart = () => {
     if (!accepted) return;
@@ -58,7 +76,7 @@ export default function AssessmentGuidelinesPage() {
           </div>
 
           <div className="p-6 space-y-3.5">
-            {EXAM_GUIDELINES.map((guideline, index) => (
+            {guidelines.map((guideline, index) => (
               <div key={index} className="flex items-start gap-3 p-3 rounded-xl hover:bg-slate-50 transition-colors">
                 <span className="text-xl shrink-0 mt-0.5">{guideline.icon}</span>
                 <p className="text-gray-600 text-sm leading-relaxed">{guideline.text}</p>
@@ -83,7 +101,10 @@ export default function AssessmentGuidelinesPage() {
                 <span className="text-xs text-gray-400 font-medium uppercase tracking-wide flex items-center gap-1">
                   <ListChecks className="h-3 w-3" /> Questions
                 </span>
-                <p className="text-gray-700 font-semibold mt-0.5">2 (1 Easy + 1 Medium)</p>
+                <p className="text-gray-700 font-semibold mt-0.5">{questionCount ?? 'Per assessment'}</p>
+                {drawnCount != null && (
+                  <p className="text-[10px] text-gray-400 mt-0.5">randomly drawn per student</p>
+                )}
               </div>
               {assessment?.venue && (
                 <div>

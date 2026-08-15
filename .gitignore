@@ -6,6 +6,7 @@
 # Plaintext session/auth tokens that must never be committed
 *cookies*.txt
 *cookies*_*.txt
+/cj.txt
 
 # OS files
 .DS_Store

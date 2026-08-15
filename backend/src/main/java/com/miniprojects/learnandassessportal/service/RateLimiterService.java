@@ -1,6 +1,7 @@
 package com.miniprojects.learnandassessportal.service;
 
 import org.springframework.http.HttpStatus;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -52,6 +53,21 @@ public class RateLimiterService {
         int staleCutoff = windowSeconds * 2;
         windows.forEach((k, w) -> {
             if (now - w.windowStartEpochSec >= staleCutoff) {
+                windows.remove(k, w);
+            }
+        });
+    }
+
+    /**
+     * Periodic sweep so the rate-limit map never grows unbounded under sustained
+     * load (e.g. 500 students each hitting the Judge0 / linux-progress limits
+     * keeps 500+ keys alive that the opportunistic eviction may never reach).
+     */
+    @Scheduled(fixedDelay = 60_000, initialDelay = 60_000)
+    public void periodicCleanup() {
+        long now = Instant.now().getEpochSecond();
+        windows.forEach((k, w) -> {
+            if (now - w.windowStartEpochSec >= 120) {
                 windows.remove(k, w);
             }
         });

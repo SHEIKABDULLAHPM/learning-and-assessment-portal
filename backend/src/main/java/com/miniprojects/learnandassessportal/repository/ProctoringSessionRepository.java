@@ -2,7 +2,10 @@ package com.miniprojects.learnandassessportal.repository;
 
 import com.miniprojects.learnandassessportal.model.ProctoringSession;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
 
@@ -17,6 +20,17 @@ public interface ProctoringSessionRepository extends JpaRepository<ProctoringSes
 
     List<ProctoringSession> findByStatusInOrderByStartedAtDesc(
             List<ProctoringSession.SessionStatus> statuses);
+
+    /**
+     * Stale-candidate query for the heartbeat/approved sweeps. Only sessions that
+     * missed at least one heartbeat tick (or never heartbeated) are loaded, so a
+     * healthy 500-student exam scans a handful of rows every 10s instead of 500.
+     */
+    @Query("select s from ProctoringSession s where s.status in :statuses "
+            + "and (s.lastHeartbeatAt is null or s.lastHeartbeatAt < :cutoff) order by s.startedAt desc")
+    List<ProctoringSession> findSweepCandidates(
+            @Param("statuses") List<ProctoringSession.SessionStatus> statuses,
+            @Param("cutoff") LocalDateTime cutoff);
 
     List<ProctoringSession> findByAssessment_AssessmentIdAndStatusInOrderByStartedAtDesc(
             Long assessmentId, List<ProctoringSession.SessionStatus> statuses);

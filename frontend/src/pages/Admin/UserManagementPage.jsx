@@ -1,8 +1,10 @@
 import { useState, useEffect } from 'react';
 import axios from '../../lib/axios';
 import { toast } from 'react-hot-toast';
-import { Users, Mail, Shield, RefreshCw, Plus, Eye, Pencil, Trash2, ToggleRight, ToggleLeft, X } from 'lucide-react';
+import { Users, Mail, RefreshCw, Plus, Eye, Pencil, Trash2, ToggleRight, ToggleLeft, UserPlus } from 'lucide-react';
 import ConfirmDialog from '../../components/common/ConfirmDialog';
+import Modal from '../../components/ui/Modal';
+import Button from '../../components/ui/Button';
 
 const ROLES = ['STUDENT', 'INSTRUCTOR', 'ADMIN'];
 const STATUSES = ['ACTIVE', 'INACTIVE'];
@@ -100,12 +102,12 @@ export default function UserManagementPage() {
           <p className="text-gray-500 mt-1">Create, view, update, and manage all users</p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <button onClick={fetchUsers} className="flex items-center px-3 py-2 text-sm bg-gray-100 rounded-lg hover:bg-gray-200">
-            <RefreshCw className="h-4 w-4 mr-2" /> Refresh
-          </button>
-          <button onClick={() => setModal({ mode: 'create' })} className="flex items-center px-4 py-2 bg-purple-600 text-white rounded-lg hover:bg-purple-700">
-            <Plus className="h-4 w-4 mr-2" /> New User
-          </button>
+          <Button variant="secondary" size="md" onClick={fetchUsers}>
+            <RefreshCw className="h-4 w-4" /> Refresh
+          </Button>
+          <Button onClick={() => setModal({ mode: 'create' })}>
+            <Plus className="h-4 w-4" /> New User
+          </Button>
         </div>
       </div>
 
@@ -126,16 +128,16 @@ export default function UserManagementPage() {
               {users.map((user) => (
                 <tr key={user.userId} className="hover:bg-gray-50">
                   <td className="px-6 py-4 text-sm text-gray-500">{user.userId}</td>
-                  <td className="px-6 py-4">
+                  <td className="px-6 py-4 min-w-[160px]">
                     <div className="flex items-center">
-                      <Users className="h-5 w-5 text-gray-400 mr-3" />
-                      <span className="text-sm font-medium text-gray-900">{user.fullName}</span>
+                      <Users className="h-5 w-5 text-gray-400 mr-3 shrink-0" />
+                      <span className="text-sm font-medium text-gray-900 leading-snug">{user.fullName}</span>
                     </div>
                   </td>
-                  <td className="px-6 py-4">
+                  <td className="px-6 py-4 min-w-[220px]">
                     <div className="flex items-center">
-                      <Mail className="h-4 w-4 text-gray-400 mr-2" />
-                      <span className="text-sm text-gray-600">{user.email}</span>
+                      <Mail className="h-4 w-4 text-gray-400 mr-2 shrink-0" />
+                      <span className="text-sm text-gray-600 truncate">{user.email}</span>
                     </div>
                   </td>
                   <td className="px-6 py-4">
@@ -253,58 +255,58 @@ function UserFormModal({ mode, user, onSave, onClose }) {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40" onClick={onClose}>
-      <div className="bg-white rounded-xl shadow-xl w-full max-w-md mx-4 p-6" onClick={(e) => e.stopPropagation()}>
-        <div className="flex items-center justify-between mb-4">
-          <h2 className="text-lg font-semibold text-gray-900">{mode === 'create' ? 'Create User' : 'Edit User'}</h2>
-          <button onClick={onClose} className="text-gray-400 hover:text-gray-600"><X className="h-5 w-5" /></button>
+    <Modal
+      isOpen
+      onClose={onClose}
+      title={mode === 'create' ? 'Create User' : 'Edit User'}
+      subtitle={mode === 'create' ? 'Add a new user to the portal' : `Editing user #${user?.userId}`}
+      icon={mode === 'create' ? UserPlus : Pencil}
+      size="lg"
+    >
+      <form onSubmit={handleSubmit} className="space-y-4">
+        <div>
+          <label className="block text-sm font-medium text-gray-700 mb-1">Full Name *</label>
+          <input required value={form.fullName} onChange={(e) => setForm({ ...form, fullName: e.target.value })}
+            className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none" placeholder="John Doe" />
         </div>
-        <form onSubmit={handleSubmit} className="space-y-4">
+        <div>
+          <label className="block text-sm font-medium text-gray-700 mb-1">Email *</label>
+          <input required type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })}
+            className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none" placeholder="john@example.com" />
+        </div>
+        <div>
+          <label className="block text-sm font-medium text-gray-700 mb-1">
+            Password{mode === 'create' && <span className="text-red-500"> *</span>}
+            {mode === 'edit' && <span className="text-gray-400 font-normal"> (leave blank to keep current)</span>}
+          </label>
+          <input type="password" value={form.password}
+            onChange={(e) => setForm({ ...form, password: e.target.value })}
+            required={mode === 'create'} minLength={6}
+            className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none" placeholder="Min 6 characters" />
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">Full Name *</label>
-            <input required value={form.fullName} onChange={(e) => setForm({ ...form, fullName: e.target.value })}
-              className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-purple-500 focus:border-purple-500 outline-none" placeholder="John Doe" />
+            <label className="block text-sm font-medium text-gray-700 mb-1">Role</label>
+            <select value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })}
+              className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none">
+              {ROLES.map((r) => <option key={r} value={r}>{r}</option>)}
+            </select>
           </div>
           <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">Email *</label>
-            <input required type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })}
-              className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-purple-500 focus:border-purple-500 outline-none" placeholder="john@example.com" />
+            <label className="block text-sm font-medium text-gray-700 mb-1">Status</label>
+            <select value={form.accountStatus} onChange={(e) => setForm({ ...form, accountStatus: e.target.value })}
+              className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none">
+              <option value="ACTIVE">ACTIVE</option>
+              <option value="INACTIVE">INACTIVE</option>
+            </select>
           </div>
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">
-              Password {mode === 'edit' && <span className="text-gray-400 font-normal">(leave blank to keep current)</span>} *
-            </label>
-            <input type="password" value={form.password}
-              onChange={(e) => setForm({ ...form, password: e.target.value })}
-              required={mode === 'create'} minLength={6}
-              className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-purple-500 focus:border-purple-500 outline-none" placeholder="Min 6 characters" />
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">Role</label>
-              <select value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })}
-                className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-purple-500 focus:border-purple-500 outline-none">
-                {ROLES.map((r) => <option key={r} value={r}>{r}</option>)}
-              </select>
-            </div>
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">Status</label>
-              <select value={form.accountStatus} onChange={(e) => setForm({ ...form, accountStatus: e.target.value })}
-                className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-purple-500 focus:border-purple-500 outline-none">
-                <option value="ACTIVE">ACTIVE</option>
-                <option value="INACTIVE">INACTIVE</option>
-              </select>
-            </div>
-          </div>
-          <div className="flex justify-end gap-3 pt-2">
-            <button type="button" onClick={onClose} className="px-4 py-2 text-sm text-gray-600 hover:bg-gray-100 rounded-lg">Cancel</button>
-            <button type="submit" className="px-4 py-2 text-sm bg-purple-600 text-white rounded-lg hover:bg-purple-700">
-              {mode === 'create' ? 'Create User' : 'Save Changes'}
-            </button>
-          </div>
-        </form>
-      </div>
-    </div>
+        </div>
+        <div className="flex justify-end gap-3 pt-2">
+          <Button type="button" variant="secondary" onClick={onClose}>Cancel</Button>
+          <Button type="submit">{mode === 'create' ? 'Create User' : 'Save Changes'}</Button>
+        </div>
+      </form>
+    </Modal>
   );
 }
 
@@ -312,47 +314,48 @@ function UserFormModal({ mode, user, onSave, onClose }) {
 
 function UserViewModal({ user, onClose }) {
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40" onClick={onClose}>
-      <div className="bg-white rounded-xl shadow-xl w-full max-w-md mx-4 p-6" onClick={(e) => e.stopPropagation()}>
-        <div className="flex items-center justify-between mb-4">
-          <h2 className="text-lg font-semibold text-gray-900">User Details</h2>
-          <button onClick={onClose} className="text-gray-400 hover:text-gray-600"><X className="h-5 w-5" /></button>
-        </div>
-        <div className="space-y-4">
-          <div className="flex items-center gap-4 pb-4 border-b">
-            <div className="h-14 w-14 rounded-full bg-purple-100 flex items-center justify-center text-purple-700 font-bold text-lg">
-              {user.fullName?.charAt(0).toUpperCase()}
-            </div>
-            <div>
-              <p className="text-lg font-semibold text-gray-900">{user.fullName}</p>
-              <p className="text-sm text-gray-500">{user.email}</p>
-            </div>
+    <Modal
+      isOpen
+      onClose={onClose}
+      title="User Details"
+      subtitle="Account information"
+      icon={Eye}
+      size="lg"
+    >
+      <div className="space-y-4">
+        <div className="flex items-center gap-4 pb-4 border-b border-gray-100">
+          <div className="h-14 w-14 rounded-full bg-indigo-100 flex items-center justify-center text-indigo-700 font-bold text-lg shrink-0">
+            {user.fullName?.charAt(0).toUpperCase()}
           </div>
-          <div className="grid grid-cols-2 gap-4 text-sm">
-            <div>
-              <span className="text-gray-500">User ID</span>
-              <p className="font-medium text-gray-900">#{user.userId}</p>
-            </div>
-            <div>
-              <span className="text-gray-500">Role</span>
-              <p className="font-medium text-gray-900">{user.role}</p>
-            </div>
-            <div>
-              <span className="text-gray-500">Status</span>
-              <span className={`inline-flex ml-1 px-2 py-0.5 text-xs font-medium rounded-full ${
-                user.accountStatus === 'ACTIVE' ? 'bg-green-50 text-green-700' : 'bg-red-50 text-red-700'
-              }`}>{user.accountStatus}</span>
-            </div>
-            <div>
-              <span className="text-gray-500">Account Created</span>
-              <p className="font-medium text-gray-900">{user.createdAt ? new Date(user.createdAt).toLocaleDateString() : '—'}</p>
-            </div>
+          <div className="min-w-0">
+            <p className="text-lg font-semibold text-gray-900 truncate">{user.fullName}</p>
+            <p className="text-sm text-gray-500 truncate">{user.email}</p>
           </div>
         </div>
-        <div className="flex justify-end mt-6">
-          <button onClick={onClose} className="px-4 py-2 text-sm bg-gray-100 text-gray-700 rounded-lg hover:bg-gray-200">Close</button>
+        <div className="grid grid-cols-2 gap-4 text-sm">
+          <div>
+            <span className="text-gray-500">User ID</span>
+            <p className="font-medium text-gray-900">#{user.userId}</p>
+          </div>
+          <div>
+            <span className="text-gray-500">Role</span>
+            <p className="font-medium text-gray-900">{user.role}</p>
+          </div>
+          <div>
+            <span className="text-gray-500">Status</span>
+            <span className={`inline-flex ml-1 px-2 py-0.5 text-xs font-medium rounded-full ${
+              user.accountStatus === 'ACTIVE' ? 'bg-green-50 text-green-700' : 'bg-red-50 text-red-700'
+            }`}>{user.accountStatus}</span>
+          </div>
+          <div>
+            <span className="text-gray-500">Account Created</span>
+            <p className="font-medium text-gray-900">{user.createdAt ? new Date(user.createdAt).toLocaleDateString() : '—'}</p>
+          </div>
         </div>
       </div>
-    </div>
+      <div className="flex justify-end mt-6">
+        <Button variant="secondary" onClick={onClose}>Close</Button>
+      </div>
+    </Modal>
   );
 }

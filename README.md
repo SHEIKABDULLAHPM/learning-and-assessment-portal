@@ -50,7 +50,7 @@ docker compose up -d --build
 
 ### Admin Credentials
 
-- `admin@example.com` / `Admin123`
+- `admin@example.com` / `admin123` (seeded by `DataInitializer` under the `dev` profile; override with `SPRING_PROFILES_ACTIVE`)
 
 ## Project Structure
 

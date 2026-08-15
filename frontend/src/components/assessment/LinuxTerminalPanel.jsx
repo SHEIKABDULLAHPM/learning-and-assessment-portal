@@ -16,6 +16,7 @@ import {
   execLinuxCommand,
   getLinuxEnvironmentStatus,
 } from "../../features/assessment/assessmentService";
+import { cn } from "../../lib/utils";
 
 const PROMPT = "$ ";
 const HISTORY_KEY_PREFIX = "lap-linux-history-";
@@ -75,7 +76,7 @@ function errorMessage(err) {
  * after the exam finishes and the backend sweeps stale containers, so the
  * container survives question navigation.
  */
-export default function LinuxTerminalPanel({ assessmentId }) {
+export default function LinuxTerminalPanel({ assessmentId, fill = false }) {
   const containerRef = useRef(null);
   const termRef = useRef(null);
   const fitRef = useRef(null);
@@ -627,7 +628,12 @@ export default function LinuxTerminalPanel({ assessmentId }) {
   const StatusIcon = statusMeta.Icon;
 
   return (
-    <div className="shrink-0 flex flex-col bg-slate-950 border-b border-gray-200">
+    <div
+      className={cn(
+        "flex flex-col bg-slate-950 border-b border-gray-200",
+        fill ? "h-full min-h-0 overflow-hidden" : "shrink-0",
+      )}
+    >
       {/* Panel header */}
       <div className="flex items-center justify-between gap-2 px-3 py-2 bg-slate-900 border-b border-slate-800">
         <div className="flex items-center gap-2 min-w-0">
@@ -743,8 +749,11 @@ export default function LinuxTerminalPanel({ assessmentId }) {
       )}
 
       {/* Terminal */}
-      <div className="relative">
-        <div ref={containerRef} className="h-64 w-full px-1.5 py-1" />
+      <div className={cn("relative", fill && "flex-1 min-h-0")}>
+        <div
+          ref={containerRef}
+          className={cn("w-full px-1.5 py-1", fill ? "h-full min-h-0" : "h-64")}
+        />
         {scrolledAway && (
           <button
             type="button"

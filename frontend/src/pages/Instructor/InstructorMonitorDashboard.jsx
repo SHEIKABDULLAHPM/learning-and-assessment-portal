@@ -387,7 +387,7 @@ export default function InstructorMonitorDashboard() {
               studentName: data.studentName || "Candidate",
               severity: "LOW",
               violationLabel: "Instructor Warning",
-              details: data.message || "Warning from faculty",
+              details: data.message || "Warning from instructor",
               timestamp: new Date(data.timestamp || data.at || Date.now()),
             },
             ...prev,
@@ -786,7 +786,7 @@ export default function InstructorMonitorDashboard() {
         variant="hero"
         eyebrow="Live Proctoring Center"
         icon={Shield}
-        title="Faculty Monitoring Dashboard"
+        title="Instructor Monitoring Dashboard"
         subtitle="Monitor all students in real time during assessments."
         actions={
           selectedAssessmentId && (
@@ -1138,7 +1138,7 @@ export default function InstructorMonitorDashboard() {
               onReject={(id) =>
                 rejectMut.mutate({
                   sessionId: id,
-                  reason: "Not approved by faculty",
+                  reason: "Not approved by instructor",
                 })
               }
               approving={approveMut.isPending}

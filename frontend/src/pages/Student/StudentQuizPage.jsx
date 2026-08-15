@@ -2,6 +2,8 @@ import { useState, useEffect, useRef } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Loader2, AlertCircle, ArrowLeft } from 'lucide-react';
+import { buttonVariants } from '../../components/ui/Button';
+import { cn } from '../../lib/utils';
 import api from '../../lib/axios';
 import toast from 'react-hot-toast';
 import { useAuth } from '../../hooks/useAuth';
@@ -152,7 +154,7 @@ export default function StudentQuizPage() {
     return (
       <div className="min-h-screen bg-gray-50 flex items-center justify-center">
         <div className="text-center">
-          <Loader2 className="h-10 w-10 text-gray-600 animate-spin mx-auto mb-4" />
+          <Loader2 className="h-10 w-10 text-indigo-600 animate-spin mx-auto mb-4" />
           <p className="text-gray-500 font-medium">Loading quiz...</p>
         </div>
       </div>
@@ -172,7 +174,7 @@ export default function StudentQuizPage() {
             </p>
             <Link
               to={`/student/courses/${courseId}/learn`}
-              className="inline-flex items-center px-5 py-2.5 bg-gray-900 text-white rounded-lg hover:bg-gray-800 font-medium text-sm transition-colors"
+              className={cn(buttonVariants({ variant: 'primary' }))}
             >
               <ArrowLeft className="h-4 w-4 mr-2" /> Back to Course
             </Link>

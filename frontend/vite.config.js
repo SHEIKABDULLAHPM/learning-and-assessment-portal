@@ -20,6 +20,11 @@ const httpsConfig = fs.existsSync(keyPath) && fs.existsSync(certPath)
 export default defineConfig({
   base: env.VITE_BASE_PATH || '/assessment/',
   plugins: [react()],
+  // sockjs-client@1.6.1 references Node's `global` at module load (lib/utils/browser-crypto.js),
+  // which crashes in the browser with "global is not defined". Alias it to globalThis.
+  define: {
+    global: 'globalThis',
+  },
   server: {
     https: httpsConfig,
     host: true,

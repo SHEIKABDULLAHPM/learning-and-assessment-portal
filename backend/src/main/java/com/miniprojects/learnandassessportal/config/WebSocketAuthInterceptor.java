@@ -49,6 +49,15 @@ public class WebSocketAuthInterceptor implements ChannelInterceptor {
             accessor.getSessionAttributes().put("email", email);
         }
 
+        // The broker is used exclusively for server-push (heartbeats, proctoring
+        // alerts, warnings). There are no @MessageMapping handlers anywhere in the
+        // app, so any client->server SEND frame is by definition unexpected.
+        // Rejecting it closes a channel-privilege-escalation surface (an
+        // authenticated subscriber sending arbitrary commands to /app/**).
+        if (StompCommand.SEND.equals(accessor.getCommand())) {
+            throw new AccessDeniedException("Client-to-server messages are not supported");
+        }
+
         if (StompCommand.SUBSCRIBE.equals(accessor.getCommand())) {
             String destination = accessor.getDestination();
             if (destination == null) {

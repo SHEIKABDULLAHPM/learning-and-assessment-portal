@@ -78,7 +78,7 @@ export default function ForgotPasswordPage() {
     <AuthLayout
       title={sent ? 'Check your inbox' : 'Reset your password'}
       subtitle={
-        <Link to="/login" className="inline-flex items-center gap-1 font-medium text-blue-600 hover:text-blue-500">
+        <Link to="/login" className="inline-flex items-center gap-1 font-medium text-indigo-600 hover:text-indigo-500">
           <ArrowLeft className="h-3.5 w-3.5" /> Back to sign in
         </Link>
       }
@@ -144,13 +144,13 @@ export default function ForgotPasswordPage() {
                   const ok = await requestResetLink(email, { silent: true });
                   if (ok) toast.success('A new reset link has been sent.');
                 }}
-                className="font-medium text-blue-600 hover:text-blue-500 disabled:text-gray-400 disabled:cursor-not-allowed"
+                className="font-medium text-indigo-600 hover:text-indigo-500 disabled:text-gray-400 disabled:cursor-not-allowed"
               >
                 {resendIn > 0 ? `Resend link in ${resendIn}s` : 'Resend link'}
               </button>
             </div>
             <p className="text-center text-sm text-gray-500">
-              <Link to="/login" className="font-medium text-blue-600 hover:text-blue-500">
+              <Link to="/login" className="font-medium text-indigo-600 hover:text-indigo-500">
                 Sign in instead
               </Link>
             </p>

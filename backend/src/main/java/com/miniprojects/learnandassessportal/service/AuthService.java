@@ -12,6 +12,7 @@ import com.miniprojects.learnandassessportal.repository.UserRepository;
 
 import com.miniprojects.learnandassessportal.utils.JwtUtils;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -31,6 +32,7 @@ import java.util.UUID;
 
 @Service
 @RequiredArgsConstructor
+@Slf4j
 public class AuthService {
 
     private static final String USER_NOT_FOUND = "Invalid credentials";
@@ -178,7 +180,10 @@ public class AuthService {
 
             if (idToken != null) {
                 GoogleIdToken.Payload payload = idToken.getPayload();
-                String email = payload.getEmail();
+                // Google email addresses are case-insensitive; normalize so the
+                // domain check, DB lookup, and new-user creation all agree.
+                String rawEmail = payload.getEmail();
+                String email = rawEmail == null ? null : rawEmail.trim().toLowerCase(java.util.Locale.ROOT);
                 String name = (String) payload.get("name");
 
                 if (email == null || email.isBlank() || !Boolean.TRUE.equals(payload.getEmailVerified())) {
@@ -186,6 +191,7 @@ public class AuthService {
                 }
 
                 if (!isAllowedLoginDomain(email)) {
+                    log.warn("Google login rejected for non-permitted domain email={}", email);
                     throw new ResponseStatusException(HttpStatus.FORBIDDEN,
                             "Only @bitsathy.ac.in Google accounts are allowed to sign in");
                 }
@@ -199,12 +205,22 @@ public class AuthService {
                     }
                     user = new User();
                     user.setEmail(email);
-                    user.setFullName(name);
+                    // auth_id and full_name are NOT NULL columns — mirror the
+                    // register() pattern (temp authId, then canonical ROLE{userId})
+                    // so the first insert never violates the NOT NULL/unique keys,
+                    // and fall back to the email local-part if Google omits the name.
+                    String displayName = (name == null || name.isBlank())
+                            ? email.substring(0, email.indexOf('@'))
+                            : name;
+                    user.setFullName(displayName);
                     user.setRole(determineRoleForNewUser(email));
                     user.setPasswordHash(
                             passwordEncoder.encode(UUID.randomUUID().toString())
                     );
-                    userRepository.save(user);
+                    user.setAuthId("TEMP_" + System.currentTimeMillis() + "_" + UUID.randomUUID());
+                    User saved = userRepository.save(user);
+                    saved.setAuthId(user.getRole().name() + saved.getUserId());
+                    user = userRepository.save(saved);
                 } else if (shouldAutoPromoteToAdmin(email, user.getRole())) {
                     user.setRole(User.Role.ADMIN);
                     userRepository.save(user);
@@ -221,8 +237,17 @@ public class AuthService {
 
         } catch (ResponseStatusException e) {
             throw e;
+        } catch (java.io.IOException e) {
+            // verify() reaches out to https://www.googleapis.com/oauth2/v3/certs to
+            // fetch Google's signing keys; this fires when the server has no route
+            // to Google (no internet egress / DNS / proxy).
+            log.error("Google login failed: could not reach Google to verify the ID token (clientId={})", googleClientId, e);
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
+                    "Google login failed: the server could not verify the token with Google. Check the server's internet access and try again.", e);
         } catch (Exception e) {
-            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Google login failed", e);
+            log.error("Google login failed: unexpected error during Google sign-in (clientId={})", googleClientId, e);
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED,
+                    "Google login failed: could not complete sign-in. Please try again.", e);
         }
     }
 

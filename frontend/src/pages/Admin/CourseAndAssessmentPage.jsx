@@ -204,7 +204,7 @@ export default function CourseAndAssessmentPage() {
       DRAFT: 'bg-gray-100 text-gray-700',
       SCHEDULED: 'bg-blue-100 text-blue-700',
       ACTIVE: 'bg-green-100 text-green-700',
-      COMPLETED: 'bg-purple-100 text-purple-700',
+      COMPLETED: 'bg-indigo-100 text-indigo-700',
       CANCELLED: 'bg-red-100 text-red-700',
     };
     return `inline-flex px-2 py-1 text-xs font-medium rounded-full ${colors[status] || 'bg-gray-100 text-gray-700'}`;
@@ -226,7 +226,7 @@ export default function CourseAndAssessmentPage() {
           <button onClick={openAssessCreate} className="flex items-center px-4 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700">
             <Plus className="h-4 w-4 mr-2" /> New Assessment
           </button>
-          <button onClick={openCourseCreate} className="flex items-center px-4 py-2 bg-purple-600 text-white rounded-lg hover:bg-purple-700">
+          <button onClick={openCourseCreate} className="flex items-center px-4 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700">
             <Plus className="h-4 w-4 mr-2" /> New Course
           </button>
         </div>
@@ -400,7 +400,7 @@ export default function CourseAndAssessmentPage() {
                     <label className="block text-sm font-medium text-gray-700 mb-1">Title *</label>
                     <input
                       value={courseForm.title} onChange={(e) => setCourseForm({ ...courseForm, title: e.target.value })}
-                      className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-purple-500 focus:border-purple-500 outline-none"
+                      className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none"
                       placeholder="Course title"
                     />
                   </div>
@@ -408,7 +408,7 @@ export default function CourseAndAssessmentPage() {
                     <label className="block text-sm font-medium text-gray-700 mb-1">Description</label>
                     <textarea
                       value={courseForm.description} onChange={(e) => setCourseForm({ ...courseForm, description: e.target.value })}
-                      className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-purple-500 focus:border-purple-500 outline-none"
+                      className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none"
                       rows={3} placeholder="Course description"
                     />
                   </div>
@@ -416,14 +416,14 @@ export default function CourseAndAssessmentPage() {
                     <label className="block text-sm font-medium text-gray-700 mb-1">Category</label>
                     <input
                       value={courseForm.category} onChange={(e) => setCourseForm({ ...courseForm, category: e.target.value })}
-                      className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-purple-500 focus:border-purple-500 outline-none"
+                      className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none"
                       placeholder="e.g. Programming, Database, Web"
                     />
                   </div>
                 </div>
                 <div className="flex justify-end gap-3 mt-6">
                   <button onClick={() => setShowModal(false)} className="px-4 py-2 text-sm text-gray-600 hover:bg-gray-100 rounded-lg">Cancel</button>
-                  <button onClick={handleCourseSave} className="px-4 py-2 text-sm bg-purple-600 text-white rounded-lg hover:bg-purple-700">
+                  <button onClick={handleCourseSave} className="px-4 py-2 text-sm bg-indigo-600 text-white rounded-lg hover:bg-indigo-700">
                     {editing ? 'Update' : 'Create'}
                   </button>
                 </div>
@@ -436,7 +436,7 @@ export default function CourseAndAssessmentPage() {
                     <label className="block text-sm font-medium text-gray-700 mb-1">Title *</label>
                     <input
                       value={assessForm.title} onChange={(e) => setAssessForm({ ...assessForm, title: e.target.value })}
-                      className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-purple-500 focus:border-purple-500 outline-none"
+                      className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none"
                       placeholder="Assessment title"
                     />
                   </div>
@@ -444,7 +444,7 @@ export default function CourseAndAssessmentPage() {
                     <label className="block text-sm font-medium text-gray-700 mb-1">Description</label>
                     <textarea
                       value={assessForm.description} onChange={(e) => setAssessForm({ ...assessForm, description: e.target.value })}
-                      className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-purple-500 focus:border-purple-500 outline-none"
+                      className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none"
                       rows={2} placeholder="Assessment description"
                     />
                   </div>
@@ -452,7 +452,7 @@ export default function CourseAndAssessmentPage() {
                     <label className="block text-sm font-medium text-gray-700 mb-1">Course *</label>
                     <select
                       value={assessForm.courseId} onChange={(e) => setAssessForm({ ...assessForm, courseId: e.target.value })}
-                      className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-purple-500 focus:border-purple-500 outline-none"
+                      className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none"
                     >
                       <option value="">Select course...</option>
                       {courses.map((c) => <option key={c.courseId} value={c.courseId}>{c.title}</option>)}
@@ -471,7 +471,7 @@ export default function CourseAndAssessmentPage() {
                           typeId: typeStillValid ? p.typeId : '',
                         }));
                       }}
-                      className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-purple-500 focus:border-purple-500 outline-none"
+                      className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none"
                     >
                       <option value="">Select category...</option>
                       {categories.map((c) => <option key={c.categoryId} value={c.categoryId}>{c.name}</option>)}
@@ -482,7 +482,7 @@ export default function CourseAndAssessmentPage() {
                     <select
                       value={assessForm.typeId}
                       onChange={(e) => setAssessForm((p) => ({ ...p, typeId: e.target.value }))}
-                      className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-purple-500 focus:border-purple-500 outline-none"
+                      className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none"
                       disabled={!assessForm.categoryId}
                     >
                       <option value="">{assessForm.categoryId ? 'Select subtype...' : 'Select a category first'}</option>
@@ -494,28 +494,28 @@ export default function CourseAndAssessmentPage() {
                       <label className="block text-sm font-medium text-gray-700 mb-1">Duration (min)</label>
                       <input type="number" min={15} value={assessForm.durationMinutes}
                         onChange={(e) => setAssessForm({ ...assessForm, durationMinutes: e.target.value })}
-                        className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-purple-500 focus:border-purple-500 outline-none"
+                        className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none"
                       />
                     </div>
                     <div>
                       <label className="block text-sm font-medium text-gray-700 mb-1">Slots</label>
                       <input type="number" min={1} value={assessForm.totalSlots}
                         onChange={(e) => setAssessForm({ ...assessForm, totalSlots: e.target.value })}
-                        className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-purple-500 focus:border-purple-500 outline-none"
+                        className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none"
                       />
                     </div>
                     <div>
                       <label className="block text-sm font-medium text-gray-700 mb-1">Scheduled</label>
                       <input type="datetime-local" value={assessForm.scheduledAt}
                         onChange={(e) => setAssessForm({ ...assessForm, scheduledAt: e.target.value })}
-                        className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-purple-500 focus:border-purple-500 outline-none"
+                        className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none"
                       />
                     </div>
                   </div>
                 </div>
                 <div className="flex justify-end gap-3 mt-6">
                   <button onClick={() => setShowModal(false)} className="px-4 py-2 text-sm text-gray-600 hover:bg-gray-100 rounded-lg">Cancel</button>
-                  <button onClick={handleAssessSave} className="px-4 py-2 text-sm bg-purple-600 text-white rounded-lg hover:bg-purple-700">
+                  <button onClick={handleAssessSave} className="px-4 py-2 text-sm bg-indigo-600 text-white rounded-lg hover:bg-indigo-700">
                     {editing ? 'Update' : 'Create'}
                   </button>
                 </div>

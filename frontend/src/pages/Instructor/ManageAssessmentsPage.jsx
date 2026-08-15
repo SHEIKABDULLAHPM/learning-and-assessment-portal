@@ -94,7 +94,7 @@ export default function ManageAssessmentsPage() {
         eyebrow="Evaluations"
         icon={Code2}
         title="Assessments"
-        subtitle="Manage coding assessments for your courses."
+        subtitle="Manage assessments for your courses."
       />
 
       {/* Search */}

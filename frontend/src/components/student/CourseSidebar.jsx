@@ -268,11 +268,20 @@ function LessonGroup({
         const isDone = completedLessons.has(lesson.lessonId);
         const LessonIcon = lessonIcon || (lesson.contentType === 'PDF' ? File : FileText);
         return (
-          <button
+          <div
             key={lesson.lessonId}
+            role="button"
+            tabIndex={0}
             onClick={() => setActiveLesson({ ...lesson, moduleName: module.title, moduleId: module.moduleId })}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                setActiveLesson({ ...lesson, moduleName: module.title, moduleId: module.moduleId });
+              }
+            }}
             className={cn(
-              'w-full flex items-center gap-3 px-5 py-2.5 text-sm transition-colors text-left',
+              'w-full flex items-center gap-3 px-5 py-2.5 text-sm transition-colors text-left cursor-pointer',
+              'focus:outline-none focus-visible:bg-indigo-50/60',
               isActive
                 ? `${activeColor} border-l-2`
                 : 'text-gray-600 hover:bg-gray-100 border-l-2 border-transparent'
@@ -291,7 +300,7 @@ function LessonGroup({
                 <Circle className="h-4 w-4 text-gray-300" />
               )}
             </button>
-          </button>
+          </div>
         );
       })}
     </div>

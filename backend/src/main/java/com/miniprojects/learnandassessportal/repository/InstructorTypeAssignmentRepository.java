@@ -10,6 +10,7 @@ import java.util.List;
 public interface InstructorTypeAssignmentRepository extends JpaRepository<InstructorTypeAssignment, Long> {
     List<InstructorTypeAssignment> findByUser_UserId(Integer userId);
     void deleteByUser_UserId(Integer userId);
+    void deleteByType_TypeId(Long typeId);
     boolean existsByUser_UserIdAndType_TypeId(Integer userId, Long typeId);
     boolean existsByUser_UserId(Integer userId);
 }

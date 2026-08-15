@@ -6,6 +6,7 @@ import {
   getAssessmentSlots,
   updateAssessmentSlot,
   deleteAssessmentSlot,
+  deleteAllAssessmentSlots,
   createAssessmentSlot,
   getAssessmentResults,
   SLOT_STATUS,
@@ -23,6 +24,7 @@ export default function StudentAllocationsPage() {
   const [statusFilter, setStatusFilter] = useState('');
   const [dateFilter, setDateFilter] = useState('');
   const [confirmDeleteSlotId, setConfirmDeleteSlotId] = useState(null);
+  const [confirmDeleteAll, setConfirmDeleteAll] = useState(false);
   const [newBooking, setNewBooking] = useState({
     studentEmail: '',
     slotDate: '',
@@ -77,8 +79,21 @@ export default function StudentAllocationsPage() {
     onSuccess: () => {
       toast.success('Booking deleted');
       queryClient.invalidateQueries({ queryKey: ['assessment-slots', assessmentId] });
+      // Deleting a booking cascades the student's submissions/results/violations,
+      // so the result row (and its Result icon) must also refresh.
+      queryClient.invalidateQueries({ queryKey: ['assessment-results', assessmentId] });
     },
     onError: (err) => toast.error(err.response?.data?.message || 'Failed to delete booking'),
+  });
+
+  const deleteAllMutation = useMutation({
+    mutationFn: () => deleteAllAssessmentSlots(assessmentId),
+    onSuccess: (res) => {
+      toast.success(res?.message || 'All bookings deleted');
+      queryClient.invalidateQueries({ queryKey: ['assessment-slots', assessmentId] });
+      queryClient.invalidateQueries({ queryKey: ['assessment-results', assessmentId] });
+    },
+    onError: (err) => toast.error(err.response?.data?.message || 'Failed to delete all bookings'),
   });
 
   const createMutation = useMutation({
@@ -150,6 +165,16 @@ export default function StudentAllocationsPage() {
               <span className="inline-flex items-center gap-1">
                 <Clock className="h-3.5 w-3.5" /> {assessment.durationMinutes} mins
               </span>
+            )}
+            {slots.length > 0 && (
+              <button
+                onClick={() => setConfirmDeleteAll(true)}
+                disabled={deleteAllMutation.isPending}
+                className="ml-auto inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-red-600 border border-red-200 rounded-lg hover:bg-red-50 disabled:opacity-50"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                {deleteAllMutation.isPending ? 'Deleting...' : 'Delete All Bookings'}
+              </button>
             )}
           </div>
         )}
@@ -344,6 +369,19 @@ export default function StudentAllocationsPage() {
         title="Delete Booking"
         message="Are you sure you want to delete this booking? This action cannot be undone."
         confirmLabel="Delete"
+        variant="danger"
+      />
+
+      <ConfirmDialog
+        isOpen={confirmDeleteAll}
+        onClose={() => setConfirmDeleteAll(false)}
+        onConfirm={async () => {
+          setConfirmDeleteAll(false);
+          deleteAllMutation.mutate();
+        }}
+        title="Delete All Bookings"
+        message={`Are you sure you want to delete all ${slots.length} booking(s) for this assessment? This also removes their submissions, results, violations and monitoring sessions. This action cannot be undone.`}
+        confirmLabel="Delete All"
         variant="danger"
       />
     </div>

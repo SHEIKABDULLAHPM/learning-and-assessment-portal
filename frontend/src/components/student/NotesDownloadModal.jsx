@@ -34,7 +34,7 @@ export default function NotesDownloadModal({ isOpen, onClose, lesson }) {
                     href={lesson.pdfPath}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex items-center px-4 py-2.5 bg-blue-600 text-white rounded-lg hover:bg-blue-700 text-sm font-medium"
+                    className="inline-flex items-center px-4 py-2.5 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 text-sm font-medium"
                   >
                     <Download className="h-4 w-4 mr-2" /> Open in Google Drive
                   </a>
@@ -46,7 +46,7 @@ export default function NotesDownloadModal({ isOpen, onClose, lesson }) {
                 href={lesson.pdfPath}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center px-4 py-2.5 bg-blue-600 text-white rounded-lg hover:bg-blue-700 text-sm font-medium"
+                className="inline-flex items-center px-4 py-2.5 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 text-sm font-medium"
               >
                 <Download className="h-4 w-4 mr-2" /> Open Link
               </a>

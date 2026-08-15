@@ -67,7 +67,9 @@ public class User {
     @Column
     private String program;
 
-    @Column
+    // Quoted: `year` is a reserved word in H2 (and a keyword in MySQL); the
+    // backtick keeps the H2 test context (create-drop) and MySQL validate happy.
+    @Column(name = "`year`")
     private String year;
 
     @Column

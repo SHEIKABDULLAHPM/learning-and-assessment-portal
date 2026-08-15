@@ -308,7 +308,7 @@ export default function ProctoringSetupPage() {
           );
         }
       } else if (data.status === "REJECTED") {
-        toast.error("Session was rejected by faculty.");
+        toast.error("Session was rejected by instructor.");
       } else if (data.status === "TERMINATED") {
         toast.error("Session was terminated.");
         navigate("/student/assessments");
@@ -588,7 +588,7 @@ export default function ProctoringSetupPage() {
           return;
         }
         toast.success(
-          "All checks passed! Waiting for faculty approval to begin...",
+          "All checks passed! Waiting for instructor approval to begin...",
         );
         setCurrentStep(findStepIndex("ready"));
         return;
@@ -634,9 +634,9 @@ export default function ProctoringSetupPage() {
     IDENTITY_CHECK_FAILED:
       "Identity verification failed. Ensure good lighting, center your face, and retry.",
     PENDING_APPROVAL:
-      "All checks passed! Your session is pending faculty approval. Please wait...",
+      "All checks passed! Your session is pending instructor approval. Please wait...",
     APPROVED: "Session approved! Starting exam...",
-    REJECTED: "Your session was rejected by faculty.",
+    REJECTED: "Your session was rejected by instructor.",
     TERMINATED: "Your session was terminated.",
     ERROR: "Setup failed. Please check the details below and retry.",
   };
@@ -1565,7 +1565,7 @@ export default function ProctoringSetupPage() {
                 <AlertTriangle className="h-5 w-5 text-yellow-600 mt-0.5 shrink-0" />
                 <div>
                   <p className="text-sm font-medium text-yellow-800">
-                    Faculty Warning
+                    Instructor Warning
                   </p>
                   <p className="text-sm text-yellow-700 mt-1">
                     {warningMessage}

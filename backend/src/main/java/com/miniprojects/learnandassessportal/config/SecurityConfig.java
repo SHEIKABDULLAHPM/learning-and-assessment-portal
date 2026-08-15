@@ -106,6 +106,9 @@ public class SecurityConfig {
                     .requestMatchers(HttpMethod.PUT, "/api/assessments/*/result-settings").hasAnyRole("INSTRUCTOR", "ADMIN")
                     .requestMatchers(HttpMethod.POST, "/api/assessments/*/result/publish").hasAnyRole("INSTRUCTOR", "ADMIN")
                     .requestMatchers(HttpMethod.GET, "/api/assessments/*/result-settings").hasAnyRole("INSTRUCTOR", "ADMIN")
+                    // Result CSV download is role-scoped inside the service (students get
+                    // only their own result; instructors/ADMIN are owner-gated on all).
+                    .requestMatchers(HttpMethod.GET, "/api/assessments/*/results/download").authenticated()
                     .requestMatchers(HttpMethod.DELETE, "/api/assessments/**").hasAnyRole("INSTRUCTOR", "ADMIN")
                         .requestMatchers(
                             HttpMethod.POST,

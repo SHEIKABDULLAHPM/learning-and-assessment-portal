@@ -25,6 +25,8 @@ export default function AssessmentSettingsPage() {
 
   const [resultSettings, setResultSettings] = useState({
     passMarks: 100,
+    negativeMarking: 0,
+    questionCount: '',
     attemptLimit: '',
     resultVisibility: 'IMMEDIATE',
     showProctoringInfo: true,
@@ -41,6 +43,8 @@ export default function AssessmentSettingsPage() {
     if (loadedResultSettings) {
       setResultSettings({
         passMarks: loadedResultSettings.passMarks ?? 100,
+        negativeMarking: loadedResultSettings.negativeMarking ?? 0,
+        questionCount: loadedResultSettings.questionCount ?? '',
         attemptLimit: loadedResultSettings.attemptLimit ?? '',
         resultVisibility: loadedResultSettings.resultVisibility || 'IMMEDIATE',
         showProctoringInfo: loadedResultSettings.showProctoringInfo !== false,
@@ -110,6 +114,10 @@ export default function AssessmentSettingsPage() {
     e.preventDefault();
     const payload = {
       passMarks: Number(resultSettings.passMarks),
+      negativeMarking: Number(resultSettings.negativeMarking) || 0,
+      questionCount: resultSettings.questionCount === '' || resultSettings.questionCount == null
+        ? null
+        : Number(resultSettings.questionCount),
       attemptLimit: resultSettings.attemptLimit === '' || resultSettings.attemptLimit == null
         ? null
         : Number(resultSettings.attemptLimit),
@@ -301,6 +309,40 @@ export default function AssessmentSettingsPage() {
                 />
                 <p className="text-xs text-gray-500 mt-1">
                   Passing the assessment completes the course for the student.
+                </p>
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">
+                  <Target className="h-3.5 w-3.5 inline mr-1" />
+                  Negative Marking (%)
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  max="100"
+                  value={resultSettings.negativeMarking}
+                  onChange={(e) => setResultSettings({ ...resultSettings, negativeMarking: e.target.value })}
+                  className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
+                />
+                <p className="text-xs text-gray-500 mt-1">
+                  % of a question's marks deducted for each wrong MCQ answer. 0 disables it.
+                </p>
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">
+                  <ListOrdered className="h-3.5 w-3.5 inline mr-1" />
+                  Questions per Attempt
+                </label>
+                <input
+                  type="number"
+                  min="1"
+                  placeholder="All questions"
+                  value={resultSettings.questionCount}
+                  onChange={(e) => setResultSettings({ ...resultSettings, questionCount: e.target.value })}
+                  className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
+                />
+                <p className="text-xs text-gray-500 mt-1">
+                  Randomly draws this many questions per student. Leave empty to present every question.
                 </p>
               </div>
               <div>

@@ -1,14 +1,11 @@
 package com.miniprojects.learnandassessportal.security;
 
-import com.miniprojects.learnandassessportal.model.User;
-import com.miniprojects.learnandassessportal.repository.UserRepository;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
-import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
@@ -36,10 +33,7 @@ public class UploadAccessFilter extends OncePerRequestFilter {
             "^/uploads/avatars/avatar_(\\d+)_[^/]+\\.(png|jpe?g|gif|webp)$",
             Pattern.CASE_INSENSITIVE);
 
-    private final UserRepository userRepository;
-
-    public UploadAccessFilter(UserRepository userRepository) {
-        this.userRepository = userRepository;
+    public UploadAccessFilter() {
     }
 
     @Override
@@ -56,24 +50,26 @@ public class UploadAccessFilter extends OncePerRequestFilter {
         // Anonymous principal is the String "anonymousUser"; unauthenticated
         // requests flow through so Spring Security produces the standard 401.
         if (authentication == null || !authentication.isAuthenticated()
-                || authentication.getPrincipal() instanceof String
-                || !(authentication.getPrincipal() instanceof UserDetails userDetails)) {
+                || authentication.getPrincipal() instanceof String) {
             filterChain.doFilter(request, response);
             return;
         }
-        User user = userRepository.findByEmail(userDetails.getUsername()).orElse(null);
-        if (user == null) {
+        // JwtAuthenticationFilter publishes the identity claims as request
+        // attributes, avoiding a DB lookup per /uploads/... request.
+        Object roleObj = request.getAttribute("lap.authenticatedRole");
+        Object userIdObj = request.getAttribute("lap.authenticatedUserId");
+        if (roleObj == null || userIdObj == null) {
             filterChain.doFilter(request, response);
             return;
         }
+        String role = String.valueOf(roleObj);
         // Instructors and admins need to view any student's avatar.
-        if (user.getRole() == User.Role.INSTRUCTOR || user.getRole() == User.Role.ADMIN) {
+        if ("INSTRUCTOR".equals(role) || "ADMIN".equals(role)) {
             filterChain.doFilter(request, response);
             return;
         }
         Matcher matcher = AVATAR_PATH.matcher(request.getRequestURI());
-        if (matcher.matches() && user.getUserId() != null
-                && Integer.toString(user.getUserId()).equals(matcher.group(1))) {
+        if (matcher.matches() && matcher.group(1).equals(String.valueOf(userIdObj))) {
             filterChain.doFilter(request, response);
             return;
         }

@@ -5,6 +5,8 @@
 **Date:** 2026-08-14
 **Scope:** full UI → backend → API → DB analysis across Admin / Instructor / Student roles, courses, assessments, proctoring, auth/RBAC, practice, profile.
 
+> **Status update (2026-08-15):** nearly every finding below is FIXED in the current tree — C1, H1–H4, marks weighting, maxTests cap, updateQuestion, finish fast-path, result-settings lock, slots matchers, login enumeration, slot-status 400, heartbeat 45, uploads ACL, Linux wiring, and the stale `reference_embedding` / `PracticeSubmissionService` items. The remaining open item is C2 (sequential module unlock, client-side UX only). See **`document/ARCHITECTURE.md` §7** for the full verification matrix.
+
 > Every finding below was verified against source during this audit. Line numbers refer to the current working tree. Severity is CRITICAL/HIGH/MEDIUM/LOW.
 
 ---

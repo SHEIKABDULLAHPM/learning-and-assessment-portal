@@ -21,6 +21,7 @@ import java.util.stream.Collectors;
 @RequestMapping("/api/admin")
 @PreAuthorize("hasRole('ADMIN')")
 @RequiredArgsConstructor
+@org.springframework.transaction.annotation.Transactional
 public class AdminController {
 
     private final UserRepository userRepository;
@@ -360,8 +361,31 @@ public class AdminController {
         if (!categoryRepository.existsById(categoryId)) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Category not found");
         }
+        // Delete the category's types first (nulling assessment type refs and
+        // clearing instructor-type assignments), then null assessment category
+        // refs so no FK violation occurs for assessments that used this category.
+        typeRepository.findByCategory_CategoryIdOrderByDisplayOrderAsc(categoryId)
+                .forEach(type -> deleteTypeQuietly(type.getTypeId()));
+        assessmentRepository.findByCategory_CategoryId(categoryId)
+                .forEach(assessment -> {
+                    assessment.setCategory(null);
+                    assessmentRepository.save(assessment);
+                });
         categoryRepository.deleteById(categoryId);
         return ResponseEntity.ok(Map.of("message", "Category deleted"));
+    }
+
+    private void deleteTypeQuietly(Long typeId) {
+        if (typeId == null || !typeRepository.existsById(typeId)) {
+            return;
+        }
+        assessmentRepository.findByType_TypeId(typeId)
+                .forEach(assessment -> {
+                    assessment.setType(null);
+                    assessmentRepository.save(assessment);
+                });
+        instructorTypeAssignmentRepository.deleteByType_TypeId(typeId);
+        typeRepository.deleteById(typeId);
     }
 
     @GetMapping("/assessment-types")
@@ -453,7 +477,7 @@ public class AdminController {
         if (!typeRepository.existsById(typeId)) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Type not found");
         }
-        typeRepository.deleteById(typeId);
+        deleteTypeQuietly(typeId);
         return ResponseEntity.ok(Map.of("message", "Type deleted"));
     }
 

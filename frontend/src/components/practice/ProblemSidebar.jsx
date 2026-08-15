@@ -293,11 +293,20 @@ export default function ProblemSidebar({
             const platConfig = PLATFORM_CONFIG[problem.platform] || PLATFORM_CONFIG.CUSTOM;
 
             return (
-              <button
+              <div
                 key={problem.problemId}
+                role="button"
+                tabIndex={0}
                 onClick={() => setActiveProblem(problem)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    setActiveProblem(problem);
+                  }
+                }}
                 className={cn(
-                  'w-full flex items-start gap-3 px-4 py-3 text-left transition-colors border-l-2',
+                  'w-full flex items-start gap-3 px-4 py-3 text-left transition-colors border-l-2 cursor-pointer',
+                  'focus:outline-none focus-visible:bg-indigo-50/60',
                   isActive
                     ? 'bg-indigo-50/80 border-indigo-600 text-gray-900'
                     : 'border-transparent text-gray-600 hover:bg-gray-50'
@@ -345,7 +354,7 @@ export default function ProblemSidebar({
                     <ExternalLink className="h-3.5 w-3.5" />
                   </a>
                 )}
-              </button>
+              </div>
             );
           })
         )}

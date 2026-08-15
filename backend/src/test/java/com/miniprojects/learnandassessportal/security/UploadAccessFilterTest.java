@@ -1,7 +1,5 @@
 package com.miniprojects.learnandassessportal.security;
 
-import com.miniprojects.learnandassessportal.model.User;
-import com.miniprojects.learnandassessportal.repository.UserRepository;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -9,8 +7,6 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.InjectMocks;
-import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
@@ -21,7 +17,6 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.util.List;
-import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.Mockito.mock;
@@ -29,21 +24,22 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+/**
+ * The filter authorizes from the identity claims JwtAuthenticationFilter publishes
+ * as request attributes ({@code lap.authenticatedUserId}/{@code lap.authenticatedRole}),
+ * so the authenticated scenarios below set those attributes (the DB lookup was removed).
+ */
 @ExtendWith(MockitoExtension.class)
 @MockitoSettings(strictness = Strictness.LENIENT)
 class UploadAccessFilterTest {
 
-    @Mock
-    private UserRepository userRepository;
-
-    @InjectMocks
     private UploadAccessFilter filter;
-
     private HttpServletResponse response;
     private FilterChain chain;
 
     @BeforeEach
     void setUp() throws Exception {
+        filter = new UploadAccessFilter();
         response = mock(HttpServletResponse.class);
         when(response.getWriter()).thenReturn(new PrintWriter(new StringWriter()));
         chain = mock(FilterChain.class);
@@ -57,10 +53,7 @@ class UploadAccessFilterTest {
     @Test
     void studentCanReadOwnAvatar() throws Exception {
         authenticateAs(role("ROLE_STUDENT"), "student@example.com");
-        when(userRepository.findByEmail("student@example.com"))
-                .thenReturn(Optional.of(user(7, User.Role.STUDENT)));
-
-        HttpServletRequest request = get("/uploads/avatars/avatar_7_abc123.png");
+        HttpServletRequest request = get("/uploads/avatars/avatar_7_abc123.png", 7, "STUDENT");
 
         filter.doFilter(request, response, chain);
 
@@ -71,10 +64,7 @@ class UploadAccessFilterTest {
     @Test
     void studentCannotReadAnotherStudentsAvatar() throws Exception {
         authenticateAs(role("ROLE_STUDENT"), "student@example.com");
-        when(userRepository.findByEmail("student@example.com"))
-                .thenReturn(Optional.of(user(7, User.Role.STUDENT)));
-
-        HttpServletRequest request = get("/uploads/avatars/avatar_8_abc123.png");
+        HttpServletRequest request = get("/uploads/avatars/avatar_8_abc123.png", 7, "STUDENT");
 
         filter.doFilter(request, response, chain);
 
@@ -85,10 +75,7 @@ class UploadAccessFilterTest {
     @Test
     void studentCannotReadNonAvatarUpload() throws Exception {
         authenticateAs(role("ROLE_STUDENT"), "student@example.com");
-        when(userRepository.findByEmail("student@example.com"))
-                .thenReturn(Optional.of(user(7, User.Role.STUDENT)));
-
-        HttpServletRequest request = get("/uploads/misc/notes.txt");
+        HttpServletRequest request = get("/uploads/misc/notes.txt", 7, "STUDENT");
 
         filter.doFilter(request, response, chain);
 
@@ -99,10 +86,7 @@ class UploadAccessFilterTest {
     @Test
     void instructorCanReadAnyAvatar() throws Exception {
         authenticateAs(role("ROLE_INSTRUCTOR"), "instructor@example.com");
-        when(userRepository.findByEmail("instructor@example.com"))
-                .thenReturn(Optional.of(user(2, User.Role.INSTRUCTOR)));
-
-        HttpServletRequest request = get("/uploads/avatars/avatar_7_abc123.png");
+        HttpServletRequest request = get("/uploads/avatars/avatar_7_abc123.png", 2, "INSTRUCTOR");
 
         filter.doFilter(request, response, chain);
 
@@ -112,10 +96,7 @@ class UploadAccessFilterTest {
     @Test
     void adminCanReadAnyAvatar() throws Exception {
         authenticateAs(role("ROLE_ADMIN"), "admin@example.com");
-        when(userRepository.findByEmail("admin@example.com"))
-                .thenReturn(Optional.of(user(1, User.Role.ADMIN)));
-
-        HttpServletRequest request = get("/uploads/avatars/avatar_7_abc123.png");
+        HttpServletRequest request = get("/uploads/avatars/avatar_7_abc123.png", 1, "ADMIN");
 
         filter.doFilter(request, response, chain);
 
@@ -125,7 +106,7 @@ class UploadAccessFilterTest {
     @Test
     void anonymousRequestPassesThroughToSecurityChain() throws Exception {
         // No authentication in the context — the security chain answers 401.
-        HttpServletRequest request = get("/uploads/avatars/avatar_7_abc123.png");
+        HttpServletRequest request = get("/uploads/avatars/avatar_7_abc123.png", null, null);
 
         filter.doFilter(request, response, chain);
 
@@ -143,12 +124,30 @@ class UploadAccessFilterTest {
         verify(chain).doFilter(request, response);
     }
 
+    @Test
+    void studentWithoutIdentityAttributesPassesThrough() throws Exception {
+        // Authenticated but the JWT filter did not publish claims (should not happen
+        // in practice) — the filter must not crash; the security chain still applies.
+        authenticateAs(role("ROLE_STUDENT"), "student@example.com");
+        HttpServletRequest request = get("/uploads/avatars/avatar_7_abc123.png", null, null);
+
+        filter.doFilter(request, response, chain);
+
+        verify(chain).doFilter(request, response);
+    }
+
     // ─── Helpers ────────────────────────────────────────────────
 
-    private static HttpServletRequest get(String uri) {
+    private static HttpServletRequest get(String uri, Integer userId, String role) {
         HttpServletRequest request = mock(HttpServletRequest.class);
         when(request.getMethod()).thenReturn("GET");
         when(request.getRequestURI()).thenReturn(uri);
+        if (userId != null) {
+            when(request.getAttribute("lap.authenticatedUserId")).thenReturn(userId);
+        }
+        if (role != null) {
+            when(request.getAttribute("lap.authenticatedRole")).thenReturn(role);
+        }
         return request;
     }
 
@@ -161,13 +160,5 @@ class UploadAccessFilterTest {
 
     private static List<SimpleGrantedAuthority> role(String role) {
         return List.of(new SimpleGrantedAuthority(role));
-    }
-
-    private static User user(Integer userId, User.Role role) {
-        User user = new User();
-        user.setUserId(userId);
-        user.setEmail("x@example.com");
-        user.setRole(role);
-        return user;
     }
 }

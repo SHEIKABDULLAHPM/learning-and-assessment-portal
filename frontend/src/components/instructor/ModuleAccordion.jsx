@@ -55,7 +55,7 @@ export default function ModuleAccordion({
           </button>
           <button
             onClick={onQuiz}
-            className="inline-flex items-center px-2.5 py-1.5 text-xs bg-white border border-gray-200 rounded-md hover:bg-purple-50 text-purple-600 font-medium"
+            className="inline-flex items-center px-2.5 py-1.5 text-xs bg-white border border-gray-200 rounded-md hover:bg-indigo-50 text-indigo-600 font-medium"
           >
             <HelpCircle className="h-3 w-3 mr-1" /> Quiz
           </button>

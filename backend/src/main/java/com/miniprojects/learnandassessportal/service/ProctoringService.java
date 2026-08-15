@@ -250,17 +250,48 @@ public class ProctoringService {
      * Verifies the AI service is reachable before starting an AI-proctored session.
      * Throws if the service is unavailable, preventing the session from starting
      * without AI monitoring.
+     *
+     * <p>The result is cached for a few seconds so 500 students starting within the
+     * same minute share one health probe instead of firing 500 HTTP calls at the
+     * engine. A healthy result is cached for 15s; a failure is cached only 5s so
+     * recovery is picked up quickly while a down engine is still only probed 12x/min.
      */
     private void enforceAiServiceHealth() {
+        long now = System.nanoTime();
+        long sinceLastCheckMillis = (now - lastAiHealthCheckNanos) / 1_000_000L;
+        boolean cacheHealthy = aiHealthCached && lastAiHealthWasHealthy
+                && sinceLastCheckMillis < AI_HEALTH_CACHE_HEALTHY_MS;
+        boolean cacheFailure = aiHealthCached && !lastAiHealthWasHealthy
+                && sinceLastCheckMillis < AI_HEALTH_CACHE_FAILURE_MS;
+        if (cacheHealthy || cacheFailure) {
+            if (!lastAiHealthWasHealthy) {
+                throw new ResponseStatusException(
+                        HttpStatus.SERVICE_UNAVAILABLE,
+                        "AI proctoring service is currently unavailable. Please try again later or contact support.");
+            }
+            return;
+        }
         try {
             aiProctoringGateway.health();
+            aiHealthCached = true;
+            lastAiHealthWasHealthy = true;
+            lastAiHealthCheckNanos = now;
         } catch (Exception ex) {
+            aiHealthCached = true;
+            lastAiHealthWasHealthy = false;
+            lastAiHealthCheckNanos = now;
             log.error("AI service health check failed: {}", ex.getMessage());
             throw new ResponseStatusException(
                     HttpStatus.SERVICE_UNAVAILABLE,
                     "AI proctoring service is currently unavailable. Please try again later or contact support.");
         }
     }
+
+    private static final long AI_HEALTH_CACHE_HEALTHY_MS = 15_000L;
+    private static final long AI_HEALTH_CACHE_FAILURE_MS = 5_000L;
+    private volatile long lastAiHealthCheckNanos = 0L;
+    private volatile boolean aiHealthCached = false;
+    private volatile boolean lastAiHealthWasHealthy = false;
 
     @Scheduled(fixedDelay = 10000)
     @Transactional
@@ -270,7 +301,10 @@ public class ProctoringService {
                 ProctoringSession.SessionStatus.RECONNECTED);
 
         LocalDateTime now = LocalDateTime.now();
-        List<ProctoringSession> activeSessions = sessionRepository.findByStatusInOrderByStartedAtDesc(activeStatuses);
+        // Frontend heartbeats every 10s; anything heartbeated within the last 10s
+        // cannot be stale under any realistic policy, so skip loading it entirely.
+        List<ProctoringSession> activeSessions = sessionRepository.findSweepCandidates(
+                activeStatuses, now.minusSeconds(10));
 
         for (ProctoringSession session : activeSessions) {
             if (session.getLastHeartbeatAt() == null) {
@@ -301,7 +335,8 @@ public class ProctoringService {
                 ProctoringSession.SessionStatus.APPROVED);
 
         LocalDateTime now = LocalDateTime.now();
-        List<ProctoringSession> staleSessions = sessionRepository.findByStatusInOrderByStartedAtDesc(staleStatuses);
+        List<ProctoringSession> staleSessions = sessionRepository.findSweepCandidates(
+                staleStatuses, now.minusSeconds(10));
 
         for (ProctoringSession session : staleSessions) {
             if (session.getLastHeartbeatAt() == null) {
@@ -385,14 +420,22 @@ public class ProctoringService {
         int slotMinutes = assessment.getDurationMinutes() != null && assessment.getDurationMinutes() > 0
                 ? assessment.getDurationMinutes() : 60;
         LocalTime slotEnd = slotStart.plusMinutes(slotMinutes);
+        // Midnight-wrapping window (e.g. 23:00 + 60 min = 00:00): slotEnd wraps to
+        // 00:00, so "now isAfter slotEnd" is true the instant the window OPENS — a
+        // 23:00 booking could never be started. For a wrapping window only the start
+        // bound applies; the next-day slotDate query cleans the slot up after the date
+        // rolls (same rule as enforceSlotTimeOrProctoring).
+        boolean wrapsMidnight = slotEnd.isBefore(slotStart) || slotEnd.equals(slotStart);
         LocalTime now = AssessmentSlotTimeUtil.now();
-        if (now.isBefore(slotStart) || now.isAfter(slotEnd)) {
+        if (now.isBefore(slotStart) || (!wrapsMidnight && now.isAfter(slotEnd))) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN,
                     "You can only start the exam during your booked slot time ("
                             + slotStart + " - " + slotEnd + "). Current time: " + now);
         }
 
-        long remainingSlotMinutes = Duration.between(now, slotEnd).toMinutes();
+        long remainingSlotMinutes = wrapsMidnight
+                ? Duration.between(now, LocalTime.MAX).plus(Duration.ofMinutes(1)).plus(Duration.between(LocalTime.MIN, slotEnd)).toMinutes()
+                : Duration.between(now, slotEnd).toMinutes();
         int cappedDuration = Math.min(
                 slotMinutes,
                 Math.max(1, (int) remainingSlotMinutes));
@@ -405,60 +448,73 @@ public class ProctoringService {
             enforceAiServiceHealth();
         }
 
-        enforceNoRejoinAfterViolationTermination(assessment.getAssessmentId(), student.getUserId());
+        // Serialize session creation per (assessment, student). Two concurrent
+        // start requests (double-tap on "Start Exam") would otherwise both pass
+        // the no-rejoin / active-session checks inside their own transactions and
+        // each INSERT a fresh session — leaving duplicate PENDING sessions. The
+        // second caller waits until the first commits, then sees its session.
+        synchronized (sessionStartLock(assessment.getAssessmentId(), student.getUserId())) {
+            enforceNoRejoinAfterViolationTermination(assessment.getAssessmentId(), student.getUserId());
 
-        if (singleDeviceLogin) {
-            terminateAnyActiveStudentSession(assessment.getAssessmentId(), student.getUserId());
+            if (singleDeviceLogin) {
+                terminateAnyActiveStudentSession(assessment.getAssessmentId(), student.getUserId());
+            }
+
+            ProctoringSession.ApprovalStatus approvalStatus = aiEnabled
+                    ? ProctoringSession.ApprovalStatus.PENDING
+                    : ProctoringSession.ApprovalStatus.APPROVED;
+            ProctoringSession.SessionStatus sessionStatus = aiEnabled
+                    ? ProctoringSession.SessionStatus.PENDING_APPROVAL
+                    : ProctoringSession.SessionStatus.APPROVED;
+
+            ProctoringSession session = ProctoringSession.builder()
+                    .sessionId(UUID.randomUUID().toString())
+                    .assessment(assessment)
+                    .student(student)
+                    .referenceEmbedding(request.getReferenceEmbedding())
+                    .webcamReady(Boolean.TRUE.equals(request.getWebcamReady()))
+                    .screenReady(Boolean.TRUE.equals(request.getScreenReady()))
+                    .approvalStatus(approvalStatus)
+                    .status(sessionStatus)
+                    .deviceHash(safeTrim(request.getDeviceHash(), 128))
+                    .userAgent(safeTrim(request.getUserAgent(), 255))
+                    .devicePlatform(safeTrim(request.getPlatform(), 120))
+                    .screenResolution(safeTrim(request.getScreenResolution(), 80))
+                    .timezone(safeTrim(request.getTimezone(), 80))
+                    .ipAddress(safeTrim(ipAddress, 80))
+                    .policySnapshotJson(buildPolicySnapshotJson(assessment))
+                    .policyVersion(resolvePolicyVersion(assessment))
+                    .build();
+
+            if (!aiEnabled) {
+                session.setApprovedAt(LocalDateTime.now());
+                session.setLastHeartbeatAt(LocalDateTime.now());
+            }
+
+            session = sessionRepository.save(session);
+            try {
+                // Session persistence should not fail if broker delivery is temporarily
+                // unavailable.
+                publishSessionState(session, aiEnabled ? "REQUESTED" : "AUTO_APPROVED_NON_AI");
+            } catch (RuntimeException ex) {
+                log.warn("Failed to publish proctoring state for session {}: {}", session.getSessionId(), ex.getMessage());
+            }
+
+            return StartProctoringSessionResponse.builder()
+                    .sessionId(session.getSessionId())
+                    .assessmentId(assessment.getAssessmentId())
+                    .studentId(student.getUserId())
+                    .status(session.getStatus().name())
+                    .startedAt(session.getStartedAt())
+                    .remainingMinutes(cappedDuration)
+                    .build();
         }
+    }
 
-        ProctoringSession.ApprovalStatus approvalStatus = aiEnabled
-                ? ProctoringSession.ApprovalStatus.PENDING
-                : ProctoringSession.ApprovalStatus.APPROVED;
-        ProctoringSession.SessionStatus sessionStatus = aiEnabled
-                ? ProctoringSession.SessionStatus.PENDING_APPROVAL
-                : ProctoringSession.SessionStatus.APPROVED;
+    private static final ConcurrentHashMap<String, Object> SESSION_START_LOCKS = new ConcurrentHashMap<>();
 
-        ProctoringSession session = ProctoringSession.builder()
-                .sessionId(UUID.randomUUID().toString())
-                .assessment(assessment)
-                .student(student)
-                .referenceEmbedding(request.getReferenceEmbedding())
-                .webcamReady(Boolean.TRUE.equals(request.getWebcamReady()))
-                .screenReady(Boolean.TRUE.equals(request.getScreenReady()))
-                .approvalStatus(approvalStatus)
-                .status(sessionStatus)
-                .deviceHash(safeTrim(request.getDeviceHash(), 128))
-                .userAgent(safeTrim(request.getUserAgent(), 255))
-                .devicePlatform(safeTrim(request.getPlatform(), 120))
-                .screenResolution(safeTrim(request.getScreenResolution(), 80))
-                .timezone(safeTrim(request.getTimezone(), 80))
-                .ipAddress(safeTrim(ipAddress, 80))
-                .policySnapshotJson(buildPolicySnapshotJson(assessment))
-                .policyVersion(resolvePolicyVersion(assessment))
-                .build();
-
-        if (!aiEnabled) {
-            session.setApprovedAt(LocalDateTime.now());
-            session.setLastHeartbeatAt(LocalDateTime.now());
-        }
-
-        session = sessionRepository.save(session);
-        try {
-            // Session persistence should not fail if broker delivery is temporarily
-            // unavailable.
-            publishSessionState(session, aiEnabled ? "REQUESTED" : "AUTO_APPROVED_NON_AI");
-        } catch (RuntimeException ex) {
-            log.warn("Failed to publish proctoring state for session {}: {}", session.getSessionId(), ex.getMessage());
-        }
-
-        return StartProctoringSessionResponse.builder()
-                .sessionId(session.getSessionId())
-                .assessmentId(assessment.getAssessmentId())
-                .studentId(student.getUserId())
-                .status(session.getStatus().name())
-                .startedAt(session.getStartedAt())
-                .remainingMinutes(cappedDuration)
-                .build();
+    private Object sessionStartLock(Long assessmentId, Integer userId) {
+        return SESSION_START_LOCKS.computeIfAbsent(assessmentId + ":" + userId, k -> new Object());
     }
 
     @Transactional(readOnly = true)
@@ -734,7 +790,7 @@ public class ProctoringService {
         }
 
         if (session.getApprovalStatus() != ProctoringSession.ApprovalStatus.APPROVED) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Session not approved by faculty");
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Session not approved by instructor");
         }
 
         if (session.getStatus() != ProctoringSession.SessionStatus.APPROVED
@@ -845,7 +901,7 @@ public class ProctoringService {
         session.setStatus(ProctoringSession.SessionStatus.REJECTED);
         session.setRejectedBy(faculty);
         session.setRejectedAt(LocalDateTime.now());
-        session.setRejectionReason(reason == null ? "Rejected by faculty" : reason);
+        session.setRejectionReason(reason == null ? "Rejected by instructor" : reason);
         session.setSessionTokenHash(null);
         session.setSessionTokenExpiresAt(null);
         session.setSessionTokenIssuedAt(null);
@@ -1336,7 +1392,7 @@ public class ProctoringService {
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Session not found"));
 
         assertFacultyAccessToAssessment(session.getAssessment().getAssessmentId(), facultyEmail);
-        if (!ensureTwoPersonApproval(session, "TERMINATE", facultyEmail, "Faculty termination")) {
+        if (!ensureTwoPersonApproval(session, "TERMINATE", facultyEmail, "Instructor termination")) {
             return EndProctoringSessionResponse.builder()
                     .sessionId(session.getSessionId())
                     .status("PENDING_APPROVAL")
@@ -2198,7 +2254,27 @@ public class ProctoringService {
         if (!active) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Session is not in progress");
         }
+        refreshSessionTokenExpiry(session);
         return session;
+    }
+
+    /**
+     * Rolls the session-token expiry forward while the student is active. The
+     * token STRING is unchanged (client keeps the same sessionStorage value);
+     * only the server-side deadline is extended, so a student who is actively
+     * sending frames/heartbeats can never be kicked mid-exam by a 20-minute TTL.
+     * The window is extended once the deadline is less than 25% of the TTL away,
+     * so this performs a bounded number of DB writes per session.
+     */
+    private void refreshSessionTokenExpiry(ProctoringSession session) {
+        if (session.getSessionTokenExpiresAt() == null) {
+            return;
+        }
+        long remainingMillis = java.time.Duration.between(LocalDateTime.now(), session.getSessionTokenExpiresAt())
+                .toMillis();
+        if (remainingMillis < sessionTokenTtlMinutes * 60_000L / 4L) {
+            session.setSessionTokenExpiresAt(LocalDateTime.now().plusMinutes(sessionTokenTtlMinutes));
+        }
     }
 
     @Transactional
@@ -2266,6 +2342,7 @@ public class ProctoringService {
             return payload;
         }
 
+        refreshSessionTokenExpiry(session);
         session.setLastHeartbeatAt(now);
         sessionRepository.save(session);
         publishSessionState(session, "HEARTBEAT");
@@ -2504,7 +2581,9 @@ public class ProctoringService {
         }
 
         try {
-            assessmentService.finishAssessment(
+            // Run on the async executor so the docker marked-sheet evaluation
+            // (up to 120s) never blocks this caller's transaction or connection.
+            assessmentService.finishAssessmentAsync(
                     session.getAssessment().getAssessmentId(),
                     session.getStudent().getUserId());
         } catch (Exception ex) {
@@ -2666,6 +2745,14 @@ public class ProctoringService {
         payload.put("studentId", session.getStudent().getUserId());
         payload.put("studentName", session.getStudent().getFullName());
         payload.put("studentEmail", session.getStudent().getEmail());
+        // Remaining exam minutes as computed server-side (capped by slot end).
+        // Lets a refreshed exam page restore the true countdown instead of
+        // restarting from the full assessment duration. Computed only for the
+        // student-facing payloads (not the instructor monitor's hot polling
+        // path) to avoid a slot lookup per session on every monitor refresh.
+        if ("STATUS".equals(event) || "MY_ACTIVE".equals(event)) {
+            payload.put("remainingMinutes", computeRemainingMinutes(session));
+        }
         payload.put("status", session.getStatus() == null ? "UNKNOWN" : session.getStatus().name());
         payload.put("approvalStatus",
                 session.getApprovalStatus() == null ? "UNKNOWN" : session.getApprovalStatus().name());
@@ -2706,6 +2793,41 @@ public class ProctoringService {
         payload.put("policy", monitoringPolicy);
         payload.put("timestamp", LocalDateTime.now().toString());
         return payload;
+    }
+
+    /**
+     * Server-side remaining exam minutes for a session: the assessment duration
+     * minus elapsed time, additionally capped by the remaining slot window so a
+     * late-starting student cannot exceed their booked slot.
+     */
+    private long computeRemainingMinutes(ProctoringSession session) {
+        if (session == null || session.getAssessment() == null) {
+            return 0;
+        }
+        Assessment assessment = session.getAssessment();
+        int durationMinutes = assessment.getDurationMinutes() != null && assessment.getDurationMinutes() > 0
+                ? assessment.getDurationMinutes() : 60;
+        long remaining = durationMinutes;
+        if (session.getStartedAt() != null) {
+            long elapsedMinutes = Duration.between(session.getStartedAt(), LocalDateTime.now()).toMinutes();
+            remaining = durationMinutes - Math.max(0, elapsedMinutes);
+        }
+        try {
+            AssessmentSlot bookedSlot = slotRepository
+                    .findTopByAssessment_AssessmentIdAndStudent_UserIdAndSlotDateAndStatusIn(
+                            assessment.getAssessmentId(), session.getStudent().getUserId(),
+                            AssessmentSlotTimeUtil.today(),
+                            List.of(AssessmentSlot.SlotStatus.BOOKED, AssessmentSlot.SlotStatus.CONFIRMED))
+                    .orElse(null);
+            if (bookedSlot != null) {
+                LocalTime slotEnd = bookedSlot.getSlotTime().plusMinutes(durationMinutes);
+                long remainingSlotMinutes = Duration.between(AssessmentSlotTimeUtil.now(), slotEnd).toMinutes();
+                remaining = Math.min(remaining, Math.max(1, remainingSlotMinutes));
+            }
+        } catch (Exception e) {
+            log.warn("Could not compute remaining minutes for session {}: {}", session.getSessionId(), e.getMessage());
+        }
+        return Math.max(0, remaining);
     }
 
     private void publishSessionState(ProctoringSession session, String event) {

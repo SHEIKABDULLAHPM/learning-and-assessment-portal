@@ -1,3 +1,4 @@
+import { Fragment } from 'react';
 import {
   Grid3x3,
   X,
@@ -145,7 +146,7 @@ export default function QuestionNavigator({
               const prev = questions[idx - 1];
               const isSectionStart = idx === 0 || name !== sectionNameFor(prev);
               return (
-                <>
+                <Fragment key={q.questionId}>
                   {isSectionStart && (
                     <div className="col-span-4 flex items-center gap-2 mt-2 mb-0.5">
                       <span className="text-[10px] font-bold text-gray-500 uppercase tracking-wide">
@@ -158,7 +159,6 @@ export default function QuestionNavigator({
                     </div>
                   )}
                 <button
-                  key={q.questionId}
                   onClick={() => onSelect(idx)}
                   className={cn(
                     'relative h-10 rounded-xl text-xs font-bold transition-all flex items-center justify-center',
@@ -190,10 +190,9 @@ export default function QuestionNavigator({
                     <span
                       className="absolute -top-1 -left-1 h-2.5 w-2.5 rounded-full border-2 border-white shadow-sm"
                       style={{ background: EVAL_DOT_COLOR[evalStatusOf(q.questionId)] || EVAL_DOT_COLOR.NOT_STARTED }}
-                    />
-                  )}
+                    />                    )}
                 </button>
-                </>
+                </Fragment>
               );
             })}
           </div>

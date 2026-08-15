@@ -82,7 +82,7 @@ export default function InstructorDashboard() {
       to: '/instructor/assessments',
       icon: FileEdit,
       label: 'Manage Assessments',
-      desc: 'Create and configure coding assessments',
+      desc: 'Create and configure assessments',
       color: 'bg-purple-50 text-purple-700 hover:bg-purple-100',
     },
     {
@@ -98,7 +98,7 @@ export default function InstructorDashboard() {
     <div>
       <PageHeader
         variant="hero"
-        eyebrow="Faculty Workspace"
+        eyebrow="Instructor Workspace"
         icon={LayoutDashboard}
         title="Dashboard"
         subtitle="Welcome back! Here's an overview of your courses, assessments, and student activity."

@@ -3,13 +3,13 @@ import { useParams, Link } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   Trophy, CheckCircle2, XCircle, Code2, MessageSquare,
-  ArrowLeft, Star, Send, Clock, Target, FileText, Hourglass,
+  ArrowLeft, Star, Send, Clock, Target, FileText, Hourglass, Download,
   MonitorSmartphone, Globe, Server, AlertTriangle, MousePointerClick,
   Maximize, Layers, ShieldCheck, CalendarClock, Timer
 } from 'lucide-react';
 import { useAuth } from '../../hooks/useAuth';
 import {
-  getAssessmentResult, requestCodeReview, DIFFICULTY_BADGE
+  getAssessmentResult, requestCodeReview, downloadAssessmentResultsCsv, DIFFICULTY_BADGE
 } from '../../features/assessment/assessmentService';
 import { releaseAllMediaStreams } from '../../features/proctoring/mediaSessionManager';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
@@ -64,6 +64,23 @@ export default function AssessmentResultPage() {
       toast.error(err.response?.data?.message || 'Failed to submit review request');
     },
   });
+
+  const handleDownload = async () => {
+    try {
+      const blob = await downloadAssessmentResultsCsv(assessmentId, user?.userId);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `assessment-${assessmentId}-result.csv`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      toast.success('Result downloaded');
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Failed to download result');
+    }
+  };
 
   if (isLoading) {
     return <LoadingSpinner message="Loading results..." className="h-screen" />;
@@ -156,7 +173,16 @@ export default function AssessmentResultPage() {
             <ArrowLeft className="h-4 w-4 mr-1.5" /> Back to Assessments
           </Link>
           <h1 className="text-2xl font-bold text-gray-900 tracking-tight">{result.assessmentTitle}</h1>
-          <p className="text-sm text-gray-500 mt-1">Assessment Results</p>
+          <div className="flex items-center justify-between">
+            <p className="text-sm text-gray-500 mt-1">Assessment Results</p>
+            <button
+              type="button"
+              onClick={handleDownload}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium text-white bg-indigo-600 rounded-lg hover:bg-indigo-700"
+            >
+              <Download className="h-4 w-4" /> Download CSV
+            </button>
+          </div>
         </div>
       </div>
 
@@ -420,7 +446,7 @@ export default function AssessmentResultPage() {
               {result.reviewStatus === 'PENDING' && (
                 <div>
                   <p className="text-sm text-gray-600 mb-4 leading-relaxed">
-                    Congratulations on scoring 90% or above! You can request a code review from your instructor.
+                    You scored in the 90–99% range! You can request a code review from your instructor.
                   </p>
                   <textarea
                     value={comment}

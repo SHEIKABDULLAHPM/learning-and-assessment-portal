@@ -158,8 +158,9 @@ export default function LoginPage() {
           <div className="mt-6 flex justify-center">
             <GoogleLogin
               onSuccess={handleGoogleSuccess}
-              onError={() => {
-                toast.error('Google login failed');
+              onError={(error) => {
+                console.error('Google Sign-In failed to initialize:', error);
+                toast.error('Google login failed to load. Check that the Google OAuth Client ID is configured and this site\'s origin is authorized in Google Cloud Console.');
               }}
               useOneTap={GOOGLE_ONE_TAP_ENABLED}
               width="300"

@@ -3,6 +3,10 @@ services:
     image: mysql:8.0
     container_name: lap-mysql
     restart: unless-stopped
+    # Two backend instances pool up to 2 x 60 connections; MySQL's default
+    # max_connections (151) would leave almost no headroom for health checks and
+    # admin, so raise it explicitly.
+    command: --max_connections=300
     environment:
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?MYSQL_ROOT_PASSWORD is required}
       MYSQL_DATABASE: ${MYSQL_DATABASE:-learning_and_assessment_portal}
@@ -25,10 +29,20 @@ services:
 
     container_name: assessment-backend
     restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 1G
+        reservations:
+          cpus: "0.5"
+          memory: 256M
     ports:
       - "127.0.0.1:${SERVER_PORT:-8081}:${SERVER_PORT:-8081}"
     environment:
+      TZ: Asia/Kolkata
       SERVER_PORT: ${SERVER_PORT:-8081}
+      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-dev}
       SPRING_DATASOURCE_URL: ${SPRING_DATASOURCE_URL:-jdbc:mysql://mysql:3306/learning_and_assessment_portal?createDatabaseIfNotExist=true&useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC}
       SPRING_DATASOURCE_USERNAME: ${SPRING_DATASOURCE_USERNAME:-root}
       SPRING_DATASOURCE_PASSWORD: ${SPRING_DATASOURCE_PASSWORD:?SPRING_DATASOURCE_PASSWORD is required}
@@ -50,6 +64,8 @@ services:
       SERVER_FORWARD_HEADERS_STRATEGY: ${SERVER_FORWARD_HEADERS_STRATEGY:-framework}
       AUTH_ADMIN_EMAILS: ${AUTH_ADMIN_EMAILS:-}
       AUTH_ADMIN_DOMAINS: ${AUTH_ADMIN_DOMAINS:-}
+      # Only these Google account domains may sign in via Google OAuth (comma-separated).
+      AUTH_LOGIN_ALLOWED_DOMAINS: ${AUTH_LOGIN_ALLOWED_DOMAINS:-@bitsathy.ac.in}
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-${VITE_GOOGLE_CLIENT_ID:-}}
       PROCTORING_HEARTBEAT_TIMEOUT_SECONDS: ${PROCTORING_HEARTBEAT_TIMEOUT_SECONDS:-45}
       SECURITY_EVIDENCE_ENCRYPTION_KEY: ${SECURITY_EVIDENCE_ENCRYPTION_KEY:?...Set SECURITY_EVIDENCE_ENCRYPTION_KEY}
@@ -100,10 +116,11 @@ services:
     environment:
       TZ: Asia/Kolkata
       SERVER_PORT: 8081
+      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-dev}
       SPRING_DATASOURCE_URL: ${SPRING_DATASOURCE_URL:-jdbc:mysql://mysql:3306/learning_and_assessment_portal?createDatabaseIfNotExist=true&useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Kolkata}
       SPRING_DATASOURCE_USERNAME: ${SPRING_DATASOURCE_USERNAME:-root}
       SPRING_DATASOURCE_PASSWORD: ${SPRING_DATASOURCE_PASSWORD:?SPRING_DATASOURCE_PASSWORD is required}
-      SPRING_JPA_HIBERNATE_DDL_AUTO: ${SPRING_JPA_HIBERNATE_DDL_AUTO:-validate}
+      SPRING_JPA_HIBERNATE_DDL_AUTO: ${SPRING_JPA_HIBERNATE_DDL_AUTO:-update}
       APP_FILE_STORAGE_DIR: ${APP_FILE_STORAGE_DIR:-/app/uploads/}
       JUDGE0_API_URL: ${JUDGE0_API_URL:-http://judge0-server:2358}
       JUDGE0_AUTH_TOKEN: ${JUDGE0_AUTH_TOKEN:-}
@@ -121,6 +138,8 @@ services:
       SERVER_FORWARD_HEADERS_STRATEGY: ${SERVER_FORWARD_HEADERS_STRATEGY:-framework}
       AUTH_ADMIN_EMAILS: ${AUTH_ADMIN_EMAILS:-}
       AUTH_ADMIN_DOMAINS: ${AUTH_ADMIN_DOMAINS:-}
+      # Only these Google account domains may sign in via Google OAuth (comma-separated).
+      AUTH_LOGIN_ALLOWED_DOMAINS: ${AUTH_LOGIN_ALLOWED_DOMAINS:-@bitsathy.ac.in}
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-${VITE_GOOGLE_CLIENT_ID:-}}
       PROCTORING_HEARTBEAT_TIMEOUT_SECONDS: ${PROCTORING_HEARTBEAT_TIMEOUT_SECONDS:-45}
       SECURITY_EVIDENCE_ENCRYPTION_KEY: ${SECURITY_EVIDENCE_ENCRYPTION_KEY:?...Set SECURITY_EVIDENCE_ENCRYPTION_KEY}
@@ -265,7 +284,9 @@ services:
     restart: unless-stopped
     privileged: true
     ports:
-      - "2358:2358"
+      # Loopback-only: the backend reaches Judge0 over the internal network, so
+      # the host mapping exists solely for local debugging — no public exposure.
+      - "127.0.0.1:2358:2358"
     env_file:
       - judge0/judge0.conf
     volumes:

@@ -23,17 +23,27 @@ import { assetUrl } from '../lib/assets';
 import { isAiProctoringEnabled } from '../features/proctoring/proctoringPolicy';
 import useWebSocket from './useWebSocket';
 
-const CAPTURE_INTERVAL_MS = 800;
+// Bandwidth/CPU budget: 500 concurrent students each pushing webcam + screen +
+// audio frames is the dominant load on the backend and AI engine. Intervals are
+// sized so a single student stays well under the rate limits while still giving
+// the engine continuous frames. The in-flight guard already prevents interval
+// pile-up when the backend is slow.
+const CAPTURE_INTERVAL_MS = 2000;
 const HEARTBEAT_INTERVAL_MS = 10000;
-const AUDIO_ANALYSIS_INTERVAL_MS = 2000;
+const AUDIO_ANALYSIS_INTERVAL_MS = 5000;
 const FACE_CAPTURE_STABILIZE_DELAY_MS = 800;
 const FACE_CAPTURE_BEST_OF = 5;
 const FACE_CAPTURE_SAMPLE_INTERVAL_MS = 220;
 const VIOLATION_COOLDOWN_MS = 10000;
-const SCREEN_STREAM_INTERVAL_MS = 3000;
+const SCREEN_STREAM_INTERVAL_MS = 5000;
 const WEBCAM_RECONNECT_ATTEMPTS = 3;
 const WEBCAM_RECONNECT_DELAY_MS = 2000;
 const WEBCAM_WATCHDOG_INTERVAL_MS = 3000;
+// Webcam frames are downscaled to at most this width before being base64'd —
+// face detection/verification works at ~640px (the engine upsizes small faces),
+// and a 640px JPEG is ~4x smaller than a 1280px one.
+const WEBCAM_FRAME_MAX_WIDTH = 640;
+const WEBCAM_FRAME_QUALITY = 0.7;
 
 // Tracks we've already wired lifecycle handlers onto, so re-initialization never
 // stacks duplicate handlers on the same MediaStreamTrack.
@@ -245,11 +255,15 @@ export default function useProctoring({
     if (!video || !canvas || video.readyState < 2) return null;
     const track = webcamTrackRef.current;
     if (track && (track.readyState === 'ended' || track.muted)) return null;
-    canvas.width = video.videoWidth;
-    canvas.height = video.videoHeight;
+    const srcW = video.videoWidth;
+    const srcH = video.videoHeight;
+    if (!srcW || !srcH) return null;
+    const scale = Math.min(1, WEBCAM_FRAME_MAX_WIDTH / srcW);
+    canvas.width = Math.max(1, Math.round(srcW * scale));
+    canvas.height = Math.max(1, Math.round(srcH * scale));
     const ctx = canvas.getContext('2d');
-    ctx.drawImage(video, 0, 0);
-    return canvas.toDataURL('image/jpeg', 0.85).split(',')[1];
+    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+    return canvas.toDataURL('image/jpeg', WEBCAM_FRAME_QUALITY).split(',')[1];
   }, []);
 
   // Samples several frames and returns the sharpest, best-exposed one. Unlike a
@@ -573,7 +587,7 @@ track.addEventListener('unmute', () => {
         if (status === 401 || status === 403 || status === 400) {
           // Try to extract the actual rejection reason from the response body
           const body = err?.response?.data;
-          const reason = body?.rejectionReason || body?.reason || body?.message || 'Session ended by faculty';
+          const reason = body?.rejectionReason || body?.reason || body?.message || 'Session ended by instructor';
           onStatusChange?.({
             status: 'TERMINATED',
             rejectionReason: reason,

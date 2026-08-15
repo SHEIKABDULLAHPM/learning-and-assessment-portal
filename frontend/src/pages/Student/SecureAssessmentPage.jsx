@@ -158,7 +158,6 @@ export default function SecureAssessmentPage() {
   const [showFinishConfirm, setShowFinishConfirm] = useState(false);
   const [finishConfirmText, setFinishConfirmText] = useState("");
   const [mediaWarning, setMediaWarning] = useState(null);
-  const [autoSubmitCountdown, setAutoSubmitCountdown] = useState(null);
   const [violationBanner, setViolationBanner] = useState(null);
   const forcedExitHandledRef = useRef(false);
   const backNavBlockedToastAtRef = useRef(0);
@@ -398,7 +397,7 @@ export default function SecureAssessmentPage() {
         if (forcedExitHandledRef.current) return;
         forcedExitHandledRef.current = true;
         toast.success(
-          "Faculty allowed you to rejoin the assessment. Restarting your session...",
+          "Instructor allowed you to rejoin the assessment. Restarting your session...",
         );
         endProctoringSession();
         navigate(`/student/assessment/${assessmentId}/guidelines`, {
@@ -427,7 +426,7 @@ export default function SecureAssessmentPage() {
         "AUDIO_VIOLATION_DETECTED",
       ].some((t) => reason.includes(t));
       const humanReason =
-        (payload?.rejectionReason || payload?.reason || "").replace(/[_-]+/g, " ") || "terminated by faculty";
+        (payload?.rejectionReason || payload?.reason || "").replace(/[_-]+/g, " ") || "terminated by instructor";
       showBanner(
         autoSubmit
           ? `Assessment ended — ${humanReason}. Auto-submitted.`
@@ -568,6 +567,7 @@ export default function SecureAssessmentPage() {
   const [scriptAnswers, setScriptAnswers] = useState({});
   const [leftWidth, setLeftWidth] = useState(40);
   const [outputHeight, setOutputHeight] = useState(32);
+  const [linuxTerminalPct, setLinuxTerminalPct] = useState(55);
 
   // ─── Auto-save draft to localStorage (debounced) ───────────────
   const draftKey = `assessment-draft-${assessmentId}-${user?.userId}`;
@@ -1013,20 +1013,13 @@ export default function SecureAssessmentPage() {
   const handleTimeUp = () => {
     if (autoSubmitHandledRef.current || finishMutation.isPending) return;
     autoSubmitHandledRef.current = true;
-    setAutoSubmitCountdown(30);
-    toast.error("Time is up! Your assessment will be auto-submitted in 30 seconds...");
+    // Submit immediately when the timer expires. A countdown delay would land the
+    // finish request AFTER the slot window closes (the server rejects finishes
+    // past the window end), leaving the student stranded on the exam screen with
+    // a 403 while the backend's own auto-submit already completed the attempt.
+    toast.error("Time is up! Auto-submitting your assessment now...");
+    finishMutation.mutate();
   };
-
-  useEffect(() => {
-    if (autoSubmitCountdown == null) return;
-    if (autoSubmitCountdown <= 0) {
-      setAutoSubmitCountdown(null);
-      finishMutation.mutate();
-      return;
-    }
-    const t = setTimeout(() => setAutoSubmitCountdown((c) => c - 1), 1000);
-    return () => clearTimeout(t);
-  }, [autoSubmitCountdown, finishMutation]);
 
   const handleSplitDrag = useCallback((e) => {
     e.preventDefault();
@@ -1057,6 +1050,29 @@ export default function SecureAssessmentPage() {
       if (heightPx <= 0) return;
       const pct = ((editorBottom - me.clientY) / heightPx) * 100;
       setOutputHeight(Math.max(12, Math.min(60, pct)));
+    };
+    const onUp = () => {
+      document.body.style.cursor = "";
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+    };
+    document.body.style.cursor = "row-resize";
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+  }, []);
+
+  // Vertical drag handle between the Linux terminal and the answer panel — lets
+  // the student give the terminal more (or less) room while working.
+  const handleLinuxTerminalDrag = useCallback((e) => {
+    e.preventDefault();
+    const parentRect = e.currentTarget.parentElement.getBoundingClientRect();
+    const onMove = (me) => {
+      const top = parentRect.top;
+      const bottom = parentRect.bottom;
+      const heightPx = bottom - top;
+      if (heightPx <= 0) return;
+      const pct = ((me.clientY - top) / heightPx) * 100;
+      setLinuxTerminalPct(Math.max(25, Math.min(75, pct)));
     };
     const onUp = () => {
       document.body.style.cursor = "";
@@ -1542,16 +1558,6 @@ export default function SecureAssessmentPage() {
         </div>
       </header>
 
-      {autoSubmitCountdown != null && (
-        <div className="bg-red-600 text-white px-4 py-2.5 flex items-center justify-center gap-2">
-          <AlertTriangle className="h-4 w-4" />
-          <span className="text-sm font-semibold">
-            Time is up! Auto-submitting your assessment in {autoSubmitCountdown}{" "}
-            second{autoSubmitCountdown === 1 ? "" : "s"}...
-          </span>
-        </div>
-      )}
-
       {violationBanner && (
         <div
           className={cn(
@@ -1734,7 +1740,10 @@ export default function SecureAssessmentPage() {
           )}
 
           <div className="flex-1 min-h-0 overflow-hidden">
-            <AssessmentQuestionPanel question={currentQuestion} />
+            <AssessmentQuestionPanel
+              question={currentQuestion}
+              index={activeQuestionIdx + 1}
+            />
           </div>
         </div>
 
@@ -1872,7 +1881,24 @@ export default function SecureAssessmentPage() {
                     <span>{evaluateProgressMutation.data.message}</span>
                   </div>
                 )}
-              <LinuxTerminalPanel assessmentId={Number(assessmentId)} />
+              <div
+                className="shrink-0 min-h-0"
+                style={{ height: `${linuxTerminalPct}%` }}
+              >
+                <LinuxTerminalPanel
+                  assessmentId={Number(assessmentId)}
+                  fill
+                />
+              </div>
+              <div
+                className="group h-1 cursor-row-resize shrink-0 bg-gray-100 hover:bg-indigo-400/60 active:bg-indigo-500/70 transition-colors relative"
+                onMouseDown={handleLinuxTerminalDrag}
+                title="Drag to resize the terminal"
+              >
+                <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                  <div className="h-1 w-8 rounded-full bg-indigo-400" />
+                </div>
+              </div>
               <ScriptAnswerPanel
                 question={currentQuestion}
                 assessmentId={Number(assessmentId)}
@@ -2051,7 +2077,7 @@ export default function SecureAssessmentPage() {
             </button>
             <button
               onClick={() => {
-                if (autoSubmitHandledRef.current || autoSubmitCountdown != null || finishMutation.isPending) return;
+                if (autoSubmitHandledRef.current || finishMutation.isPending) return;
                 setShowFinishConfirm(false);
                 finishMutation.mutate();
               }}

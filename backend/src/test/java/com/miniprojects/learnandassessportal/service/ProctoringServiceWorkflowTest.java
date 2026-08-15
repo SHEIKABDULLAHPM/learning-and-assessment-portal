@@ -138,7 +138,7 @@ class ProctoringServiceWorkflowTest {
         );
 
         assertEquals(HttpStatus.FORBIDDEN, ex.getStatusCode());
-        assertTrue(ex.getReason().contains("Assessment has already ended due to a violation"));
+        assertTrue(ex.getReason().contains("session was ended by an instructor"));
     }
 
     @Test
@@ -213,7 +213,7 @@ class ProctoringServiceWorkflowTest {
     }
 
     @Test
-    void terminateSessionByFacultyShouldCancelActiveSlotAndBlockReattempt() {
+    void terminateSessionByFacultyShouldTerminateAndBlockReattempt() {
         Assessment assessment = assessment(305L);
         User student = student(32, "student-terminate@example.com");
         User faculty = faculty(42, "faculty-terminate@example.com");
@@ -228,14 +228,25 @@ class ProctoringServiceWorkflowTest {
         slot.setSlotIndex(1);
 
         when(userRepository.findByEmail(faculty.getEmail())).thenReturn(Optional.of(faculty));
+        when(userRepository.findByEmail(student.getEmail())).thenReturn(Optional.of(student));
         when(sessionRepository.findBySessionId(session.getSessionId())).thenReturn(Optional.of(session));
+        when(sessionRepository.findByAssessment_AssessmentIdOrderByStartedAtDesc(assessment.getAssessmentId()))
+                .thenReturn(List.of(session));
         when(slotRepository.findTopByAssessment_AssessmentIdAndStudent_UserIdOrderByBookedAtDesc(
                 assessment.getAssessmentId(), student.getUserId())).thenReturn(Optional.of(slot));
 
         proctoringService.terminateSessionByFaculty(session.getSessionId(), faculty.getEmail());
 
-        assertEquals("TERMINATED_BY_INSTRUCTOR", session.getRejectionReason());
-        assertEquals(AssessmentSlot.SlotStatus.CANCELLED, slot.getStatus());
+        // Instructor termination marks the session TERMINATED without a recorded
+        // reason; the rejoin-blocking logic treats a reason-less TERMINATED session
+        // as blocking, so the student cannot start again until the instructor grants
+        // a rejoin/reattempt. The slot itself is left untouched — Allow-Rejoin
+        // resumes the same attempt, and slot cancellation stays an explicit
+        // instructor action on the Student Allocations page.
+        assertEquals(ProctoringSession.SessionStatus.TERMINATED, session.getStatus());
+        assertEquals(null, session.getRejectionReason());
+        assertEquals(AssessmentSlot.SlotStatus.BOOKED, slot.getStatus());
+        assertTrue(proctoringService.isStudentBlockedForAssessment(assessment.getAssessmentId(), student.getEmail()));
     }
 
     @Test

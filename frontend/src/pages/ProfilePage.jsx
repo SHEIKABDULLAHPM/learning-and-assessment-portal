@@ -866,7 +866,7 @@ export default function ProfilePage() {
               <span className="text-gray-700">{label}</span>
               <input type="checkbox" checked={notifState[key]}
                 onChange={() => toggleNotif(key)}
-                className="rounded border-gray-300 text-blue-600 focus:ring-blue-500" />
+                className="rounded border-gray-300 text-indigo-600 focus:ring-indigo-500" />
             </label>
           ))}
           {notifMutation.isPending && <p className="text-xs text-gray-400">Saving...</p>}
@@ -1116,7 +1116,7 @@ export default function ProfilePage() {
 
       <ConfirmDialog isOpen={showPasswordConfirm} onClose={() => setShowPasswordConfirm(false)}
         onConfirm={async () => { setShowPasswordConfirm(false); passwordMutation.mutate({ currentPassword: passwordForm.currentPassword, newPassword: passwordForm.newPassword }); }}
-        title="Change Password" message="Are you sure you want to change your password? You'll need to use the new password on your next login."
+        title="Change Password" message="Are you sure you want to change your password? You'll need to use the new password on your next sign-in."
         confirmLabel="Change Password" variant="primary" />
 
       <ConfirmDialog isOpen={showRemoveConfirm} onClose={() => setShowRemoveConfirm(false)}

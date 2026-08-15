@@ -427,6 +427,15 @@ public class AssessmentController {
         return ResponseEntity.ok(Map.of("message", "Slot booking deleted successfully"));
     }
 
+    @DeleteMapping("/{assessmentId}/slots")
+    public ResponseEntity<?> deleteAllAssessmentSlots(
+            @PathVariable Long assessmentId,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        if (userDetails == null) throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        int deleted = assessmentService.deleteAllAssessmentSlots(assessmentId, userDetails.getUsername());
+        return ResponseEntity.ok(Map.of("message", "All slot bookings deleted successfully", "deleted", deleted));
+    }
+
     // ─── Code Execution (Student) ─────────────────────────────────
 
     @PostMapping("/run")
@@ -594,6 +603,27 @@ public class AssessmentController {
         return ResponseEntity.ok(assessmentService.getAssessmentResults(assessmentId, userDetails.getUsername()));
     }
 
+    /**
+     * CSV download of assessment results. Instructors/ADMIN (owner-gated) get
+     * every result; students get only their own (studentUserId is resolved to
+     * the caller, so they cannot download another student's result).
+     */
+    @GetMapping(value = "/{assessmentId}/results/download", produces = "text/csv")
+    public ResponseEntity<String> downloadResultsCsv(
+            @PathVariable Long assessmentId,
+            @RequestParam(required = false) Integer userId,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        if (userDetails == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        }
+        String csv = assessmentService.exportResultsCsv(assessmentId, userDetails.getUsername(), userId);
+        String filename = "assessment-" + assessmentId + "-results.csv";
+        return ResponseEntity.ok()
+                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"" + filename + "\"")
+                .contentType(MediaType.parseMediaType("text/csv"))
+                .body(csv);
+    }
+
     @GetMapping("/{assessmentId}/report")
     public ResponseEntity<AssessmentReportResponse> getStudentReport(
             @PathVariable Long assessmentId,
@@ -633,7 +663,7 @@ public class AssessmentController {
     }
 
     @GetMapping("/review/submissions")
-    public ResponseEntity<List<AssessmentResult>> getReviewableSubmissions(
+    public ResponseEntity<List<ReviewableSubmissionResponse>> getReviewableSubmissions(
             @AuthenticationPrincipal UserDetails userDetails) {
         if (userDetails == null) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");

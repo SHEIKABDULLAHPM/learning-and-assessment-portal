@@ -48,5 +48,14 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
     @Override
     public void configureClientInboundChannel(ChannelRegistration registration) {
         registration.interceptors(webSocketAuthInterceptor);
+        registration.taskExecutor().corePoolSize(2).maxPoolSize(8).queueCapacity(256);
+    }
+
+    @Override
+    public void configureClientOutboundChannel(ChannelRegistration registration) {
+        // 500 concurrent proctoring sessions can push a large volume of status
+        // frames through the broker. Give the outbound channel a dedicated pool
+        // so WS fan-out never competes with request threads.
+        registration.taskExecutor().corePoolSize(4).maxPoolSize(32).queueCapacity(1024);
     }
 }

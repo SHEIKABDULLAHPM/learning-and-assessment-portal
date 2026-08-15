@@ -1,8 +1,9 @@
 import { useParams, Link } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { Trophy, Users, Star, BarChart3, Eye, EyeOff, FileText } from 'lucide-react';
+import { Trophy, Users, Star, BarChart3, Eye, EyeOff, FileText, Download } from 'lucide-react';
 import {
-  getAssessmentResults, publishAssessmentResult, getAssessmentResultSettings
+  getAssessmentResults, publishAssessmentResult, getAssessmentResultSettings,
+  downloadAssessmentResultsCsv,
 } from '../../features/assessment/assessmentService';
 import api from '../../lib/axios';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
@@ -16,8 +17,27 @@ export default function AssessmentResultsPage() {
   const { assessmentId } = useParams();
   const queryClient = useQueryClient();
 
+  const handleDownload = async () => {
+    try {
+      const blob = await downloadAssessmentResultsCsv(assessmentId);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `assessment-${assessmentId}-results.csv`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      toast.success('Results CSV downloaded');
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Failed to download results');
+    }
+  };
+
   const { data: assessment } = useQuery({
-    queryKey: ['assessment-detail', assessmentId],
+    // Shared key with every other page that fetches GET /assessments/{id}, so
+    // invalidations (settings saves, question edits) refresh this page too.
+    queryKey: ['assessment', assessmentId],
     queryFn: async () => {
       const res = await api.get(`/assessments/${assessmentId}`);
       return res.data;
@@ -66,6 +86,16 @@ export default function AssessmentResultsPage() {
         backTo="/instructor/assessments"
         backLabel="Back to Assessments"
         subtitle={assessment?.title}
+        actions={
+          <button
+            type="button"
+            onClick={handleDownload}
+            disabled={results.length === 0}
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-sm font-medium text-white bg-indigo-600 rounded-lg hover:bg-indigo-700 disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            <Download className="h-4 w-4" /> Download CSV
+          </button>
+        }
       />
 
       {/* Summary */}

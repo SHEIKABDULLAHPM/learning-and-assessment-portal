@@ -12,6 +12,8 @@ import lombok.NoArgsConstructor;
 public class AssessmentResultSettingsResponse {
     private Long assessmentId;
     private Integer passMarks;
+    private Integer negativeMarking;
+    private Integer questionCount;
     private Integer attemptLimit;
     private String resultVisibility;   // IMMEDIATE | MANUAL
     private Boolean showProctoringInfo;

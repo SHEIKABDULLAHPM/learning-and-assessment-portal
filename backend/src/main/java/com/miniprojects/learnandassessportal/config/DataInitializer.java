@@ -28,7 +28,11 @@ public class DataInitializer {
 
     private void seedIfAbsent(UserRepository repo, PasswordEncoder encoder,
                               String email, String fullName, String password, String authId, User.Role role) {
-        if (!repo.existsByEmail(email)) {
+        // Check BOTH unique keys (email and authId): if a row was edited after
+        // seeding (e.g. its email renamed) it may already own the authId while
+        // the email looks free. Inserting then crashes on the auth_id unique
+        // index and takes the whole application down, so skip instead.
+        if (!repo.existsByEmail(email) && !repo.existsByAuthId(authId)) {
             User user = new User();
             user.setEmail(email);
             user.setFullName(fullName);
@@ -37,6 +41,8 @@ public class DataInitializer {
             user.setRole(role);
             repo.save(user);
             log.info("Seeded default {} account: {}", role, email);
+        } else {
+            log.info("Skipping default {} seed: {} (or authId {}) already present", role, email, authId);
         }
     }
 }

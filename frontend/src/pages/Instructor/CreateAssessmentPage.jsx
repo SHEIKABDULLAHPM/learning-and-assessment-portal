@@ -303,7 +303,7 @@ export default function CreateAssessmentPage() {
         title="Create Assessment"
         backTo="/instructor/assessments"
         backLabel="Back to Assessments"
-        subtitle="Set up a secure coding assessment for your course."
+        subtitle="Set up a secure assessment for your course."
       />
 
       <form onSubmit={handleSubmit} className="space-y-8">

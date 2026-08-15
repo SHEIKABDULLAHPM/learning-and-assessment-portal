@@ -55,7 +55,7 @@ export default function ResetPasswordPage() {
     <AuthLayout
       title="Choose a new password"
       subtitle={
-        <Link to="/login" className="inline-flex items-center gap-1 font-medium text-blue-600 hover:text-blue-500">
+        <Link to="/login" className="inline-flex items-center gap-1 font-medium text-indigo-600 hover:text-indigo-500">
           <ArrowLeft className="h-3.5 w-3.5" /> Back to sign in
         </Link>
       }
@@ -129,7 +129,7 @@ export default function ResetPasswordPage() {
               {submitting ? <Loader2 className="animate-spin h-4 w-4" /> : 'Reset password'}
             </button>
             <p className="text-center text-sm text-gray-500">
-              <Link to="/forgot-password" className="font-medium text-blue-600 hover:text-blue-500">
+              <Link to="/forgot-password" className="font-medium text-indigo-600 hover:text-indigo-500">
                 Request a new reset link
               </Link>
             </p>

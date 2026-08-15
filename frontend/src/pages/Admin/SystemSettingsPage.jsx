@@ -63,7 +63,7 @@ export default function SystemSettingsPage() {
                 type="checkbox"
                 checked={settings.enableSelfRegistration}
                 onChange={(e) => setSettings(s => ({ ...s, enableSelfRegistration: e.target.checked }))}
-                className="h-4 w-4 text-purple-600 rounded border-gray-300"
+                className="h-4 w-4 text-indigo-600 rounded border-gray-300"
               />
               <span className="ml-3 text-sm text-gray-700">Enable Self Registration</span>
             </label>
@@ -72,7 +72,7 @@ export default function SystemSettingsPage() {
                 type="checkbox"
                 checked={settings.enableGoogleAuth}
                 onChange={(e) => setSettings(s => ({ ...s, enableGoogleAuth: e.target.checked }))}
-                className="h-4 w-4 text-purple-600 rounded border-gray-300"
+                className="h-4 w-4 text-indigo-600 rounded border-gray-300"
               />
               <span className="ml-3 text-sm text-gray-700">Enable Google Authentication</span>
             </label>
@@ -82,7 +82,7 @@ export default function SystemSettingsPage() {
             <button
               onClick={handleSave}
               disabled={saveMutation.isPending}
-              className="px-6 py-2.5 bg-purple-600 text-white rounded-lg hover:bg-purple-700 flex items-center disabled:opacity-50"
+              className="px-6 py-2.5 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 flex items-center disabled:opacity-50"
             >
               {saveMutation.isPending ? (
                 <Loader2 className="h-4 w-4 mr-2 animate-spin" />

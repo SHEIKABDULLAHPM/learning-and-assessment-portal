@@ -28,6 +28,9 @@ public class SchemaMigrationConfig {
                 ensureColumn(jdbcTemplate, "assessments", "slot_end_date", "DATE NULL");
                 ensureColumn(jdbcTemplate, "assessments", "slot_start_hour", "INT NULL");
 
+                ensureColumn(jdbcTemplate, "assessments", "negative_marking", "INT NOT NULL DEFAULT 0");
+                ensureColumn(jdbcTemplate, "assessments", "question_count", "INT NULL");
+
                 ensureColumn(jdbcTemplate, "assessment_slots", "slot_date", "DATE NULL");
                 ensureColumn(jdbcTemplate, "assessment_slots", "slot_time", "TIME NULL");
                 ensureColumn(jdbcTemplate, "assessment_slots", "slot_index", "INT NULL");
@@ -39,13 +42,24 @@ public class SchemaMigrationConfig {
                 ensureColumn(jdbcTemplate, "refresh_tokens", "created_at", "DATETIME NULL");
                 ensureColumn(jdbcTemplate, "refresh_tokens", "revoked", "TINYINT(1) NOT NULL DEFAULT 0");
 
-                // Backfill any NULL auth_id before applying NOT NULL
-                jdbcTemplate.execute(
-                    "UPDATE Users SET auth_id = CONCAT(role, user_id) WHERE auth_id IS NULL");
-                ensureColumnNotNull(jdbcTemplate, "Users", "auth_id");
+                // Backfill any NULL auth_id before applying NOT NULL. The table is
+                // `users` (lowercase) on case-sensitive MySQL (Linux, lower_case_table_names=0)
+                // while the entity maps `Users` — metadata lookups are case-insensitive,
+                // raw SQL is not, so lowercase works on every host.
+                try {
+                    jdbcTemplate.execute(
+                        "UPDATE users SET auth_id = CONCAT(role, user_id) WHERE auth_id IS NULL");
+                } catch (Exception ex) {
+                    log.warn("Could not backfill users.auth_id: {}", ex.getMessage());
+                }
+                ensureColumnNotNull(jdbcTemplate, "users", "auth_id");
 
                 // FACULTY role has been removed; normalize legacy records.
-                jdbcTemplate.execute("UPDATE Users SET role = 'INSTRUCTOR' WHERE role = 'FACULTY'");
+                try {
+                    jdbcTemplate.execute("UPDATE users SET role = 'INSTRUCTOR' WHERE role = 'FACULTY'");
+                } catch (Exception ex) {
+                    log.warn("Could not normalize FACULTY roles: {}", ex.getMessage());
+                }
 
                 // Backfill defaults for existing data when possible
                 jdbcTemplate.execute("UPDATE assessments SET slot_start_date = DATE(scheduled_at) WHERE slot_start_date IS NULL");
@@ -66,6 +80,15 @@ public class SchemaMigrationConfig {
                         "ON r.result_id = tmp.result_id " +
                         "SET r.attempt_number = tmp.rn");
                 jdbcTemplate.execute("UPDATE assessment_results SET attempt_number = 1 WHERE attempt_number IS NULL");
+                // Cross-instance safety nets: without these unique constraints, two
+                // instances finishing the same attempt (or saving the same question
+                // answer) could both insert — producing duplicate result rows. The
+                // code paths handle DataIntegrityViolationException gracefully, so
+                // the constraint turns a silent duplicate into a clean idempotent path.
+                ensureUniqueIndex(jdbcTemplate, "assessment_results",
+                        "uq_assessment_results_attempt", "assessment_id, student_id, attempt_number");
+                ensureUniqueIndex(jdbcTemplate, "assessment_submissions",
+                        "uq_assessment_submissions_question", "assessment_id, question_id, student_id");
                 jdbcTemplate.execute("UPDATE refresh_tokens SET issued_at = NOW() WHERE issued_at IS NULL");
                 jdbcTemplate.execute("UPDATE refresh_tokens SET created_at = issued_at WHERE created_at IS NULL");
                 jdbcTemplate.execute("UPDATE refresh_tokens SET revoked = 0 WHERE revoked IS NULL");
@@ -159,5 +182,32 @@ public class SchemaMigrationConfig {
         } catch (Exception ex) {
             log.warn("Could not set NOT NULL on {}.{}: {}", table, column, ex.getMessage());
         }
+    }
+
+    private void ensureUniqueIndex(JdbcTemplate jdbcTemplate, String table, String indexName, String columns) {
+        if (indexExists(jdbcTemplate, table, indexName)) {
+            return;
+        }
+        try {
+            jdbcTemplate.execute("ALTER TABLE " + table + " ADD UNIQUE INDEX " + indexName + " (" + columns + ")");
+            log.info("Added unique index {}.{} on ({})", table, indexName, columns);
+        } catch (Exception ex) {
+            log.warn("Could not add unique index {}.{}: {}", table, indexName, ex.getMessage());
+        }
+    }
+
+    private boolean indexExists(JdbcTemplate jdbcTemplate, String table, String indexName) {
+        ConnectionCallback<Boolean> callback = (conn) -> {
+            String sql = "SELECT COUNT(*) FROM information_schema.STATISTICS " +
+                    "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND INDEX_NAME = ?";
+            try (var ps = conn.prepareStatement(sql)) {
+                ps.setString(1, table);
+                ps.setString(2, indexName);
+                try (var rs = ps.executeQuery()) {
+                    return rs.next() && rs.getInt(1) > 0;
+                }
+            }
+        };
+        return Boolean.TRUE.equals(jdbcTemplate.execute(callback));
     }
 }

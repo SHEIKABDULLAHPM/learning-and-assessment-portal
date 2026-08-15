@@ -9,6 +9,8 @@ import lombok.NoArgsConstructor;
 @AllArgsConstructor
 public class AssessmentResultSettingsRequest {
     private Integer passMarks;
+    private Integer negativeMarking;
+    private Integer questionCount;
     private Integer attemptLimit;
     private String resultVisibility;   // IMMEDIATE | MANUAL
     private Boolean showProctoringInfo;

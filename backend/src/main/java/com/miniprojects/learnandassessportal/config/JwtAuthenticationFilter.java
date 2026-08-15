@@ -88,6 +88,10 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
             authentication.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));
             SecurityContextHolder.getContext().setAuthentication(authentication);
+            // Publish identity claims as request attributes so downstream filters
+            // (UploadAccessFilter) can authorize without another DB lookup per request.
+            request.setAttribute("lap.authenticatedUserId", userId);
+            request.setAttribute("lap.authenticatedRole", role);
         }
 
         filterChain.doFilter(request, response);

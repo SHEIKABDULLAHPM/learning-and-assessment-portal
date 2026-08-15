@@ -316,7 +316,7 @@ export default function AssessmentReportPage() {
           <div className="px-6 pt-6 pb-4 border-b border-gray-100">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <h2 className="text-sm font-semibold text-gray-700 flex items-center gap-2">
-                <MonitorSmartphone className="h-4 w-4 text-purple-500" /> Proctoring Details
+                <MonitorSmartphone className="h-4 w-4 text-indigo-500" /> Proctoring Details
               </h2>
               {withEvidence > 0 && (
                 <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-indigo-50 text-indigo-600 border border-indigo-100">
@@ -471,7 +471,7 @@ export default function AssessmentReportPage() {
                                 <td className="px-3 py-2 font-mono text-gray-700 whitespace-pre-wrap max-w-40">{tc.expectedOutput || '—'}</td>
                                 <td className="px-3 py-2">
                                   {tc.hidden ? (
-                                    <span className="inline-flex px-1.5 py-0.5 rounded-full text-[10px] font-semibold bg-purple-100 text-purple-700">Hidden</span>
+                                    <span className="inline-flex px-1.5 py-0.5 rounded-full text-[10px] font-semibold bg-indigo-100 text-indigo-700">Hidden</span>
                                   ) : (
                                     <span className="inline-flex px-1.5 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-100 text-emerald-700">Visible</span>
                                   )}

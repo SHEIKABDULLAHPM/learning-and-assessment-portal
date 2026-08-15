@@ -25,7 +25,7 @@ export default function RegisterPage() {
         email: data.email,
         password: data.password,
       });
-      toast.success(response.data?.message || 'Account created! Please login.');
+      toast.success(response.data?.message || 'Account created! Please sign in.');
       navigate('/login');
     } catch (error) {
       const apiMessage = error.response?.data?.message || error.response?.data || 'Registration failed';
@@ -38,7 +38,7 @@ export default function RegisterPage() {
       title="Create your account" 
       subtitle={
         <>
-          Already have an account? <Link to="/login" className="font-medium text-blue-600 hover:text-blue-500">Sign in</Link>
+          Already have an account? <Link to="/login" className="font-medium text-indigo-600 hover:text-indigo-500">Sign in</Link>
         </>
       }
     >

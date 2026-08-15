@@ -1,14 +1,17 @@
 import { useMemo } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueries } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import {
-  BookOpen, GraduationCap, Clock, PlayCircle, ArrowRight, Sparkles, ChevronRight,
+  BookOpen, GraduationCap, Clock, PlayCircle, ArrowRight, Sparkles, ChevronRight, LayoutDashboard,
 } from 'lucide-react';
 import StatCard from '../../components/common/StatCard';
 import { buttonVariants } from '../../components/ui/Button';
+import PageHeader from '../../components/common/PageHeader';
 import { cn, getCompletedLessonsKey } from '../../lib/utils';
 import { useAuth } from '../../hooks/useAuth';
 import api from '../../lib/axios';
+
+const ACTIVE_SLOT_STATUSES = ['BOOKED', 'CONFIRMED', 'IN_PROGRESS'];
 
 export default function StudentDashboard() {
   const { user } = useAuth();
@@ -26,7 +29,29 @@ export default function StudentDashboard() {
   });
   const slotList = Array.isArray(slots) ? slots : [];
   const completedAssessments = slotList.filter(s => s.status === 'COMPLETED').length;
+  const scheduledAssessments = slotList.filter(s => ACTIVE_SLOT_STATUSES.includes(s.status)).length;
   const upcomingAssessment = slotList.find(s => ['BOOKED', 'CONFIRMED'].includes(s.status));
+
+  // The backend doesn't send a lesson count on the enrollment payload, so count
+  // each enrolled course's lessons from its modules to compute real progress.
+  const lessonCountQueries = useQueries({
+    queries: enrolledCourseIds.map((courseId) => ({
+      queryKey: ['course-lesson-count', courseId],
+      queryFn: async () => {
+        const res = await api.get(`/courses/${courseId}/modules`);
+        const modules = Array.isArray(res.data) ? res.data : [];
+        return modules.reduce((sum, m) => sum + (m.lessons?.length || 0), 0);
+      },
+      enabled: enrolledCourseIds.length > 0,
+    })),
+  });
+  const lessonCountByCourse = useMemo(() => {
+    const map = {};
+    enrolledCourseIds.forEach((id, idx) => {
+      map[id] = lessonCountQueries[idx]?.data ?? 0;
+    });
+    return map;
+  }, [enrolledCourseIds, lessonCountQueries]);
 
   // Read per-course progress from localStorage (completed lessons)
   const courseProgress = useMemo(() => {
@@ -48,30 +73,25 @@ export default function StudentDashboard() {
   const stats = [
     { label: 'Enrolled Courses', value: String(enrolledCourseIds.length), icon: BookOpen, colorSoft: 'bg-indigo-50 text-indigo-600', accent: 'from-indigo-500 to-violet-600' },
     { label: 'Assessments Completed', value: String(completedAssessments), icon: GraduationCap, colorSoft: 'bg-emerald-50 text-emerald-600', accent: 'from-emerald-500 to-teal-500' },
-    { label: 'Assessments Scheduled', value: String(slotList.length), icon: Clock, colorSoft: 'bg-amber-50 text-amber-600', accent: 'from-amber-400 to-orange-500' },
+    { label: 'Assessments Scheduled', value: String(scheduledAssessments), icon: Clock, colorSoft: 'bg-amber-50 text-amber-600', accent: 'from-amber-400 to-orange-500' },
   ];
 
   return (
     <div className="animate-fadeIn">
       {/* Welcome banner */}
-      <div className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-indigo-600 via-indigo-600 to-violet-700 p-8 mb-8 text-white shadow-lg shadow-indigo-600/25">
-        <div className="absolute -top-10 -right-10 h-48 w-48 rounded-full bg-white/10" />
-        <div className="absolute top-6 right-20 h-20 w-20 rounded-full bg-white/10" />
-        <div className="relative flex flex-col sm:flex-row sm:items-center justify-between gap-6">
-          <div>
-            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight">Welcome back!</h1>
-            <p className="mt-2 text-indigo-100 max-w-lg">
-              Here&apos;s what&apos;s happening with your learning journey today.
-            </p>
-          </div>
-          <div className="flex items-center gap-3">
-            <span className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white/15 backdrop-blur-sm text-sm font-medium">
-              <Sparkles className="h-4 w-4" />
-              Keep learning!
-            </span>
-          </div>
-        </div>
-      </div>
+      <PageHeader
+        variant="hero"
+        eyebrow="Student Workspace"
+        icon={LayoutDashboard}
+        title="Dashboard"
+        subtitle="Welcome back! Here's what's happening with your learning journey today."
+        actions={
+          <span className="inline-flex items-center gap-2 rounded-lg bg-white/15 px-4 py-2.5 text-sm font-semibold backdrop-blur-sm ring-1 ring-white/20">
+            <Sparkles className="h-4 w-4" />
+            Keep learning!
+          </span>
+        }
+      />
 
       {/* Stats Grid */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5 mb-8">
@@ -110,7 +130,7 @@ export default function StudentDashboard() {
                 {enrollmentList.slice(0, 4).map(enr => {
                   const id = enr.course?.courseId || enr.courseId;
                   const doneSet = courseProgress[id] || new Set();
-                  const total = enr.course?.lessonCount;
+                  const total = lessonCountByCourse[id] || enr.course?.lessonCount;
                   const pct = total ? Math.round((doneSet.size / total) * 100) : null;
                   const title = enr.course?.title || `Course #${id}`;
                   return (
@@ -127,7 +147,9 @@ export default function StudentDashboard() {
                               style={{ width: `${pct || 0}%` }}
                             />
                           </div>
-                          <span className="text-xs text-gray-400 font-medium">{pct != null ? `${pct}%` : 'Enrolled'}</span>
+                          <span className="text-xs text-gray-400 font-medium">
+                            {pct != null ? `${pct}%` : 'Enrolled'}
+                          </span>
                         </div>
                       </div>
                       <Link

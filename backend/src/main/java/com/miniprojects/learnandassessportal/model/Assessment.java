@@ -104,6 +104,22 @@ public class Assessment {
     @Builder.Default
     private Integer passMarks = 100;
 
+    /**
+     * % of a question's marks deducted for a WRONG MCQ answer (0 = no negative
+     * marking). Applied at finish time in scoreLatestSubmissions.
+     */
+    @Column(name = "negative_marking", nullable = false)
+    @Builder.Default
+    private Integer negativeMarking = 0;
+
+    /**
+     * Number of questions randomly drawn per student from the question bank when
+     * the exam is opened. NULL = present every question (MCQ/Linux) or the legacy
+     * 1-EASY + 1-MEDIUM draw (coding).
+     */
+    @Column(name = "question_count", nullable = true)
+    private Integer questionCount;
+
     @Column(nullable = true)
     private Integer attemptLimit;
 

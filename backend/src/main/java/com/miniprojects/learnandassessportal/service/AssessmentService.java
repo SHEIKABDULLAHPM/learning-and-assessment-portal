@@ -16,6 +16,7 @@ import com.miniprojects.learnandassessportal.dto.CodeExecutionResponse;
 import com.miniprojects.learnandassessportal.dto.CreateAssessmentRequest;
 import com.miniprojects.learnandassessportal.dto.ProctoringDetailsDto;
 import com.miniprojects.learnandassessportal.dto.ProctoringPolicyRequest;
+import com.miniprojects.learnandassessportal.dto.ReviewableSubmissionResponse;
 import com.miniprojects.learnandassessportal.dto.TestCaseRequest;
 import com.miniprojects.learnandassessportal.model.Assessment;
 import com.miniprojects.learnandassessportal.model.AssessmentCategory;
@@ -55,14 +56,18 @@ import com.miniprojects.learnandassessportal.service.AuditLogService;
 import com.miniprojects.learnandassessportal.service.Judge0Service;
 import com.miniprojects.learnandassessportal.service.ProctoringService;
 import com.miniprojects.learnandassessportal.util.AssessmentSlotTimeUtil;
+import org.apache.commons.csv.CSVFormat;
+import org.apache.commons.csv.CSVPrinter;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.StringWriter;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -83,22 +88,32 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
+import org.springframework.scheduling.annotation.Async;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.server.ResponseStatusException;
 
 @Service
 @RequiredArgsConstructor
 public class AssessmentService {
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(AssessmentService.class);
     private static final String VENUE_ONLINE = "ONLINE";
     private static final String QUESTION_NOT_FOUND = "Question not found";
     private static final String STUDENT_NOT_FOUND = "Student not found";
     private static final String RESULT_NOT_FOUND = "Result not found";
     private static final ConcurrentHashMap<String, Object> FINISH_LOCKS = new ConcurrentHashMap<>();
     private static final ConcurrentHashMap<String, Object> SUBMIT_LOCKS = new ConcurrentHashMap<>();
+    /**
+     * Grace (seconds) past the slot end during which the final submission is still
+     * accepted. The client's timer-based auto-submit fires the moment the countdown
+     * hits zero — i.e. exactly at the window end — so a small skew must not strand
+     * the student with a 403 after the attempt was already finalized server-side.
+     */
+    private static final long FINISH_GRACE_SECONDS = 300L;
     private static final String KEY_ASSESSMENT_ID = "assessmentId";
     private static final String KEY_POLICY_VERSION = "policyVersion";
     private static final String KEY_AI_PROCTORING = "aiProctoring";
@@ -182,6 +197,14 @@ public class AssessmentService {
     @Autowired
     @Lazy
     private ProctoringService proctoringService;
+    /**
+     * Bounded manual transaction used by the finish path: the 120s docker
+     * marked-sheet evaluation must never hold a pooled connection, so only the
+     * short DB commit runs inside a real transaction (see {@link #finishAssessment}).
+     */
+    @Autowired
+    @Lazy
+    private TransactionTemplate transactionTemplate;
     private final Map<String, Object> resultFinalizationLocks = new ConcurrentHashMap<String, Object>();
     private static final List<ProctoringSession.SessionStatus> POLICY_LOCK_STATUSES = List.of(ProctoringSession.SessionStatus.PENDING_APPROVAL, ProctoringSession.SessionStatus.APPROVED, ProctoringSession.SessionStatus.IN_PROGRESS, ProctoringSession.SessionStatus.RECONNECTED);
 
@@ -229,7 +252,7 @@ public class AssessmentService {
             allowedCompilers = Arrays.stream(request.getAllowedCompilers().split(",")).map(String::trim).map(String::toLowerCase).distinct().collect(Collectors.joining(","));
         }
         this.validateCompilersWithinType(type, allowedCompilers);
-        Assessment assessment = Assessment.builder().title(request.getTitle()).description(request.getDescription()).course(course).instructor(instructor).category(category).type(type).allowedCompilers(allowedCompilers).scheduledAt(request.getScheduledAt()).durationMinutes(request.getDurationMinutes()).venue(VENUE_ONLINE).totalSlots(request.getTotalSlots()).slotStartDate(request.getSlotStartDate() != null ? request.getSlotStartDate() : request.getScheduledAt().toLocalDate()).slotEndDate(request.getSlotEndDate() != null ? request.getSlotEndDate() : request.getScheduledAt().toLocalDate()).slotStartHour(request.getSlotStartHour() != null ? request.getSlotStartHour() : 9).slotEndHour(request.getSlotEndHour() != null ? request.getSlotEndHour() : 18).passMarks(request.getPassMarks() != null ? request.getPassMarks() : 100).attemptLimit(request.getAttemptLimit()).resultVisibility(this.parseResultVisibility(request.getResultVisibility())).showProctoringInfo(request.getShowProctoringInfo() != null ? request.getShowProctoringInfo() : true).showDetailedResult(request.getShowDetailedResult() != null ? request.getShowDetailedResult() : true).status(Assessment.AssessmentStatus.SCHEDULED).build();
+        Assessment assessment = Assessment.builder().title(request.getTitle()).description(request.getDescription()).course(course).instructor(instructor).category(category).type(type).allowedCompilers(allowedCompilers).scheduledAt(request.getScheduledAt()).durationMinutes(request.getDurationMinutes()).venue(VENUE_ONLINE).totalSlots(request.getTotalSlots()).slotStartDate(request.getSlotStartDate() != null ? request.getSlotStartDate() : request.getScheduledAt().toLocalDate()).slotEndDate(request.getSlotEndDate() != null ? request.getSlotEndDate() : request.getScheduledAt().toLocalDate()).slotStartHour(request.getSlotStartHour() != null ? request.getSlotStartHour() : 9).slotEndHour(request.getSlotEndHour() != null ? request.getSlotEndHour() : 18).passMarks(request.getPassMarks() != null ? request.getPassMarks() : 100).negativeMarking(request.getNegativeMarking() != null ? request.getNegativeMarking() : 0).questionCount(request.getQuestionCount()).attemptLimit(request.getAttemptLimit()).resultVisibility(this.parseResultVisibility(request.getResultVisibility())).showProctoringInfo(request.getShowProctoringInfo() != null ? request.getShowProctoringInfo() : true).showDetailedResult(request.getShowDetailedResult() != null ? request.getShowDetailedResult() : true).status(Assessment.AssessmentStatus.SCHEDULED).build();
         assessment = (Assessment)this.assessmentRepository.save(assessment);
         this.applyPolicyRequest(this.ensureDefaultProctoringPolicy(assessment), request.getProctoringPolicy());
         if (request.getQuestions() != null) {
@@ -328,21 +351,25 @@ public class AssessmentService {
                 sanitized.add(copy);
             }
         }
-        Assessment copy = Assessment.builder().assessmentId(a.getAssessmentId()).title(a.getTitle()).description(a.getDescription()).course(a.getCourse()).instructor(a.getInstructor()).category(a.getCategory()).type(a.getType()).allowedCompilers(a.getAllowedCompilers()).scheduledAt(a.getScheduledAt()).durationMinutes(a.getDurationMinutes()).venue(a.getVenue()).totalSlots(a.getTotalSlots()).slotStartDate(a.getSlotStartDate()).slotEndDate(a.getSlotEndDate()).slotStartHour(a.getSlotStartHour()).slotEndHour(a.getSlotEndHour()).bookedSlots(a.getBookedSlots()).status(a.getStatus()).createdAt(a.getCreatedAt()).proctoringPolicy(a.getProctoringPolicy()).passMarks(a.getPassMarks()).attemptLimit(a.getAttemptLimit()).resultVisibility(a.getResultVisibility()).showProctoringInfo(a.getShowProctoringInfo()).showDetailedResult(a.getShowDetailedResult()).questions(sanitized).build();
+        Assessment copy = Assessment.builder().assessmentId(a.getAssessmentId()).title(a.getTitle()).description(a.getDescription()).course(a.getCourse()).instructor(a.getInstructor()).category(a.getCategory()).type(a.getType()).allowedCompilers(a.getAllowedCompilers()).scheduledAt(a.getScheduledAt()).durationMinutes(a.getDurationMinutes()).venue(a.getVenue()).totalSlots(a.getTotalSlots()).slotStartDate(a.getSlotStartDate()).slotEndDate(a.getSlotEndDate()).slotStartHour(a.getSlotStartHour()).slotEndHour(a.getSlotEndHour()).bookedSlots(a.getBookedSlots()).status(a.getStatus()).createdAt(a.getCreatedAt()).proctoringPolicy(a.getProctoringPolicy()).passMarks(a.getPassMarks()).negativeMarking(a.getNegativeMarking()).questionCount(a.getQuestionCount()).attemptLimit(a.getAttemptLimit()).resultVisibility(a.getResultVisibility()).showProctoringInfo(a.getShowProctoringInfo()).showDetailedResult(a.getShowDetailedResult()).questions(sanitized).build();
         return copy;
     }
 
     @Transactional
     @PreAuthorize(value="hasAnyAuthority('COURSE_CREATE','COURSE_EDIT')")
     public Assessment ensureAssessmentForCourse(Integer courseId, String instructorEmail) {
+        // Instructors may only ensure/own assessments on courses assigned to them.
+        // (ADMIN bypasses via assertCourseOwner.) Guards both the existing-assessment
+        // return path (no leaking another instructor's assessment with hidden test
+        // cases) and the create path (no creating assessments on unowned courses).
+        this.authorizationPolicyService.assertCourseOwner(courseId, instructorEmail);
         Assessment existing = this.getAssessmentByCourse(courseId);
         if (existing != null) {
             return existing;
         }
         User instructor = this.authorizationPolicyService.requireUser(instructorEmail);
-        this.authorizationPolicyService.assertInstructorOrAdmin(instructor);
         Course course = (Course)this.courseRepository.findById(courseId).orElseThrow(() -> new ResponseStatusException((HttpStatusCode)HttpStatus.NOT_FOUND, "Course not found"));
-        Assessment assessment = Assessment.builder().title(course.getTitle() + " Assessment").description("Assessment for " + course.getTitle()).course(course).instructor(instructor).scheduledAt(LocalDateTime.now().plusDays(7L)).durationMinutes(60).venue(VENUE_ONLINE).totalSlots(30).slotStartDate(AssessmentSlotTimeUtil.today().plusDays(7L)).slotEndDate(AssessmentSlotTimeUtil.today().plusDays(7L)).slotStartHour(9).slotEndHour(18).status(Assessment.AssessmentStatus.DRAFT).passMarks(100).resultVisibility(Assessment.ResultVisibility.IMMEDIATE).showProctoringInfo(true).showDetailedResult(true).build();
+        Assessment assessment = Assessment.builder().title(course.getTitle() + " Assessment").description("Assessment for " + course.getTitle()).course(course).instructor(instructor).scheduledAt(LocalDateTime.now().plusDays(7L)).durationMinutes(60).venue(VENUE_ONLINE).totalSlots(30).slotStartDate(AssessmentSlotTimeUtil.today().plusDays(7L)).slotEndDate(AssessmentSlotTimeUtil.today().plusDays(7L)).slotStartHour(9).slotEndHour(18).status(Assessment.AssessmentStatus.DRAFT).passMarks(100).negativeMarking(0).resultVisibility(Assessment.ResultVisibility.IMMEDIATE).showProctoringInfo(true).showDetailedResult(true).build();
         assessment = (Assessment)this.assessmentRepository.save(assessment);
         this.ensureDefaultProctoringPolicy(assessment);
         return assessment;
@@ -367,7 +394,7 @@ public class AssessmentService {
         this.authorizationPolicyService.assertAssessmentOwner(assessmentId, instructorEmail);
         // Title/description may be edited any time, but settings that affect grading
         // must not change while sessions are active.
-        if (request.getPassMarks() != null || request.getAttemptLimit() != null || request.getResultVisibility() != null) {
+        if (request.getPassMarks() != null || request.getNegativeMarking() != null || request.getQuestionCount() != null || request.getAttemptLimit() != null || request.getResultVisibility() != null) {
             this.assertPolicyEditable(assessmentId);
         }
         Assessment assessment = this.getAssessmentById(assessmentId);
@@ -436,6 +463,18 @@ public class AssessmentService {
         }
         if (request.getPassMarks() != null) {
             assessment.setPassMarks(request.getPassMarks());
+        }
+        if (request.getNegativeMarking() != null) {
+            if (request.getNegativeMarking() < 0 || request.getNegativeMarking() > 100) {
+                throw new ResponseStatusException((HttpStatusCode)HttpStatus.BAD_REQUEST, "Negative marking must be between 0 and 100");
+            }
+            assessment.setNegativeMarking(request.getNegativeMarking());
+        }
+        if (request.getQuestionCount() != null) {
+            if (request.getQuestionCount() < 1) {
+                throw new ResponseStatusException((HttpStatusCode)HttpStatus.BAD_REQUEST, "Question count must be at least 1");
+            }
+            assessment.setQuestionCount(request.getQuestionCount());
         }
         if (request.getAttemptLimit() != null) {
             assessment.setAttemptLimit(request.getAttemptLimit());
@@ -659,21 +698,41 @@ public class AssessmentService {
     private List<AssessmentQuestion> getAssignedQuestions(Long assessmentId, Integer userId) {
         Assessment assessment = this.getAssessmentById(assessmentId);
         List<AssessmentQuestion> allQuestions = this.questionRepository.findByAssessment_AssessmentIdOrderByDifficultyAsc(assessmentId);
-        // MCQ, Mixed and Linux (script) assessments always present every question to
-        // the student — the 1-EASY + 1-MEDIUM random draw below applies ONLY to pure
-        // coding assessments.
         String kind = this.determineAssessmentKind(assessment);
-        if ("mcq".equals(kind) || "linux".equals(kind) || this.hasMcqQuestions(allQuestions)) {
-            return this.orderBySection(allQuestions);
-        }
-        List<AssessmentQuestion> easyQuestions = this.questionRepository.findByAssessment_AssessmentIdAndDifficulty(assessmentId, AssessmentQuestion.Difficulty.EASY);
-        List<AssessmentQuestion> mediumQuestions = this.questionRepository.findByAssessment_AssessmentIdAndDifficulty(assessmentId, AssessmentQuestion.Difficulty.MEDIUM);
+        boolean mcqLike = "mcq".equals(kind) || "linux".equals(kind) || this.hasMcqQuestions(allQuestions);
         ProctoringPolicy policy = this.ensureDefaultProctoringPolicy(assessment);
         boolean questionRandomizationEnabled = policy == null || Boolean.TRUE.equals(policy.getQuestionRandomizationEnabled());
+        // Per-student stable seed: the same (assessment, student) pair always gets
+        // the same draw/order, so the student exam, the scoring denominator, and the
+        // instructor report all see the exact same question set.
+        long seed = (long)userId.hashCode() + (long)assessmentId.hashCode();
+        Random random = new Random(seed);
+        // Section-ordered question bank (sections in feed/creation order).
+        List<AssessmentQuestion> base = this.orderBySection(allQuestions);
+        // Configured per-attempt question count: draw N random questions from the
+        // WHOLE bank (any assessment kind), seeded per student, sections kept grouped.
+        Integer questionCount = assessment.getQuestionCount();
+        if (questionCount != null && questionCount.intValue() > 0) {
+            List<AssessmentQuestion> pool = new ArrayList<AssessmentQuestion>(base);
+            Collections.shuffle(pool, random);
+            int n = Math.min(questionCount.intValue(), pool.size());
+            List<AssessmentQuestion> drawn = new ArrayList<AssessmentQuestion>(pool.subList(0, n));
+            return this.shuffleWithinSections(drawn, random);
+        }
+        if (mcqLike) {
+            // MCQ, Mixed and Linux (script) assessments present every question.
+            if (questionRandomizationEnabled) {
+                // Randomize the per-student question ORDER (sections stay grouped).
+                return this.shuffleWithinSections(base, random);
+            }
+            return base;
+        }
+        // Pure coding: legacy 1-EASY + 1-MEDIUM draw (seeded random pick, or the
+        // lowest-Id questions when randomization is disabled).
+        List<AssessmentQuestion> easyQuestions = this.questionRepository.findByAssessment_AssessmentIdAndDifficulty(assessmentId, AssessmentQuestion.Difficulty.EASY);
+        List<AssessmentQuestion> mediumQuestions = this.questionRepository.findByAssessment_AssessmentIdAndDifficulty(assessmentId, AssessmentQuestion.Difficulty.MEDIUM);
         ArrayList<AssessmentQuestion> assigned = new ArrayList<AssessmentQuestion>();
         if (questionRandomizationEnabled) {
-            long seed = (long)userId.hashCode() + (long)assessmentId.hashCode();
-            Random random = new Random(seed);
             if (!easyQuestions.isEmpty()) {
                 assigned.add(easyQuestions.get(random.nextInt(easyQuestions.size())));
             }
@@ -685,6 +744,33 @@ public class AssessmentService {
             mediumQuestions.stream().min(Comparator.comparing(AssessmentQuestion::getQuestionId)).ifPresent(assigned::add);
         }
         return this.orderBySection(assigned);
+    }
+
+    /**
+     * Randomizes the order of questions while keeping sections grouped (sections
+     * appear in the input order; the questions INSIDE each section are shuffled
+     * with the supplied seeded Random, so each student sees a stable personal order).
+     */
+    private List<AssessmentQuestion> shuffleWithinSections(List<AssessmentQuestion> sectionOrdered, Random random) {
+        if (sectionOrdered == null || sectionOrdered.size() < 2) return sectionOrdered;
+        List<AssessmentQuestion> out = new ArrayList<AssessmentQuestion>();
+        List<AssessmentQuestion> run = new ArrayList<AssessmentQuestion>();
+        String currentSection = null;
+        for (AssessmentQuestion q : sectionOrdered) {
+            String section = q.getSectionName() == null ? "" : q.getSectionName().trim();
+            if (currentSection != null && !section.equals(currentSection)) {
+                Collections.shuffle(run, random);
+                out.addAll(run);
+                run = new ArrayList<AssessmentQuestion>();
+            }
+            currentSection = section;
+            run.add(q);
+        }
+        if (!run.isEmpty()) {
+            Collections.shuffle(run, random);
+            out.addAll(run);
+        }
+        return out;
     }
 
     /**
@@ -812,6 +898,11 @@ public class AssessmentService {
         if (request == null || request.getSlotDate() == null || request.getSlotIndex() == null) {
             throw new ResponseStatusException((HttpStatusCode)HttpStatus.BAD_REQUEST, "slotDate and slotIndex are required");
         }
+        // Take a pessimistic write lock on the assessment row so concurrent
+        // bookings for the same assessment are serialized — eliminating the
+        // shared-gap-lock vs insert-intention deadlock between simultaneous
+        // bookers under SERIALIZABLE (which otherwise surfaced as a raw 500).
+        this.assessmentRepository.findByIdForUpdate(assessmentId).orElseThrow(() -> new ResponseStatusException((HttpStatusCode)HttpStatus.NOT_FOUND, "Assessment not found"));
         int n = capacity = assessment.getTotalSlots() != null ? assessment.getTotalSlots() : Integer.MAX_VALUE;
         if (this.slotRepository.countByAssessment_AssessmentIdAndStatusIn(assessmentId, ACTIVE_SLOT_STATUSES) >= (long)capacity) {
             throw new ResponseStatusException((HttpStatusCode)HttpStatus.CONFLICT, "All slots are full");
@@ -846,6 +937,11 @@ public class AssessmentService {
                 existing = (AssessmentSlot)this.slotRepository.save(existing);
             }
             return existing;
+        }
+        catch (org.springframework.dao.CannotAcquireLockException | org.springframework.dao.DeadlockLoserDataAccessException ex) {
+            // A transient lock conflict / deadlock between concurrent bookings.
+            // The student can simply retry; surface a clean 409 instead of a 500.
+            throw new ResponseStatusException((HttpStatusCode)HttpStatus.CONFLICT, "This slot is temporarily busy. Please try again.");
         }
         assessment.setBookedSlots((int)this.slotRepository.countByAssessment_AssessmentIdAndStatusIn(assessmentId, ACTIVE_SLOT_STATUSES));
         this.assessmentRepository.save(assessment);
@@ -1016,6 +1112,46 @@ public class AssessmentService {
         this.auditLogService.logEvent(instructorEmail, this.actorRoleFor(instructorEmail), "ASSESSMENT_SLOT", String.valueOf(slot.getSlotId()), "SLOT_DELETED", Map.of("status", statusBeforeDelete.name(), "studentId", studentId, "cascade", "submissions, results, violations, sessions"), null, null, null, "Instructor deleted an assessment slot booking and its related attempt data");
     }
 
+    /**
+     * Deletes every booking for an assessment (owner-gated). Each active session
+     * is torn down first (releasing AI engine sessions, tokens, cached frames),
+     * then all attempt-related records for the booked students are cascade-deleted
+     * and the assessment's {@code bookedSlots} counter is resynced to zero — the
+     * same rules {@link #deleteAssessmentSlot} applies per slot.
+     */
+    @Transactional
+    public int deleteAllAssessmentSlots(Long assessmentId, String instructorEmail) {
+        this.authorizationPolicyService.assertAssessmentOwner(assessmentId, instructorEmail);
+        List<AssessmentSlot> slots = this.slotRepository.findByAssessment_AssessmentIdOrderByBookedAtDesc(assessmentId);
+        if (slots.isEmpty()) {
+            return 0;
+        }
+        Map<Integer, AssessmentSlot.SlotStatus> studentStatusBefore = new HashMap<Integer, AssessmentSlot.SlotStatus>();
+        for (AssessmentSlot slot : slots) {
+            Integer studentId = slot.getStudent() != null ? slot.getStudent().getUserId() : null;
+            if (studentId == null) {
+                continue;
+            }
+            // First active slot wins for the session teardown decision.
+            studentStatusBefore.putIfAbsent(studentId, slot.getStatus());
+        }
+        for (Map.Entry<Integer, AssessmentSlot.SlotStatus> entry : studentStatusBefore.entrySet()) {
+            if (ACTIVE_SLOT_STATUSES.contains((Object)entry.getValue())) {
+                this.proctoringService.syncActiveSessionToSlotStatus(assessmentId, entry.getKey(), AssessmentSlot.SlotStatus.CANCELLED);
+            }
+            this.proctoringViolationRepository.deleteBySession_Assessment_AssessmentIdAndSession_Student_UserId(assessmentId, entry.getKey());
+            this.proctoringSessionRepository.deleteByAssessment_AssessmentIdAndStudent_UserId(assessmentId, entry.getKey());
+            this.submissionRepository.deleteByAssessment_AssessmentIdAndStudent_UserId(assessmentId, entry.getKey());
+            this.resultRepository.deleteByAssessment_AssessmentIdAndStudent_UserId(assessmentId, entry.getKey());
+        }
+        this.slotRepository.deleteAll(slots);
+        Assessment assessment = this.getAssessmentById(assessmentId);
+        assessment.setBookedSlots(0);
+        this.assessmentRepository.save(assessment);
+        this.auditLogService.logEvent(instructorEmail, this.actorRoleFor(instructorEmail), "ASSESSMENT_SLOT", String.valueOf(assessmentId), "ALL_SLOTS_DELETED", Map.of("deleted", slots.size(), "cascade", "submissions, results, violations, sessions"), null, null, null, "Instructor deleted all assessment slot bookings and their related attempt data");
+        return slots.size();
+    }
+
     /*
      * WARNING - Removed try catching itself - possible behaviour change.
      */
@@ -1042,9 +1178,11 @@ public class AssessmentService {
             ScoredSubmissions scored = scoreLatestSubmissions(assessmentId, userId, latestPerQuestion);
             double totalScore = scored.totalScore;
             double maxScore = scored.scorable;
-            double percentage = maxScore > 0.0 ? totalScore / maxScore * 100.0 : 0.0;
+            // Negative marking can push totalScore below zero — clamp the displayed
+            // percentage at 0 (the student can't score below zero on the report).
+            double percentage = maxScore > 0.0 ? Math.max(0.0, totalScore / maxScore * 100.0) : 0.0;
             long existingAttempts = this.resultRepository.countByAssessment_AssessmentIdAndStudent_UserId(assessmentId, userId);
-            AssessmentResult result = AssessmentResult.builder().assessment(assessment).student(student).attemptNumber((int)existingAttempts + 1).totalScore(totalScore).maxScore(maxScore).percentage(percentage).codeReviewEligible(percentage >= 90.0).published(assessment.getResultVisibility() == Assessment.ResultVisibility.IMMEDIATE).build();
+            AssessmentResult result = AssessmentResult.builder().assessment(assessment).student(student).attemptNumber((int)existingAttempts + 1).totalScore(totalScore).maxScore(maxScore).percentage(percentage).codeReviewEligible(isCodeReviewEligible(percentage)).published(assessment.getResultVisibility() == Assessment.ResultVisibility.IMMEDIATE).build();
             this.resultRepository.save(result);
         }
     }
@@ -1382,7 +1520,14 @@ public class AssessmentService {
             AssessmentQuestion question = this.questionRepository.findById(sub.getQuestion().getQuestionId()).orElse(null);
             String studentAnswer = sub.getSourceCode() != null ? sub.getSourceCode().trim() : "";
             boolean isCorrect = question != null && this.isMcqAnswerCorrect(question, studentAnswer);
-            sub.setScore(isCorrect ? 100.0 : 0.0);
+            // Negative marking (instructor-configured, 0-100): a WRONG MCQ answer
+            // deducts that % of the question's marks instead of scoring 0.
+            double negativeMarking = 0.0;
+            Assessment scoringAssessment = this.getAssessmentById(assessmentId);
+            if (scoringAssessment.getNegativeMarking() != null) {
+                negativeMarking = Math.max(0.0, Math.min(100.0, scoringAssessment.getNegativeMarking().doubleValue()));
+            }
+            sub.setScore(isCorrect ? 100.0 : -negativeMarking);
             sub.setTotalTestCases(1);
             sub.setTotalPassed(isCorrect ? 1 : 0);
             sub.setVisibleTestsPassed(isCorrect ? 1 : 0);
@@ -1438,8 +1583,31 @@ public class AssessmentService {
         LocalDate today = AssessmentSlotTimeUtil.today();
         LocalTime now = AssessmentSlotTimeUtil.now();
         HashSet<Long> affectedAssessmentIds = new HashSet<Long>();
-        List<AssessmentSlot> overdueActive = this.slotRepository.findByStatusInAndSlotDateBefore(ACTIVE_SLOT_STATUSES, today);
-        overdueActive.addAll(this.slotRepository.findByStatusInAndSlotDateAndSlotTimeBefore(ACTIVE_SLOT_STATUSES, today, now));
+        // Previous-day active slots are unconditionally stale.
+        List<AssessmentSlot> overdueActive = new java.util.ArrayList<>(this.slotRepository.findByStatusInAndSlotDateBefore(ACTIVE_SLOT_STATUSES, today));
+        // Today's slots are stale only once their exam WINDOW has ended — start
+        // time plus the assessment duration — not merely once they have started.
+        // Expiring by start time deleted an in-progress slot the moment the clock
+        // crossed the top of the hour (even mid-exam) and raced the timer-based
+        // auto-submit at the window end, turning its finish into a 403 and leaving
+        // the student stuck on the exam screen. The grace window keeps the final
+        // submission (which lands at/just after the window end) safe.
+        for (AssessmentSlot slot : this.slotRepository.findByStatusInAndSlotDateAndSlotTimeBefore(ACTIVE_SLOT_STATUSES, today, now)) {
+            Assessment slotAssessment = slot.getAssessment();
+            LocalTime slotEnd = slot.getSlotTime().plusMinutes(this.effectiveSlotMinutes(slotAssessment));
+            // Midnight-wrapping windows (e.g. 23:00 + 60 min = 00:00) must NOT be
+            // swept at 23:00 — slotEnd wraps to 00:00, so "now is after slotEnd" is
+            // true the instant the window OPENS. The next-day query above (slotDate
+            // before today) cleans these up once the date rolls, matching the
+            // wrapsMidnight guard in enforceSlotTimeOrProctoring.
+            boolean wrapsMidnight = slotEnd.isBefore(slot.getSlotTime()) || slotEnd.equals(slot.getSlotTime());
+            if (wrapsMidnight) {
+                continue;
+            }
+            if (AssessmentSlotTimeUtil.now().isAfter(slotEnd.plusSeconds(FINISH_GRACE_SECONDS))) {
+                overdueActive.add(slot);
+            }
+        }
         for (AssessmentSlot slot : overdueActive) {
             Long assessmentId = slot.getAssessment().getAssessmentId();
             Integer studentId = slot.getStudent().getUserId();
@@ -1490,42 +1658,34 @@ public class AssessmentService {
         return this.executeAgainstTestCases(request.getSourceCode(), request.getLanguage(), visibleTests, false);
     }
 
-    @Transactional
     public String saveMcqAnswer(Long assessmentId, Long questionId, Integer userId, String selectedOption) {
-        User student;
-        AssessmentQuestion question;
-        Assessment assessment;
-        block5: {
-            block4: {
-                assessment = this.getAssessmentById(assessmentId);
-                question = (AssessmentQuestion)this.questionRepository.findById(questionId).orElseThrow(() -> new ResponseStatusException((HttpStatusCode)HttpStatus.NOT_FOUND, QUESTION_NOT_FOUND));
-                if (question.getAssessment() == null || !question.getAssessment().getAssessmentId().equals(assessmentId)) {
-                    throw new ResponseStatusException((HttpStatusCode)HttpStatus.FORBIDDEN, "The question does not belong to the given assessment");
-                }
-                student = (User)this.userRepository.findById(userId).orElseThrow(() -> new ResponseStatusException((HttpStatusCode)HttpStatus.NOT_FOUND, STUDENT_NOT_FOUND));
-                if (!this.courseEnrollmentRepository.existsByCourse_CourseIdAndStudent_UserId(assessment.getCourse().getCourseId(), student.getUserId())) {
-                    throw new ResponseStatusException((HttpStatusCode)HttpStatus.FORBIDDEN, "Not enrolled in this course");
-                }
-                this.enforceSlotTimeOrProctoring(assessment, student.getUserId());
-                if (selectedOption == null) break block4;
-                if (!selectedOption.isBlank()) break block5;
-            }
+        Assessment assessment = this.getAssessmentById(assessmentId);
+        AssessmentQuestion question = (AssessmentQuestion)this.questionRepository.findById(questionId).orElseThrow(() -> new ResponseStatusException((HttpStatusCode)HttpStatus.NOT_FOUND, QUESTION_NOT_FOUND));
+        if (question.getAssessment() == null || !question.getAssessment().getAssessmentId().equals(assessmentId)) {
+            throw new ResponseStatusException((HttpStatusCode)HttpStatus.FORBIDDEN, "The question does not belong to the given assessment");
+        }
+        User student = (User)this.userRepository.findById(userId).orElseThrow(() -> new ResponseStatusException((HttpStatusCode)HttpStatus.NOT_FOUND, STUDENT_NOT_FOUND));
+        if (!this.courseEnrollmentRepository.existsByCourse_CourseIdAndStudent_UserId(assessment.getCourse().getCourseId(), student.getUserId())) {
+            throw new ResponseStatusException((HttpStatusCode)HttpStatus.FORBIDDEN, "Not enrolled in this course");
+        }
+        this.enforceSlotTimeOrProctoring(assessment, student.getUserId());
+        if (selectedOption == null || selectedOption.isBlank()) {
             this.submissionRepository.findByAssessment_AssessmentIdAndQuestion_QuestionIdAndStudent_UserId(assessmentId, questionId, userId).ifPresent(arg_0 -> ((AssessmentSubmissionRepository)this.submissionRepository).delete(arg_0));
             return "";
         }
         this.validateMcqSelection(question, selectedOption);
-        AssessmentSubmission submission = this.submissionRepository.findByAssessment_AssessmentIdAndQuestion_QuestionIdAndStudent_UserId(assessmentId, questionId, userId).orElse(AssessmentSubmission.builder().assessment(assessment).question(question).student(student).build());
-        submission.setSourceCode(selectedOption.trim());
-        submission.setLanguage("mcq");
-        submission.setStatus(AssessmentSubmission.SubmissionStatus.PENDING);
-        submission.setOutput(null);
-        submission.setError(null);
-        submission.setScore(0.0);
-        submission.setTotalTestCases(1);
-        submission.setTotalPassed(0);
-        submission.setVisibleTestsPassed(0);
-        submission.setHiddenTestsPassed(0);
-        this.submissionRepository.save(submission);
+        this.saveSubmissionIdempotent(assessment, question, student, sub -> {
+            sub.setSourceCode(selectedOption.trim());
+            sub.setLanguage("mcq");
+            sub.setStatus(AssessmentSubmission.SubmissionStatus.PENDING);
+            sub.setOutput(null);
+            sub.setError(null);
+            sub.setScore(0.0);
+            sub.setTotalTestCases(1);
+            sub.setTotalPassed(0);
+            sub.setVisibleTestsPassed(0);
+            sub.setHiddenTestsPassed(0);
+        });
         return selectedOption.trim();
     }
 
@@ -1564,42 +1724,56 @@ public class AssessmentService {
         }
     }
 
-    @Transactional
     public String saveScriptAnswer(Long assessmentId, Long questionId, Integer userId, String script) {
-        User student;
-        AssessmentQuestion question;
-        Assessment assessment;
-        block5: {
-            block4: {
-                assessment = this.getAssessmentById(assessmentId);
-                question = (AssessmentQuestion)this.questionRepository.findById(questionId).orElseThrow(() -> new ResponseStatusException((HttpStatusCode)HttpStatus.NOT_FOUND, QUESTION_NOT_FOUND));
-                if (question.getAssessment() == null || !question.getAssessment().getAssessmentId().equals(assessmentId)) {
-                    throw new ResponseStatusException((HttpStatusCode)HttpStatus.FORBIDDEN, "The question does not belong to the given assessment");
-                }
-                student = (User)this.userRepository.findById(userId).orElseThrow(() -> new ResponseStatusException((HttpStatusCode)HttpStatus.NOT_FOUND, STUDENT_NOT_FOUND));
-                if (!this.courseEnrollmentRepository.existsByCourse_CourseIdAndStudent_UserId(assessment.getCourse().getCourseId(), student.getUserId())) {
-                    throw new ResponseStatusException((HttpStatusCode)HttpStatus.FORBIDDEN, "Not enrolled in this course");
-                }
-                this.enforceSlotTimeOrProctoring(assessment, student.getUserId());
-                if (script == null) break block4;
-                if (!script.isBlank()) break block5;
-            }
+        Assessment assessment = this.getAssessmentById(assessmentId);
+        AssessmentQuestion question = (AssessmentQuestion)this.questionRepository.findById(questionId).orElseThrow(() -> new ResponseStatusException((HttpStatusCode)HttpStatus.NOT_FOUND, QUESTION_NOT_FOUND));
+        if (question.getAssessment() == null || !question.getAssessment().getAssessmentId().equals(assessmentId)) {
+            throw new ResponseStatusException((HttpStatusCode)HttpStatus.FORBIDDEN, "The question does not belong to the given assessment");
+        }
+        User student = (User)this.userRepository.findById(userId).orElseThrow(() -> new ResponseStatusException((HttpStatusCode)HttpStatus.NOT_FOUND, STUDENT_NOT_FOUND));
+        if (!this.courseEnrollmentRepository.existsByCourse_CourseIdAndStudent_UserId(assessment.getCourse().getCourseId(), student.getUserId())) {
+            throw new ResponseStatusException((HttpStatusCode)HttpStatus.FORBIDDEN, "Not enrolled in this course");
+        }
+        this.enforceSlotTimeOrProctoring(assessment, student.getUserId());
+        if (script == null || script.isBlank()) {
             this.submissionRepository.findByAssessment_AssessmentIdAndQuestion_QuestionIdAndStudent_UserId(assessmentId, questionId, userId).ifPresent(arg_0 -> ((AssessmentSubmissionRepository)this.submissionRepository).delete(arg_0));
             return "";
         }
-        AssessmentSubmission submission = this.submissionRepository.findByAssessment_AssessmentIdAndQuestion_QuestionIdAndStudent_UserId(assessmentId, questionId, userId).orElse(AssessmentSubmission.builder().assessment(assessment).question(question).student(student).build());
-        submission.setSourceCode(script);
-        submission.setLanguage("script");
-        submission.setStatus(AssessmentSubmission.SubmissionStatus.PENDING);
-        submission.setOutput(null);
-        submission.setError(null);
-        submission.setScore(0.0);
-        submission.setTotalTestCases(0);
-        submission.setTotalPassed(0);
-        submission.setVisibleTestsPassed(0);
-        submission.setHiddenTestsPassed(0);
-        this.submissionRepository.save(submission);
+        this.saveSubmissionIdempotent(assessment, question, student, sub -> {
+            sub.setSourceCode(script);
+            sub.setLanguage("script");
+            sub.setStatus(AssessmentSubmission.SubmissionStatus.PENDING);
+            sub.setOutput(null);
+            sub.setError(null);
+            sub.setScore(0.0);
+            sub.setTotalTestCases(0);
+            sub.setTotalPassed(0);
+            sub.setVisibleTestsPassed(0);
+            sub.setHiddenTestsPassed(0);
+        });
         return script;
+    }
+
+    /**
+     * Find-or-create + save a submission, racing-proofed against the
+     * UNIQUE (assessment_id, question_id, student_id) constraint. A concurrent
+     * save from the same student (e.g. auto-save debounce overlapping an explicit
+     * click, or a double-tap) makes the INSERT fail; we then reload the winner
+     * and apply the update on top of it — so a duplicate never 500s and the
+     * latest write always wins. Deliberately NOT @Transactional: each statement
+     * auto-commits, and the failed INSERT rolls back cleanly before the fallback.
+     */
+    private void saveSubmissionIdempotent(Assessment assessment, AssessmentQuestion question, User student,
+            java.util.function.Consumer<AssessmentSubmission> mutator) {
+        AssessmentSubmission submission = this.submissionRepository.findByAssessment_AssessmentIdAndQuestion_QuestionIdAndStudent_UserId(assessment.getAssessmentId(), question.getQuestionId(), student.getUserId()).orElse(AssessmentSubmission.builder().assessment(assessment).question(question).student(student).build());
+        mutator.accept(submission);
+        try {
+            this.submissionRepository.saveAndFlush(submission);
+        } catch (DataIntegrityViolationException e) {
+            AssessmentSubmission existing = this.submissionRepository.findByAssessment_AssessmentIdAndQuestion_QuestionIdAndStudent_UserId(assessment.getAssessmentId(), question.getQuestionId(), student.getUserId()).orElseThrow(() -> e);
+            mutator.accept(existing);
+            this.submissionRepository.saveAndFlush(existing);
+        }
     }
 
     /**
@@ -1840,31 +2014,42 @@ public class AssessmentService {
     }
 
     /*
-     * WARNING - Removed try catching itself - possible behaviour change.
+     * Two-phase finish so the (potentially 120s) Linux marked-sheet evaluation
+     * never holds a pooled DB connection — with 500 concurrent finishes a
+     * single-transaction finish would exhaust the Hikari pool and deadlock on
+     * the shared assessment.booked_slots dirty-check row. Phase A grades/scores
+     * OUTSIDE any transaction (each save auto-commits); Phase B commits the
+     * result atomically via TransactionTemplate. The attempt-limit check runs in
+     * BOTH phases: the DB unique constraint (assessment_id, student_id,
+     * attempt_number) is the cross-instance backstop for double-finishes.
      */
-    @Transactional
     public AssessmentResultResponse finishAssessment(Long assessmentId, Integer userId) {
-        Object finishLock;
         Assessment assessment = this.getAssessmentById(assessmentId);
         User student = (User)this.userRepository.findById(userId).orElseThrow(() -> new ResponseStatusException((HttpStatusCode)HttpStatus.NOT_FOUND, STUDENT_NOT_FOUND));
-        this.enforceSlotTimeOrProctoring(assessment, userId);
-        Object object = finishLock = FINISH_LOCKS.computeIfAbsent(assessmentId + ":" + userId, k -> new Object());
-        synchronized (object) {
-            boolean passed;
-            AssessmentResult existingResult;
-            boolean alreadyFinished = this.slotRepository.findTopByAssessment_AssessmentIdAndStudent_UserIdOrderByBookedAtDesc(assessmentId, userId).filter(slot -> slot.getStatus() == AssessmentSlot.SlotStatus.COMPLETED).isPresent();
-            if (alreadyFinished && (existingResult = (AssessmentResult)this.resultRepository.findTopByAssessment_AssessmentIdAndStudent_UserIdOrderByAttemptNumberDesc(assessmentId, userId).orElse(null)) != null) {
+        Object finishLock = FINISH_LOCKS.computeIfAbsent(assessmentId + ":" + userId, k -> new Object());
+        synchronized (finishLock) {
+            AssessmentResult existingResult = (AssessmentResult)this.resultRepository.findTopByAssessment_AssessmentIdAndStudent_UserIdOrderByAttemptNumberDesc(assessmentId, userId).orElse(null);
+            boolean alreadyFinished = existingResult != null && this.slotRepository.findTopByAssessment_AssessmentIdAndStudent_UserIdOrderByBookedAtDesc(assessmentId, userId).filter(slot -> slot.getStatus() == AssessmentSlot.SlotStatus.COMPLETED).isPresent();
+            if (alreadyFinished) {
                 return this.buildResultResponse(existingResult, assessment, this.buildQuestionDetails(assessmentId, userId));
             }
+            // The timer-based auto-submit lands a moment AFTER the slot window
+            // closes (the countdown hit zero exactly at the window end). Rejecting
+            // it with a 403 left the student stuck on the exam screen while the
+            // backend's own sweep already finalized the attempt. Allow the final
+            // submission within a short grace window past the slot end; everything
+            // else (questions, run/submit, late finishes) still enforces the window.
+            this.enforceSlotTimeOrProctoring(assessment, userId, FINISH_GRACE_SECONDS);
             List<AssessmentSubmission> submissions = this.submissionRepository.findByAssessment_AssessmentIdAndStudent_UserIdOrderBySubmittedAtDesc(assessmentId, userId);
             LinkedHashMap<Long, AssessmentSubmission> latestPerQuestion = new LinkedHashMap<Long, AssessmentSubmission>();
             for (AssessmentSubmission sub : submissions) {
                 latestPerQuestion.putIfAbsent(sub.getQuestion().getQuestionId(), sub);
             }
-            // Auto-score Linux script answers from the assessment's marked sheet
-            // while the student's container is still available (best-effort). The
-            // marked sheet evaluates the FINAL container state, so every question
-            // gets a PASSED/FAILED/PARTIAL outcome and is counted in the percentage.
+            // Phase A — auto-score Linux script answers from the assessment's
+            // marked sheet while the student's container is still available
+            // (best-effort). The marked sheet evaluates the FINAL container state,
+            // so every question gets a PASSED/FAILED/PARTIAL outcome. Deliberately
+            // OUTSIDE any DB transaction (docker exec may take up to 120s).
             this.evaluateLinuxMarkedSheet(assessment, student, latestPerQuestion);
             // Re-score MCQs + compute totals via the shared helper (same rules as the
             // slot-finalization path).
@@ -1872,42 +2057,72 @@ public class AssessmentService {
             double totalScore = scored.totalScore;
             double maxScore = scored.scorable;
             ArrayList<AssessmentResultResponse.QuestionSubmissionDetail> details = this.buildQuestionDetails(assessmentId, userId);
-            double percentage = maxScore > 0.0 ? totalScore / maxScore * 100.0 : 0.0;
-            boolean codeReviewEligible = percentage >= 90.0;
+            // Negative marking can push totalScore below zero — clamp the displayed
+            // percentage at 0 (the student can't score below zero on the report).
+            double percentage = maxScore > 0.0 ? Math.max(0.0, totalScore / maxScore * 100.0) : 0.0;
+            boolean codeReviewEligible = isCodeReviewEligible(percentage);
             Integer attemptLimit = assessment.getAttemptLimit();
             long existingAttempts = this.resultRepository.countByAssessment_AssessmentIdAndStudent_UserId(assessmentId, userId);
             if (attemptLimit != null && existingAttempts >= (long)attemptLimit.intValue()) {
                 throw new ResponseStatusException((HttpStatusCode)HttpStatus.FORBIDDEN, "Attempt limit reached. You have used all " + attemptLimit + " allowed attempt(s).");
             }
-            this.slotRepository.findTopByAssessment_AssessmentIdAndStudent_UserIdOrderByBookedAtDesc(assessmentId, userId).ifPresent(slot -> {
-                slot.setStatus(AssessmentSlot.SlotStatus.COMPLETED);
-                this.slotRepository.save(slot);
-                assessment.setBookedSlots((int)this.slotRepository.countByAssessment_AssessmentIdAndStatusIn(assessmentId, ACTIVE_SLOT_STATUSES));
-            });
-            // Close the student's proctoring session cleanly in the SAME transaction.
-            // Previously the session stayed IN_PROGRESS until the client's follow-up
-            // /sessions/{id}/end call, so a slow finish/navigation race let the
-            // heartbeat watchdog terminate it as INACTIVITY_TIMEOUT — recording a
-            // bogus HIGH violation for a legitimate finish. syncActiveSessionToSlotStatus
-            // completes/terminates the session WITHOUT creating a violation.
-            this.proctoringService.syncActiveSessionToSlotStatus(assessmentId, userId, AssessmentSlot.SlotStatus.COMPLETED);
-            AssessmentResult result = AssessmentResult.builder().assessment(assessment).student(student).attemptNumber((int)existingAttempts + 1).published(assessment.getResultVisibility() == Assessment.ResultVisibility.IMMEDIATE).build();
-            result.setTotalScore(totalScore);
-            result.setMaxScore(maxScore);
-            result.setPercentage(percentage);
-            result.setCodeReviewEligible(codeReviewEligible);
-            this.resultRepository.save(result);
-            boolean bl = passed = percentage >= (double)(assessment.getPassMarks() != null ? assessment.getPassMarks() : 100);
-            if (passed) {
-                this.courseEnrollmentRepository.findByCourse_CourseIdAndStudent_UserId(assessment.getCourse().getCourseId(), userId).ifPresent(enrollment -> {
-                    if (!Boolean.TRUE.equals(enrollment.getCompleted())) {
-                        enrollment.setCompleted(true);
-                        enrollment.setCompletedAt(LocalDateTime.now());
-                        this.courseEnrollmentRepository.save(enrollment);
-                    }
+            int attemptNumber = (int)existingAttempts + 1;
+            // Phase B — atomic commit.
+            return this.transactionTemplate.execute(status -> {
+                if (attemptLimit != null && this.resultRepository.countByAssessment_AssessmentIdAndStudent_UserId(assessmentId, userId) >= (long)attemptLimit.intValue()) {
+                    throw new ResponseStatusException((HttpStatusCode)HttpStatus.FORBIDDEN, "Attempt limit reached. You have used all " + attemptLimit + " allowed attempt(s).");
+                }
+                this.slotRepository.findTopByAssessment_AssessmentIdAndStudent_UserIdOrderByBookedAtDesc(assessmentId, userId).ifPresent(slot -> {
+                    slot.setStatus(AssessmentSlot.SlotStatus.COMPLETED);
+                    this.slotRepository.save(slot);
+                    assessment.setBookedSlots((int)this.slotRepository.countByAssessment_AssessmentIdAndStatusIn(assessmentId, ACTIVE_SLOT_STATUSES));
                 });
-            }
-            return this.buildResultResponse(result, assessment, details);
+                // Close the student's proctoring session cleanly in the SAME transaction.
+                // Previously the session stayed IN_PROGRESS until the client's follow-up
+                // /sessions/{id}/end call, so a slow finish/navigation race let the
+                // heartbeat watchdog terminate it as INACTIVITY_TIMEOUT — recording a
+                // bogus HIGH violation for a legitimate finish. syncActiveSessionToSlotStatus
+                // completes/terminates the session WITHOUT creating a violation.
+                this.proctoringService.syncActiveSessionToSlotStatus(assessmentId, userId, AssessmentSlot.SlotStatus.COMPLETED);
+                AssessmentResult result = AssessmentResult.builder().assessment(assessment).student(student).attemptNumber(attemptNumber).published(assessment.getResultVisibility() == Assessment.ResultVisibility.IMMEDIATE).build();
+                result.setTotalScore(totalScore);
+                result.setMaxScore(maxScore);
+                result.setPercentage(percentage);
+                result.setCodeReviewEligible(codeReviewEligible);
+                try {
+                    this.resultRepository.saveAndFlush(result);
+                } catch (DataIntegrityViolationException e) {
+                    // Cross-instance double-finish race: a result for this attempt
+                    // already exists (unique (assessment, student, attempt_number)).
+                    // Reuse the persisted row instead of surfacing a raw 500.
+                    result = (AssessmentResult)this.resultRepository.findTopByAssessment_AssessmentIdAndStudent_UserIdOrderByAttemptNumberDesc(assessmentId, userId).orElseThrow(() -> e);
+                }
+                boolean passed = percentage >= (double)(assessment.getPassMarks() != null ? assessment.getPassMarks() : 100);
+                if (passed) {
+                    this.courseEnrollmentRepository.findByCourse_CourseIdAndStudent_UserId(assessment.getCourse().getCourseId(), userId).ifPresent(enrollment -> {
+                        if (!Boolean.TRUE.equals(enrollment.getCompleted())) {
+                            enrollment.setCompleted(true);
+                            enrollment.setCompletedAt(LocalDateTime.now());
+                            this.courseEnrollmentRepository.save(enrollment);
+                        }
+                    });
+                }
+                return this.buildResultResponse(result, assessment, details);
+            });
+        }
+    }
+
+    /**
+     * Fire-and-forget finish used by the proctoring auto-submit path (e.g.
+     * INACTIVITY_TIMEOUT termination). Runs on the async executor so a slow
+     * docker marked-sheet evaluation never blocks the caller's transaction.
+     */
+    @Async
+    public void finishAssessmentAsync(Long assessmentId, Integer userId) {
+        try {
+            this.finishAssessment(assessmentId, userId);
+        } catch (Exception ex) {
+            log.warn("Async auto-submit failed for assessment {} student {}: {}", assessmentId, userId, ex.toString());
         }
     }
 
@@ -2052,6 +2267,51 @@ public class AssessmentService {
         return this.resultRepository.findByAssessment_AssessmentIdOrderByPercentageDesc(assessmentId);
     }
 
+    /**
+     * Exports an assessment's results as CSV text. Owner-gated for instructors
+     * (all results) or student-scoped for a student's own single result.
+     */
+    public String exportResultsCsv(Long assessmentId, String requesterEmail, Integer studentUserId) {
+        User requester = this.userRepository.findByEmail(requesterEmail)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "User not found"));
+        List<AssessmentResult> results;
+        if (requester.getRole() == User.Role.STUDENT) {
+            if (studentUserId == null || !studentUserId.equals(requester.getUserId())) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Students may only download their own result");
+            }
+            results = this.resultRepository.findByAssessment_AssessmentIdAndStudent_UserIdOrderByAttemptNumberDesc(assessmentId, studentUserId);
+        } else {
+            this.authorizationPolicyService.assertAssessmentOwner(assessmentId, requesterEmail);
+            results = this.resultRepository.findByAssessment_AssessmentIdOrderByPercentageDesc(assessmentId);
+        }
+        Assessment assessment = this.getAssessmentById(assessmentId);
+        try {
+            StringWriter out = new StringWriter();
+            CSVPrinter printer = new CSVPrinter(out, CSVFormat.DEFAULT.builder()
+                    .setHeader("Assessment", "Student Name", "Student Email", "Attempt", "Total Score", "Max Score", "Percentage (%)", "Passed", "Code Review Eligible", "Review Status", "Published", "Completed At")
+                    .build());
+            for (AssessmentResult r : results) {
+                printer.printRecord(
+                        assessment.getTitle(),
+                        r.getStudent() != null ? r.getStudent().getFullName() : "",
+                        r.getStudent() != null ? r.getStudent().getEmail() : "",
+                        r.getAttemptNumber(),
+                        r.getTotalScore() == null ? "" : r.getTotalScore(),
+                        r.getMaxScore() == null ? "" : r.getMaxScore(),
+                        r.getPercentage() == null ? "" : r.getPercentage(),
+                        r.getPercentage() != null && assessment.getPassMarks() != null && r.getPercentage() >= assessment.getPassMarks(),
+                        Boolean.TRUE.equals(r.getCodeReviewEligible()),
+                        r.getReviewStatus() == null ? "" : r.getReviewStatus().name(),
+                        Boolean.TRUE.equals(r.getPublished()),
+                        r.getCompletedAt() == null ? "" : r.getCompletedAt().toString());
+            }
+            printer.flush();
+            return out.toString();
+        } catch (IOException e) {
+            throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "Failed to generate CSV export");
+        }
+    }
+
     public AssessmentResultSettingsResponse getResultSettings(Long assessmentId) {
         Assessment assessment = this.getAssessmentById(assessmentId);
         return this.buildResultSettings(assessment);
@@ -2064,7 +2324,7 @@ public class AssessmentService {
 
     private AssessmentResultSettingsResponse buildResultSettings(Assessment assessment) {
         Long assessmentId = assessment.getAssessmentId();
-        return AssessmentResultSettingsResponse.builder().assessmentId(assessmentId).passMarks(assessment.getPassMarks()).attemptLimit(assessment.getAttemptLimit()).resultVisibility(assessment.getResultVisibility().name()).showProctoringInfo(assessment.getShowProctoringInfo()).showDetailedResult(assessment.getShowDetailedResult()).build();
+        return AssessmentResultSettingsResponse.builder().assessmentId(assessmentId).passMarks(assessment.getPassMarks()).negativeMarking(assessment.getNegativeMarking()).questionCount(assessment.getQuestionCount()).attemptLimit(assessment.getAttemptLimit()).resultVisibility(assessment.getResultVisibility().name()).showProctoringInfo(assessment.getShowProctoringInfo()).showDetailedResult(assessment.getShowDetailedResult()).build();
     }
 
     @Transactional
@@ -2080,6 +2340,18 @@ public class AssessmentService {
                 throw new ResponseStatusException((HttpStatusCode)HttpStatus.BAD_REQUEST, "Pass marks must be between 0 and 100");
             }
             assessment.setPassMarks(request.getPassMarks());
+        }
+        if (request.getNegativeMarking() != null) {
+            if (request.getNegativeMarking() < 0 || request.getNegativeMarking() > 100) {
+                throw new ResponseStatusException((HttpStatusCode)HttpStatus.BAD_REQUEST, "Negative marking must be between 0 and 100");
+            }
+            assessment.setNegativeMarking(request.getNegativeMarking());
+        }
+        if (request.getQuestionCount() != null) {
+            if (request.getQuestionCount() < 1) {
+                throw new ResponseStatusException((HttpStatusCode)HttpStatus.BAD_REQUEST, "Question count must be at least 1");
+            }
+            assessment.setQuestionCount(request.getQuestionCount());
         }
         if (request.getAttemptLimit() != null) {
             if (request.getAttemptLimit() < 1) {
@@ -2109,14 +2381,27 @@ public class AssessmentService {
         return (AssessmentResult)this.resultRepository.save(result);
     }
 
+    /**
+     * Code review eligibility rule: score must be at least 90% AND below 99%.
+     * A perfect (or near-perfect) result has no room for meaningful review.
+     *  89.99 -> not eligible, 90-98.99 -> eligible, 99+ -> not eligible.
+     */
+    private static boolean isCodeReviewEligible(double percentage) {
+        return percentage >= 90.0 && percentage < 99.0;
+    }
+
     @Transactional
     public AssessmentResult submitCodeReviewRequest(Long resultId, String studentEmail, String studentComment) {
         AssessmentResult result = (AssessmentResult)this.resultRepository.findById(resultId).orElseThrow(() -> new ResponseStatusException((HttpStatusCode)HttpStatus.NOT_FOUND, RESULT_NOT_FOUND));
         if (result.getStudent() == null || !studentEmail.equalsIgnoreCase(result.getStudent().getEmail())) {
             throw new ResponseStatusException((HttpStatusCode)HttpStatus.FORBIDDEN, "You can only request a review on your own result");
         }
-        if (!result.getCodeReviewEligible().booleanValue()) {
-            throw new ResponseStatusException((HttpStatusCode)HttpStatus.FORBIDDEN, "Score must be >= 90% for code review");
+        // Live eligibility recomputed from the score: 90 <= score < 99. The stored
+        // flag predates the 90-99 rule, so a stale eligible=true on a 99-100% result
+        // (or eligible=false on a 90-98.99% result) must not be trusted.
+        double pct = result.getPercentage() == null ? 0.0 : result.getPercentage();
+        if (!isCodeReviewEligible(pct) || !Boolean.TRUE.equals(result.getCodeReviewEligible())) {
+            throw new ResponseStatusException((HttpStatusCode)HttpStatus.FORBIDDEN, "Code review is available for scores of 90% and above, up to 99%");
         }
         result.setStudentComment(studentComment);
         result.setReviewStatus(AssessmentResult.ReviewStatus.REVIEW_REQUESTED);
@@ -2134,8 +2419,27 @@ public class AssessmentService {
     }
 
     @PreAuthorize(value="hasAuthority('ASSESSMENT_REVIEW')")
-    public List<AssessmentResult> getReviewableSubmissions(String instructorEmail) {
-        return this.resultRepository.findByAssessment_Instructor_EmailOrderByCompletedAtDesc(instructorEmail).stream().filter(r -> r.getCodeReviewEligible() != false && r.getReviewStatus() != AssessmentResult.ReviewStatus.PENDING).toList();
+    public List<ReviewableSubmissionResponse> getReviewableSubmissions(String instructorEmail) {
+        List<AssessmentResult> results = this.resultRepository.findByAssessment_Instructor_EmailOrderByCompletedAtDesc(instructorEmail).stream()
+                .filter(r -> isCodeReviewEligible(r.getPercentage() == null ? 0.0 : r.getPercentage()))
+                .filter(r -> r.getReviewStatus() != AssessmentResult.ReviewStatus.PENDING)
+                .toList();
+        return results.stream().map(this::toReviewableSubmissionResponse).toList();
+    }
+
+    private ReviewableSubmissionResponse toReviewableSubmissionResponse(AssessmentResult result) {
+        User student = result.getStudent();
+        Assessment assessment = result.getAssessment();
+        List<AssessmentSubmission> submissions = this.submissionRepository.findByAssessment_AssessmentIdAndStudent_UserIdOrderBySubmittedAtDesc(assessment.getAssessmentId(), student.getUserId());
+        LinkedHashMap<Long, AssessmentSubmission> latestPerQuestion = new LinkedHashMap<Long, AssessmentSubmission>();
+        for (AssessmentSubmission sub : submissions) {
+            latestPerQuestion.putIfAbsent(sub.getQuestion().getQuestionId(), sub);
+        }
+        List<ReviewableSubmissionResponse.ReviewQuestionSubmission> submissionDetails = new ArrayList<ReviewableSubmissionResponse.ReviewQuestionSubmission>();
+        for (AssessmentSubmission sub : latestPerQuestion.values()) {
+            submissionDetails.add(ReviewableSubmissionResponse.ReviewQuestionSubmission.builder().questionId(sub.getQuestion().getQuestionId()).questionTitle(sub.getQuestion().getTitle()).language(sub.getLanguage()).sourceCode(sub.getSourceCode()).totalTestCases(sub.getTotalTestCases()).totalPassed(sub.getTotalPassed()).build());
+        }
+        return ReviewableSubmissionResponse.builder().resultId(result.getResultId()).totalScore(result.getTotalScore()).maxScore(result.getMaxScore()).percentage(result.getPercentage()).reviewStatus(result.getReviewStatus() == null ? AssessmentResult.ReviewStatus.PENDING.name() : result.getReviewStatus().name()).studentComment(result.getStudentComment()).instructorFeedback(result.getInstructorFeedback()).completedAt(result.getCompletedAt() == null ? null : result.getCompletedAt().toString()).assessmentId(assessment.getAssessmentId()).assessmentTitle(assessment.getTitle()).studentUserId(student.getUserId()).studentName(student.getFullName()).studentEmail(student.getEmail()).submissions(submissionDetails).build();
     }
 
     @Transactional(readOnly = true)
@@ -2744,6 +3048,10 @@ public class AssessmentService {
     }
 
     private void enforceSlotTimeOrProctoring(Assessment assessment, Integer userId) {
+        this.enforceSlotTimeOrProctoring(assessment, userId, 0L);
+    }
+
+    private void enforceSlotTimeOrProctoring(Assessment assessment, Integer userId, long graceSeconds) {
         boolean wrapsMidnight;
         List<AssessmentSlot.SlotStatus> activeStatuses = List.of(AssessmentSlot.SlotStatus.BOOKED, AssessmentSlot.SlotStatus.CONFIRMED, AssessmentSlot.SlotStatus.IN_PROGRESS);
         AssessmentSlot slot = this.slotRepository.findTopByAssessment_AssessmentIdAndStudent_UserIdAndSlotDateAndStatusIn(assessment.getAssessmentId(), userId, AssessmentSlotTimeUtil.today(), activeStatuses).orElse(null);
@@ -2760,7 +3068,7 @@ public class AssessmentService {
         }
         LocalTime slotEnd = slot.getSlotTime().plusMinutes(this.effectiveSlotMinutes(assessment));
         boolean bl = wrapsMidnight = slotEnd.isBefore(slot.getSlotTime()) || slotEnd.equals(slot.getSlotTime());
-        if (!wrapsMidnight && AssessmentSlotTimeUtil.now().isAfter(slotEnd)) {
+        if (!wrapsMidnight && AssessmentSlotTimeUtil.now().isAfter(slotEnd.plusSeconds(graceSeconds))) {
             slot.setStatus(AssessmentSlot.SlotStatus.COMPLETED);
             this.slotRepository.save(slot);
             throw new ResponseStatusException((HttpStatusCode)HttpStatus.FORBIDDEN, "Exam slot has ended. Submission is closed.");

@@ -19,6 +19,18 @@ export default function ExamTimer({
 }) {
   const [secondsLeft, setSecondsLeft] = useState(durationMinutes * 60);
   const warningsFiredRef = useRef({ low: false, critical: false });
+  const appliedDurationRef = useRef(durationMinutes);
+
+  // Re-sync the countdown when the authoritative duration arrives after mount
+  // (e.g. the server-capped remaining time resolves from the session status),
+  // so a refresh or late-resolving value cannot silently restart the timer.
+  useEffect(() => {
+    if (appliedDurationRef.current !== durationMinutes) {
+      appliedDurationRef.current = durationMinutes;
+      warningsFiredRef.current = { low: false, critical: false };
+      setSecondsLeft(durationMinutes * 60);
+    }
+  }, [durationMinutes]);
 
   useEffect(() => {
     if (secondsLeft <= 0) {

@@ -112,7 +112,7 @@ export default function EnrollmentManagementPage() {
           </div>
           <button
             onClick={handleEnroll}
-            className="px-4 py-2 bg-purple-600 text-white rounded-lg hover:bg-purple-700 flex items-center"
+            className="px-4 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 flex items-center"
           >
             <UserPlus className="h-4 w-4 mr-2" /> Enroll
           </button>
