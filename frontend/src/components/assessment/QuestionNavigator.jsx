@@ -14,7 +14,22 @@ import { cn } from '../../lib/utils';
  * QuestionNavigator – slide-in palette showing per-question status:
  * current / answered / bookmarked / reviewed / not-answered, with a legend
  * and overall progress.
+ *
+ * `statusByQuestion` (optional) is a Map<questionId, {status}> used to paint a
+ * small auto-graded task-status dot on Linux assessment questions — Passed /
+ * Failed / Partial / In Progress / Not Started — without changing any other
+ * behavior.
  */
+const EVAL_DOT_COLOR = {
+  PASSED: "#10b981",
+  PARTIAL: "#f59e0b",
+  FAILED: "#ef4444",
+  PENDING: "#818cf8",
+  RUNNING: "#818cf8",
+  ERROR: "#818cf8",
+  NOT_STARTED: "#cbd5e1",
+};
+
 export default function QuestionNavigator({
   open,
   onClose,
@@ -25,7 +40,14 @@ export default function QuestionNavigator({
   bookmarkSet,
   reviewSet,
   assessmentTypeName,
+  statusByQuestion = null,
 }) {
+  const evalStatusOf = (qid) => {
+    if (!statusByQuestion) return null;
+    const entry = statusByQuestion.get(qid);
+    return entry?.status ? String(entry.status).toUpperCase() : "NOT_STARTED";
+  };
+
   const answeredCount = questions.filter((q) =>
     answeredSet.has(q.questionId),
   ).length;
@@ -164,6 +186,12 @@ export default function QuestionNavigator({
                   {status === 'answered-bookmarked' && (
                     <Star className="absolute -top-1 -right-1 h-3.5 w-3.5 text-amber-500 fill-amber-500" />
                   )}
+                  {statusByQuestion && (
+                    <span
+                      className="absolute -top-1 -left-1 h-2.5 w-2.5 rounded-full border-2 border-white shadow-sm"
+                      style={{ background: EVAL_DOT_COLOR[evalStatusOf(q.questionId)] || EVAL_DOT_COLOR.NOT_STARTED }}
+                    />
+                  )}
                 </button>
                 </>
               );
@@ -187,6 +215,28 @@ export default function QuestionNavigator({
                 {label}
               </div>
             ))}
+            {statusByQuestion && (
+              <div className="mt-3 pt-3 border-t border-gray-100 space-y-2">
+                <p className="text-[11px] font-semibold text-gray-400 uppercase tracking-wide mb-2">
+                  Auto-graded task status
+                </p>
+                {[
+                  { color: EVAL_DOT_COLOR.PASSED, label: 'Passed' },
+                  { color: EVAL_DOT_COLOR.PARTIAL, label: 'Partial' },
+                  { color: EVAL_DOT_COLOR.FAILED, label: 'Failed' },
+                  { color: EVAL_DOT_COLOR.PENDING, label: 'In Progress' },
+                  { color: EVAL_DOT_COLOR.NOT_STARTED, label: 'Not Started' },
+                ].map(({ color, label }) => (
+                  <div key={label} className="flex items-center gap-2.5 text-xs text-gray-600">
+                    <span
+                      className="h-2.5 w-2.5 rounded-full border-2 border-white shadow-sm"
+                      style={{ background: color }}
+                    />
+                    {label}
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         </div>
 

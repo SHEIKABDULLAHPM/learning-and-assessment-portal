@@ -16,18 +16,11 @@ export default function AuthProvider({ children }) {
     try {
       const res = await api.get('/auth/me');
       setUser(res.data);
-    } catch (err) {
-      // On expired access token, try one refresh cycle before clearing session.
-      if (err?.response?.status === 401) {
-        try {
-          await api.post('/auth/refresh');
-          const retried = await api.get('/auth/me');
-          setUser(retried.data);
-          return;
-        } catch {
-          // no-op; user will be cleared below
-        }
-      }
+    } catch {
+      // The axios interceptor already retries once through /auth/refresh and
+      // re-runs the original request when the access token is expired but the
+      // refresh token is still valid. By the time control lands here the refresh
+      // cycle failed, so there is no valid session to restore.
       setUser(null);
       queryClient.clear(); // no valid session: drop any cached data from a prior user
     } finally {

@@ -9,6 +9,7 @@ import com.miniprojects.learnandassessportal.model.User;
 import com.miniprojects.learnandassessportal.repository.UserRepository;
 import com.miniprojects.learnandassessportal.service.QuizService;
 import com.miniprojects.learnandassessportal.service.QuizUploadService;
+import com.miniprojects.learnandassessportal.security.AuthorizationPolicyService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.HttpStatus;
@@ -33,6 +34,9 @@ public class QuizController {
 
     @Autowired
     private UserRepository userRepository;
+
+    @Autowired
+    private AuthorizationPolicyService authorizationPolicyService;
 
     /**
      * Bulk upload quiz questions from a CSV file.
@@ -179,6 +183,9 @@ public class QuizController {
             @AuthenticationPrincipal UserDetails userDetails) {
         Integer resolvedUserId = resolveStudentId(userDetails, submission.getUserId());
         submission.setUserId(resolvedUserId);
+        // Enforce enrollment + sequential module unlock server-side (client gating is
+        // not enough) so a student cannot submit a locked/foreign module's quiz.
+        authorizationPolicyService.assertModuleAccess(moduleId, userDetails.getUsername());
         QuizResultResponse result = quizService.evaluateAndSaveAttempt(moduleId, quizId, submission);
         return ResponseEntity.ok(result);
     }

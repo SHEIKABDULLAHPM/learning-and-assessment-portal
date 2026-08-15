@@ -58,12 +58,12 @@ YOLO_USE_FP16 = os.getenv("YOLO_USE_FP16", "true").lower() == "true"
 # Identity-match cosine similarity threshold for continuous verification.
 # FaceNet's operational threshold (DeepFace's Facenet cosine-distance threshold
 # of 0.68) corresponds to a cosine similarity of ~0.32 for a same-person match.
-# 0.35 is comfortably above that floor — blocking clear impostors while letting
+# 0.45 is comfortably above that floor — blocking clear impostors while letting
 # genuine same-person matches pass under real-world lighting, angle, and camera
 # distance variation. The separate face DETECTION threshold (_MIN_FACE_CONFIDENCE)
 # stays low so distant faces are still recognized as present instead of "no face
 # detected".
-FACE_MATCH_THRESHOLD = float(os.getenv("FACE_MATCH_THRESHOLD", "0.35"))
+FACE_MATCH_THRESHOLD = float(os.getenv("FACE_MATCH_THRESHOLD", "0.45"))
 # Identity verification at exam start REQUIRES a profile photo. When true, the
 # /register_face endpoint rejects requests without a referenceImageData (profile
 # photo), and there is no confidence-only fallback: identity can only be verified

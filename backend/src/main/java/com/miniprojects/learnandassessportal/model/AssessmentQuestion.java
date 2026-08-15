@@ -67,6 +67,16 @@ public class AssessmentQuestion {
     @Builder.Default
     private Integer marks = 1;
 
+    /**
+     * Hidden per-question verification script for Linux (script) questions. A
+     * bash script run inside the student's container that inspects the final
+     * system state and prints structured {@code CHECK|id|PASS|FAIL|message}
+     * lines. Never exposed to the student. When null, the question falls back
+     * to the bundled default verifier (or the assessment's marked sheet).
+     */
+    @Column(name = "verification_script", columnDefinition = "LONGTEXT")
+    private String verificationScript;
+
 
     @ManyToOne
     @JoinColumn(name = "assessment_id", nullable = false)

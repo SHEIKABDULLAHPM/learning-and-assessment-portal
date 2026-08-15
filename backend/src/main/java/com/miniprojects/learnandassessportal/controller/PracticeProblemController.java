@@ -2,10 +2,12 @@ package com.miniprojects.learnandassessportal.controller;
 
 import com.miniprojects.learnandassessportal.dto.practice.BulkDeletePracticeProblemsRequest;
 import com.miniprojects.learnandassessportal.model.PracticeProblem;
+import com.miniprojects.learnandassessportal.model.PracticeSubmission;
 import com.miniprojects.learnandassessportal.model.User;
 import com.miniprojects.learnandassessportal.repository.UserRepository;
 import com.miniprojects.learnandassessportal.service.PracticeProblemService;
 import com.miniprojects.learnandassessportal.service.PracticeProblemUploadService;
+import com.miniprojects.learnandassessportal.service.PracticeSubmissionService;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -28,14 +30,17 @@ import java.util.Map;
 public class PracticeProblemController {
     private final PracticeProblemService practiceProblemService;
     private final PracticeProblemUploadService practiceProblemUploadService;
+    private final PracticeSubmissionService practiceSubmissionService;
     private final UserRepository userRepository;
 
     public PracticeProblemController(
             PracticeProblemService practiceProblemService,
             PracticeProblemUploadService practiceProblemUploadService,
+            PracticeSubmissionService practiceSubmissionService,
             UserRepository userRepository) {
         this.practiceProblemService = practiceProblemService;
         this.practiceProblemUploadService = practiceProblemUploadService;
+        this.practiceSubmissionService = practiceSubmissionService;
         this.userRepository = userRepository;
     }
 
@@ -49,6 +54,36 @@ public class PracticeProblemController {
             @AuthenticationPrincipal UserDetails userDetails) {
         PracticeProblem problem = practiceProblemService.getProblemById(problemId);
         return ResponseEntity.ok(maskAnswers(problem, role(userDetails)));
+    }
+
+    /** Persist a student's practice run so attempts are recorded (history/stats). */
+    @PostMapping("/{problemId}/submit")
+    public ResponseEntity<PracticeSubmission> submitSolution(
+            @PathVariable Long problemId,
+            @RequestBody java.util.Map<String, String> body,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        if (userDetails == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        }
+        User user = userRepository.findByEmail(userDetails.getUsername())
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "User not found"));
+        String sourceCode = body != null ? body.get("sourceCode") : null;
+        String language = body != null ? body.get("language") : null;
+        PracticeSubmission saved = practiceSubmissionService.submitSolution(
+                problemId, user.getUserId(), sourceCode, language);
+        return ResponseEntity.status(HttpStatus.CREATED).body(saved);
+    }
+
+    /** The authenticated student's own practice submissions (most recent first). */
+    @GetMapping("/my-submissions")
+    public ResponseEntity<List<PracticeSubmission>> getMySubmissions(
+            @AuthenticationPrincipal UserDetails userDetails) {
+        if (userDetails == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        }
+        User user = userRepository.findByEmail(userDetails.getUsername())
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "User not found"));
+        return ResponseEntity.ok(practiceSubmissionService.getUserSubmissions(user.getUserId()));
     }
 
     @PostMapping

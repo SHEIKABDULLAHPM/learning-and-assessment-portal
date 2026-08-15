@@ -1,12 +1,16 @@
 -- V015: Correct the assessment_slots unique key and stop clobbering pass_marks.
 --
--- M11: V008 added UNIQUE(assessment_id, student_id), which permanently blocks a
---      student from booking again after a COMPLETED attempt — making attempt_limit>1
---      unreachable. The intended constraint (matching AssessmentSlot entity, which
---      uses uniqueConstraints = {assessment_id, slot_date, slot_index}) is that a
---      given SLOT WINDOW can only be occupied once, NOT that a student can only ever
---      have one slot. We drop the per-student key so re-booking (and re-attempts)
---      work, while preserving the window-uniqueness that prevents double-booking.
+-- NOTE: V008 (per-student UNIQUE(assessment_id, student_id)) was never shipped in
+--      sql/migrations/ (the migrations start at V001; there is no V008 file). This
+--      migration is kept for environments where an old per-student key exists under
+--      the name uq_assessment_slots_assessment_student. The intended constraint
+--      (matching AssessmentSlot entity, which uses
+--      uniqueConstraints = {assessment_id, slot_date, slot_index}) is that a given
+--      SLOT WINDOW can only be occupied once, NOT that a student can only ever have
+--      one slot. We drop the per-student key so re-booking (and re-attempts) work.
+--      Later, V023 supersedes the window-only key with a per-student-per-window
+--      UNIQUE (assessment_id, slot_date, slot_index, student_id) so multiple
+--      students can book the same window.
 --
 -- M12: V014 unconditionally rewrote pass_marks=50 -> 100, clobbering instructor-set
 --      values. We only want the DEFAULT to be 100; an instructor's explicit 50 stays.

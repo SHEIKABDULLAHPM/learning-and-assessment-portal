@@ -33,7 +33,7 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class AuthService {
 
-    private static final String USER_NOT_FOUND = "User not found";
+    private static final String USER_NOT_FOUND = "Invalid credentials";
 
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;

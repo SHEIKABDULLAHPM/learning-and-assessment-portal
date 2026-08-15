@@ -246,9 +246,11 @@ public class QuizService {
                     attempted));
         }
 
-        // Calculate percentage based on ATTEMPTED questions only
-        double percentage = attemptedCount > 0
-                ? Math.round((double) correctCount / attemptedCount * 100.0)
+        // Percentage is based on ALL questions served to the student, not just the
+        // attempted ones — otherwise answering a single question correctly would
+        // score 100% and bypass the module pass gate.
+        double percentage = totalQuestions > 0
+                ? Math.round((double) correctCount / totalQuestions * 100.0)
                 : 0;
         boolean passed = percentage >= 50;
 

@@ -24,6 +24,9 @@ public class AssessmentReportResponse {
     private String courseTitle;
     private String assessmentStatus;
     private LocalDateTime scheduledAt;
+    private LocalDateTime slotStartAt;
+    private LocalDateTime slotEndAt;
+    private LocalDateTime submittedAt;
     private Integer durationMinutes;
     private String venue;
     private Integer passMarks;

@@ -1,10 +1,12 @@
 import { useParams } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { Code2, Trash2, PlusCircle, Eye, EyeOff, Edit2 } from 'lucide-react';
+import { Code2, Trash2, PlusCircle, Eye, EyeOff, Edit2, TerminalSquare, Save, RotateCcw } from 'lucide-react';
 import {
   getAssessmentQuestions,
   getAssessment,
   deleteAssessmentQuestion,
+  getLinuxMarkedSheet,
+  updateLinuxMarkedSheet,
 } from '../../features/assessment/assessmentService';
 import AssessmentCSVUpload from '../../components/instructor/AssessmentCSVUpload';
 import AssessmentQuestionModal from '../../components/instructor/AssessmentQuestionModal';
@@ -12,7 +14,7 @@ import LoadingSpinner from '../../components/common/LoadingSpinner';
 import ConfirmDialog from '../../components/common/ConfirmDialog';
 import PageHeader from '../../components/common/PageHeader';
 import toast from 'react-hot-toast';
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 
 export default function ManageAssessmentQuestionsPage() {
   const { assessmentId } = useParams();
@@ -24,11 +26,6 @@ export default function ManageAssessmentQuestionsPage() {
   const { data: assessment } = useQuery({
     queryKey: ['assessment', assessmentId],
     queryFn: () => getAssessment(assessmentId),
-  });
-
-  const { data: questions = [], isLoading } = useQuery({
-    queryKey: ['assessment-questions', assessmentId],
-    queryFn: () => getAssessmentQuestions(assessmentId),
   });
 
   // Derive the bulk-upload question type from the assessment's category/subtype.
@@ -49,6 +46,36 @@ export default function ManageAssessmentQuestionsPage() {
     }
     return 'coding';
   })();
+
+  const { data: questions = [], isLoading } = useQuery({
+    queryKey: ['assessment-questions', assessmentId],
+    queryFn: () => getAssessmentQuestions(assessmentId),
+  });
+
+  const { data: markedSheet } = useQuery({
+    queryKey: ['assessment-marked-sheet', assessmentId],
+    queryFn: () => getLinuxMarkedSheet(assessmentId),
+    enabled: uploadMode === 'linux',
+  });
+
+  const [sheetDraft, setSheetDraft] = useState('');
+  const [sheetIsDefault, setSheetIsDefault] = useState(true);
+
+  useEffect(() => {
+    if (markedSheet) {
+      setSheetDraft(markedSheet.script || '');
+      setSheetIsDefault(!!markedSheet.isDefault);
+    }
+  }, [markedSheet]);
+
+  const markedSheetMutation = useMutation({
+    mutationFn: (script) => updateLinuxMarkedSheet(assessmentId, script),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['assessment-marked-sheet', assessmentId] });
+      toast.success('Marked sheet saved');
+    },
+    onError: (err) => toast.error(err.response?.data?.message || 'Failed to save marked sheet'),
+  });
 
   const deleteMutation = useMutation({
     mutationFn: (questionId) => deleteAssessmentQuestion(questionId),
@@ -97,6 +124,58 @@ export default function ManageAssessmentQuestionsPage() {
           queryClient.invalidateQueries({ queryKey: ['assessment-questions', assessmentId] })
         }
       />
+
+      {/* Linux Marked Sheet editor */}
+      {uploadMode === 'linux' && (
+        <div className="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden">
+          <div className="px-5 py-4 border-b border-gray-100 flex items-start justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <span className="p-2 bg-emerald-50 text-emerald-600 rounded-lg">
+                <TerminalSquare className="h-5 w-5" />
+              </span>
+              <div>
+                <h3 className="font-semibold text-gray-900">Linux Marked Sheet</h3>
+                <p className="text-xs text-gray-500 mt-0.5">
+                  Bash script run against each student's container state at finish. Prints{' '}
+                  <code className="text-[11px] bg-gray-100 px-1 rounded">Q1 Passed</code> /{' '}
+                  <code className="text-[11px] bg-gray-100 px-1 rounded">Q1 Failed</code> /{' '}
+                  <code className="text-[11px] bg-gray-100 px-1 rounded">Q1 Partial</code> lines;
+                  Q1..Q10 map positionally to your questions. A passed question scores full marks.
+                </p>
+              </div>
+            </div>
+            <span className={`shrink-0 px-2.5 py-1 text-xs font-semibold rounded-full ${sheetIsDefault ? 'bg-gray-100 text-gray-600' : 'bg-emerald-100 text-emerald-700'}`}>
+              {sheetIsDefault ? 'Bundled default' : 'Custom'}
+            </span>
+          </div>
+          <div className="p-5 space-y-3">
+            <textarea
+              value={sheetDraft}
+              onChange={(e) => setSheetDraft(e.target.value)}
+              rows={14}
+              spellCheck={false}
+              placeholder="#!/bin/bash&#10;# Save a custom marked sheet, or leave empty to use the bundled default."
+              className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm font-mono bg-slate-50 focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500"
+            />
+            <div className="flex items-center gap-2 flex-wrap">
+              <button
+                onClick={() => markedSheetMutation.mutate(sheetDraft)}
+                disabled={markedSheetMutation.isPending}
+                className="inline-flex items-center gap-1.5 px-4 py-2 bg-indigo-600 text-white text-sm font-medium rounded-lg hover:bg-indigo-700 disabled:opacity-60 transition-colors"
+              >
+                <Save className="h-4 w-4" /> {markedSheetMutation.isPending ? 'Saving…' : 'Save Marked Sheet'}
+              </button>
+              <button
+                onClick={() => markedSheetMutation.mutate('')}
+                disabled={markedSheetMutation.isPending || sheetIsDefault}
+                className="inline-flex items-center gap-1.5 px-3 py-2 border border-gray-300 text-gray-600 text-sm font-medium rounded-lg hover:bg-gray-50 disabled:opacity-50 transition-colors"
+              >
+                <RotateCcw className="h-4 w-4" /> Reset to default
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Statistics */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">

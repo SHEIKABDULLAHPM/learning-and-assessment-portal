@@ -24,10 +24,10 @@ import {
   User,
   GraduationCap,
   ListChecks,
-  Terminal,
   ShieldCheck,
   Clock,
   Layers,
+  SquareTerminal,
 } from "lucide-react";
 import Editor from "@monaco-editor/react";
 import { useAuth } from "../../hooks/useAuth";
@@ -44,6 +44,8 @@ import {
   saveMcqAnswer,
   saveScriptAnswer,
   stopLinuxEnvironment,
+  getLinuxProgress,
+  evaluateLinuxProgress,
 } from "../../features/assessment/assessmentService";
 import { getProfile } from "../../features/user/userService";
 import { POPULAR_LANGUAGES } from "../../features/coding/codeService";
@@ -62,7 +64,13 @@ import AssessmentQuestionPanel from "../../components/assessment/AssessmentQuest
 import AssessmentOutputPanel from "../../components/assessment/AssessmentOutputPanel";
 import QuestionNavigator from "../../components/assessment/QuestionNavigator";
 import McqAnswerPanel from "../../components/assessment/McqAnswerPanel";
+import ScriptAnswerPanel from "../../components/assessment/ScriptAnswerPanel";
 import LinuxTerminalPanel from "../../components/assessment/LinuxTerminalPanel";
+import {
+  LinuxProgressSummary,
+  LinuxQuestionStatusBar,
+  LinuxStatusBadge,
+} from "../../components/assessment/LinuxProgress";
 import toast from "react-hot-toast";
 import { cn } from "../../lib/utils";
 import { assetUrl } from "../../lib/assets";
@@ -97,6 +105,30 @@ const VIOLATION_TYPE_MAP = {
 };
 
 const EDITOR_THEME_KEY = "assessment-editor-theme";
+
+// Mirrors AssessmentService.determineAssessmentKind — the exam shell must know
+// whether this is a Linux assessment before hooks run (used for live progress).
+function resolveAssessmentKind(assessment) {
+  const cat = (assessment?.category?.name || "").toLowerCase();
+  const type = (assessment?.type?.name || "").toLowerCase();
+  if (
+    cat.includes("mcq") ||
+    cat.includes("objective") ||
+    cat.includes("multiple choice") ||
+    type.includes("mcq") ||
+    type.includes("objective") ||
+    type.includes("multiple choice")
+  )
+    return "mcq";
+  if (
+    cat.includes("linux") ||
+    type.includes("linux") ||
+    type.includes("command line") ||
+    type.includes("system administration")
+  )
+    return "linux";
+  return "coding";
+}
 
 export default function SecureAssessmentPage() {
   const { assessmentId } = useParams();
@@ -231,11 +263,12 @@ export default function SecureAssessmentPage() {
   });
 
   const aiProctoringEnabled = isAiProctoringEnabled(proctoringPolicy);
+  const webcamMonitoringEnabled = proctoringPolicy?.webcamMonitoring !== false;
 
   const fullscreenRequired = proctoringPolicy?.fullscreenRequired !== false;
 
   useEffect(() => {
-    if (!aiProctoringEnabled) return;
+    if (!aiProctoringEnabled && !webcamMonitoringEnabled) return;
     const bind = () => {
       if (!selfViewRef.current) return;
       const stream = getMediaStreams()?.webcam;
@@ -247,7 +280,7 @@ export default function SecureAssessmentPage() {
     bind();
     const t = setInterval(bind, 2000);
     return () => clearInterval(t);
-  }, [aiProctoringEnabled]);
+  }, [aiProctoringEnabled, webcamMonitoringEnabled]);
 
   const showToast = useCallback((key, message, level = "warning") => {
     const now = Date.now();
@@ -672,8 +705,43 @@ export default function SecureAssessmentPage() {
       }
       return fetched;
     },
-    enabled: !!assessmentId && !!user?.userId,
+    enabled: !!assessmentId && !!user?.userId && examStarted,
   });
+
+  // ─── Linux assessment live progress (per-question evaluation status) ─────
+  const isLinuxAssessment = resolveAssessmentKind(assessment) === "linux";
+
+  const {
+    data: linuxProgress,
+    refetch: refetchLinuxProgress,
+  } = useQuery({
+    queryKey: ["linux-progress", assessmentId, user?.userId],
+    queryFn: () => getLinuxProgress(Number(assessmentId)),
+    enabled: !!assessmentId && !!user?.userId && examStarted && isLinuxAssessment,
+    refetchInterval: isLinuxAssessment ? 20000 : false,
+  });
+
+  const evaluateProgressMutation = useMutation({
+    mutationFn: () => evaluateLinuxProgress(Number(assessmentId)),
+    onSuccess: async (data) => {
+      await refetchLinuxProgress();
+      if (data?.message) toast.success(data.message);
+      else toast.success("Task evaluation complete");
+    },
+    onError: (e) =>
+      toast.error(e.response?.data?.message || "Task evaluation failed"),
+  });
+
+  // Per-question evaluation status from the live progress payload (a Map of
+  // questionId → { status, marks, obtainedMarks }). Declared before the early
+  // return so the hook count never varies between renders.
+  const linuxStatusByQuestion = useMemo(() => {
+    const map = new Map();
+    (linuxProgress?.questions || []).forEach((q) => {
+      if (q.questionId != null) map.set(q.questionId, q);
+    });
+    return map;
+  }, [linuxProgress]);
 
   const currentQuestion = questions[activeQuestionIdx];
   const currentQuestionId = currentQuestion?.questionId;
@@ -830,6 +898,11 @@ export default function SecureAssessmentPage() {
     mutationFn: () => finishAssessment(assessmentId, user.userId),
     onSuccess: async () => {
       await endProctoringSession();
+      // Exam is over — now the Linux container can be torn down (finishAssessment
+      // already graded against it server-side; the backend sweep handles stragglers).
+      if (assessmentKind === "linux" && assessmentId) {
+        stopLinuxEnvironment(Number(assessmentId)).catch(() => {});
+      }
       try {
         localStorage.removeItem(draftKey);
       } catch {}
@@ -1054,6 +1127,12 @@ export default function SecureAssessmentPage() {
     return filtered.length > 0 ? filtered : POPULAR_LANGUAGES;
   }, [assessment?.allowedCompilers]);
 
+  // The Linux environment must survive for the WHOLE exam: the terminal, the
+  // "Verify Task" evaluation, and the finish-time auto-grading all inspect the
+  // SAME container, so leaving the page must NOT tear it down mid-attempt. The
+  // backend sweeps stale containers (idle 30 min) and finishAssessment cleans up
+  // when the exam completes; the page only stops it in finishMutation.onSuccess.
+
   if (loadingAssessment || loadingQuestions) {
     return (
       <div className="h-screen bg-slate-50 flex items-center justify-center">
@@ -1080,38 +1159,7 @@ export default function SecureAssessmentPage() {
   //  - MCQ question (has options)               -> McqAnswerPanel
   //  - Linux/script assessment (no options)     -> ScriptAnswerPanel
   //  - Coding assessment                        -> editor + output
-  const assessmentKind = (() => {
-    const cat = (assessment?.category?.name || "").toLowerCase();
-    const type = (assessment?.type?.name || "").toLowerCase();
-    if (
-      cat.includes("mcq") ||
-      cat.includes("objective") ||
-      cat.includes("multiple choice") ||
-      type.includes("mcq") ||
-      type.includes("objective") ||
-      type.includes("multiple choice")
-    )
-      return "mcq";
-    if (
-      cat.includes("linux") ||
-      type.includes("linux") ||
-      type.includes("command line") ||
-      type.includes("system administration")
-    )
-      return "linux";
-    return "coding";
-  })();
-
-  // Stop the shared Linux environment when leaving the exam page. The backend
-  // also cleans up on finishAssessment; this is a best-effort safety net.
-  useEffect(() => {
-    return () => {
-      if (assessmentKind === "linux" && assessmentId) {
-        stopLinuxEnvironment(Number(assessmentId)).catch(() => {});
-      }
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  const assessmentKind = resolveAssessmentKind(assessment);
 
   const questionKind = currentQuestionId
     ? currentQuestionOptions.length > 0
@@ -1132,6 +1180,15 @@ export default function SecureAssessmentPage() {
   const isRunning = runMutation.isPending || submitMutation.isPending;
   const isBookmarked = bookmarkSet.has(currentQuestionId);
   const isReviewed = reviewSet.has(currentQuestionId);
+
+  // Per-question evaluation status from the live progress payload.
+  const currentLinuxEntry = currentQuestionId
+    ? linuxStatusByQuestion.get(currentQuestionId)
+    : null;
+  const currentLinuxStatus = currentLinuxEntry?.status || "NOT_STARTED";
+  const currentLinuxMarks =
+    currentLinuxEntry?.marks || currentQuestion?.marks || 1;
+  const currentLinuxObtained = currentLinuxEntry?.obtainedMarks || 0;
 
   const studentName = profile?.fullName || user?.fullName || "Student";
   const studentRoll = profile?.rollNumber || user?.rollNumber || "—";
@@ -1550,7 +1607,14 @@ export default function SecureAssessmentPage() {
         </div>
       )}
 
-      {aiProctoringEnabled && webcamReady && (
+      {isLinuxAssessment && examStarted && (
+        <LinuxProgressSummary
+          progress={linuxProgress}
+          evaluating={evaluateProgressMutation.isPending}
+        />
+      )}
+
+      {(aiProctoringEnabled || webcamMonitoringEnabled) && webcamReady && (
         <div className="fixed bottom-4 right-4 z-40 w-44 rounded-xl overflow-hidden bg-white border border-gray-200 shadow-xl pointer-events-none">
           <video
             ref={selfViewRef}
@@ -1658,6 +1722,17 @@ export default function SecureAssessmentPage() {
             </div>
           </div>
 
+          {isLinuxAssessment && currentQuestion && (
+            <LinuxQuestionStatusBar
+              index={activeQuestionIdx}
+              marks={currentLinuxMarks}
+              status={currentLinuxStatus}
+              obtainedMarks={currentLinuxObtained}
+              checks={currentLinuxEntry?.checks}
+              summary={currentLinuxEntry?.summary}
+            />
+          )}
+
           <div className="flex-1 min-h-0 overflow-hidden">
             <AssessmentQuestionPanel question={currentQuestion} />
           </div>
@@ -1672,13 +1747,34 @@ export default function SecureAssessmentPage() {
           className="h-full flex flex-col min-w-0"
           style={{ width: `${100 - leftWidth}%` }}
         >
-          {/* Type label / editor toolbar (MCQ & script questions show a type chip instead) */}
+          {/* Type label / editor toolbar (MCQ questions show a type chip instead) */}
           {isCurrentScript ? (
             <div className="flex items-center justify-between px-3 py-2 bg-white border-b border-gray-200 shrink-0">
               <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-indigo-600">
-                <Terminal className="h-4 w-4" />
-                Linux Environment
+                <SquareTerminal className="h-4 w-4" />
+                Linux Task Workspace
               </span>
+              <div className="flex items-center gap-2">
+                <LinuxStatusBadge status={currentLinuxStatus} />
+                <button
+                  onClick={() => evaluateProgressMutation.mutate()}
+                  disabled={evaluateProgressMutation.isPending}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg shadow-sm shadow-indigo-600/20 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+                  title="Run the marked sheet against your environment to check this task"
+                >
+                  {evaluateProgressMutation.isPending ? (
+                    <>
+                      <span className="h-3 w-3 rounded-full border-2 border-white/40 border-t-white animate-spin" />
+                      Evaluating…
+                    </>
+                  ) : (
+                    <>
+                      <CheckCircle2 className="h-3.5 w-3.5" />
+                      Verify Task
+                    </>
+                  )}
+                </button>
+              </div>
             </div>
           ) : isCurrentMcq ? (
             <div className="flex items-center justify-between px-3 py-2 bg-white border-b border-gray-200 shrink-0">
@@ -1768,18 +1864,28 @@ export default function SecureAssessmentPage() {
           )}
 
           {isCurrentScript ? (
-            <LinuxTerminalPanel
-              question={currentQuestion}
-              assessmentId={Number(assessmentId)}
-              value={currentScriptAnswer}
-              isSaving={scriptAnswerMutation.isPending}
-              onSave={(questionId, script) =>
-                scriptAnswerMutation.mutate({ questionId, script })
-              }
-              onClear={(questionId) =>
-                scriptAnswerMutation.mutate({ questionId, script: "" })
-              }
-            />
+            <div className="flex flex-col min-h-0 flex-1">
+              {evaluateProgressMutation.data?.message &&
+                !evaluateProgressMutation.data?.evaluated && (
+                  <div className="shrink-0 mx-3 mt-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] font-medium text-amber-700 flex items-start gap-1.5">
+                    <AlertTriangle className="h-3.5 w-3.5 shrink-0 mt-0.5" />
+                    <span>{evaluateProgressMutation.data.message}</span>
+                  </div>
+                )}
+              <LinuxTerminalPanel assessmentId={Number(assessmentId)} />
+              <ScriptAnswerPanel
+                question={currentQuestion}
+                assessmentId={Number(assessmentId)}
+                value={currentScriptAnswer}
+                isSaving={scriptAnswerMutation.isPending}
+                onSave={(questionId, script) =>
+                  scriptAnswerMutation.mutate({ questionId, script })
+                }
+                onClear={(questionId) =>
+                  scriptAnswerMutation.mutate({ questionId, script: "" })
+                }
+              />
+            </div>
           ) : isCurrentMcq ? (
             <McqAnswerPanel
               question={currentQuestion}
@@ -1866,6 +1972,7 @@ export default function SecureAssessmentPage() {
         answeredSet={answeredSet}
         bookmarkSet={bookmarkSet}
         reviewSet={reviewSet}
+        statusByQuestion={isLinuxAssessment ? linuxStatusByQuestion : null}
       />
 
       <Modal

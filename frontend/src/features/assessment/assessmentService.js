@@ -157,10 +157,10 @@ export const MCQ_QUESTION_SAMPLE_ROW = [
 ];
 
 export const LINUX_QUESTION_CSV_HEADERS = [
-  'Title',
+  'Title (Required)',
   'Description',
-  'Difficulty',
-  'Marks',
+  'Difficulty (Easy/medium/Hard)',
+  'Marks (Number)',
 ];
 
 export const LINUX_QUESTION_SAMPLE_ROW = [
@@ -499,7 +499,11 @@ export const updateInstructorAssignedTypes = async (instructorId, typeIds) => {
 // ─── Linux Assessment Environment ────────────────────────────
 
 export const startLinuxEnvironment = async (assessmentId) => {
-  const response = await api.post(`/linux-env/${assessmentId}/start`);
+  // /start is non-blocking: docker run returns as soon as the container is
+  // created and readiness is reported via GET /status (the panel polls it).
+  const response = await api.post(`/linux-env/${assessmentId}/start`, null, {
+    timeout: 120000,
+  });
   return response.data;
 };
 
@@ -519,5 +523,27 @@ export const getLinuxEnvironmentStatus = async (assessmentId) => {
 
 export const stopLinuxEnvironment = async (assessmentId) => {
   const response = await api.post(`/linux-env/${assessmentId}/stop`);
+  return response.data;
+};
+
+// ─── Linux Marked Sheet (per-assessment marking script) ───────
+
+export const getLinuxMarkedSheet = async (assessmentId) => {
+  const response = await api.get(`/assessments/${assessmentId}/linux-marked-sheet`);
+  return response.data;
+};
+
+export const updateLinuxMarkedSheet = async (assessmentId, script) => {
+  const response = await api.put(`/assessments/${assessmentId}/linux-marked-sheet`, { script });
+  return response.data;
+};
+
+export const getLinuxProgress = async (assessmentId) => {
+  const response = await api.get(`/assessments/${assessmentId}/linux-progress`);
+  return response.data;
+};
+
+export const evaluateLinuxProgress = async (assessmentId) => {
+  const response = await api.post(`/assessments/${assessmentId}/linux-progress/evaluate`);
   return response.data;
 };

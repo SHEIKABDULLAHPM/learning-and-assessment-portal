@@ -187,10 +187,10 @@ export default function AssessmentResultPage() {
               </div>
               <div>
                 <p className="text-xs text-gray-400 uppercase tracking-wide font-semibold flex items-center gap-1">
-                  <Target className="h-3 w-3" /> Questions
+                  <Target className="h-3 w-3" /> Answered
                 </p>
                 <p className="text-2xl font-bold text-gray-900">
-                  {result.questionDetails?.length || 0}
+                  {summary?.answeredQuestions ?? (result.questionDetails?.length || 0)}
                 </p>
               </div>
               <div>

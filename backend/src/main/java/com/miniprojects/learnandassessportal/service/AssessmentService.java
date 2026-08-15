@@ -55,6 +55,9 @@ import com.miniprojects.learnandassessportal.service.AuditLogService;
 import com.miniprojects.learnandassessportal.service.Judge0Service;
 import com.miniprojects.learnandassessportal.service.ProctoringService;
 import com.miniprojects.learnandassessportal.util.AssessmentSlotTimeUtil;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
@@ -69,10 +72,13 @@ import java.util.Map;
 import java.util.Random;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Lazy;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
@@ -141,6 +147,12 @@ public class AssessmentService {
     private static final String KEY_CAPTURE_EVIDENCE_ON_VIOLATION = "captureEvidenceOnViolation";
     private static final String KEY_ASSESSMENT_MONITORING_ENABLED = "assessmentMonitoringEnabled";
     private static final List<AssessmentSlot.SlotStatus> ACTIVE_SLOT_STATUSES = List.of(AssessmentSlot.SlotStatus.BOOKED, AssessmentSlot.SlotStatus.CONFIRMED, AssessmentSlot.SlotStatus.IN_PROGRESS);
+    /** Matches marked-sheet outcome lines: "Q1 Passed", "Q2 Failed", "Q3 Partial" (with or without emoji). */
+    private static final Pattern MARKED_SHEET_QUESTION_PATTERN = Pattern.compile("Q(\\d+)\\s+(Passed|Failed|Partial)");
+    /** Matches structured per-question verifier lines: "CHECK|id|PASS|message". */
+    private static final Pattern VERIFIER_CHECK_PATTERN = Pattern.compile("CHECK\\|([^|]+)\\|(PASS|FAIL)\\|(.*)");
+    /** Matches an optional overall result override line: "RESULT|PASS" / "RESULT|FAIL". */
+    private static final Pattern VERIFIER_RESULT_PATTERN = Pattern.compile("RESULT\\|(PASS|FAIL)");
     private final AssessmentRepository assessmentRepository;
     private final AssessmentQuestionRepository questionRepository;
     private final AssessmentTestCaseRepository testCaseRepository;
@@ -158,7 +170,7 @@ public class AssessmentService {
     private final AssessmentCategoryRepository categoryRepository;
     private final AssessmentTypeRepository typeRepository;
     private final InstructorTypeAssignmentRepository instructorTypeAssignmentRepository;
-    @Value(value="${judge0.max-tests-per-execution:20}")
+    @Value(value="${judge0.max-tests-per-execution:100}")
     private int maxTestsPerExecution;
     private final AuthorizationPolicyService authorizationPolicyService;
     private final AuditLogService auditLogService;
@@ -166,6 +178,7 @@ public class AssessmentService {
     private final QuizRepository quizRepository;
     private final QuizAttemptRepository quizAttemptRepository;
     private final ModuleRepository moduleRepository;
+    private final LinuxEnvironmentService linuxEnvironmentService;
     @Autowired
     @Lazy
     private ProctoringService proctoringService;
@@ -218,7 +231,7 @@ public class AssessmentService {
         this.validateCompilersWithinType(type, allowedCompilers);
         Assessment assessment = Assessment.builder().title(request.getTitle()).description(request.getDescription()).course(course).instructor(instructor).category(category).type(type).allowedCompilers(allowedCompilers).scheduledAt(request.getScheduledAt()).durationMinutes(request.getDurationMinutes()).venue(VENUE_ONLINE).totalSlots(request.getTotalSlots()).slotStartDate(request.getSlotStartDate() != null ? request.getSlotStartDate() : request.getScheduledAt().toLocalDate()).slotEndDate(request.getSlotEndDate() != null ? request.getSlotEndDate() : request.getScheduledAt().toLocalDate()).slotStartHour(request.getSlotStartHour() != null ? request.getSlotStartHour() : 9).slotEndHour(request.getSlotEndHour() != null ? request.getSlotEndHour() : 18).passMarks(request.getPassMarks() != null ? request.getPassMarks() : 100).attemptLimit(request.getAttemptLimit()).resultVisibility(this.parseResultVisibility(request.getResultVisibility())).showProctoringInfo(request.getShowProctoringInfo() != null ? request.getShowProctoringInfo() : true).showDetailedResult(request.getShowDetailedResult() != null ? request.getShowDetailedResult() : true).status(Assessment.AssessmentStatus.SCHEDULED).build();
         assessment = (Assessment)this.assessmentRepository.save(assessment);
-        this.ensureDefaultProctoringPolicy(assessment);
+        this.applyPolicyRequest(this.ensureDefaultProctoringPolicy(assessment), request.getProctoringPolicy());
         if (request.getQuestions() != null) {
             for (AssessmentQuestionRequest qReq : request.getQuestions()) {
                 this.addQuestionToAssessment(assessment, qReq);
@@ -352,6 +365,11 @@ public class AssessmentService {
     @PreAuthorize(value="hasAuthority('COURSE_EDIT')")
     public Assessment updateAssessmentSettings(Long assessmentId, CreateAssessmentRequest request, String instructorEmail) {
         this.authorizationPolicyService.assertAssessmentOwner(assessmentId, instructorEmail);
+        // Title/description may be edited any time, but settings that affect grading
+        // must not change while sessions are active.
+        if (request.getPassMarks() != null || request.getAttemptLimit() != null || request.getResultVisibility() != null) {
+            this.assertPolicyEditable(assessmentId);
+        }
         Assessment assessment = this.getAssessmentById(assessmentId);
         User caller = this.authorizationPolicyService.requireUser(instructorEmail);
         if (caller.getRole() != User.Role.ADMIN && (request.getCategoryId() != null || request.getTypeId() != null)) {
@@ -474,8 +492,8 @@ public class AssessmentService {
                 if (hasAnswer) {
                     throw new ResponseStatusException((HttpStatusCode)HttpStatus.BAD_REQUEST, "Script (Linux) questions do not use a correct answer field");
                 }
-                if (hasTestCases) {
-                    throw new ResponseStatusException((HttpStatusCode)HttpStatus.BAD_REQUEST, "Script (Linux) questions do not use test cases — they are manually reviewed");
+                if (hasTestCases && qReq.getTestCases().stream().anyMatch(tc -> tc.getInput() == null || tc.getInput().isBlank())) {
+                    throw new ResponseStatusException((HttpStatusCode)HttpStatus.BAD_REQUEST, "Script (Linux) questions require a check command for each test case");
                 }
             } else {
                 if (hasOptions) {
@@ -495,11 +513,14 @@ public class AssessmentService {
                 optionsJson = null;
             }
         }
-        AssessmentQuestion question = AssessmentQuestion.builder().title(qReq.getTitle()).description(qReq.getDescription()).difficulty(AssessmentQuestion.Difficulty.valueOf(qReq.getDifficulty().toUpperCase())).inputFormat(qReq.getInputFormat()).outputFormat(qReq.getOutputFormat()).constraints(qReq.getConstraints()).sampleInput(qReq.getSampleInput()).sampleOutput(qReq.getSampleOutput()).starterCode(qReq.getStarterCode()).optionsJson(optionsJson).correctAnswer(qReq.getCorrectAnswer()).sectionName(qReq.getSectionName()).multipleAnswer(qReq.getMultipleAnswer() != null ? qReq.getMultipleAnswer() : false).marks(qReq.getMarks() != null ? qReq.getMarks() : 1).assessment(assessment).build();
+        AssessmentQuestion question = AssessmentQuestion.builder().title(qReq.getTitle()).description(qReq.getDescription()).difficulty(AssessmentQuestion.Difficulty.valueOf(qReq.getDifficulty().toUpperCase())).inputFormat(qReq.getInputFormat()).outputFormat(qReq.getOutputFormat()).constraints(qReq.getConstraints()).sampleInput(qReq.getSampleInput()).sampleOutput(qReq.getSampleOutput()).starterCode(qReq.getStarterCode()).optionsJson(optionsJson).correctAnswer(qReq.getCorrectAnswer()).sectionName(qReq.getSectionName()).multipleAnswer(qReq.getMultipleAnswer() != null ? qReq.getMultipleAnswer() : false).marks(qReq.getMarks() != null ? qReq.getMarks() : 1).verificationScript(qReq.getVerificationScript() != null && !qReq.getVerificationScript().isBlank() ? qReq.getVerificationScript() : null).assessment(assessment).build();
         question = (AssessmentQuestion)this.questionRepository.save(question);
-        if (!"mcq".equals(kind) && !"linux".equals(kind) && qReq.getTestCases() != null) {
+        // Linux (script) questions carry no test cases — the assessment's marked
+        // sheet evaluates the final container state at finish time instead.
+        if (qReq.getTestCases() != null && !"mcq".equals(kind) && !"linux".equals(kind)) {
             int order = 1;
             for (TestCaseRequest tcReq : qReq.getTestCases()) {
+                if (tcReq.getInput() == null || tcReq.getInput().isBlank()) continue;
                 AssessmentTestCase tc = AssessmentTestCase.builder().input(tcReq.getInput()).expectedOutput(tcReq.getExpectedOutput()).isHidden(Boolean.TRUE.equals(tcReq.getIsHidden())).testCaseOrder(order++).question(question).build();
                 this.testCaseRepository.save(tc);
             }
@@ -543,12 +564,24 @@ public class AssessmentService {
         if (request.getDifficulty() != null) {
             question.setDifficulty(AssessmentQuestion.Difficulty.valueOf(request.getDifficulty().toUpperCase()));
         }
-        question.setInputFormat(request.getInputFormat());
-        question.setOutputFormat(request.getOutputFormat());
-        question.setConstraints(request.getConstraints());
-        question.setSampleInput(request.getSampleInput());
-        question.setSampleOutput(request.getSampleOutput());
-        question.setStarterCode(request.getStarterCode());
+        if (request.getInputFormat() != null) {
+            question.setInputFormat(request.getInputFormat());
+        }
+        if (request.getOutputFormat() != null) {
+            question.setOutputFormat(request.getOutputFormat());
+        }
+        if (request.getConstraints() != null) {
+            question.setConstraints(request.getConstraints());
+        }
+        if (request.getSampleInput() != null) {
+            question.setSampleInput(request.getSampleInput());
+        }
+        if (request.getSampleOutput() != null) {
+            question.setSampleOutput(request.getSampleOutput());
+        }
+        if (request.getStarterCode() != null) {
+            question.setStarterCode(request.getStarterCode());
+        }
         if (request.getSectionName() != null) {
             question.setSectionName(request.getSectionName());
         }
@@ -558,8 +591,47 @@ public class AssessmentService {
         if (request.getMarks() != null) {
             question.setMarks(request.getMarks());
         }
+        if (request.getVerificationScript() != null) {
+            question.setVerificationScript(request.getVerificationScript().isBlank() ? null : request.getVerificationScript());
+        }
+        // Apply MCQ options / correct answer, mirroring addQuestionToAssessment's
+        // per-kind validation (previously the edit modal sent these but they were
+        // silently ignored — instructors editing MCQ options or the answer lost the change).
+        String updateKind = this.determineAssessmentKind(question.getAssessment());
+        boolean updateTyped = question.getAssessment().getCategory() != null || question.getAssessment().getType() != null;
+        List<String> updateOptions = request.getOptions();
+        boolean updateHasOptions = updateOptions != null && !updateOptions.isEmpty();
+        boolean updateHasAnswer = request.getCorrectAnswer() != null && !request.getCorrectAnswer().isBlank();
+        if (updateTyped) {
+            if ("mcq".equals(updateKind)) {
+                if (updateHasOptions && updateOptions.size() < 2) {
+                    throw new ResponseStatusException((HttpStatusCode)HttpStatus.BAD_REQUEST, "A Multiple Choice assessment requires questions with at least two options");
+                }
+            } else if ("linux".equals(updateKind)) {
+                if (updateHasOptions) {
+                    throw new ResponseStatusException((HttpStatusCode)HttpStatus.BAD_REQUEST, "Script (Linux) questions do not use options — this is not a multiple choice assessment");
+                }
+                if (updateHasAnswer) {
+                    throw new ResponseStatusException((HttpStatusCode)HttpStatus.BAD_REQUEST, "Script (Linux) questions do not use a correct answer field");
+                }
+            } else if (updateHasOptions) {
+                throw new ResponseStatusException((HttpStatusCode)HttpStatus.BAD_REQUEST, "A Coding assessment requires coding questions — multiple choice options are not supported here");
+            }
+        }
+        if (updateHasOptions) {
+            try {
+                question.setOptionsJson(this.objectMapper.writeValueAsString(updateOptions));
+            }
+            catch (JsonProcessingException e) {
+                question.setOptionsJson(null);
+            }
+        }
+        if (updateHasAnswer) {
+            question.setCorrectAnswer(request.getCorrectAnswer().trim());
+        }
         AssessmentQuestion saved = (AssessmentQuestion)this.questionRepository.save(question);
-        if (request.getTestCases() != null) {
+        // Linux (script) questions have no test cases (marked-sheet evaluation).
+        if (request.getTestCases() != null && !"linux".equals(this.determineAssessmentKind(saved.getAssessment()))) {
             List<AssessmentTestCase> existingCases = this.testCaseRepository.findByQuestion_QuestionIdOrderByTestCaseOrderAsc(questionId);
             if (!existingCases.isEmpty()) {
                 this.testCaseRepository.deleteAll(existingCases);
@@ -579,6 +651,8 @@ public class AssessmentService {
         if (assessment.getCourse() != null) {
             this.authorizationPolicyService.assertCourseAccess(assessment.getCourse().getCourseId(), email);
         }
+        // Questions must only be served inside the student's active exam window.
+        this.enforceSlotTimeOrProctoring(assessment, userId);
         return this.getAssignedQuestions(assessmentId, userId).stream().map(this::toStudentSafeQuestion).toList();
     }
 
@@ -701,6 +775,7 @@ public class AssessmentService {
         safeQuestion.setCorrectAnswer(null);
         safeQuestion.setSectionName(question.getSectionName());
         safeQuestion.setMultipleAnswer(question.getMultipleAnswer());
+        safeQuestion.setMarks(question.getMarks());
         safeQuestion.setTestCases(visibleCases);
         return safeQuestion;
     }
@@ -901,7 +976,11 @@ public class AssessmentService {
         }
         AssessmentSlot.SlotStatus previousStatus = slot.getStatus();
         if (request.getStatus() != null && !request.getStatus().isBlank()) {
-            slot.setStatus(AssessmentSlot.SlotStatus.valueOf(request.getStatus().toUpperCase()));
+            try {
+                slot.setStatus(AssessmentSlot.SlotStatus.valueOf(request.getStatus().trim().toUpperCase()));
+            } catch (IllegalArgumentException ex) {
+                throw new ResponseStatusException((HttpStatusCode)HttpStatus.BAD_REQUEST, "Invalid slot status: " + request.getStatus() + ". Expected one of " + java.util.Arrays.toString(AssessmentSlot.SlotStatus.values()));
+            }
         }
         AssessmentSlot saved = (AssessmentSlot)this.slotRepository.save(slot);
         assessment.setBookedSlots((int)this.slotRepository.countByAssessment_AssessmentIdAndStatusIn(assessment.getAssessmentId(), ACTIVE_SLOT_STATUSES));
@@ -954,15 +1033,402 @@ public class AssessmentService {
             for (AssessmentSubmission sub : submissions) {
                 latestPerQuestion.putIfAbsent(sub.getQuestion().getQuestionId(), sub);
             }
-            double totalScore = 0.0;
-            for (AssessmentSubmission sub : latestPerQuestion.values()) {
-                totalScore += sub.getScore() != null ? sub.getScore() : 0.0;
-            }
-            double maxScore = latestPerQuestion.isEmpty() ? 0.0 : (double)latestPerQuestion.size() * 100.0;
+            // Auto-score Linux script answers from the assessment's marked sheet
+            // evaluated against the student's container state (best-effort: if the
+            // container is gone the submissions stay PENDING and remain excluded,
+            // exactly like the manual-review fallback).
+            this.evaluateLinuxMarkedSheet(assessment, student, latestPerQuestion);
+            // Re-score MCQs and exclude unevaluated script answers exactly like finishAssessment.
+            ScoredSubmissions scored = scoreLatestSubmissions(assessmentId, userId, latestPerQuestion);
+            double totalScore = scored.totalScore;
+            double maxScore = scored.scorable;
             double percentage = maxScore > 0.0 ? totalScore / maxScore * 100.0 : 0.0;
             long existingAttempts = this.resultRepository.countByAssessment_AssessmentIdAndStudent_UserId(assessmentId, userId);
             AssessmentResult result = AssessmentResult.builder().assessment(assessment).student(student).attemptNumber((int)existingAttempts + 1).totalScore(totalScore).maxScore(maxScore).percentage(percentage).codeReviewEligible(percentage >= 90.0).published(assessment.getResultVisibility() == Assessment.ResultVisibility.IMMEDIATE).build();
             this.resultRepository.save(result);
+        }
+    }
+
+    /**
+     * Auto-scores a Linux assessment by evaluating each question's verification
+     * logic against the student's final container state.
+     *
+     * <p><b>State-based, command-syntax-independent.</b> The verifier never looks at
+     * the command text the student typed; it only inspects the resulting system
+     * state (files, permissions, ownership, processes, services, environment
+     * variables, ...) inside the SAME student container that the terminal wrote to.
+     *
+     * <p>Verifier resolution per question (in section order):
+     * <ol>
+     *   <li>the question's own hidden {@code verificationScript} (instructor-set),
+     *   <li>the bundled default {@code linux/verifiers/q<N>.sh} for the standard
+     *       L1 question set,
+     *   <li>nothing — the question is left untouched.
+     * </ol>
+     * When the instructor configured a CUSTOM assessment-wide marked sheet, that
+     * legacy script runs once and its positional {@code Q<N> Passed|Failed|Partial}
+     * lines decide every question (unchanged legacy behavior).
+     *
+     * <p>Each verifier is a bash script streamed to {@code bash -s} inside the
+     * student's container (same container the terminal used). It prints structured
+     * {@code CHECK|id|PASS|FAIL|message} lines; a question is PASSED when every
+     * check passes, PARTIAL when some pass, FAILED otherwise (a script with no
+     * CHECK lines falls back to an optional {@code RESULT|PASS|FAIL} line, then to
+     * its exit code). PASSED scores 100, PARTIAL scores proportionally to the
+     * passed checks, FAILED scores 0 — every question still counts in the
+     * denominator so a skipped task cannot inflate the percentage.
+     *
+     * <p>If the container is unavailable no verifier can run: script submissions
+     * are reset to PENDING (never shown as Passed) and evaluation reports
+     * {@code false} so the manual-review fallback is used.
+     *
+     * @return true when evaluation actually ran and produced outcomes; false when
+     *         it could not run (not a Linux assessment, no verifier material,
+     *         container unavailable).
+     */
+    private boolean evaluateLinuxMarkedSheet(Assessment assessment, User student, LinkedHashMap<Long, AssessmentSubmission> latestPerQuestion) {
+        if (!"linux".equals(this.determineAssessmentKind(assessment))) return false;
+        Long assessmentId = assessment.getAssessmentId();
+        Integer userId = student.getUserId();
+        List<AssessmentQuestion> ordered = this.orderBySection(this.questionRepository.findByAssessment_AssessmentIdOrderByDifficultyAsc(assessmentId));
+        if (ordered.isEmpty()) return false;
+
+        // Legacy path: the instructor saved a CUSTOM assessment-wide marked sheet.
+        // Run it once against the container; Q1..QN map positionally to the
+        // section-ordered questions, exactly as before.
+        String customSheet = assessment.getLinuxMarkedSheet() != null && !assessment.getLinuxMarkedSheet().isBlank()
+                ? assessment.getLinuxMarkedSheet() : null;
+        if (customSheet != null) {
+            Map<Integer, String> outcomes = runLegacyMarkedSheet(assessment, student, customSheet);
+            if (outcomes == null) {
+                // Marked sheet could not run / produced no outcome lines — reset stale
+                // auto-eval results so a reattempt cannot inherit them.
+                this.resetStaleScriptOutcomes(latestPerQuestion);
+                return false;
+            }
+            for (int i = 0; i < ordered.size(); i++) {
+                String outcome = outcomes.get(i + 1);
+                if (outcome == null) continue;
+                boolean passed = "Passed".equals(outcome);
+                boolean partial = "Partial".equals(outcome);
+                upsertLinuxSubmission(assessment, student, ordered.get(i), latestPerQuestion,
+                        passed ? AssessmentSubmission.SubmissionStatus.PASSED
+                                : partial ? AssessmentSubmission.SubmissionStatus.PARTIAL
+                                : AssessmentSubmission.SubmissionStatus.FAILED,
+                        passed ? 100.0 : 0.0,
+                        "Q" + (i + 1) + " " + outcome, null);
+            }
+            return true;
+        }
+
+        // Default path: per-question structured verifiers evaluated in the same
+        // container the student's terminal wrote to.
+        boolean anyEvaluated = false;
+        for (int i = 0; i < ordered.size(); i++) {
+            AssessmentQuestion question = ordered.get(i);
+            String verifier = resolvePerQuestionVerifier(question, i + 1);
+            if (verifier == null) continue;
+            Map<String, Object> run = this.linuxEnvironmentService.runMarkedSheet(assessmentId, userId, verifier);
+            if (run == null) {
+                // Container gone mid-evaluation — treat exactly like the unavailable
+                // case: reset stale outcomes and report not-evaluated.
+                this.resetStaleScriptOutcomes(latestPerQuestion);
+                return false;
+            }
+            String output = run.get("output") == null ? "" : run.get("output").toString();
+            Integer exitCode = run.get("exitCode") == null ? -1 : ((Number) run.get("exitCode")).intValue();
+            LinuxVerifierResult parsed = parseVerifierOutput(output, exitCode);
+            if (parsed == null) continue; // verifier produced no outcome — leave the question as-is
+            upsertLinuxSubmission(assessment, student, question, latestPerQuestion,
+                    parsed.status, parsed.score, parsed.outputJson, parsed.checks);
+            anyEvaluated = true;
+        }
+        return anyEvaluated;
+    }
+
+    /** Runs a legacy assessment-wide marked sheet and returns its positional Q&lt;N&gt; → outcome map (null when it cannot run). */
+    private Map<Integer, String> runLegacyMarkedSheet(Assessment assessment, User student, String script) {
+        Map<String, Object> run = this.linuxEnvironmentService.runMarkedSheet(assessment.getAssessmentId(), student.getUserId(), script);
+        if (run == null) return null;
+        String output = run.get("output") == null ? "" : run.get("output").toString();
+        Map<Integer, String> outcomes = new HashMap<>();
+        for (String line : output.split("\\n")) {
+            Matcher matcher = MARKED_SHEET_QUESTION_PATTERN.matcher(line);
+            if (matcher.find()) {
+                outcomes.put(Integer.parseInt(matcher.group(1)), matcher.group(2));
+            }
+        }
+        if (outcomes.isEmpty()) return null;
+        return outcomes;
+    }
+
+    /**
+     * Resolves the hidden verifier for a Linux question: the question's own
+     * {@code verificationScript} wins, otherwise the bundled default for its
+     * position in the section-ordered question list. Returns null when neither
+     * exists (the question is then left unevaluated).
+     */
+    private String resolvePerQuestionVerifier(AssessmentQuestion question, int position) {
+        if (question.getVerificationScript() != null && !question.getVerificationScript().isBlank()) {
+            return question.getVerificationScript();
+        }
+        try (InputStream is = new ClassPathResource("linux/verifiers/q" + position + ".sh").getInputStream()) {
+            return new String(is.readAllBytes(), StandardCharsets.UTF_8);
+        } catch (IOException e) {
+            return null;
+        }
+    }
+
+    /**
+     * Parses a verifier's stdout into per-check outcomes. Structured lines are
+     * {@code CHECK|id|PASS|FAIL|message}; an optional {@code RESULT|PASS|FAIL} line
+     * overrides when no CHECK lines exist, and the script exit code is the final
+     * fallback (0 = passed). Returns null when the verifier produced no outcome at
+     * all (no CHECK lines, no RESULT line and a non-zero exit code are still an
+     * outcome — a "failed" script).
+     */
+    private LinuxVerifierResult parseVerifierOutput(String output, int exitCode) {
+        List<LinuxCheck> checks = new ArrayList<>();
+        Boolean resultOverride = null;
+        if (output != null) {
+            for (String line : output.split("\\n")) {
+                Matcher cm = VERIFIER_CHECK_PATTERN.matcher(line.trim());
+                if (cm.matches()) {
+                    checks.add(new LinuxCheck(cm.group(1), "PASS".equals(cm.group(2)),
+                            cm.group(3) == null ? "" : cm.group(3)));
+                    continue;
+                }
+                Matcher rm = VERIFIER_RESULT_PATTERN.matcher(line.trim());
+                if (rm.matches()) {
+                    resultOverride = "PASS".equals(rm.group(1));
+                }
+            }
+        }
+        if (checks.isEmpty() && resultOverride == null && exitCode != 0) {
+            // Script ran, emitted nothing structured, and exited non-zero → failed.
+            return new LinuxVerifierResult(AssessmentSubmission.SubmissionStatus.FAILED, 0.0, checks, "0 of 0 requirements met.");
+        }
+        AssessmentSubmission.SubmissionStatus status;
+        double score;
+        if (!checks.isEmpty()) {
+            long passed = checks.stream().filter(c -> c.passed).count();
+            if (passed == checks.size()) {
+                status = AssessmentSubmission.SubmissionStatus.PASSED;
+                score = 100.0;
+            } else if (passed > 0) {
+                status = AssessmentSubmission.SubmissionStatus.PARTIAL;
+                score = Math.round(100.0 * passed / checks.size());
+            } else {
+                status = AssessmentSubmission.SubmissionStatus.FAILED;
+                score = 0.0;
+            }
+        } else if (resultOverride != null) {
+            status = resultOverride ? AssessmentSubmission.SubmissionStatus.PASSED : AssessmentSubmission.SubmissionStatus.FAILED;
+            score = resultOverride ? 100.0 : 0.0;
+        } else {
+            status = AssessmentSubmission.SubmissionStatus.PASSED;
+            score = 100.0;
+        }
+        StringBuilder summary = new StringBuilder();
+        int total = checks.size();
+        long passed = checks.stream().filter(c -> c.passed).count();
+        if (status == AssessmentSubmission.SubmissionStatus.PASSED) {
+            summary.append("All requirements met.");
+        } else if (status == AssessmentSubmission.SubmissionStatus.PARTIAL) {
+            summary.append(passed).append(" of ").append(total).append(" requirements met.");
+        } else {
+            summary.append(total == 0 ? "No requirements were satisfied." : "No requirements were satisfied (0 of " + total + ").");
+        }
+        return new LinuxVerifierResult(status, score, checks, summary.toString());
+    }
+
+    /** Persists (or creates) the script submission for a question with the computed outcome and check details. */
+    private void upsertLinuxSubmission(Assessment assessment, User student, AssessmentQuestion question,
+                                       LinkedHashMap<Long, AssessmentSubmission> latestPerQuestion,
+                                       AssessmentSubmission.SubmissionStatus status, double score,
+                                       String output, List<LinuxCheck> checks) {
+        AssessmentSubmission sub = latestPerQuestion.get(question.getQuestionId());
+        boolean isNew = sub == null;
+        if (isNew) {
+            sub = AssessmentSubmission.builder().assessment(assessment).question(question).student(student).build();
+        }
+        int totalChecks = checks == null ? 1 : checks.size();
+        int passedChecks = checks == null ? (status == AssessmentSubmission.SubmissionStatus.PASSED ? 1 : 0)
+                : (int) checks.stream().filter(c -> c.passed).count();
+        sub.setLanguage("script");
+        sub.setSourceCode(sub.getSourceCode() == null ? "" : sub.getSourceCode());
+        sub.setScore(score);
+        sub.setTotalTestCases(totalChecks);
+        sub.setTotalPassed(passedChecks);
+        sub.setVisibleTestsPassed(0);
+        sub.setHiddenTestsPassed(status == AssessmentSubmission.SubmissionStatus.PASSED ? 1 : 0);
+        sub.setStatus(status);
+        sub.setOutput(output);
+        sub.setError(null);
+        this.submissionRepository.save(sub);
+        latestPerQuestion.putIfAbsent(question.getQuestionId(), sub);
+    }
+
+    /** Structured verifier outcome for one Linux question. */
+    private static final class LinuxVerifierResult {
+        final AssessmentSubmission.SubmissionStatus status;
+        final double score;
+        final List<LinuxCheck> checks;
+        final String outputJson;
+
+        LinuxVerifierResult(AssessmentSubmission.SubmissionStatus status, double score,
+                            List<LinuxCheck> checks, String summary) {
+            this.status = status;
+            this.score = score;
+            this.checks = checks;
+            this.outputJson = buildOutputJson(checks, summary);
+        }
+
+        private static String buildOutputJson(List<LinuxCheck> checks, String summary) {
+            try {
+                Map<String, Object> json = new LinkedHashMap<>();
+                json.put("summary", summary);
+                List<Map<String, Object>> checkJson = new ArrayList<>();
+                for (LinuxCheck c : checks) {
+                    Map<String, Object> m = new LinkedHashMap<>();
+                    m.put("id", c.id);
+                    m.put("passed", c.passed);
+                    m.put("message", c.message);
+                    checkJson.add(m);
+                }
+                json.put("checks", checkJson);
+                return new ObjectMapper().writeValueAsString(json);
+            } catch (Exception e) {
+                return summary;
+            }
+        }
+    }
+
+    /** One CHECK|… structured verification requirement. */
+    private static final class LinuxCheck {
+        final String id;
+        final boolean passed;
+        final String message;
+
+        LinuxCheck(String id, boolean passed, String message) {
+            this.id = id;
+            this.passed = passed;
+            this.message = message;
+        }
+    }
+
+    /**
+     * Resets script submissions whose status was set by a PREVIOUS attempt's
+     * auto-evaluation back to PENDING. Called when the marked sheet cannot run
+     * (container unavailable) or produces no outcome lines, so a reattempt that
+     * produced no new work cannot inherit the prior attempt's PASSED/FAILED
+     * scores. Manually-typed answers are saved as PENDING and stay PENDING.
+     */
+    private void resetStaleScriptOutcomes(LinkedHashMap<Long, AssessmentSubmission> latestPerQuestion) {
+        for (AssessmentSubmission sub : latestPerQuestion.values()) {
+            if (!"script".equalsIgnoreCase(sub.getLanguage())
+                    || sub.getStatus() == AssessmentSubmission.SubmissionStatus.PENDING) {
+                continue;
+            }
+            sub.setScore(0.0);
+            sub.setTotalTestCases(0);
+            sub.setTotalPassed(0);
+            sub.setVisibleTestsPassed(0);
+            sub.setHiddenTestsPassed(0);
+            sub.setStatus(AssessmentSubmission.SubmissionStatus.PENDING);
+            sub.setOutput(null);
+            sub.setError(null);
+            this.submissionRepository.save(sub);
+        }
+    }
+
+    /** Owner-gated read of the assessment's Linux marked sheet (null = bundled per-question verifiers). */
+    public Map<String, Object> getLinuxMarkedSheet(Long assessmentId, String instructorEmail) {
+        this.authorizationPolicyService.assertAssessmentOwner(assessmentId, instructorEmail);
+        Assessment assessment = this.getAssessmentById(assessmentId);
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("script", assessment.getLinuxMarkedSheet());
+        result.put("isDefault", assessment.getLinuxMarkedSheet() == null || assessment.getLinuxMarkedSheet().isBlank());
+        return result;
+    }
+
+    /** Owner-gated save of the assessment's Linux marked sheet. Blank reverts to the bundled default. */
+    @Transactional
+    public Map<String, Object> updateLinuxMarkedSheet(Long assessmentId, String script, String instructorEmail) {
+        this.authorizationPolicyService.assertAssessmentOwner(assessmentId, instructorEmail);
+        Assessment assessment = this.getAssessmentById(assessmentId);
+        if (script != null && script.isBlank()) script = null;
+        assessment.setLinuxMarkedSheet(script);
+        this.assessmentRepository.save(assessment);
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("script", assessment.getLinuxMarkedSheet());
+        result.put("isDefault", assessment.getLinuxMarkedSheet() == null || assessment.getLinuxMarkedSheet().isBlank());
+        return result;
+    }
+
+    /**
+     * Shared scoring for the latest-per-question submission set. MCQ answers are
+     * re-scored from the stored option text (they are saved as PENDING/0 and must
+     * be evaluated here). Linux script answers are included ONLY when they were
+     * auto-evaluated against their check commands ({@code evaluateLinuxScriptSubmissions})
+     * — i.e. their status is PASSED or FAILED. Script answers still in PENDING have
+     * not been evaluated (no check command / container unavailable) and need manual
+     * review, so they are excluded from the score denominator. Returns the aggregate
+     * totalScore and the scorable denominator.
+     */
+    private ScoredSubmissions scoreLatestSubmissions(Long assessmentId, Integer userId, LinkedHashMap<Long, AssessmentSubmission> latestPerQuestion) {
+        for (AssessmentSubmission sub : latestPerQuestion.values()) {
+            if (!"mcq".equalsIgnoreCase(sub.getLanguage())) continue;
+            AssessmentQuestion question = this.questionRepository.findById(sub.getQuestion().getQuestionId()).orElse(null);
+            String studentAnswer = sub.getSourceCode() != null ? sub.getSourceCode().trim() : "";
+            boolean isCorrect = question != null && this.isMcqAnswerCorrect(question, studentAnswer);
+            sub.setScore(isCorrect ? 100.0 : 0.0);
+            sub.setTotalTestCases(1);
+            sub.setTotalPassed(isCorrect ? 1 : 0);
+            sub.setVisibleTestsPassed(isCorrect ? 1 : 0);
+            sub.setHiddenTestsPassed(0);
+            sub.setStatus(isCorrect ? AssessmentSubmission.SubmissionStatus.PASSED : AssessmentSubmission.SubmissionStatus.FAILED);
+            sub.setOutput(isCorrect ? "Correct" : "Incorrect");
+            this.submissionRepository.save(sub);
+        }
+        double totalScore = 0.0;
+        double scorable = 0.0;
+        for (AssessmentSubmission sub : latestPerQuestion.values()) {
+            if ("script".equalsIgnoreCase(sub.getLanguage()) && sub.getStatus() == AssessmentSubmission.SubmissionStatus.PENDING) {
+                // Script (Linux) answer was not auto-evaluated (no check command /
+                // container unavailable) — needs manual/instructor review. Excluded
+                // from the pass percentage.
+                continue;
+            }
+            AssessmentQuestion weightQ = sub.getQuestion() != null ? this.questionRepository.findById(sub.getQuestion().getQuestionId()).orElse(null) : null;
+            double marks = weightQ != null && weightQ.getMarks() != null && weightQ.getMarks() > 0 ? weightQ.getMarks().doubleValue() : 1.0;
+            double subScore = sub.getScore() != null ? sub.getScore().doubleValue() : 0.0;
+            totalScore += subScore * marks;
+            scorable += 100.0 * marks;
+        }
+        // Count unanswered MCQ/coding questions as 0 marks. Previously the denominator
+        // only covered questions with an existing submission, so a student could answer
+        // one easy MCQ/coding question and still hit 100%. The Linux marked-sheet path
+        // already upserts every question (see evaluateLinuxMarkedSheet), so only
+        // MCQ/coding need the unanswered questions added here.
+        String kind = this.determineAssessmentKind(this.getAssessmentById(assessmentId));
+        if (!"linux".equals(kind)) {
+            for (AssessmentQuestion q : this.getAssignedQuestions(assessmentId, userId)) {
+                if (latestPerQuestion.containsKey(q.getQuestionId())) continue;
+                double marks = q.getMarks() != null && q.getMarks() > 0 ? q.getMarks().doubleValue() : 1.0;
+                scorable += 100.0 * marks;
+            }
+        }
+        return new ScoredSubmissions(totalScore, scorable);
+    }
+
+    private static final class ScoredSubmissions {
+        final double totalScore;
+        final double scorable;
+
+        ScoredSubmissions(double totalScore, double scorable) {
+            this.totalScore = totalScore;
+            this.scorable = scorable;
         }
     }
 
@@ -1033,6 +1499,9 @@ public class AssessmentService {
             block4: {
                 assessment = this.getAssessmentById(assessmentId);
                 question = (AssessmentQuestion)this.questionRepository.findById(questionId).orElseThrow(() -> new ResponseStatusException((HttpStatusCode)HttpStatus.NOT_FOUND, QUESTION_NOT_FOUND));
+                if (question.getAssessment() == null || !question.getAssessment().getAssessmentId().equals(assessmentId)) {
+                    throw new ResponseStatusException((HttpStatusCode)HttpStatus.FORBIDDEN, "The question does not belong to the given assessment");
+                }
                 student = (User)this.userRepository.findById(userId).orElseThrow(() -> new ResponseStatusException((HttpStatusCode)HttpStatus.NOT_FOUND, STUDENT_NOT_FOUND));
                 if (!this.courseEnrollmentRepository.existsByCourse_CourseIdAndStudent_UserId(assessment.getCourse().getCourseId(), student.getUserId())) {
                     throw new ResponseStatusException((HttpStatusCode)HttpStatus.FORBIDDEN, "Not enrolled in this course");
@@ -1044,6 +1513,7 @@ public class AssessmentService {
             this.submissionRepository.findByAssessment_AssessmentIdAndQuestion_QuestionIdAndStudent_UserId(assessmentId, questionId, userId).ifPresent(arg_0 -> ((AssessmentSubmissionRepository)this.submissionRepository).delete(arg_0));
             return "";
         }
+        this.validateMcqSelection(question, selectedOption);
         AssessmentSubmission submission = this.submissionRepository.findByAssessment_AssessmentIdAndQuestion_QuestionIdAndStudent_UserId(assessmentId, questionId, userId).orElse(AssessmentSubmission.builder().assessment(assessment).question(question).student(student).build());
         submission.setSourceCode(selectedOption.trim());
         submission.setLanguage("mcq");
@@ -1059,6 +1529,41 @@ public class AssessmentService {
         return selectedOption.trim();
     }
 
+    /**
+     * Rejects MCQ answers whose option text(s) are not among the question's stored
+     * options. Multiple-answer payloads are JSON arrays; single-answer is plain text.
+     * Empty/blank selections are handled by the caller (they clear the answer), so
+     * this only runs for non-blank selections.
+     */
+    private void validateMcqSelection(AssessmentQuestion question, String selectedOption) {
+        String optionsRaw = question.getOptionsJson();
+        if (optionsRaw == null || optionsRaw.isBlank()) return; // legacy/unlisted question — cannot validate
+        Set<String> options;
+        try {
+            options = this.objectMapper.readValue(optionsRaw, new TypeReference<List<String>>() {}).stream()
+                    .map(s -> s == null ? "" : s.trim().toLowerCase()).collect(Collectors.toSet());
+        }
+        catch (Exception e) {
+            return; // unparseable stored options — cannot validate
+        }
+        String sel = selectedOption == null ? "" : selectedOption.trim();
+        boolean valid;
+        if (sel.startsWith("[")) {
+            try {
+                List<String> chosen = this.objectMapper.readValue(sel, new TypeReference<List<String>>() {});
+                valid = !chosen.isEmpty() && chosen.stream().allMatch(s -> options.contains(s == null ? "" : s.trim().toLowerCase()));
+            }
+            catch (Exception e) {
+                throw new ResponseStatusException((HttpStatusCode)HttpStatus.BAD_REQUEST, "Invalid answer format for this multiple-choice question");
+            }
+        } else {
+            valid = options.contains(sel.toLowerCase());
+        }
+        if (!valid) {
+            throw new ResponseStatusException((HttpStatusCode)HttpStatus.BAD_REQUEST, "The selected option is not one of this question's options");
+        }
+    }
+
     @Transactional
     public String saveScriptAnswer(Long assessmentId, Long questionId, Integer userId, String script) {
         User student;
@@ -1068,6 +1573,9 @@ public class AssessmentService {
             block4: {
                 assessment = this.getAssessmentById(assessmentId);
                 question = (AssessmentQuestion)this.questionRepository.findById(questionId).orElseThrow(() -> new ResponseStatusException((HttpStatusCode)HttpStatus.NOT_FOUND, QUESTION_NOT_FOUND));
+                if (question.getAssessment() == null || !question.getAssessment().getAssessmentId().equals(assessmentId)) {
+                    throw new ResponseStatusException((HttpStatusCode)HttpStatus.FORBIDDEN, "The question does not belong to the given assessment");
+                }
                 student = (User)this.userRepository.findById(userId).orElseThrow(() -> new ResponseStatusException((HttpStatusCode)HttpStatus.NOT_FOUND, STUDENT_NOT_FOUND));
                 if (!this.courseEnrollmentRepository.existsByCourse_CourseIdAndStudent_UserId(assessment.getCourse().getCourseId(), student.getUserId())) {
                     throw new ResponseStatusException((HttpStatusCode)HttpStatus.FORBIDDEN, "Not enrolled in this course");
@@ -1094,6 +1602,159 @@ public class AssessmentService {
         return script;
     }
 
+    /**
+     * Live per-question progress for a Linux assessment, derived from the latest
+     * script submission per question. Statuses reflect the last evaluation the
+     * marked sheet produced: PASSED/FAILED/PARTIAL come from the sheet's outcome
+     * lines, PENDING from a typed-but-not-yet-evaluated answer, and NOT_STARTED
+     * when the student has no submission at all. Pure read — nothing is run.
+     * (Not marked read-only because the slot-window enforcement may close an
+     * expired slot.)
+     */
+    @Transactional
+    public Map<String, Object> getLinuxProgress(Long assessmentId, Integer userId) {
+        Assessment assessment = this.requireLinuxAssessment(assessmentId, userId);
+        return this.buildLinuxProgress(assessment, userId);
+    }
+
+    /**
+     * Runs the assessment's marked sheet against the student's current container
+     * state (the existing evaluation logic) and returns the refreshed progress.
+     * When the container is unavailable the sheet cannot run: submissions are
+     * reset to PENDING (never shown as Passed) and {@code evaluated} is false
+     * with a clear message.
+     */
+    @Transactional
+    public Map<String, Object> evaluateLinuxProgress(Long assessmentId, Integer userId) {
+        Assessment assessment = this.requireLinuxAssessment(assessmentId, userId);
+        Long aid = assessment.getAssessmentId();
+        List<AssessmentSubmission> submissions = this.submissionRepository.findByAssessment_AssessmentIdAndStudent_UserIdOrderBySubmittedAtDesc(aid, userId);
+        LinkedHashMap<Long, AssessmentSubmission> latestPerQuestion = new LinkedHashMap<Long, AssessmentSubmission>();
+        for (AssessmentSubmission sub : submissions) {
+            latestPerQuestion.putIfAbsent(sub.getQuestion().getQuestionId(), sub);
+        }
+        boolean evaluated = this.evaluateLinuxMarkedSheet(assessment,
+                this.userRepository.findById(userId).orElseThrow(() -> new ResponseStatusException((HttpStatusCode)HttpStatus.NOT_FOUND, STUDENT_NOT_FOUND)),
+                latestPerQuestion);
+        Map<String, Object> progress = this.buildLinuxProgress(assessment, userId);
+        progress.put("evaluated", evaluated);
+        progress.put("message", evaluated
+                ? "Evaluation complete — your task status has been updated."
+                : "Evaluation could not run because your Linux environment is unavailable or not started. Open the terminal, then try again.");
+        return progress;
+    }
+
+    /** Shared student/slot validation for the Linux progress endpoints. */
+    private Assessment requireLinuxAssessment(Long assessmentId, Integer userId) {
+        Assessment assessment = this.getAssessmentById(assessmentId);
+        if (!"linux".equals(this.determineAssessmentKind(assessment))) {
+            throw new ResponseStatusException((HttpStatusCode)HttpStatus.BAD_REQUEST, "This assessment does not use a Linux environment");
+        }
+        User student = this.userRepository.findById(userId).orElseThrow(() -> new ResponseStatusException((HttpStatusCode)HttpStatus.NOT_FOUND, STUDENT_NOT_FOUND));
+        if (assessment.getCourse() != null && !this.courseEnrollmentRepository.existsByCourse_CourseIdAndStudent_UserId(assessment.getCourse().getCourseId(), student.getUserId())) {
+            throw new ResponseStatusException((HttpStatusCode)HttpStatus.FORBIDDEN, "Not enrolled in this course");
+        }
+        this.enforceSlotTimeOrProctoring(assessment, student.getUserId());
+        return assessment;
+    }
+
+    /**
+     * Summarizes the latest per-question script submission state for a Linux
+     * assessment: per-question status + obtained marks, plus a compact roll-up
+     * (total/completed/passed/failed/in-progress/not-started and obtained/max
+     * marks with a progress percentage).
+     */
+    private Map<String, Object> buildLinuxProgress(Assessment assessment, Integer userId) {
+        Long aid = assessment.getAssessmentId();
+        List<AssessmentQuestion> questions = this.orderBySection(this.questionRepository.findByAssessment_AssessmentIdOrderByDifficultyAsc(aid));
+        List<AssessmentSubmission> submissions = this.submissionRepository.findByAssessment_AssessmentIdAndStudent_UserIdOrderBySubmittedAtDesc(aid, userId);
+        LinkedHashMap<Long, AssessmentSubmission> latestPerQuestion = new LinkedHashMap<Long, AssessmentSubmission>();
+        for (AssessmentSubmission sub : submissions) {
+            latestPerQuestion.putIfAbsent(sub.getQuestion().getQuestionId(), sub);
+        }
+        int passed = 0;
+        int failed = 0;
+        int partial = 0;
+        int inProgress = 0;
+        int notStarted = 0;
+        double obtained = 0.0;
+        double max = 0.0;
+        List<Map<String, Object>> questionList = new ArrayList<>();
+        for (AssessmentQuestion q : questions) {
+            int marks = q.getMarks() != null && q.getMarks() > 0 ? q.getMarks() : 1;
+            max += marks;
+            AssessmentSubmission sub = latestPerQuestion.get(q.getQuestionId());
+            String status = sub == null ? "NOT_STARTED" : sub.getStatus() == null ? "PENDING" : sub.getStatus().name();
+            double questionMarks = 0.0;
+            switch (status) {
+                case "PASSED":
+                    passed++;
+                    questionMarks = marks;
+                    obtained += marks;
+                    break;
+                case "PARTIAL":
+                    partial++;
+                    questionMarks = sub.getScore() != null ? marks * sub.getScore() / 100.0 : 0.0;
+                    obtained += questionMarks;
+                    break;
+                case "FAILED":
+                    failed++;
+                    break;
+                case "PENDING":
+                case "RUNNING":
+                case "ERROR":
+                    inProgress++;
+                    break;
+                default:
+                    notStarted++;
+            }
+            Map<String, Object> entry = new LinkedHashMap<String, Object>();
+            entry.put("questionId", q.getQuestionId());
+            entry.put("title", q.getTitle());
+            entry.put("sectionName", q.getSectionName());
+            entry.put("difficulty", q.getDifficulty() == null ? null : q.getDifficulty().name());
+            entry.put("marks", marks);
+            entry.put("status", status);
+            entry.put("obtainedMarks", questionMarks);
+            if (sub != null && sub.getOutput() != null && !sub.getOutput().isBlank()) {
+                Map<String, Object> details = parseVerifierOutputDetails(sub.getOutput());
+                if (details != null) {
+                    entry.put("summary", details.get("summary"));
+                    entry.put("checks", details.get("checks"));
+                }
+            }
+            questionList.add(entry);
+        }
+        Map<String, Object> progress = new LinkedHashMap<String, Object>();
+        progress.put("totalQuestions", questions.size());
+        progress.put("completed", passed + failed + partial);
+        progress.put("passed", passed);
+        progress.put("failed", failed);
+        progress.put("partial", partial);
+        progress.put("inProgress", inProgress);
+        progress.put("notStarted", notStarted);
+        progress.put("obtainedMarks", Math.round(obtained * 100.0) / 100.0);
+        progress.put("maxMarks", max);
+        progress.put("progressPercent", max > 0.0 ? (int) Math.round(obtained / max * 100.0) : 0);
+        progress.put("questions", questionList);
+        return progress;
+    }
+
+    /**
+     * Extracts the persisted verifier summary/checks from a submission's output.
+     * The output was stored as JSON ({@code {"summary":..., "checks":[...]}}) for
+     * structured verifiers; legacy marked-sheet outputs (plain "Q1 Passed" text)
+     * return null so the progress payload simply omits the details.
+     */
+    private Map<String, Object> parseVerifierOutputDetails(String output) {
+        if (output == null || output.isBlank() || !output.trim().startsWith("{")) return null;
+        try {
+            return this.objectMapper.readValue(output, new TypeReference<LinkedHashMap<String, Object>>() {});
+        } catch (JsonProcessingException e) {
+            return null;
+        }
+    }
+
     @Transactional
     public AssessmentCodeRunResponse submitCode(AssessmentCodeSubmitRequest request) {
         Object submitLock;
@@ -1101,6 +1762,9 @@ public class AssessmentService {
         synchronized (object) {
             Assessment assessment = this.getAssessmentById(request.getAssessmentId());
             AssessmentQuestion question = (AssessmentQuestion)this.questionRepository.findById(request.getQuestionId()).orElseThrow(() -> new ResponseStatusException((HttpStatusCode)HttpStatus.NOT_FOUND, QUESTION_NOT_FOUND));
+            if (question.getAssessment() == null || !question.getAssessment().getAssessmentId().equals(request.getAssessmentId())) {
+                throw new ResponseStatusException((HttpStatusCode)HttpStatus.FORBIDDEN, "The question does not belong to the given assessment");
+            }
             User student = (User)this.userRepository.findById(request.getUserId()).orElseThrow(() -> new ResponseStatusException((HttpStatusCode)HttpStatus.NOT_FOUND, STUDENT_NOT_FOUND));
             if (!this.courseEnrollmentRepository.existsByCourse_CourseIdAndStudent_UserId(assessment.getCourse().getCourseId(), student.getUserId())) {
                 throw new ResponseStatusException((HttpStatusCode)HttpStatus.FORBIDDEN, "Not enrolled in this course");
@@ -1141,7 +1805,12 @@ public class AssessmentService {
                 AssessmentCodeRunResponse result = this.executeAgainstTestCases(request.getSourceCode(), request.getLanguage(), evaluationTests, hiddenTestCasesEnabled);
                 int visiblePassed = 0;
                 int hiddenPassed = 0;
+                int skipped = 0;
                 for (AssessmentCodeRunResponse.TestCaseResult tcr : result.getTestResults()) {
+                    if (Boolean.TRUE.equals(tcr.getSkipped())) {
+                        ++skipped;
+                        continue;
+                    }
                     if (!tcr.getPassed().booleanValue()) continue;
                     if (tcr.getIsHidden().booleanValue()) {
                         ++hiddenPassed;
@@ -1149,11 +1818,12 @@ public class AssessmentService {
                     }
                     ++visiblePassed;
                 }
+                int evaluated = Math.max(evaluationTests.size() - skipped, 0);
                 submission.setVisibleTestsPassed(visiblePassed);
                 submission.setHiddenTestsPassed(hiddenPassed);
-                submission.setTotalTestCases(evaluationTests.size());
+                submission.setTotalTestCases(evaluated);
                 submission.setTotalPassed(visiblePassed + hiddenPassed);
-                submission.setScore(evaluationTests.isEmpty() ? 0.0 : (double)(visiblePassed + hiddenPassed) / (double)evaluationTests.size() * 100.0);
+                submission.setScore(evaluated == 0 ? 0.0 : (double)(visiblePassed + hiddenPassed) / (double)evaluated * 100.0);
                 submission.setStatus(this.determineStatus(submission));
                 submission.setOutput(result.getOutput());
                 submission.setError(result.getError());
@@ -1184,42 +1854,24 @@ public class AssessmentService {
             AssessmentResult existingResult;
             boolean alreadyFinished = this.slotRepository.findTopByAssessment_AssessmentIdAndStudent_UserIdOrderByBookedAtDesc(assessmentId, userId).filter(slot -> slot.getStatus() == AssessmentSlot.SlotStatus.COMPLETED).isPresent();
             if (alreadyFinished && (existingResult = (AssessmentResult)this.resultRepository.findTopByAssessment_AssessmentIdAndStudent_UserIdOrderByAttemptNumberDesc(assessmentId, userId).orElse(null)) != null) {
-                return this.buildResultResponse(existingResult, assessment);
+                return this.buildResultResponse(existingResult, assessment, this.buildQuestionDetails(assessmentId, userId));
             }
             List<AssessmentSubmission> submissions = this.submissionRepository.findByAssessment_AssessmentIdAndStudent_UserIdOrderBySubmittedAtDesc(assessmentId, userId);
             LinkedHashMap<Long, AssessmentSubmission> latestPerQuestion = new LinkedHashMap<Long, AssessmentSubmission>();
             for (AssessmentSubmission sub : submissions) {
                 latestPerQuestion.putIfAbsent(sub.getQuestion().getQuestionId(), sub);
             }
-            for (AssessmentSubmission sub : latestPerQuestion.values()) {
-                if (!"mcq".equalsIgnoreCase(sub.getLanguage())) continue;
-                AssessmentQuestion question = this.questionRepository.findById(sub.getQuestion().getQuestionId()).orElse(null);
-                String studentAnswer = sub.getSourceCode() != null ? sub.getSourceCode().trim() : "";
-                boolean isCorrect = question != null && this.isMcqAnswerCorrect(question, studentAnswer);
-                sub.setScore(isCorrect ? 100.0 : 0.0);
-                sub.setTotalTestCases(1);
-                sub.setTotalPassed(isCorrect ? 1 : 0);
-                sub.setVisibleTestsPassed(isCorrect ? 1 : 0);
-                sub.setHiddenTestsPassed(0);
-                sub.setStatus(isCorrect ? AssessmentSubmission.SubmissionStatus.PASSED : AssessmentSubmission.SubmissionStatus.FAILED);
-                sub.setOutput(isCorrect ? "Correct" : "Incorrect");
-                this.submissionRepository.save(sub);
-            }
-            double totalScore = 0.0;
-            double scorable = 0.0;
-            ArrayList<AssessmentResultResponse.QuestionSubmissionDetail> details = new ArrayList<AssessmentResultResponse.QuestionSubmissionDetail>();
-            for (AssessmentSubmission sub : latestPerQuestion.values()) {
-                if ("script".equalsIgnoreCase(sub.getLanguage())) {
-                    // Script (Linux) answers are recorded but not auto-scored — they need
-                    // manual/instructor review. They are excluded from the pass percentage.
-                    details.add(AssessmentResultResponse.QuestionSubmissionDetail.builder().questionId(sub.getQuestion().getQuestionId()).questionTitle(sub.getQuestion().getTitle()).difficulty(sub.getQuestion().getDifficulty().name()).sourceCode(sub.getSourceCode()).language(sub.getLanguage()).totalTestCases(sub.getTotalTestCases()).totalPassed(sub.getTotalPassed()).score(sub.getScore()).status(sub.getStatus().name()).build());
-                    continue;
-                }
-                totalScore += sub.getScore().doubleValue();
-                scorable += 100.0;
-                details.add(AssessmentResultResponse.QuestionSubmissionDetail.builder().questionId(sub.getQuestion().getQuestionId()).questionTitle(sub.getQuestion().getTitle()).difficulty(sub.getQuestion().getDifficulty().name()).sourceCode(sub.getSourceCode()).language(sub.getLanguage()).totalTestCases(sub.getTotalTestCases()).totalPassed(sub.getTotalPassed()).score(sub.getScore()).status(sub.getStatus().name()).build());
-            }
-            double maxScore = scorable;
+            // Auto-score Linux script answers from the assessment's marked sheet
+            // while the student's container is still available (best-effort). The
+            // marked sheet evaluates the FINAL container state, so every question
+            // gets a PASSED/FAILED/PARTIAL outcome and is counted in the percentage.
+            this.evaluateLinuxMarkedSheet(assessment, student, latestPerQuestion);
+            // Re-score MCQs + compute totals via the shared helper (same rules as the
+            // slot-finalization path).
+            ScoredSubmissions scored = scoreLatestSubmissions(assessmentId, userId, latestPerQuestion);
+            double totalScore = scored.totalScore;
+            double maxScore = scored.scorable;
+            ArrayList<AssessmentResultResponse.QuestionSubmissionDetail> details = this.buildQuestionDetails(assessmentId, userId);
             double percentage = maxScore > 0.0 ? totalScore / maxScore * 100.0 : 0.0;
             boolean codeReviewEligible = percentage >= 90.0;
             Integer attemptLimit = assessment.getAttemptLimit();
@@ -1232,6 +1884,13 @@ public class AssessmentService {
                 this.slotRepository.save(slot);
                 assessment.setBookedSlots((int)this.slotRepository.countByAssessment_AssessmentIdAndStatusIn(assessmentId, ACTIVE_SLOT_STATUSES));
             });
+            // Close the student's proctoring session cleanly in the SAME transaction.
+            // Previously the session stayed IN_PROGRESS until the client's follow-up
+            // /sessions/{id}/end call, so a slow finish/navigation race let the
+            // heartbeat watchdog terminate it as INACTIVITY_TIMEOUT — recording a
+            // bogus HIGH violation for a legitimate finish. syncActiveSessionToSlotStatus
+            // completes/terminates the session WITHOUT creating a violation.
+            this.proctoringService.syncActiveSessionToSlotStatus(assessmentId, userId, AssessmentSlot.SlotStatus.COMPLETED);
             AssessmentResult result = AssessmentResult.builder().assessment(assessment).student(student).attemptNumber((int)existingAttempts + 1).published(assessment.getResultVisibility() == Assessment.ResultVisibility.IMMEDIATE).build();
             result.setTotalScore(totalScore);
             result.setMaxScore(maxScore);
@@ -1256,17 +1915,31 @@ public class AssessmentService {
         return this.buildResultResponse(result, assessment, null);
     }
 
+    private ArrayList<AssessmentResultResponse.QuestionSubmissionDetail> buildQuestionDetails(Long assessmentId, Integer userId) {
+        ArrayList<AssessmentResultResponse.QuestionSubmissionDetail> details = new ArrayList<AssessmentResultResponse.QuestionSubmissionDetail>();
+        List<AssessmentSubmission> submissions = this.submissionRepository.findByAssessment_AssessmentIdAndStudent_UserIdOrderBySubmittedAtDesc(assessmentId, userId);
+        LinkedHashMap<Long, AssessmentSubmission> latestPerQuestion = new LinkedHashMap<Long, AssessmentSubmission>();
+        for (AssessmentSubmission sub : submissions) {
+            latestPerQuestion.putIfAbsent(sub.getQuestion().getQuestionId(), sub);
+        }
+        for (AssessmentSubmission sub : latestPerQuestion.values()) {
+            details.add(AssessmentResultResponse.QuestionSubmissionDetail.builder().questionId(sub.getQuestion().getQuestionId()).questionTitle(sub.getQuestion().getTitle()).difficulty(sub.getQuestion().getDifficulty().name()).sourceCode(sub.getSourceCode()).language(sub.getLanguage()).totalTestCases(sub.getTotalTestCases()).totalPassed(sub.getTotalPassed()).score(sub.getScore()).status(sub.getStatus().name()).build());
+        }
+        return details;
+    }
+
     private AssessmentResultResponse buildResultResponse(AssessmentResult result, Assessment assessment, List<AssessmentResultResponse.QuestionSubmissionDetail> details) {
-        AssessmentResultResponse.ExecutionSummary executionSummary = this.buildExecutionSummary(details);
+        AssessmentResultResponse.ExecutionSummary executionSummary = this.buildExecutionSummary(assessment.getAssessmentId(), result.getStudent().getUserId(), details);
         boolean passed = result.getPercentage() >= (double)(assessment.getPassMarks() != null ? assessment.getPassMarks() : 100);
         return AssessmentResultResponse.builder().resultId(result.getResultId()).assessmentId(assessment.getAssessmentId()).assessmentTitle(assessment.getTitle()).totalScore(result.getTotalScore()).maxScore(result.getMaxScore()).percentage(result.getPercentage()).passed(passed).passMarks(assessment.getPassMarks()).attemptNumber(result.getAttemptNumber()).attemptLimit(assessment.getAttemptLimit()).resultVisibility(assessment.getResultVisibility().name()).published(result.getPublished()).codeReviewEligible(result.getCodeReviewEligible()).reviewStatus(result.getReviewStatus().name()).instructorFeedback(result.getInstructorFeedback()).completedAt(result.getCompletedAt()).executionSummary(executionSummary).questionDetails(details).build();
     }
 
-    private AssessmentResultResponse.ExecutionSummary buildExecutionSummary(List<AssessmentResultResponse.QuestionSubmissionDetail> details) {
+    private AssessmentResultResponse.ExecutionSummary buildExecutionSummary(Long assessmentId, Integer userId, List<AssessmentResultResponse.QuestionSubmissionDetail> details) {
         if (details == null) {
             return null;
         }
-        int totalQuestions = details.size();
+        int totalQuestions = this.getAssignedQuestions(assessmentId, userId).size();
+        int answeredQuestions = details.size();
         int fullyPassed = 0;
         int partiallyPassed = 0;
         int failed = 0;
@@ -1286,7 +1959,7 @@ public class AssessmentService {
             ++failed;
         }
         double accuracy = totalTestCases > 0 ? (double)passedTestCases / (double)totalTestCases * 100.0 : 0.0;
-        return AssessmentResultResponse.ExecutionSummary.builder().totalQuestions(totalQuestions).answeredQuestions(totalQuestions).totalTestCases(totalTestCases).passedTestCases(passedTestCases).fullyPassed(fullyPassed).partiallyPassed(partiallyPassed).failed(failed).accuracyPercent((double)Math.round(accuracy * 100.0) / 100.0).build();
+        return AssessmentResultResponse.ExecutionSummary.builder().totalQuestions(totalQuestions).answeredQuestions(answeredQuestions).totalTestCases(totalTestCases).passedTestCases(passedTestCases).fullyPassed(fullyPassed).partiallyPassed(partiallyPassed).failed(failed).accuracyPercent((double)Math.round(accuracy * 100.0) / 100.0).build();
     }
 
     public AssessmentResultResponse getResult(Long assessmentId, Integer userId) {
@@ -1338,13 +2011,27 @@ public class AssessmentService {
             questionDetails.add(detail.build());
         }
         ProctoringDetailsDto proctoring = Boolean.TRUE.equals(assessment.getShowProctoringInfo()) ? this.proctoringService.getStudentProctoringDetails(assessmentId, studentId) : null;
+        // Per-student timeline: the assessment start/end come from the student's own
+        // booked slot (falling back to the scheduled time for non-slot assessments);
+        // the submission time is when the student finished.
+        LocalDateTime slotStartAt = null;
+        LocalDateTime slotEndAt = null;
+        AssessmentSlot slot = this.slotRepository.findTopByAssessment_AssessmentIdAndStudent_UserIdOrderByBookedAtDesc(assessmentId, studentId).orElse(null);
+        if (slot != null && slot.getSlotDate() != null && slot.getSlotTime() != null) {
+            slotStartAt = LocalDateTime.of(slot.getSlotDate(), slot.getSlotTime());
+            slotEndAt = slotStartAt.plusMinutes(this.effectiveSlotMinutes(assessment));
+        } else if (assessment.getScheduledAt() != null) {
+            slotStartAt = assessment.getScheduledAt();
+            slotEndAt = slotStartAt.plusMinutes(this.effectiveSlotMinutes(assessment));
+        }
+        LocalDateTime submittedAt = result != null ? result.getCompletedAt() : null;
         AssessmentResultResponse resultResponse = null;
         if (result != null) {
             List detailList = latestSubmissions.values().stream().map(sub -> AssessmentResultResponse.QuestionSubmissionDetail.builder().questionId(sub.getQuestion().getQuestionId()).questionTitle(sub.getQuestion().getTitle()).difficulty(sub.getQuestion().getDifficulty().name()).sourceCode(showDetailedResult ? sub.getSourceCode() : null).language(sub.getLanguage()).totalTestCases(sub.getTotalTestCases()).totalPassed(sub.getTotalPassed()).score(showDetailedResult ? sub.getScore() : null).status(sub.getStatus().name()).build()).toList();
             resultResponse = this.buildResultResponse(result, assessment, detailList);
             resultResponse.setDurationSeconds(proctoring != null ? proctoring.getDurationSeconds() : null);
         }
-        return AssessmentReportResponse.builder().assessmentId(assessment.getAssessmentId()).assessmentTitle(assessment.getTitle()).assessmentDescription(assessment.getDescription()).courseTitle(assessment.getCourse() != null ? assessment.getCourse().getTitle() : null).assessmentStatus(assessment.getStatus().name()).scheduledAt(assessment.getScheduledAt()).durationMinutes(assessment.getDurationMinutes()).venue(assessment.getVenue()).passMarks(assessment.getPassMarks()).attemptLimit(assessment.getAttemptLimit()).resultVisibility(assessment.getResultVisibility().name()).studentId(student.getUserId()).studentName(student.getFullName()).studentEmail(student.getEmail()).rollNumber(student.getRollNumber()).department(student.getDepartment()).program(student.getProgram()).year(student.getYear()).semester(student.getSemester()).avatarUrl(student.getAvatarUrl()).result(resultResponse).proctoring(proctoring).questions(questionDetails).build();
+        return AssessmentReportResponse.builder().assessmentId(assessment.getAssessmentId()).assessmentTitle(assessment.getTitle()).assessmentDescription(assessment.getDescription()).courseTitle(assessment.getCourse() != null ? assessment.getCourse().getTitle() : null).assessmentStatus(assessment.getStatus().name()).scheduledAt(assessment.getScheduledAt()).slotStartAt(slotStartAt).slotEndAt(slotEndAt).submittedAt(submittedAt).durationMinutes(assessment.getDurationMinutes()).venue(assessment.getVenue()).passMarks(assessment.getPassMarks()).attemptLimit(assessment.getAttemptLimit()).resultVisibility(assessment.getResultVisibility().name()).studentId(student.getUserId()).studentName(student.getFullName()).studentEmail(student.getEmail()).rollNumber(student.getRollNumber()).department(student.getDepartment()).program(student.getProgram()).year(student.getYear()).semester(student.getSemester()).avatarUrl(student.getAvatarUrl()).result(resultResponse).proctoring(proctoring).questions(questionDetails).build();
     }
 
     public List<AssessmentResult> getStudentResults(Integer userId) {
@@ -1384,6 +2071,9 @@ public class AssessmentService {
     @PreAuthorize(value="hasAuthority('COURSE_EDIT')")
     public AssessmentResultSettingsResponse updateResultSettings(Long assessmentId, AssessmentResultSettingsRequest request, String instructorEmail) {
         this.authorizationPolicyService.assertAssessmentOwner(assessmentId, instructorEmail);
+        // Result settings (pass marks, attempt limit, visibility) are read at finish
+        // time — changing them mid-exam would retroactively alter live attempts.
+        this.assertPolicyEditable(assessmentId);
         Assessment assessment = this.getAssessmentById(assessmentId);
         if (request.getPassMarks() != null) {
             if (request.getPassMarks() < 0 || request.getPassMarks() > 100) {
@@ -1448,20 +2138,36 @@ public class AssessmentService {
         return this.resultRepository.findByAssessment_Instructor_EmailOrderByCompletedAtDesc(instructorEmail).stream().filter(r -> r.getCodeReviewEligible() != false && r.getReviewStatus() != AssessmentResult.ReviewStatus.PENDING).toList();
     }
 
-    @Transactional
+    @Transactional(readOnly = true)
     public ProctoringPolicy getOrCreateProctoringPolicy(Long assessmentId) {
         Assessment assessment = this.getAssessmentById(assessmentId);
-        return this.ensureDefaultProctoringPolicy(assessment);
+        return this.proctoringPolicyRepository.findByAssessment_AssessmentId(assessmentId).orElse(this.buildDefaultPolicy());
+    }
+
+    /**
+     * Read-only policy fetch gated to course access (enrolled students + the
+     * course's instructor/admin). Does NOT persist a default policy row as a GET
+     * side-effect — callers that need a real row use ensureDefaultProctoringPolicy.
+     */
+    @Transactional(readOnly = true)
+    public ProctoringPolicy getProctoringPolicy(Long assessmentId, String email) {
+        Assessment assessment = this.getAssessmentById(assessmentId);
+        if (assessment.getCourse() != null) {
+            this.authorizationPolicyService.assertCourseAccess(assessment.getCourse().getCourseId(), email);
+        }
+        return this.proctoringPolicyRepository.findByAssessment_AssessmentId(assessmentId).orElse(this.buildDefaultPolicy());
     }
 
     @Transactional
     @PreAuthorize(value="hasAuthority('COURSE_EDIT')")
-    public ProctoringPolicy updateProctoringPolicy(Long assessmentId, ProctoringPolicyRequest request, String instructorEmail) {
-        this.authorizationPolicyService.assertAssessmentOwner(assessmentId, instructorEmail);
-        Assessment assessment = this.getAssessmentById(assessmentId);
-        this.assertPolicyEditable(assessmentId);
-        ProctoringPolicy policy = this.ensureDefaultProctoringPolicy(assessment);
-        String beforeSnapshot = this.buildPolicySnapshotJson(policy);
+    /**
+     * Applies a (possibly partial) {@link ProctoringPolicyRequest} onto a policy,
+     * keeping every unspecified field at its current value. Shared by assessment
+     * creation (the request's embedded {@code proctoringPolicy}) and the
+     * instructor {@code PUT proctoring-policy} endpoint.
+     */
+    private void applyPolicyRequest(ProctoringPolicy policy, ProctoringPolicyRequest request) {
+        if (request == null) return;
         if (request.getAiProctoring() != null) {
             policy.setAiProctoring(request.getAiProctoring());
         }
@@ -1597,6 +2303,27 @@ public class AssessmentService {
         if (request.getAssessmentMonitoringEnabled() != null) {
             policy.setAssessmentMonitoringEnabled(request.getAssessmentMonitoringEnabled());
         }
+        // Camera/microphone are only required for AI proctoring. When the
+        // instructor configures a non-AI assessment, the webcam and microphone
+        // must never be required or enabled — regardless of what was sent — so
+        // that non-AI exams do not capture or monitor the student's camera/mic
+        // without a deliberate, AI-driven reason.
+        if (!Boolean.TRUE.equals(policy.getAiProctoring())) {
+            policy.setWebcamMonitoring(false);
+            policy.setWebcamRequired(false);
+            policy.setMicrophoneRequired(false);
+            policy.setAudioMonitoring(false);
+            policy.setOptionalWebcamRequired(false);
+        }
+    }
+
+    public ProctoringPolicy updateProctoringPolicy(Long assessmentId, ProctoringPolicyRequest request, String instructorEmail) {
+        this.authorizationPolicyService.assertAssessmentOwner(assessmentId, instructorEmail);
+        Assessment assessment = this.getAssessmentById(assessmentId);
+        this.assertPolicyEditable(assessmentId);
+        ProctoringPolicy policy = this.ensureDefaultProctoringPolicy(assessment);
+        String beforeSnapshot = this.buildPolicySnapshotJson(policy);
+        this.applyPolicyRequest(policy, request);
         policy.setPolicyVersion((policy.getPolicyVersion() == null ? 0 : policy.getPolicyVersion()) + 1);
         ProctoringPolicy savedPolicy = (ProctoringPolicy)this.proctoringPolicyRepository.save(policy);
         List<ProctoringSession> updatedSessions = this.syncPolicyToNonTerminalSessions(assessment, savedPolicy);
@@ -1667,9 +2394,12 @@ public class AssessmentService {
         return savedPolicy;
     }
 
-    @Transactional(readOnly=true)
-    public Map<String, Object> previewProctoringPolicy(Long assessmentId) {
+    @Transactional(readOnly = true)
+    public Map<String, Object> previewProctoringPolicy(Long assessmentId, String email) {
         Assessment assessment = this.getAssessmentById(assessmentId);
+        if (assessment.getCourse() != null) {
+            this.authorizationPolicyService.assertCourseAccess(assessment.getCourse().getCourseId(), email);
+        }
         ProctoringPolicy policy = this.proctoringPolicyRepository.findByAssessment_AssessmentId(assessmentId).orElse(this.buildDefaultPolicy());
         LinkedHashMap<String, Object> summary = new LinkedHashMap<String, Object>();
         summary.put(KEY_ASSESSMENT_ID, assessmentId);
@@ -1733,7 +2463,7 @@ public class AssessmentService {
     }
 
     private ProctoringPolicy buildDefaultPolicy() {
-        return ProctoringPolicy.builder().aiProctoring(true).tabSwitchDetectionEnabled(true).multiTabDetectionEnabled(true).tabSwitchLimit(2).copyPasteAllowed(false).pasteInAnswersAllowed(false).fullscreenRequired(true).clipboardMonitoring(true).rightClickDisabled(true).keyboardBlockingEnabled(true).textSelectionDisabled(true).webcamMonitoring(true).screenMonitoring(true).faceDetectionEnabled(true).multipleFaceDetection(true).audioMonitoring(true).warningThreshold(3).autoTerminate(true).maxViolationLimit(5).heartbeatTimeoutSeconds(30).disconnectAutoSubmit(true).singleDeviceLogin(true).questionRandomizationEnabled(true).oneQuestionAtATimeMode(false).noBackNavigationEnabled(false).hiddenTestCasesEnabled(true).microphoneRequired(false).faceVisibilityCheck(true).identityVerification(true).profilePhotoMatching(true).personDetection(true).mobilePhoneDetection(true).prohibitedObjectDetection(true).lookingAwayDetection(true).browserFocusDetection(true).screenshotOnViolation(true).realTimeMonitoring(true).liveNotifications(true).optionalWebcamRequired(false).optionalScreenSharingRequired(false).webcamRequired(true).screenSharingRequired(true).continuousIdentityVerification(true).captureEvidenceOnViolation(true).assessmentMonitoringEnabled(true).policyVersion(1).build();
+        return ProctoringPolicy.builder().aiProctoring(true).tabSwitchDetectionEnabled(true).multiTabDetectionEnabled(true).tabSwitchLimit(2).copyPasteAllowed(false).pasteInAnswersAllowed(false).fullscreenRequired(true).clipboardMonitoring(true).rightClickDisabled(true).keyboardBlockingEnabled(true).textSelectionDisabled(true).webcamMonitoring(true).screenMonitoring(true).faceDetectionEnabled(true).multipleFaceDetection(true).audioMonitoring(true).warningThreshold(3).autoTerminate(true).maxViolationLimit(5).heartbeatTimeoutSeconds(45).disconnectAutoSubmit(true).singleDeviceLogin(true).questionRandomizationEnabled(true).oneQuestionAtATimeMode(false).noBackNavigationEnabled(false).hiddenTestCasesEnabled(true).microphoneRequired(false).faceVisibilityCheck(true).identityVerification(true).profilePhotoMatching(true).personDetection(true).mobilePhoneDetection(true).prohibitedObjectDetection(true).lookingAwayDetection(true).browserFocusDetection(true).screenshotOnViolation(true).realTimeMonitoring(true).liveNotifications(true).optionalWebcamRequired(false).optionalScreenSharingRequired(false).webcamRequired(true).screenSharingRequired(true).continuousIdentityVerification(true).captureEvidenceOnViolation(true).assessmentMonitoringEnabled(true).policyVersion(1).build();
     }
 
     private List<ProctoringSession> syncPolicyToNonTerminalSessions(Assessment assessment, ProctoringPolicy policy) {
@@ -1896,6 +2626,7 @@ public class AssessmentService {
     private AssessmentCodeRunResponse executeAgainstTestCases(String sourceCode, String language, List<AssessmentTestCase> testCases, boolean includeHidden) {
         ArrayList<AssessmentCodeRunResponse.TestCaseResult> results = new ArrayList<AssessmentCodeRunResponse.TestCaseResult>();
         int passed = 0;
+        int skipped = 0;
         String lastOutput = "";
         String lastError = "";
         String maxCpuTime = null;
@@ -1904,8 +2635,9 @@ public class AssessmentService {
         int executed = 0;
         for (AssessmentTestCase tc : testCases) {
             if (executed >= maxTests) {
-                AssessmentCodeRunResponse.TestCaseResult skipped = AssessmentCodeRunResponse.TestCaseResult.builder().testCaseId(tc.getTestCaseId()).testCaseOrder(tc.getTestCaseOrder()).isHidden(tc.getIsHidden()).passed(false).expectedOutput(tc.getIsHidden() != false && !includeHidden ? "Hidden" : tc.getExpectedOutput()).actualOutput("").build();
-                results.add(skipped);
+                ++skipped;
+                AssessmentCodeRunResponse.TestCaseResult skippedRes = AssessmentCodeRunResponse.TestCaseResult.builder().testCaseId(tc.getTestCaseId()).testCaseOrder(tc.getTestCaseOrder()).isHidden(tc.getIsHidden()).passed(false).skipped(true).expectedOutput(tc.getIsHidden() != false && !includeHidden ? "Hidden" : tc.getExpectedOutput()).actualOutput("").build();
+                results.add(skippedRes);
                 continue;
             }
             ++executed;
@@ -1926,11 +2658,22 @@ public class AssessmentService {
             }
             maxCpuTime = this.pickMaxNumeric(maxCpuTime, execResp.getCpuTime());
             maxMemory = this.pickMaxNumeric(maxMemory, execResp.getMemory());
-            AssessmentCodeRunResponse.TestCaseResult tcResult = AssessmentCodeRunResponse.TestCaseResult.builder().testCaseId(tc.getTestCaseId()).testCaseOrder(tc.getTestCaseOrder()).isHidden(tc.getIsHidden()).passed(testPassed).expectedOutput(tc.getIsHidden() != false && !includeHidden ? "Hidden" : expectedOutput).actualOutput(actualOutput).cpuTime(execResp.getCpuTime()).memory(execResp.getMemory()).build();
+            AssessmentCodeRunResponse.TestCaseResult tcResult = AssessmentCodeRunResponse.TestCaseResult.builder().testCaseId(tc.getTestCaseId()).testCaseOrder(tc.getTestCaseOrder()).isHidden(tc.getIsHidden()).passed(testPassed).skipped(false).expectedOutput(tc.getIsHidden() != false && !includeHidden ? "Hidden" : expectedOutput).actualOutput(actualOutput).cpuTime(execResp.getCpuTime()).memory(execResp.getMemory()).build();
             results.add(tcResult);
         }
-        String status = passed == testCases.size() ? "PASSED" : (passed > 0 ? "PARTIAL" : (!lastError.isEmpty() ? "ERROR" : "FAILED"));
-        return AssessmentCodeRunResponse.builder().totalTests(testCases.size()).passedTests(passed).score(testCases.isEmpty() ? 0.0 : (double)passed / (double)testCases.size() * 100.0).status(status).testResults(results).output(lastOutput).error(lastError.isEmpty() ? null : lastError).cpuTime(maxCpuTime).memory(maxMemory).build();
+        int evaluated = executed;
+        String status;
+        if (evaluated > 0 && passed == evaluated) {
+            status = "PASSED";
+        } else if (passed > 0) {
+            status = "PARTIAL";
+        } else if (!lastError.isEmpty() && evaluated > 0) {
+            status = "ERROR";
+        } else {
+            status = "FAILED";
+        }
+        double score = evaluated > 0 ? (double)passed / (double)evaluated * 100.0 : 0.0;
+        return AssessmentCodeRunResponse.builder().totalTests(testCases.size()).passedTests(passed).score(score).status(status).testResults(results).output(lastOutput).error(lastError.isEmpty() ? null : lastError).cpuTime(maxCpuTime).memory(maxMemory).build();
     }
 
     private String pickMaxNumeric(String current, String candidate) {
@@ -2004,8 +2747,16 @@ public class AssessmentService {
         boolean wrapsMidnight;
         List<AssessmentSlot.SlotStatus> activeStatuses = List.of(AssessmentSlot.SlotStatus.BOOKED, AssessmentSlot.SlotStatus.CONFIRMED, AssessmentSlot.SlotStatus.IN_PROGRESS);
         AssessmentSlot slot = this.slotRepository.findTopByAssessment_AssessmentIdAndStudent_UserIdAndSlotDateAndStatusIn(assessment.getAssessmentId(), userId, AssessmentSlotTimeUtil.today(), activeStatuses).orElse(null);
-        if (slot == null || assessment.getSlotStartHour() == null) {
+        if (assessment.getSlotStartHour() == null) {
+            // Non-slot-scheduled assessments have no exam window to enforce.
             return;
+        }
+        if (slot == null) {
+            // Slot-scheduled assessments require an active booking for TODAY. A missing
+            // slot means the student is outside their exam window — previously this
+            // returned silently, letting an enrolled student pull the full question set
+            // and run/submit code on any day outside their slot.
+            throw new ResponseStatusException((HttpStatusCode)HttpStatus.FORBIDDEN, "No active slot booking for today. Please book a slot first.");
         }
         LocalTime slotEnd = slot.getSlotTime().plusMinutes(this.effectiveSlotMinutes(assessment));
         boolean bl = wrapsMidnight = slotEnd.isBefore(slot.getSlotTime()) || slotEnd.equals(slot.getSlotTime());

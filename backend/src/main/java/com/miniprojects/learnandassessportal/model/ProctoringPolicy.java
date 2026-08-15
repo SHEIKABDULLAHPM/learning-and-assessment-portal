@@ -101,7 +101,7 @@ public class ProctoringPolicy {
 
     @Builder.Default
     @Column(nullable = false)
-    private Integer heartbeatTimeoutSeconds = 30;
+    private Integer heartbeatTimeoutSeconds = 45;
 
     @Builder.Default
     @Column(nullable = false)

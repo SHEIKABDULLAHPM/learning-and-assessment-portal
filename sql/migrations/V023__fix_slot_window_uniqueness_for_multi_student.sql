@@ -21,7 +21,10 @@ SET @sql1 := IF(@idx_exists = 0,
     'SELECT 1');
 PREPARE stmt1 FROM @sql1; EXECUTE stmt1; DEALLOCATE PREPARE stmt1;
 
--- 2) Drop the old window-only unique key if still present.
+-- 2) Drop the old window-only unique keys if still present. Two names have been
+--    used over time: the Hibernate-generated UKq385apeho63ejlvu1kdjujc2o and the
+--    explicit uq_assessment_slots_assessment_slot created by V015. Both must go so
+--    a fresh V001..V025 apply converges to the per-student-per-window model.
 SET @old_exists := (SELECT COUNT(*) FROM information_schema.STATISTICS
                     WHERE table_schema = DATABASE()
                       AND table_name = 'assessment_slots'
@@ -30,6 +33,15 @@ SET @sql2 := IF(@old_exists > 0,
     'ALTER TABLE assessment_slots DROP INDEX UKq385apeho63ejlvu1kdjujc2o',
     'SELECT 1');
 PREPARE stmt2 FROM @sql2; EXECUTE stmt2; DEALLOCATE PREPARE stmt2;
+
+SET @v015_exists := (SELECT COUNT(*) FROM information_schema.STATISTICS
+                    WHERE table_schema = DATABASE()
+                      AND table_name = 'assessment_slots'
+                      AND index_name = 'uq_assessment_slots_assessment_slot');
+SET @sql2b := IF(@v015_exists > 0,
+    'ALTER TABLE assessment_slots DROP INDEX uq_assessment_slots_assessment_slot',
+    'SELECT 1');
+PREPARE stmt2b FROM @sql2b; EXECUTE stmt2b; DEALLOCATE PREPARE stmt2b;
 
 -- 3) Add the per-student-per-window unique key if absent.
 SET @new_exists := (SELECT COUNT(*) FROM information_schema.STATISTICS

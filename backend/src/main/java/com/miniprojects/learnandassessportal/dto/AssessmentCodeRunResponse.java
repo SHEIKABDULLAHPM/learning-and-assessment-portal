@@ -32,6 +32,7 @@ public class AssessmentCodeRunResponse {
         private Integer testCaseOrder;
         private Boolean isHidden;
         private Boolean passed;
+        private Boolean skipped;
         private String expectedOutput;
         private String actualOutput;
         private String cpuTime;      // seconds, this test case only (from Judge0)

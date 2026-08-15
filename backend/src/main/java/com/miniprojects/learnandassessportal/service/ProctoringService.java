@@ -79,7 +79,7 @@ public class ProctoringService {
     @Value("${app.file.storage-dir:/app/uploads/}")
     private String fileStorageDir;
 
-    @Value("${proctoring.identity-confidence-threshold:0.35}")
+    @Value("${proctoring.identity-confidence-threshold:0.45}")
     private double identityConfidenceThreshold;
 
     // Low floor for raw face DETECTION confidence (mediapipe). Kept separate from
@@ -177,7 +177,7 @@ public class ProctoringService {
     private static final int DEFAULT_WARNING_THRESHOLD = 6;
     private static final int DEFAULT_TAB_SWITCH_LIMIT = 2;
     private static final int DEFAULT_MAX_VIOLATION_LIMIT = 15;
-    private static final int DEFAULT_HEARTBEAT_TIMEOUT_SECONDS = 30;
+    private static final int DEFAULT_HEARTBEAT_TIMEOUT_SECONDS = 45;
     private static final double RISK_TERMINATION_THRESHOLD = 100.0;
     private static final long WEBCAM_STALE_THRESHOLD_SECONDS = 6;
     private final Map<String, Long> aiUnavailableWarningAt = new ConcurrentHashMap<>();
@@ -2218,8 +2218,17 @@ public class ProctoringService {
 
         LocalDateTime now = LocalDateTime.now();
         if (session.getLastHeartbeatAt() != null) {
+            // Non-AI sessions auto-approve and pre-stamp lastHeartbeatAt at creation
+            // time, so the FIRST real heartbeat would otherwise measure its gap
+            // against the approval instant and could exceed heartbeatTimeoutSeconds
+            // on a slow machine/network — falsely terminating + auto-submitting an
+            // empty attempt. A pre-stamped value sits within a couple seconds of
+            // approvedAt; a real client heartbeat never does. Skip the inactivity
+            // check for that first heartbeat.
+            boolean preStampedFirstHeartbeat = session.getApprovedAt() != null
+                    && java.time.Duration.between(session.getApprovedAt(), session.getLastHeartbeatAt()).abs().getSeconds() <= 2L;
             long gapSeconds = java.time.Duration.between(session.getLastHeartbeatAt(), now).getSeconds();
-            if (gapSeconds > heartbeatLimitSeconds && disconnectAutoSubmit) {
+            if (!preStampedFirstHeartbeat && gapSeconds > heartbeatLimitSeconds && disconnectAutoSubmit) {
                 session = terminateSessionWithReason(
                         session,
                         "INACTIVITY_TIMEOUT",
@@ -2745,7 +2754,6 @@ public class ProctoringService {
         payload.put("client_timestamp", request.getClientTimestamp());
         payload.put("student_id", session.getStudent().getUserId());
         payload.put("exam_id", session.getAssessment().getAssessmentId());
-        payload.put("reference_embedding", session.getReferenceEmbedding());
 
         Exception lastError = null;
         boolean aiReseeded = false;
@@ -2991,7 +2999,7 @@ public class ProctoringService {
         try {
             return objectMapper.writeValueAsString(snapshot);
         } catch (Exception ex) {
-            return "{\"aiProctoring\":true,\"tabSwitchDetectionEnabled\":true,\"multiTabDetectionEnabled\":true,\"tabSwitchLimit\":2,\"copyPasteAllowed\":false,\"pasteInAnswersAllowed\":false,\"fullscreenRequired\":true,\"clipboardMonitoring\":true,\"rightClickDisabled\":true,\"keyboardBlockingEnabled\":true,\"textSelectionDisabled\":true,\"webcamMonitoring\":true,\"screenMonitoring\":true,\"faceDetectionEnabled\":true,\"multipleFaceDetection\":true,\"audioMonitoring\":true,\"warningThreshold\":3,\"autoTerminate\":true,\"maxViolationLimit\":5,\"heartbeatTimeoutSeconds\":30,\"disconnectAutoSubmit\":true,\"singleDeviceLogin\":true,\"questionRandomizationEnabled\":true,\"oneQuestionAtATimeMode\":false,\"noBackNavigationEnabled\":false,\"hiddenTestCasesEnabled\":true,\"microphoneRequired\":false,\"faceVisibilityCheck\":true,\"identityVerification\":true,\"profilePhotoMatching\":true,\"personDetection\":true,\"mobilePhoneDetection\":true,\"prohibitedObjectDetection\":true,\"lookingAwayDetection\":true,\"browserFocusDetection\":true,\"screenshotOnViolation\":true,\"realTimeMonitoring\":true,\"liveNotifications\":true,\"optionalWebcamRequired\":false,\"optionalScreenSharingRequired\":false,\"webcamRequired\":true,\"screenSharingRequired\":true,\"continuousIdentityVerification\":false,\"captureEvidenceOnViolation\":true,\"assessmentMonitoringEnabled\":true}";
+            return "{\"aiProctoring\":true,\"tabSwitchDetectionEnabled\":true,\"multiTabDetectionEnabled\":true,\"tabSwitchLimit\":2,\"copyPasteAllowed\":false,\"pasteInAnswersAllowed\":false,\"fullscreenRequired\":true,\"clipboardMonitoring\":true,\"rightClickDisabled\":true,\"keyboardBlockingEnabled\":true,\"textSelectionDisabled\":true,\"webcamMonitoring\":true,\"screenMonitoring\":true,\"faceDetectionEnabled\":true,\"multipleFaceDetection\":true,\"audioMonitoring\":true,\"warningThreshold\":3,\"autoTerminate\":true,\"maxViolationLimit\":5,\"heartbeatTimeoutSeconds\":45,\"disconnectAutoSubmit\":true,\"singleDeviceLogin\":true,\"questionRandomizationEnabled\":true,\"oneQuestionAtATimeMode\":false,\"noBackNavigationEnabled\":false,\"hiddenTestCasesEnabled\":true,\"microphoneRequired\":false,\"faceVisibilityCheck\":true,\"identityVerification\":true,\"profilePhotoMatching\":true,\"personDetection\":true,\"mobilePhoneDetection\":true,\"prohibitedObjectDetection\":true,\"lookingAwayDetection\":true,\"browserFocusDetection\":true,\"screenshotOnViolation\":true,\"realTimeMonitoring\":true,\"liveNotifications\":true,\"optionalWebcamRequired\":false,\"optionalScreenSharingRequired\":false,\"webcamRequired\":true,\"screenSharingRequired\":true,\"continuousIdentityVerification\":false,\"captureEvidenceOnViolation\":true,\"assessmentMonitoringEnabled\":true}";
         }
     }
 

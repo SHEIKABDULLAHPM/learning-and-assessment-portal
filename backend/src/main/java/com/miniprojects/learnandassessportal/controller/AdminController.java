@@ -151,6 +151,7 @@ public class AdminController {
         proctoringViolationRepository.deleteBySession_Student_UserId(userId);
         proctoringSessionRepository.deleteByStudent_UserId(userId);
         codingProfileRepository.deleteByUser_UserId(userId);
+        instructorTypeAssignmentRepository.deleteByUser_UserId(userId);
         courseRepository.updateInstructorNullByInstructorUserId(userId);
         assessmentRepository.updateInstructorNullByInstructorUserId(userId);
         userRepository.deleteById(userId);

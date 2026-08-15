@@ -121,6 +121,14 @@ public class Assessment {
     private Boolean showDetailedResult = true;
 
     /**
+     * The marking script (bash) evaluated against the student's container state when a
+     * Linux assessment is finished. Blank/null means the bundled default marked sheet
+     * is used. Stored per-assessment so each Linux assessment can carry its own checks.
+     */
+    @Column(columnDefinition = "TEXT")
+    private String linuxMarkedSheet;
+
+    /**
      * Strict compiler check used at submit time: "mcq" always allowed (MCQ assessments
      * have no compiler), otherwise the compiler must be in the allowed list (or list empty = all).
      */

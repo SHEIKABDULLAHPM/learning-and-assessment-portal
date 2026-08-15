@@ -11,11 +11,14 @@ import com.miniprojects.learnandassessportal.repository.CourseRepository;
 import com.miniprojects.learnandassessportal.repository.CourseEnrollmentRepository;
 import com.miniprojects.learnandassessportal.repository.LessonRepository;
 import com.miniprojects.learnandassessportal.repository.ModuleRepository;
+import com.miniprojects.learnandassessportal.repository.QuizAttemptRepository;
 import com.miniprojects.learnandassessportal.repository.QuizRepository;
 import com.miniprojects.learnandassessportal.repository.UserRepository;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
+
+import java.util.List;
 
 @Service
 public class AuthorizationPolicyService {
@@ -27,6 +30,7 @@ public class AuthorizationPolicyService {
     private final QuizRepository quizRepository;
     private final AssessmentRepository assessmentRepository;
     private final CourseEnrollmentRepository courseEnrollmentRepository;
+    private final QuizAttemptRepository quizAttemptRepository;
 
     public AuthorizationPolicyService(
             UserRepository userRepository,
@@ -35,7 +39,8 @@ public class AuthorizationPolicyService {
             LessonRepository lessonRepository,
             QuizRepository quizRepository,
             AssessmentRepository assessmentRepository,
-            CourseEnrollmentRepository courseEnrollmentRepository) {
+            CourseEnrollmentRepository courseEnrollmentRepository,
+            QuizAttemptRepository quizAttemptRepository) {
         this.userRepository = userRepository;
         this.courseRepository = courseRepository;
         this.moduleRepository = moduleRepository;
@@ -43,6 +48,7 @@ public class AuthorizationPolicyService {
         this.quizRepository = quizRepository;
         this.assessmentRepository = assessmentRepository;
         this.courseEnrollmentRepository = courseEnrollmentRepository;
+        this.quizAttemptRepository = quizAttemptRepository;
     }
 
     public User requireUser(String email) {
@@ -86,6 +92,76 @@ public class AuthorizationPolicyService {
         if (module.getCourse() != null) {
             assertCourseAccess(module.getCourse().getCourseId(), email);
         }
+        // Enforce sequential unlock for students: module N is only reachable after
+        // module N-1's quiz has been passed (client-side gating is not sufficient).
+        assertModuleUnlocked(moduleId, email);
+    }
+
+    /**
+     * Server-side sequential module unlock. Students can only access a module whose
+     * immediate predecessor's quiz has been passed (best attempt >= 50%). The first
+     * module and instructor/admin accounts are always allowed.
+     */
+    public void assertModuleUnlocked(Integer moduleId, String email) {
+        User user = requireUser(email);
+        if (user.getRole() != User.Role.STUDENT) {
+            return;
+        }
+        Module module = moduleRepository.findById(moduleId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Module not found"));
+        if (module.getCourse() == null) {
+            return;
+        }
+        int index = moduleIndexInCourse(module.getCourse().getCourseId(), moduleId);
+        if (index <= 0) {
+            return;
+        }
+        List<Module> ordered = moduleRepository
+                .findByCourse_CourseIdOrderByModuleOrderAsc(module.getCourse().getCourseId());
+        Module previous = ordered.get(index - 1);
+        boolean previousPassed = quizAttemptRepository
+                .existsByStudent_UserIdAndQuiz_Module_ModuleIdAndPercentageGreaterThanEqual(
+                        user.getUserId(), previous.getModuleId(), 50.0);
+        if (!previousPassed) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                    "Pass the previous module's quiz to unlock this module");
+        }
+    }
+
+    /** Ordered index of a module within its course, or -1 if not found. */
+    public int moduleIndexInCourse(Integer courseId, Integer moduleId) {
+        List<Module> ordered = moduleRepository.findByCourse_CourseIdOrderByModuleOrderAsc(courseId);
+        for (int i = 0; i < ordered.size(); i++) {
+            if (ordered.get(i).getModuleId().equals(moduleId)) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    /**
+     * Non-throwing lock check for students (used to strip locked-module content from
+     * list responses). Always false for instructors/admins.
+     */
+    public boolean isStudentModuleLocked(Integer moduleId, String email) {
+        User user = requireUser(email);
+        if (user.getRole() != User.Role.STUDENT) {
+            return false;
+        }
+        Module module = moduleRepository.findById(moduleId).orElse(null);
+        if (module == null || module.getCourse() == null) {
+            return false;
+        }
+        int index = moduleIndexInCourse(module.getCourse().getCourseId(), moduleId);
+        if (index <= 0) {
+            return false;
+        }
+        List<Module> ordered = moduleRepository
+                .findByCourse_CourseIdOrderByModuleOrderAsc(module.getCourse().getCourseId());
+        Module previous = ordered.get(index - 1);
+        return !quizAttemptRepository
+                .existsByStudent_UserIdAndQuiz_Module_ModuleIdAndPercentageGreaterThanEqual(
+                        user.getUserId(), previous.getModuleId(), 50.0);
     }
 
     public void assertCourseOwner(Integer courseId, String email) {

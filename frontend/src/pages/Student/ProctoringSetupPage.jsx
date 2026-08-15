@@ -349,7 +349,10 @@ export default function ProctoringSetupPage() {
   });
 
   useEffect(() => {
-    if (navigator?.permissions?.query) {
+    // Camera/microphone permission checks are only relevant for AI-proctored
+    // exams. Non-AI proctoring never uses the camera or microphone, so we do
+    // not query (or gate on) those permissions here.
+    if (aiProctoringEnabled && navigator?.permissions?.query) {
       navigator.permissions
         .query({ name: "camera" })
         .then((s) => setCamPermission(s.state))
@@ -369,7 +372,7 @@ export default function ProctoringSetupPage() {
       deviceMemory: navigator.deviceMemory,
       maxTouchPoints: navigator.maxTouchPoints,
     });
-  }, []);
+  }, [aiProctoringEnabled]);
 
   useEffect(() => {
     const onFullscreenChange = () => {
@@ -463,7 +466,7 @@ export default function ProctoringSetupPage() {
 
   const preAssessmentChecks = {
     secureContext: { passed: secureContext, label: "HTTPS / Secure Context" },
-    cameraApi: { passed: mediaSupport.webcam, label: "Camera API available" },
+    cameraApi: { passed: !aiProctoringEnabled || mediaSupport.webcam, label: "Camera API available" },
     screenApi: {
       passed: mediaSupport.screen,
       label: "Screen Share API available",
@@ -473,11 +476,11 @@ export default function ProctoringSetupPage() {
       label: "Cookies enabled",
     },
     webcamPermission: {
-      passed: camPermission !== "denied",
+      passed: !aiProctoringEnabled || camPermission !== "denied",
       label: "Camera permission granted",
     },
     micPermission: {
-      passed: micPermission !== "denied",
+      passed: !aiProctoringEnabled || micPermission !== "denied",
       label: "Microphone permission granted",
     },
   };
@@ -756,16 +759,18 @@ export default function ProctoringSetupPage() {
                     : "Camera/screen require HTTPS"
                 }
               />
-              <CheckCard
-                icon={Camera}
-                label="Camera API Available"
-                checked={mediaSupport.webcam}
-                detail={
-                  mediaSupport.webcam
-                    ? "getUserMedia supported"
-                    : "Browser not supported"
-                }
-              />
+              {aiProctoringEnabled && (
+                <CheckCard
+                  icon={Camera}
+                  label="Camera API Available"
+                  checked={mediaSupport.webcam}
+                  detail={
+                    mediaSupport.webcam
+                      ? "getUserMedia supported"
+                      : "Browser not supported"
+                  }
+                />
+              )}
               <CheckCard
                 icon={Monitor}
                 label="Screen Share API Available"
@@ -776,16 +781,18 @@ export default function ProctoringSetupPage() {
                     : "Browser not supported"
                 }
               />
-              <CheckCard
-                icon={Mic}
-                label="Microphone Available"
-                checked={micPermission !== "denied"}
-                detail={
-                  micPermission === "denied"
-                    ? "Microphone access denied"
-                    : "Microphone available"
-                }
-              />
+              {aiProctoringEnabled && (
+                <CheckCard
+                  icon={Mic}
+                  label="Microphone Available"
+                  checked={micPermission !== "denied"}
+                  detail={
+                    micPermission === "denied"
+                      ? "Microphone access denied"
+                      : "Microphone available"
+                  }
+                />
+              )}
               <CheckCard
                 icon={Shield}
                 label="Browser Permissions"

@@ -22,6 +22,10 @@ from app.extensions import socketio
 
 logger = logging.getLogger(__name__)
 
+# Set once the one-time model warm-up finishes; /api/ai/* requests return 503
+# until then so early calls cannot race the model load / first-time download.
+_READY = threading.Event()
+
 
 def _configure_runtime_env() -> None:
     os.environ.setdefault("DEEPFACE_HOME", config.DEEPFACE_HOME)
@@ -64,6 +68,7 @@ def _log_gpu_diagnostics() -> None:
 
 def _warmup_models(app: Flask) -> None:
     if not config.WARMUP_MODELS:
+        _READY.set()
         return
 
     def _run() -> None:
@@ -77,6 +82,10 @@ def _warmup_models(app: Flask) -> None:
                 logger.info("Model warm-up complete.")
         except Exception as exc:
             logger.warning("Model warm-up failed: %s", exc)
+        finally:
+            # Always unblock requests (best-effort serve) — a failed warm-up must
+            # not deadlock the engine behind a 503 forever.
+            _READY.set()
 
     threading.Thread(target=_run, daemon=True).start()
 
@@ -97,6 +106,12 @@ def create_app() -> Flask:
     def enforce_ai_service_key():
         if not request.path.startswith("/api/ai/"):
             return None
+
+        # Do not race the one-time model warm-up (DeepFace weights can download on
+        # first use, ~100MB). Reject early requests cleanly instead of returning
+        # misleading no-face/failed results.
+        if not _READY.is_set():
+            return jsonify({"error": "ENGINE_STARTING", "message": "AI engine is warming up; please retry shortly"}), 503
 
         supplied_key = request.headers.get("X-AI-Service-Key")
         if supplied_key != config.AI_SERVICE_API_KEY:

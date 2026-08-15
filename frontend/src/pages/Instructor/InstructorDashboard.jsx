@@ -8,8 +8,6 @@ import {
   ClipboardCheck,
   Activity,
   ArrowRight,
-  CheckCircle2,
-  Clock,
   LayoutDashboard,
 } from 'lucide-react';
 import StatCard from '../../components/common/StatCard';
@@ -17,26 +15,12 @@ import LoadingSpinner from '../../components/common/LoadingSpinner';
 import PageHeader from '../../components/common/PageHeader';
 import api from '../../lib/axios';
 
-const STATUS_BADGE = {
-  PUBLISHED: 'bg-emerald-50 text-emerald-700 ring-emerald-200',
-  DRAFT: 'bg-amber-50 text-amber-700 ring-amber-200',
-  ARCHIVED: 'bg-gray-50 text-gray-600 ring-gray-200',
-};
-
-const STATUS_DOT = {
-  PUBLISHED: 'bg-emerald-500',
-  DRAFT: 'bg-amber-500',
-  ARCHIVED: 'bg-gray-400',
-};
-
 export default function InstructorDashboard() {
   const { data: courses, isLoading: loadingCourses } = useQuery({
     queryKey: ['instructor-courses'],
     queryFn: () => api.get('/courses/mine').then(r => r.data),
   });
   const courseList = Array.isArray(courses) ? courses : [];
-  const published = courseList.filter(c => c.status === 'PUBLISHED').length;
-  const drafts = courseList.filter(c => c.status === 'DRAFT').length;
 
   const { data: instructorStats } = useQuery({
     queryKey: ['instructor-dashboard-stats'],
@@ -51,7 +35,7 @@ export default function InstructorDashboard() {
       color: 'indigo',
       colorSoft: 'bg-indigo-50 text-indigo-600',
       accent: 'from-indigo-500 to-violet-600',
-      footer: <span className="text-xs text-gray-500">{published} published</span>,
+      footer: <span className="text-xs text-gray-500">{courseList.length} assigned</span>,
     },
     {
       label: 'Total Students',
@@ -208,30 +192,12 @@ export default function InstructorDashboard() {
                       </div>
                       <div className="min-w-0">
                         <p className="font-medium text-gray-900 truncate">{course.title}</p>
-                        <p className="text-xs text-gray-500 flex items-center gap-1.5 mt-0.5">
-                          <span className={`inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] font-medium ring-1 ring-inset ${STATUS_BADGE[course.status] || STATUS_BADGE.DRAFT}`}>
-                            <span className={`h-1.5 w-1.5 rounded-full ${STATUS_DOT[course.status] || STATUS_DOT.DRAFT}`} />
-                            {course.status || 'DRAFT'}
-                          </span>
-                          {course.enrolledCount != null && (
-                            <span className="inline-flex items-center gap-1">
-                              <Users className="h-3 w-3" /> {course.enrolledCount}
-                            </span>
-                          )}
+                        <p className="text-xs text-gray-500 mt-0.5 truncate">
+                          {course.category || 'Course'}
                         </p>
                       </div>
                     </div>
                     <div className="flex items-center gap-2 shrink-0">
-                      {course.status === 'PUBLISHED' && (
-                        <span className="hidden sm:inline-flex items-center gap-1 text-xs text-emerald-600">
-                          <CheckCircle2 className="h-3.5 w-3.5" /> Live
-                        </span>
-                      )}
-                      {course.status === 'DRAFT' && (
-                        <span className="hidden sm:inline-flex items-center gap-1 text-xs text-amber-600">
-                          <Clock className="h-3.5 w-3.5" /> Draft
-                        </span>
-                      )}
                       <Link
                         to={`/instructor/courses/${course.courseId}`}
                         className="rounded-lg border border-gray-200 px-3 py-1.5 text-sm font-medium text-indigo-600 hover:bg-indigo-50 transition-colors"

@@ -32,4 +32,5 @@ public class CreateAssessmentRequest {
     private Boolean showProctoringInfo;
     private Boolean showDetailedResult;
     private List<AssessmentQuestionRequest> questions;
+    private ProctoringPolicyRequest proctoringPolicy;
 }

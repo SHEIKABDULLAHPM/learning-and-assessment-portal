@@ -120,13 +120,27 @@ function MaximizeIcon({ className }) { return <svg className={className} fill="n
 function SwitchIcon({ className }) { return <svg className={className} fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4" /></svg>; }
 function ClipboardIcon({ className }) { return <svg className={className} fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2" /></svg>; }
 
-const normalizePolicyPayload = (value) => ({
-  ...defaultPolicy, ...(value || {}),
-  tabSwitchLimit: Math.max(1, Number(value?.tabSwitchLimit ?? defaultPolicy.tabSwitchLimit)),
-  warningThreshold: Math.max(1, Number(value?.warningThreshold ?? defaultPolicy.warningThreshold)),
-  maxViolationLimit: Math.max(1, Number(value?.maxViolationLimit ?? defaultPolicy.maxViolationLimit)),
-  heartbeatTimeoutSeconds: Math.max(5, Number(value?.heartbeatTimeoutSeconds ?? defaultPolicy.heartbeatTimeoutSeconds)),
-});
+const normalizePolicyPayload = (value) => {
+  const normalized = {
+    ...defaultPolicy,
+    ...(value || {}),
+    tabSwitchLimit: Math.max(1, Number(value?.tabSwitchLimit ?? defaultPolicy.tabSwitchLimit)),
+    warningThreshold: Math.max(1, Number(value?.warningThreshold ?? defaultPolicy.warningThreshold)),
+    maxViolationLimit: Math.max(1, Number(value?.maxViolationLimit ?? defaultPolicy.maxViolationLimit)),
+    heartbeatTimeoutSeconds: Math.max(5, Number(value?.heartbeatTimeoutSeconds ?? defaultPolicy.heartbeatTimeoutSeconds)),
+  };
+  // Camera/microphone are only required for AI proctoring. For non-AI exams the
+  // webcam/mic fields are hidden in the UI, so force them off here to match the
+  // backend invariant and never leak a default-on webcam/mic to a non-AI exam.
+  if (normalized.aiProctoring === false) {
+    normalized.webcamMonitoring = false;
+    normalized.webcamRequired = false;
+    normalized.microphoneRequired = false;
+    normalized.audioMonitoring = false;
+    normalized.optionalWebcamRequired = false;
+  }
+  return normalized;
+};
 
 function ToggleField({ label, hint, checked, onChange, disabled }) {
   return (
@@ -452,7 +466,7 @@ export default function ExamSecuritySettingsPage() {
                 Browser-based proctoring with webcam, screen sharing, fullscreen enforcement, and tab switch detection.
               </p>
               <div className="mt-3 flex flex-wrap gap-1.5">
-                {['Webcam', 'Screen Share', 'Fullscreen', 'Tab Detection'].map((tag) => (
+                {['Screen Share', 'Fullscreen', 'Tab Detection'].map((tag) => (
                   <span key={tag} className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${!isAi ? 'bg-emerald-100 text-emerald-600' : 'bg-gray-100 text-gray-500'}`}>
                     {tag}
                   </span>

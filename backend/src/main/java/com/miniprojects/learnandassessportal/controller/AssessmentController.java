@@ -7,6 +7,7 @@ import com.miniprojects.learnandassessportal.repository.AssessmentCategoryReposi
 import com.miniprojects.learnandassessportal.repository.AssessmentTypeRepository;
 import com.miniprojects.learnandassessportal.service.AssessmentService;
 import com.miniprojects.learnandassessportal.service.AssessmentQuestionUploadService;
+import com.miniprojects.learnandassessportal.service.LinuxEnvironmentService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
@@ -31,6 +32,9 @@ public class AssessmentController {
 
     @Autowired
     private AssessmentQuestionUploadService assessmentQuestionUploadService;
+
+    @Autowired
+    private LinuxEnvironmentService linuxEnvironmentService;
 
     @Autowired
     private UserRepository userRepository;
@@ -199,8 +203,13 @@ public class AssessmentController {
     }
 
     @GetMapping("/{assessmentId}/proctoring-policy")
-    public ResponseEntity<ProctoringPolicy> getProctoringPolicy(@PathVariable Long assessmentId) {
-        return ResponseEntity.ok(assessmentService.getOrCreateProctoringPolicy(assessmentId));
+    public ResponseEntity<ProctoringPolicy> getProctoringPolicy(
+            @PathVariable Long assessmentId,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        if (userDetails == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        }
+        return ResponseEntity.ok(assessmentService.getProctoringPolicy(assessmentId, userDetails.getUsername()));
     }
 
     @PutMapping("/{assessmentId}/proctoring-policy")
@@ -227,8 +236,14 @@ public class AssessmentController {
     }
 
     @GetMapping("/{assessmentId}/proctoring-policy/preview")
-    public ResponseEntity<Map<String, Object>> previewProctoringPolicy(@PathVariable Long assessmentId) {
-        return ResponseEntity.ok(assessmentService.previewProctoringPolicy(assessmentId));
+    public ResponseEntity<Map<String, Object>> previewProctoringPolicy(
+            @PathVariable Long assessmentId,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        if (userDetails == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        }
+        return ResponseEntity.ok(
+                assessmentService.previewProctoringPolicy(assessmentId, userDetails.getUsername()));
     }
 
     @GetMapping("/{assessmentId}/proctoring-policy/state")
@@ -312,6 +327,26 @@ public class AssessmentController {
                 .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=" + filename)
                 .contentType(new MediaType("text", "csv"))
                 .body(csv);
+    }
+
+    // ─── Linux Marked Sheet (Instructor) ──────────────────────────
+
+    @GetMapping("/{assessmentId}/linux-marked-sheet")
+    public ResponseEntity<Map<String, Object>> getLinuxMarkedSheet(
+            @PathVariable Long assessmentId,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        if (userDetails == null) throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        return ResponseEntity.ok(assessmentService.getLinuxMarkedSheet(assessmentId, userDetails.getUsername()));
+    }
+
+    @PutMapping("/{assessmentId}/linux-marked-sheet")
+    public ResponseEntity<Map<String, Object>> updateLinuxMarkedSheet(
+            @PathVariable Long assessmentId,
+            @RequestBody Map<String, String> body,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        if (userDetails == null) throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        String script = body == null ? null : body.get("script");
+        return ResponseEntity.ok(assessmentService.updateLinuxMarkedSheet(assessmentId, script, userDetails.getUsername()));
     }
 
     // ─── Student Question Assignment ──────────────────────────────
@@ -432,7 +467,9 @@ public class AssessmentController {
 
     /**
      * Dedicated script-answer save endpoint for Linux/script assessment questions.
-     * Stores the student's written script/answer without scoring (manual review).
+     * Stores the student's written script/answer. Auto-scored at finish time from
+     * the question's check command(s); without a check command it stays pending
+     * manual review.
      */
     @PostMapping("/{assessmentId}/questions/{questionId}/script-answer")
     public ResponseEntity<Map<String, Object>> saveScriptAnswer(
@@ -447,6 +484,39 @@ public class AssessmentController {
         String script = body.get("script");
         String saved = assessmentService.saveScriptAnswer(assessmentId, questionId, userId, script);
         return ResponseEntity.ok(Map.of("saved", true, "script", saved));
+    }
+
+    // ─── Linux Assessment Live Progress (Student) ───────────────
+
+    /**
+     * Per-question evaluation status + compact summary for a Linux assessment
+     * (pure read of the latest script submissions — nothing is executed).
+     */
+    @GetMapping("/{assessmentId}/linux-progress")
+    public ResponseEntity<Map<String, Object>> getLinuxProgress(
+            @PathVariable Long assessmentId,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        if (userDetails == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        }
+        Integer userId = resolveStudentId(userDetails, null);
+        return ResponseEntity.ok(assessmentService.getLinuxProgress(assessmentId, userId));
+    }
+
+    /**
+     * Runs the assessment's marked sheet against the student's current container
+     * state and returns the refreshed per-question status + summary. Never marks
+     * a question Passed when the environment is unavailable (stays PENDING).
+     */
+    @PostMapping("/{assessmentId}/linux-progress/evaluate")
+    public ResponseEntity<Map<String, Object>> evaluateLinuxProgress(
+            @PathVariable Long assessmentId,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        if (userDetails == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        }
+        Integer userId = resolveStudentId(userDetails, null);
+        return ResponseEntity.ok(assessmentService.evaluateLinuxProgress(assessmentId, userId));
     }
 
     // ─── Finish Assessment (Student) ──────────────────────────────

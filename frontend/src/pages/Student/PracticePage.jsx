@@ -2,7 +2,7 @@ import { useState, useCallback, useEffect } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Code2, Menu, ArrowLeft, LayoutGrid } from 'lucide-react';
 import { Link } from 'react-router-dom';
-import { getPracticeProblems } from '../../features/coding/practice';
+import { getPracticeProblems, submitPracticeSolution } from '../../features/coding/practice';
 import { POPULAR_LANGUAGES } from '../../features/coding/codeService';
 import { useCodeExecution } from '../../hooks/useCodeExecution';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
@@ -44,7 +44,20 @@ export default function PracticePage() {
 
   const handleRunCode = useCallback(async (code, languageId) => {
     await runCode(code, languageId, stdin);
-  }, [runCode, stdin]);
+    // Persist the attempt (best-effort — never blocks the run UX).
+    if (activeProblem?.problemId) {
+      try {
+        const lang = POPULAR_LANGUAGES.find((l) => l.id === languageId);
+        await submitPracticeSolution(
+          activeProblem.problemId,
+          code,
+          lang?.monacoId || lang?.id || 'java',
+        );
+      } catch {
+        // Submission recording is non-critical; ignore failures.
+      }
+    }
+  }, [runCode, stdin, activeProblem?.problemId]);
 
   // Drag handler for split pane
   const handleSplitDragStart = (e) => {

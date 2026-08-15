@@ -8,8 +8,10 @@ import com.miniprojects.learnandassessportal.repository.PracticeSubmissionReposi
 import com.miniprojects.learnandassessportal.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.util.List;
 
@@ -25,9 +27,9 @@ public class PracticeSubmissionService {
     @Transactional
     public PracticeSubmission submitSolution(Long problemId, Integer userId, String sourceCode, String language) {
         PracticeProblem problem = problemRepository.findById(problemId)
-                .orElseThrow(() -> new RuntimeException("Practice problem not found"));
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Practice problem not found"));
         User user = userRepository.findById(userId)
-                .orElseThrow(() -> new RuntimeException("User not found"));
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found"));
 
         PracticeSubmission submission = PracticeSubmission.builder()
                 .problem(problem)

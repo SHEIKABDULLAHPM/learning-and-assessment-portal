@@ -2140,11 +2140,9 @@ function AlertBanner({ alerts, onClear }) {
 // URIs. Returns null for a stream that has not produced a frame yet.
 function useLiveFrames(sessionId, active) {
   const [frames, setFrames] = useState({ webcam: null, screen: null });
-  const activeRef = useRef(active);
-  activeRef.current = active;
 
   useEffect(() => {
-    if (!sessionId || !activeRef.current) return undefined;
+    if (!sessionId || !active) return undefined;
 
     let cancelled = false;
     const load = async () => {
@@ -2167,7 +2165,7 @@ function useLiveFrames(sessionId, active) {
       cancelled = true;
       clearInterval(id);
     };
-  }, [sessionId]);
+  }, [sessionId, active]);
 
   return frames;
 }

@@ -26,6 +26,7 @@ function buildPayload(form, isMultipleAnswer, kind) {
       description: form.description.trim(),
       sectionName: form.sectionName?.trim() || 'Section 1',
       marks: Number(form.marks) > 0 ? Number(form.marks) : 1,
+      verificationScript: form.verificationScript?.trim() || "",
     };
   }
 
@@ -122,6 +123,7 @@ export default function AssessmentQuestionModal({
       sampleOutput: question?.sampleOutput || '',
       starterCode: question?.starterCode || '',
       marks: question?.marks || 1,
+      verificationScript: question?.verificationScript || '',
       testCases: normalizeTestCases(question?.testCases),
     };
   }, [question, kind]);
@@ -451,9 +453,29 @@ export default function AssessmentQuestionModal({
                   className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm"
                 />
               </div>
-              <p className="text-xs text-gray-400">
-                Script (Linux) questions are answered as written text/commands in the exam and
-                are reviewed manually — they are not auto-graded by test cases.
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">
+                  Hidden Verification Script <span className="font-normal text-gray-400">(optional)</span>
+                </label>
+                <textarea
+                  value={form.verificationScript}
+                  onChange={(e) => update('verificationScript', e.target.value)}
+                  rows={8}
+                  placeholder={'#!/bin/bash\n# Inspect the student container state and print CHECK lines:\nif [ -f /home/student/result.txt ]; then\n  echo "CHECK|result_file|PASS|The result file was created."\nelse\n  echo "CHECK|result_file|FAIL|The result file was not created."\nfi'}
+                  className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm font-mono"
+                />
+                <p className="text-xs text-gray-500 mt-1">
+                  Bash run inside the student's container at finish/verify. Prints one
+                  <code className="font-mono"> CHECK|id|PASS|FAIL|message </code>
+                  line per requirement (an optional <code className="font-mono">RESULT|PASS|FAIL</code> line or the
+                  exit code is the fallback). All PASS = full marks, some PASS = partial, none = 0.
+                  Blank falls back to the bundled default verifier for this question position.
+                  Never shown to students.
+                </p>
+              </div>
+              <p className="text-xs text-gray-500">
+                The student answers in the Linux terminal. Grading inspects the container state,
+                not the exact command text typed.
               </p>
             </div>
           )}

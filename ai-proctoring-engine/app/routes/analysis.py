@@ -18,12 +18,12 @@ analysis_bp = Blueprint("analysis", __name__, url_prefix="/api/ai")
 
 # Cosine-similarity / face-confidence threshold used during face registration for
 # identity verification. The live webcam capture must match the profile photo at
-# or above this similarity. Set to 0.35: well above FaceNet's operational floor
+# or above this similarity. Set to 0.45: well above FaceNet's operational floor
 # (~0.32, DeepFace's Facenet cosine-distance threshold of 0.68) so clear
 # impostors are rejected, while genuine same-person matches still pass under
 # normal lighting / different face distances.
 FACE_REGISTRATION_CONFIDENCE_THRESHOLD = float(
-    os.environ.get("FACE_REGISTRATION_CONFIDENCE_THRESHOLD", "0.35")
+    os.environ.get("FACE_REGISTRATION_CONFIDENCE_THRESHOLD", "0.45")
 )
 
 _ACTIVE_FRAME_SESSIONS: set[str] = set()

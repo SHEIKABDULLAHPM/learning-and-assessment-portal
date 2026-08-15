@@ -12,6 +12,7 @@ import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.util.ArrayList;
 import java.util.List;
 
 @RestController
@@ -43,6 +44,12 @@ public class ModuleController {
         }
         authorizationPolicyService.assertCourseAccess(courseId, userDetails.getUsername());
         List<Module> modules = moduleService.getModulesByCourseId(courseId);
+        // Hide lesson content of locked modules from students (server-side unlock).
+        for (Module module : modules) {
+            if (authorizationPolicyService.isStudentModuleLocked(module.getModuleId(), userDetails.getUsername())) {
+                module.setLessons(new ArrayList<>());
+            }
+        }
         return ResponseEntity.ok(modules);
     }
 

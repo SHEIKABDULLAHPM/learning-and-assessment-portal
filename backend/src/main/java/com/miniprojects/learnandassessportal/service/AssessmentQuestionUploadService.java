@@ -22,6 +22,8 @@ import java.io.InputStreamReader;
 import java.io.Reader;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Service for bulk-uploading assessment questions from CSV files.
@@ -39,7 +41,7 @@ import java.util.*;
  *   Question, Code (optional), Option 1 .. Option 5, Answer
  *
  * Linux (4 columns):
- *   Title, Description, Difficulty, Marks
+ *   Title (Required), Description, Difficulty (Easy/medium/Hard), Marks (Number)
  */
 
 @Service
@@ -74,6 +76,7 @@ public class AssessmentQuestionUploadService {
             "title", "description", "difficulty", "marks"
     );
 
+    private static final Pattern OPTIONS_HEADER_PATTERN = Pattern.compile("^options (\\d+)$");
 
     private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
 
@@ -159,10 +162,10 @@ public class AssessmentQuestionUploadService {
 
     private String getLinuxTemplateCsv() {
         String header = String.join(",", List.of(
-                "Title",
+                "Title (Required)",
                 "Description",
-                "Difficulty",
-                "Marks"
+                "Difficulty (Easy/medium/Hard)",
+                "Marks (Number)"
         ));
         String row = String.join(",", List.of(
                 csv("Find large log files"),
@@ -366,14 +369,31 @@ public class AssessmentQuestionUploadService {
     }
 
     /**
-     * Maps actual CSV header names (case-insensitive, whitespace-normalized) to logical names.
+     * Maps actual CSV header names to logical names. Matching is case-insensitive and
+     * whitespace-normalized, AND tolerant of trailing parenthetical annotations so the
+     * reference sheets ("Title (Required)", "Difficulty (Easy/medium/Hard)",
+     * "Marks (Number)") import cleanly alongside plain templates ("Title"). MCQ
+     * reference sheets often use the plural "Options 1..N" — those alias to the
+     * singular "option N" logical names too.
      */
     private Map<String, String> resolveHeaders(List<String> actualHeaders, List<String> requiredHeaders) {
         Map<String, String> resolved = new LinkedHashMap<>();
         for (String actual : actualHeaders) {
             String normalized = actual.toLowerCase().replaceAll("\\s+", " ").trim();
-            if (requiredHeaders.contains(normalized)) {
-                resolved.put(normalized, actual);
+            String stripped = normalized.replaceAll("\\s*\\([^)]*\\)\\s*$", "").trim();
+            String key = requiredHeaders.contains(normalized) ? normalized
+                    : (requiredHeaders.contains(stripped) ? stripped : null);
+            if (key == null) {
+                Matcher m = OPTIONS_HEADER_PATTERN.matcher(stripped);
+                if (m.matches()) {
+                    String optionKey = "option " + m.group(1);
+                    if (requiredHeaders.contains(optionKey)) {
+                        key = optionKey;
+                    }
+                }
+            }
+            if (key != null) {
+                resolved.put(key, actual);
             }
         }
         return resolved;
@@ -454,7 +474,8 @@ public class AssessmentQuestionUploadService {
 
     /**
      * Processes a Linux Script row: title, description, difficulty and marks.
-     * Script questions carry no test cases; marks default to 1 when blank.
+     * No test cases are created — the assessment's marked sheet evaluates the
+     * student's final container state at finish time. Marks default to 1 when blank.
      */
     private void processLinuxRow(CSVRecord record, Map<String, String> headerMap,
                                  Assessment assessment, int rowNum) {

@@ -48,9 +48,35 @@ function violationLabel(raw) {
   return VIOLATION_TYPE_MAP[raw] || VIOLATION_TYPE_MAP[raw.toUpperCase()] || raw.replace(/_/g, ' ');
 }
 
+// Backend LocalDateTime values are serialized as naive UTC (no timezone designator) —
+// the JVM runs in UTC. Parse them as UTC and render in IST so every date/time shown
+// on this page is correct Indian Standard Time regardless of the viewer's locale.
 function formatDateTime(iso) {
   if (!iso) return '—';
-  return new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+  const hasZone = /(?:[zZ]|[+-]\d{2}:?\d{2})$/.test(iso.trim());
+  const d = new Date(hasZone ? iso : `${iso}Z`);
+  if (Number.isNaN(d.getTime())) return '—';
+  return d.toLocaleString('en-US', {
+    timeZone: 'Asia/Kolkata',
+    dateStyle: 'medium',
+    timeStyle: 'short',
+  });
+}
+
+// Slot date/times are stored as IST wall-clock values (the instructor enters them in
+// IST and AssessmentSlotTimeUtil compares against IST). Render them literally — no
+// timezone shift — by formatting the stored components directly.
+function formatWallClock(localDateTime) {
+  if (!localDateTime) return '—';
+  const m = String(localDateTime).match(/^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2}))?/);
+  if (!m) return '—';
+  const [, y, mo, d, h, mi, s] = m.map(Number);
+  const utcDate = new Date(Date.UTC(y, mo - 1, d, h, mi, s || 0));
+  return utcDate.toLocaleString('en-US', {
+    timeZone: 'UTC',
+    dateStyle: 'medium',
+    timeStyle: 'short',
+  });
 }
 
 function formatDuration(totalSeconds) {
@@ -150,12 +176,6 @@ export default function AssessmentReportPage() {
               <dd className="font-medium text-gray-900">{report.assessmentStatus || '—'}</dd>
             </div>
             <div>
-              <dt className="text-xs text-gray-400">Scheduled</dt>
-              <dd className="font-medium text-gray-900 flex items-center gap-1">
-                <CalendarClock className="h-3.5 w-3.5 text-gray-400" /> {formatDateTime(report.scheduledAt)}
-              </dd>
-            </div>
-            <div>
               <dt className="text-xs text-gray-400">Duration</dt>
               <dd className="font-medium text-gray-900 flex items-center gap-1">
                 <Timer className="h-3.5 w-3.5 text-gray-400" /> {report.durationMinutes ?? '—'} min
@@ -208,6 +228,33 @@ export default function AssessmentReportPage() {
             </div>
           </dl>
         </div>
+      </div>
+
+      {/* Timeline: assessment window + submission (all in IST) */}
+      <div className="bg-white rounded-xl border border-gray-200 p-5">
+        <h2 className="text-sm font-semibold text-gray-700 mb-4 flex items-center gap-2">
+          <CalendarClock className="h-4 w-4 text-indigo-500" /> Timeline
+        </h2>
+        <dl className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-sm">
+          <div>
+            <dt className="text-xs text-gray-400">Assessment Start (IST)</dt>
+            <dd className="font-medium text-gray-900 flex items-center gap-1">
+              <CalendarClock className="h-3.5 w-3.5 text-gray-400" /> {formatWallClock(report.slotStartAt)}
+            </dd>
+          </div>
+          <div>
+            <dt className="text-xs text-gray-400">Assessment End (IST)</dt>
+            <dd className="font-medium text-gray-900 flex items-center gap-1">
+              <Timer className="h-3.5 w-3.5 text-gray-400" /> {formatWallClock(report.slotEndAt)}
+            </dd>
+          </div>
+          <div>
+            <dt className="text-xs text-gray-400">Submitted At (IST)</dt>
+            <dd className="font-medium text-gray-900 flex items-center gap-1">
+              <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" /> {formatDateTime(report.submittedAt)}
+            </dd>
+          </div>
+        </dl>
       </div>
 
       {/* Result summary */}

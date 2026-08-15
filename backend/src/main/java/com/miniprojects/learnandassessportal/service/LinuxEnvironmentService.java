@@ -16,6 +16,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.io.BufferedReader;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -42,9 +43,16 @@ import java.util.regex.Pattern;
  * shell, so shell state (cwd, exported variables) persists between commands.
  *
  * Lifecycle:
- *   Assessment -> ensureEnvironment (container up) -> executeCommand (terminal)
+ *   Assessment -> start (container up, bounded wait) -> executeCommand (terminal)
  *   -> stopEnvironment (container removed) on finish/unmount, plus a periodic
  *   sweep that reclaims stale or orphaned environments.
+ *
+ * Container startup is a separate step from command execution: /start creates
+ * (or reuses) the container and waits until it accepts {@code docker exec};
+ * /exec reuses the persistent shell and never blocks on a fresh container
+ * create (it reports {@code needsStart} if the container is gone). Every docker
+ * call is bounded by an enforced timeout, so a slow or failed Docker daemon
+ * surfaces a clear error instead of hanging the terminal request.
  *
  * The Docker socket is mounted into the backend container, so these calls go
  * through the host Docker daemon via the {@code docker} CLI.
@@ -58,8 +66,13 @@ public class LinuxEnvironmentService {
     static final String CONTAINER_PREFIX = "lap-linux-";
 
     private static final int COMMAND_TIMEOUT_SECONDS = 60;
+    /** Bound for the {@code timeout} wrapper applied to finish-time marked-sheet evaluation. */
+    private static final int MARKED_SHEET_TIMEOUT_SECONDS = 120;
     private static final int MAX_COMMAND_LENGTH = 4096;
-    private static final long CONTAINER_START_TIMEOUT_MS = 45_000;
+    /** How long {@code docker run} may take (covers a first-time image pull from a registry). */
+    private static final long DOCKER_RUN_TIMEOUT_SECONDS = 60;
+    /** Default bound for short docker calls (inspect / ps / exec / rm). */
+    private static final long DOCKER_OP_TIMEOUT_SECONDS = 10;
     private static final long SHELL_READY_TIMEOUT_MS = 10_000;
     private static final long MAX_BUFFER_CHARS = 1_000_000;
     private static final long STALE_AFTER_MINUTES = 30;
@@ -90,17 +103,22 @@ public class LinuxEnvironmentService {
     // ─── Public API ───────────────────────────────────────────────
 
     /**
-     * Starts (or reuses) the isolated Linux environment for a student and
-     * waits until it is ready to accept commands.
+     * Starts (or reuses) the isolated Linux environment for a student.
+     *
+     * <p>Non-blocking by design: {@code docker run} returns as soon as the container
+     * is created and the request completes immediately. Readiness is reported via
+     * {@link #getStatus} (which probes {@code docker exec} once), so the terminal
+     * can be rendered as soon as the request returns and poll for readiness while
+     * the container boots — no more "environment waits 400000 ms then Unavailable".
      */
     public Map<String, Object> ensureEnvironment(Long assessmentId, Integer userId) {
         validateStudentAccess(assessmentId, userId);
         String name = containerName(assessmentId, userId);
         startContainerIfNeeded(name);
-        waitForExecReady(name);
         touch(name);
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("running", true);
+        result.put("ready", isExecReady(name));
         result.put("containerName", name);
         result.put("image", IMAGE);
         result.put("user", "student");
@@ -138,9 +156,13 @@ public class LinuxEnvironmentService {
         if (session == null || !session.alive.get()) {
             if (session != null) closeQuietly(session);
             if (!isContainerRunning(name)) {
-                // Container was removed (finish/cleanup) — bring it back for this command.
-                startContainerIfNeeded(name);
-                waitForExecReady(name);
+                // Container startup is a separate step (POST /start). Never block
+                // command execution on a fresh container create; tell the terminal
+                // to start the environment and retry the command instead.
+                Map<String, Object> result = new LinkedHashMap<>();
+                result.put("needsStart", true);
+                result.put("message", "Linux environment is not running — start it and retry the command.");
+                return result;
             }
             try {
                 session = startShell(name);
@@ -194,11 +216,53 @@ public class LinuxEnvironmentService {
         return commandResult(assessmentId, userId, out.output, out.exitCode, out.cwd, false);
     }
 
-    public Map<String, Object> getStatus(Long assessmentId, Integer userId) {
+    /**
+     * Runs the assessment's marked sheet (bash) inside the student's container and
+     * returns the captured output + exit code, or {@code null} when the environment
+     * is not currently running (e.g. already stopped or never started). Used by
+     * finish-time scoring of Linux questions.
+     *
+     * <p>The script is streamed to a fresh {@code bash -s} as the {@code student}
+     * user (cwd {@code /home/student}) so it sees the filesystem state the student's
+     * terminal session left behind. It is bounded by {@link #MARKED_SHEET_TIMEOUT_SECONDS}
+     * via a {@code timeout} wrapper inside the container; the outer docker call is
+     * bounded by the standard command timeout. Best-effort: a missing container
+     * returns {@code null} so the caller can skip evaluation rather than fail the
+     * student.
+     */
+    public Map<String, Object> runMarkedSheet(Long assessmentId, Integer userId, String script) {
+        if (script == null || script.isBlank()) return null;
         String name = containerName(assessmentId, userId);
+        if (!isContainerRunning(name)) return null;
+        try {
+            // Run the script exactly once: `bash -s` consumes the script from stdin
+            // (piped below). The `-c` argument carries ONLY the timeout wrapper so
+            // the script body is never re-executed as trailing `-c` lines (the old
+            // construction appended the script after `bash -s`, running it twice).
+            String wrapped = "timeout " + MARKED_SHEET_TIMEOUT_SECONDS + "s bash -s";
+            Map<String, String> r = dockerWithStdin(List.of("docker", "exec", "-i",
+                    "-u", "student", "-w", "/home/student", name, "/bin/bash", "-c", wrapped),
+                    script.replaceAll("\r\n", "\n"), COMMAND_TIMEOUT_SECONDS + 30);
+            Map<String, Object> result = new LinkedHashMap<>();
+            result.put("output", r.get("out") == null ? "" : r.get("out"));
+            result.put("exitCode", r.get("exit") == null ? -1 : safeParseInt(r.get("exit")));
+            return result;
+        } catch (Exception e) {
+            log.warn("runMarkedSheet failed for {}: {}", name, e.getMessage());
+            return null;
+        }
+    }
+
+    public Map<String, Object> getStatus(Long assessmentId, Integer userId) {
+        validateStudentAccess(assessmentId, userId);
+        String name = containerName(assessmentId, userId);
+        boolean running = isContainerRunning(name);
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("assessmentId", assessmentId);
-        result.put("running", isContainerRunning(name));
+        result.put("running", running);
+        // /start is non-blocking now, so "running" is not "ready": probe once whether
+        // the container actually accepts `docker exec` yet. The terminal polls this.
+        result.put("ready", running && isExecReady(name));
         result.put("containerName", name);
         result.put("image", IMAGE);
         return result;
@@ -304,8 +368,16 @@ public class LinuxEnvironmentService {
                 .findTopByAssessment_AssessmentIdAndStudent_UserIdAndSlotDateAndStatusIn(
                         assessment.getAssessmentId(), userId, AssessmentSlotTimeUtil.today(), activeStatuses)
                 .orElse(null);
-        if (slot == null || assessment.getSlotStartHour() == null) {
+        if (assessment.getSlotStartHour() == null) {
+            // Non-slot-scheduled assessments have no exam window to enforce.
             return;
+        }
+        if (slot == null) {
+            // Slot-scheduled assessments require an active booking for TODAY, mirroring
+            // the my-questions/run/submit/finish gates — an enrolled student must not
+            // start a terminal environment outside their booked exam window.
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                    "No active slot booking for today. Please book a slot first.");
         }
         int slotMinutes = assessment.getDurationMinutes() != null && assessment.getDurationMinutes() > 0
                 ? assessment.getDurationMinutes() : 60;
@@ -338,22 +410,33 @@ public class LinuxEnvironmentService {
         if (isContainerRunning(name)) return;
         if (containerExists(name)) {
             try {
-                docker(List.of("docker", "rm", "-f", name), 30);
+                docker(List.of("docker", "rm", "-f", name), DOCKER_OP_TIMEOUT_SECONDS);
             } catch (Exception e) {
                 log.warn("Could not remove stale container {}: {}", name, e.getMessage());
             }
         }
-        docker(List.of("docker", "run", "-d", "--name", name,
+        // Isolated per-(assessment, student) container with CPU/memory/process
+        // limits. Exec-time is bounded per command by the `timeout` wrapper in
+        // executeCommand(). Fails fast (bounded `docker run`) instead of hanging.
+        Map<String, String> run = docker(List.of("docker", "run", "-d", "--name", name,
                 "--privileged", "--cgroupns=host",
                 "-v", "/sys/fs/cgroup:/sys/fs/cgroup:rw",
-                IMAGE), 120);
+                "--memory", "512m",
+                "--cpus", "1.0",
+                "--pids-limit", "512",
+                IMAGE), DOCKER_RUN_TIMEOUT_SECONDS);
+        if (!"0".equals(run.get("exit"))) {
+            log.warn("Could not start Linux environment container {}: {}", name, run.get("out"));
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
+                    "Could not start the Linux environment: " + firstLine(run.get("out")));
+        }
         log.info("Started Linux environment container {}", name);
     }
 
     private boolean containerExists(String name) {
         try {
             Map<String, String> r = docker(List.of("docker", "ps", "-a",
-                    "--filter", "name=^/" + name + "$", "--format", "{{.Names}}"), 20);
+                    "--filter", "name=^/" + name + "$", "--format", "{{.Names}}"), DOCKER_OP_TIMEOUT_SECONDS);
             return "0".equals(r.get("exit")) && r.get("out").contains(name);
         } catch (Exception e) {
             return false;
@@ -362,26 +445,21 @@ public class LinuxEnvironmentService {
 
     private boolean isContainerRunning(String name) {
         try {
-            Map<String, String> r = docker(List.of("docker", "inspect", "-f", "{{.State.Running}}", name), 20);
+            Map<String, String> r = docker(List.of("docker", "inspect", "-f", "{{.State.Running}}", name), DOCKER_OP_TIMEOUT_SECONDS);
             return "0".equals(r.get("exit")) && "true".equals(r.get("out"));
         } catch (Exception e) {
             return false;
         }
     }
 
-    private void waitForExecReady(String name) {
-        long deadline = System.currentTimeMillis() + CONTAINER_START_TIMEOUT_MS;
-        while (System.currentTimeMillis() < deadline) {
-            try {
-                Map<String, String> r = docker(List.of("docker", "exec", name, "/bin/true"), 20);
-                if ("0".equals(r.get("exit"))) return;
-            } catch (Exception ignored) {
-                // container still starting
-            }
-            sleep(1000);
+    /** Single bounded probe: does the container accept {@code docker exec} yet? */
+    private boolean isExecReady(String name) {
+        try {
+            Map<String, String> r = docker(List.of("docker", "exec", name, "/bin/true"), 5);
+            return "0".equals(r.get("exit"));
+        } catch (Exception e) {
+            return false;
         }
-        throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
-                "Linux environment did not become ready in time");
     }
 
     // ─── Persistent shell ─────────────────────────────────────────
@@ -533,7 +611,7 @@ public class LinuxEnvironmentService {
         }
     }
 
-    private static int parseExitCode(String line, String doneMarker) {
+    static int parseExitCode(String line, String doneMarker) {
         int idx = line.indexOf(doneMarker);
         if (idx < 0) return -1;
         String rest = line.substring(idx + doneMarker.length());
@@ -584,26 +662,77 @@ public class LinuxEnvironmentService {
 
     // ─── Docker CLI helper ────────────────────────────────────────
 
+    /**
+     * Runs a docker CLI command with an enforced timeout. Output is drained on a
+     * daemon thread while we wait, so a wedged docker daemon can never block the
+     * HTTP request past {@code timeoutSeconds}. (The old implementation read the
+     * process output synchronously BEFORE {@code waitFor}, so every docker call
+     * could hang the terminal until the infra-level request timeout.)
+     */
     private Map<String, String> docker(List<String> args, long timeoutSeconds) {
+        return dockerWithStdin(args, null, timeoutSeconds);
+    }
+
+    /**
+     * Like {@link #docker(List, long)} but streams {@code stdin} bytes to the child
+     * process (used to feed a marked sheet to {@code bash -s}). The pipe is closed
+     * before waiting, so bash reads EOF and runs the script to completion.
+     */
+    private Map<String, String> dockerWithStdin(List<String> args, String stdin, long timeoutSeconds) {
         try {
             ProcessBuilder pb = new ProcessBuilder(args);
             pb.redirectErrorStream(true);
             Process process = pb.start();
-            String output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8).trim();
-            if (!process.waitFor(timeoutSeconds, TimeUnit.SECONDS)) {
-                process.destroyForcibly();
-                throw new IOException("docker command timed out: " + args.get(0));
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            Thread reader = new Thread(() -> {
+                try (InputStream is = process.getInputStream()) {
+                    is.transferTo(out);
+                } catch (IOException ignored) {
+                    // process was destroyed
+                }
+            }, "docker-read-" + args.get(0));
+            reader.setDaemon(true);
+            reader.start();
+            if (stdin != null) {
+                try (OutputStream os = process.getOutputStream()) {
+                    os.write(stdin.getBytes(StandardCharsets.UTF_8));
+                }
+            } else {
+                process.getOutputStream().close();
             }
+            boolean finished = process.waitFor(timeoutSeconds, TimeUnit.SECONDS);
+            if (!finished) {
+                process.destroyForcibly();
+                joinQuietly(reader);
+                throw new IOException("docker command timed out after " + timeoutSeconds + "s: " + String.join(" ", args));
+            }
+            joinQuietly(reader);
             Map<String, String> result = new LinkedHashMap<>();
             result.put("exit", String.valueOf(process.exitValue()));
-            result.put("out", output);
+            result.put("out", out.toString(StandardCharsets.UTF_8).trim());
             return result;
         } catch (IOException e) {
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
-                    "Linux environment backend is unavailable: " + e.getMessage());
+                    "Docker operation failed: " + e.getMessage());
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Interrupted while managing environment");
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Interrupted while managing the environment");
+        }
+    }
+
+    private static int safeParseInt(String text) {
+        try {
+            return Integer.parseInt(text.trim());
+        } catch (NumberFormatException e) {
+            return -1;
+        }
+    }
+
+    private static void joinQuietly(Thread thread) {
+        try {
+            thread.join(2000);
+        } catch (InterruptedException ignored) {
+            Thread.currentThread().interrupt();
         }
     }
 
@@ -636,8 +765,17 @@ public class LinuxEnvironmentService {
     }
 
     /** Single-quotes a command for the `timeout ... bash -c '...'` wrapper. */
-    private static String shellEscape(String command) {
+    static String shellEscape(String command) {
         return command.replace("'", "'\\''");
+    }
+
+    /** First non-blank line of a docker error output (short, readable messages). */
+    static String firstLine(String text) {
+        if (text == null) return "";
+        for (String line : text.split("\\n")) {
+            if (!line.isBlank()) return line.trim();
+        }
+        return "";
     }
 
     private void touch(String containerName) {

@@ -12,6 +12,19 @@ export const getPracticeProblem = async (problemId) => {
   return response.data;
 };
 
+export const submitPracticeSolution = async (problemId, sourceCode, language) => {
+  const response = await api.post(`${PRACTICE_PROBLEMS_BASE_PATH}/${problemId}/submit`, {
+    sourceCode,
+    language,
+  });
+  return response.data;
+};
+
+export const getMyPracticeSubmissions = async () => {
+  const response = await api.get(`${PRACTICE_PROBLEMS_BASE_PATH}/my-submissions`);
+  return response.data;
+};
+
 export const createPracticeProblem = async (problem) => {
   const response = await api.post(PRACTICE_PROBLEMS_BASE_PATH, problem);
   return response.data;

@@ -58,11 +58,12 @@ const MODE_CONFIG = {
     headers: LINUX_QUESTION_CSV_HEADERS,
     sampleRow: LINUX_QUESTION_SAMPLE_ROW,
     description:
-      'Upload Linux script questions with a title, description, difficulty and marks.',
+      'Upload Linux script questions with a title, description, difficulty and marks. Scores come from the assessment marked sheet at finish.',
     requirements: [
       'Title and Description are required; Difficulty and Marks are optional.',
       'Difficulty must be Easy, Medium, or Hard (defaults to Medium).',
       'Marks must be a positive number (defaults to 1).',
+      'Parenthesized header annotations (e.g. "Title (Required)") are accepted.',
     ],
   },};
 

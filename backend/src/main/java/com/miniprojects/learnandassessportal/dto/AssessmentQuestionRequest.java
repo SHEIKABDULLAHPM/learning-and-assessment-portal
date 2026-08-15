@@ -25,4 +25,6 @@ public class AssessmentQuestionRequest {
     private Boolean multipleAnswer;
     private Integer marks;
     private List<TestCaseRequest> testCases;
+    /** Hidden per-question Linux verifier script (CHECK|id|PASS|FAIL|message). */
+    private String verificationScript;
 }

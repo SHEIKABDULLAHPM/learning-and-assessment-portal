@@ -91,6 +91,7 @@ export default function useProctoring({
   const canvasRef = useRef(null);
   const streamRef = useRef(null);
   const screenStreamRef = useRef(null);
+  const screenTrackRef = useRef(null);
   const screenCaptureVideoRef = useRef(null);
   const screenCaptureCanvasRef = useRef(null);
   const analysisIntervalRef = useRef(null);
@@ -494,12 +495,13 @@ track.addEventListener('unmute', () => {
 
   const handleScreenTrackEnded = useCallback(() => {
     screenStreamRef.current = null;
+    screenTrackRef.current = null;
     setScreenReady(false);
     emitViolation('screen-share-ended', 'Screen sharing stopped.');
     const sid = sessionIdRef.current;
     const token = sessionTokenRef.current;
     if (sid && token) {
-      updateMediaStatus(sid, { reason: 'SCREEN_SHARE_ENDED' }, token).catch(() => {});
+      updateMediaStatus(sid, { screenReady: false, reason: 'SCREEN_SHARE_ENDED' }, token).catch(() => {});
     }
   }, [emitViolation]);
 
@@ -514,6 +516,7 @@ track.addEventListener('unmute', () => {
           captureScreenVideo.play().catch(() => {});
         }
         const [track] = shared.screen.stream.getVideoTracks();
+        screenTrackRef.current = track || null;
         if (track) {
           track.onended = handleScreenTrackEnded;
         }
@@ -526,6 +529,7 @@ track.addEventListener('unmute', () => {
         return false;
       }
       const [track] = result.stream.getVideoTracks();
+      screenTrackRef.current = track || null;
       if (track) {
         track.onended = handleScreenTrackEnded;
       }
@@ -631,6 +635,17 @@ track.addEventListener('unmute', () => {
 
     if (screenStreamingRef.current) clearInterval(screenStreamingRef.current);
     screenStreamingRef.current = setInterval(async () => {
+      // Only stream a screen frame while the screen-share stream is genuinely
+      // live. A dead/missing track must never re-assert screenReady:true with a
+      // stale frozen frame — that would make the monitor show a disconnected
+      // screen feed as live. This also doubles as a watchdog for silent track
+      // ends (tracks that stop without firing onended).
+      const track = screenTrackRef.current;
+      if (track && track.readyState === 'ended') {
+        if (screenStreamRef.current) handleScreenTrackEnded();
+        return;
+      }
+      if (!screenStreamRef.current) return;
       const frame = captureScreenFrame();
       if (!frame) return;
       try {
@@ -639,7 +654,7 @@ track.addEventListener('unmute', () => {
     }, SCREEN_STREAM_INTERVAL_MS);
 
     if (aiProctoringEnabled && effectivePolicy.audioMonitoring) startAudioMonitor(sid, token);
-  }, [captureFrame, captureScreenFrame, emitViolation, startAudioMonitor, startHeartbeat, startWebcamWatchdog]);
+  }, [captureFrame, captureScreenFrame, emitViolation, handleScreenTrackEnded, startAudioMonitor, startHeartbeat, startWebcamWatchdog]);
 
   const stopAnalysisLoop = useCallback(() => {
     if (analysisIntervalRef.current) clearInterval(analysisIntervalRef.current);
@@ -828,6 +843,7 @@ track.addEventListener('unmute', () => {
     if (screenShareEnabled && !screenReady) await initScreenShare();
     if (screenShareEnabled && screenStreamRef.current) {
       const [track] = screenStreamRef.current.getVideoTracks();
+      screenTrackRef.current = track || null;
       if (track) track.onended = handleScreenTrackEnded;
     }
 

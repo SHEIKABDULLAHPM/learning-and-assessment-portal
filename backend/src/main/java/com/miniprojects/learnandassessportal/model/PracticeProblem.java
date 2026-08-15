@@ -1,5 +1,6 @@
 package com.miniprojects.learnandassessportal.model;
 
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import jakarta.persistence.*;
 import lombok.Data;
 import java.time.LocalDateTime;
@@ -7,6 +8,7 @@ import java.time.LocalDateTime;
 @Entity
 @Table(name = "practice_problems")
 @Data
+@JsonIgnoreProperties({"hibernateLazyInitializer", "handler"})
 public class PracticeProblem {
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
