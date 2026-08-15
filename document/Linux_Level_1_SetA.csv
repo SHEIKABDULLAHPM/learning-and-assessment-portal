@@ -1,0 +1,73 @@
+S.no,Title (Required),Description,Difficulty (Easy/medium/Hard),Marks (Number)
+1,Q1: Copy Files Between Directories,"Scenario: You have a configuration file that needs to be copied to a backup location.
+
+Tasks:
+1. Navigate to /home/student/config
+2. Copy the file system.conf to /home/student/backup/
+3. Create a verification file named copy_status.txt in /home/student/ containing the text ""Copy completed successfully"" using redirection operators.",EASY,10
+2,Q2: File Cleanup and Organization,"Scenario: Organize and clean up a messy directory structure.
+
+Tasks:
+1. Navigate to /home/student/messy
+2. Create two .tmp files and two .txt files inside /home/student/messy, ensuring that exactly one of the .tmp files contains data.
+3. Find all .tmp files and list them in /home/student/tmp_files.txt
+4. Find all empty files and list them in /home/student/empty_files.txt
+5. Generate a cleanup report listing all .tmp files and all empty files, and save the output to /home/student/cleanup_report.txt using redirection operators.",MEDIUM,10
+3,Q3: Permission Management,"Scenario: Set complex file permissions using different methods.
+
+Tasks:
+1. Navigate to /home/student/permissions
+2. Create script1.sh and data.txt file inside /home/student/permissions
+3. Set permissions on script1.sh to 755 (rwxr-xr-x)
+4. Set permissions on data.txt to read-only for all users (444)
+5. Display permission details for both files and save them to /home/student/permission_details.txt using redirection operators.",MEDIUM,10
+4,Q4: Display Current User Information,"Scenario: Gather information about the current user session.
+
+Tasks:
+1. Display current username and save to /home/student/current_user.txt using redirection operators
+2. Display current working directory and save to /home/student/current_dir.txt using redirection operators
+3. Display current date and time and save to /home/student/current_time.txt using redirection operators",EASY,10
+5,Q5: Display User Resource Limits,"Scenario: Examine current user resource limits and quotas.
+
+Tasks:
+1. Display all current user limits and save to /home/student/user_limits.txt using redirection operators
+2. Display current file size limits and save to /home/student/file_limits.txt using redirection operators
+3. Display maximum number of processes and save to /home/student/process_limits.txt using redirection operators
+4. Create a limits summary /home/student/limits_summary.txt with the content ""User limits analysis"" using redirection operators.",MEDIUM,10
+6,Q6: Create a Simple Text File,"Scenario: Create a file with specific content in your home directory.
+
+Tasks:
+1. Navigate to /home/student
+2. Create a file named student_info.txt
+3. Add the following content to the file using echo command and redirection operators:
+- Name: John Doe
+- Position: Linux Administrator
+- Location: Sathyamangalam",EASY,10
+7,Q7: Display Basic User Account Information,"Scenario: Gather fundamental information about the current user account.
+
+Tasks:
+1. Display your current username and save to /home/student/my_username.txt using redirection operators
+2. Display your User ID (UID) and save to /home/student/my_uid.txt using redirection operators
+3. Display your primary Group ID (GID) and save to /home/student/my_gid.txt using redirection operators
+4. Create a summary file /home/student/user_info_summary.txt with the content ""User information"" using redirection operators.",EASY,10
+8,Q8: File Search Operations,"Scenario: Perform complex file searches with multiple criteria.
+
+Tasks:
+1. Navigate to /home/student/search
+2. Create four .txt files inside /home/student/search (Condition: First .txt file size should be larger than 50 bytes)
+3. Find all .txt files and save the list to /home/student/txt_files.txt
+4. Find files larger than 10 bytes and save to /home/student/large_files.txt
+5. Find files modified in the last 7 days and save to /home/student/recent_files.txt",HARD,10
+9,Q9: Log File Analysis,"Scenario: Extract and analyze specific portions of a log file for monitoring purposes.
+
+Tasks:
+1. Navigate to /home/student/logs
+2. Display the first 3 lines of error.log and save the output to /home/student/first_errors.txt
+3. Display the last 3 lines of error.log and save the output to /home/student/last_errors.txt
+4. Count the total number of lines in error.log [Note: The output must contain only the line count (using < or | redirection operators)] and save the result to /home/student/line_count.txt",MEDIUM,10
+10,Q10: Environment Variable Inspection,"Scenario: Retrieve and store important environment variable information for system analysis.
+
+Tasks:
+1. Display the HOME environment variable and save the output to /home/student/home_output.txt
+2. Display the PATH environment variable and save the output to /home/student/path_output.txt
+3. Display the current shell and save the output to /home/student/current_shell_output.txt",EASY,10
