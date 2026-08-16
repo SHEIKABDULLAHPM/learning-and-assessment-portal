@@ -496,7 +496,7 @@ export default function QuizModal({ moduleId, moduleTitle, onClose }) {
 
         {/* QUESTIONS */}
         {!isPreviewing && !isUploading && questions.length > 0 && (
-          <div className="space-y-6 max-h-[55vh] overflow-y-auto pr-1">
+          <div className="space-y-6 max-h-[55dvh] overflow-y-auto pr-1">
             <div className="flex items-center justify-between bg-indigo-50 rounded-lg px-4 py-2">
               <span className="text-sm font-medium text-indigo-700">
                 {questions.length} question{questions.length !== 1 ? 's' : ''} parsed

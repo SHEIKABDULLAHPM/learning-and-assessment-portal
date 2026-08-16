@@ -287,6 +287,15 @@ public class AssessmentController {
         return ResponseEntity.ok(Map.of("message", "Question deleted successfully"));
     }
 
+    @DeleteMapping("/{assessmentId}/questions")
+    public ResponseEntity<?> deleteAllAssessmentQuestions(
+            @PathVariable Long assessmentId,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        if (userDetails == null) throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        int deleted = assessmentService.deleteAllAssessmentQuestions(assessmentId, userDetails.getUsername());
+        return ResponseEntity.ok(Map.of("message", "All questions deleted successfully", "deleted", deleted));
+    }
+
     @PutMapping("/questions/{questionId}")
     public ResponseEntity<AssessmentQuestion> updateQuestion(
             @PathVariable Long questionId,

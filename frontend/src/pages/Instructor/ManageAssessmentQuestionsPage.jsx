@@ -5,6 +5,7 @@ import {
   getAssessmentQuestions,
   getAssessment,
   deleteAssessmentQuestion,
+  deleteAllAssessmentQuestions,
   getLinuxMarkedSheet,
   updateLinuxMarkedSheet,
 } from '../../features/assessment/assessmentService';
@@ -22,6 +23,7 @@ export default function ManageAssessmentQuestionsPage() {
   const [showQuestionModal, setShowQuestionModal] = useState(false);
   const [editingQuestion, setEditingQuestion] = useState(null);
   const [confirmDeleteQuestionId, setConfirmDeleteQuestionId] = useState(null);
+  const [confirmDeleteAll, setConfirmDeleteAll] = useState(false);
 
   const { data: assessment } = useQuery({
     queryKey: ['assessment', assessmentId],
@@ -86,10 +88,46 @@ export default function ManageAssessmentQuestionsPage() {
     onError: (err) => toast.error(err.response?.data?.message || 'Delete failed'),
   });
 
+  const deleteAllMutation = useMutation({
+    mutationFn: () => deleteAllAssessmentQuestions(assessmentId),
+    onSuccess: (data) => {
+      queryClient.invalidateQueries({ queryKey: ['assessment-questions', assessmentId] });
+      toast.success(data?.message || 'All questions deleted');
+    },
+    onError: (err) => toast.error(err.response?.data?.message || 'Failed to delete all questions'),
+  });
+
   const diffColors = {
     EASY: 'bg-green-100 text-green-700',
     MEDIUM: 'bg-yellow-100 text-yellow-700',
     HARD: 'bg-red-100 text-red-700',
+  };
+
+  const parseOptions = (optionsJson) => {
+    if (!optionsJson) return [];
+    try {
+      const parsed = JSON.parse(optionsJson);
+      return Array.isArray(parsed) ? parsed.map(String) : [];
+    } catch {
+      return [];
+    }
+  };
+
+  const isMcqQuestion = (q) => {
+    if (!q.optionsJson) return false;
+    return parseOptions(q.optionsJson).length > 0;
+  };
+
+  const formatAnswer = (q) => {
+    if (q.multipleAnswer && q.correctAnswer) {
+      try {
+        const arr = JSON.parse(q.correctAnswer);
+        if (Array.isArray(arr)) return arr.join(', ');
+      } catch {
+        // fall through to the raw value
+      }
+    }
+    return q.correctAnswer || '';
   };
 
   if (isLoading) {
@@ -104,15 +142,27 @@ export default function ManageAssessmentQuestionsPage() {
         backLabel="Back to Assessments"
         subtitle={`${questions.length} question(s) configured`}
         actions={
-          <button
-            onClick={() => {
-              setEditingQuestion(null);
-              setShowQuestionModal(true);
-            }}
-            className="inline-flex items-center gap-1.5 px-4 py-2 bg-indigo-600 text-white text-sm font-medium rounded-lg hover:bg-indigo-700 transition-colors"
-          >
-            <PlusCircle className="h-4 w-4" /> Add Question
-          </button>
+          <div className="flex items-center gap-2">
+            {questions.length > 0 && (
+              <button
+                onClick={() => setConfirmDeleteAll(true)}
+                disabled={deleteAllMutation.isPending}
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium text-red-600 border border-red-200 rounded-lg hover:bg-red-50 disabled:opacity-50 transition-colors"
+              >
+                <Trash2 className="h-4 w-4" />
+                {deleteAllMutation.isPending ? 'Deleting...' : 'Delete All'}
+              </button>
+            )}
+            <button
+              onClick={() => {
+                setEditingQuestion(null);
+                setShowQuestionModal(true);
+              }}
+              className="inline-flex items-center gap-1.5 px-4 py-2 bg-indigo-600 text-white text-sm font-medium rounded-lg hover:bg-indigo-700 transition-colors"
+            >
+              <PlusCircle className="h-4 w-4" /> Add Question
+            </button>
+          </div>
         }
       />
 
@@ -201,33 +251,61 @@ export default function ManageAssessmentQuestionsPage() {
           {questions.map((q, idx) => (
             <div key={q.questionId} className="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden">
               <div className="p-5 space-y-3">
-                <div className="flex items-start justify-between">
-                  <div className="flex items-center gap-3">
-                    <span className="text-sm font-bold text-gray-400">#{idx + 1}</span>
-                    <h3 className="font-semibold text-gray-900">{q.title}</h3>
-                    <span className={`px-2 py-0.5 text-xs font-semibold rounded-full ${diffColors[q.difficulty]}`}>
-                      {q.difficulty}
-                    </span>
+                  <div className="flex items-start justify-between">
+                    <div className="flex items-center gap-3">
+                      <span className="text-sm font-bold text-gray-400">#{idx + 1}</span>
+                      <h3 className="font-semibold text-gray-900">{q.title}</h3>
+                      {isMcqQuestion(q) ? (
+                        <span className="px-2 py-0.5 text-xs font-semibold rounded-full bg-indigo-50 text-indigo-700 border border-indigo-100">
+                          MCQ{q.multipleAnswer ? ' · Multiple Answer' : ''}
+                        </span>
+                      ) : (
+                        <span className={`px-2 py-0.5 text-xs font-semibold rounded-full ${diffColors[q.difficulty]}`}>
+                          {q.difficulty}
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-1">
+                      <button
+                        onClick={() => {
+                          setEditingQuestion(q);
+                          setShowQuestionModal(true);
+                        }}
+                        className="p-1.5 text-gray-400 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg"
+                      >
+                        <Edit2 className="h-4 w-4" />
+                      </button>
+                      <button
+                        onClick={() => setConfirmDeleteQuestionId(q.questionId)}
+                        className="p-1.5 text-red-400 hover:text-red-600 hover:bg-red-50 rounded-lg"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    </div>
                   </div>
-                  <div className="flex items-center gap-1">
-                    <button
-                      onClick={() => {
-                        setEditingQuestion(q);
-                        setShowQuestionModal(true);
-                      }}
-                      className="p-1.5 text-gray-400 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg"
-                    >
-                      <Edit2 className="h-4 w-4" />
-                    </button>
-                    <button
-                      onClick={() => setConfirmDeleteQuestionId(q.questionId)}
-                      className="p-1.5 text-red-400 hover:text-red-600 hover:bg-red-50 rounded-lg"
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </button>
-                  </div>
-                </div>
 
+                {isMcqQuestion(q) ? (
+                  <div className="space-y-2">
+                    <div className="flex flex-wrap gap-2">
+                      {parseOptions(q.optionsJson).map((opt, optIdx) => (
+                        <span
+                          key={optIdx}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs rounded-lg border border-indigo-100 bg-indigo-50/40 text-gray-700"
+                        >
+                          <span className="font-bold text-indigo-500">
+                            {String.fromCharCode(65 + optIdx)}.
+                          </span>
+                          {opt}
+                        </span>
+                      ))}
+                    </div>
+                    <p className="text-xs text-gray-500">
+                      Answer: <span className="font-medium text-gray-700">{formatAnswer(q)}</span>
+                      <span className="text-gray-400"> · the answer stays on the server, students never see it</span>
+                    </p>
+                  </div>
+                ) : (
+                <>
                 <p className="text-sm text-gray-600 line-clamp-2">{q.description}</p>
 
                 {/* Test Cases Summary */}
@@ -306,6 +384,8 @@ export default function ManageAssessmentQuestionsPage() {
                     )}
                   </div>
                 )}
+                </>
+                )}
               </div>
             </div>
           ))}
@@ -337,8 +417,21 @@ export default function ManageAssessmentQuestionsPage() {
           deleteMutation.mutate(id);
         }}
         title="Delete Question"
-        message="Are you sure you want to delete this question?"
+        message="Are you sure you want to delete this question? It will be removed from the question bank along with its test cases, but submitted student answers and results are preserved."
         confirmLabel="Delete"
+        variant="danger"
+      />
+
+      <ConfirmDialog
+        isOpen={confirmDeleteAll}
+        onClose={() => setConfirmDeleteAll(false)}
+        onConfirm={async () => {
+          setConfirmDeleteAll(false);
+          deleteAllMutation.mutate();
+        }}
+        title="Delete All Questions"
+        message={`Are you sure you want to delete all ${questions.length} question(s) for this assessment? They will be removed from the question bank along with their test cases, but submitted student answers and results are preserved. This action cannot be undone.`}
+        confirmLabel="Delete All"
         variant="danger"
       />
     </div>

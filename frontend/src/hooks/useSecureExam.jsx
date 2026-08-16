@@ -4,6 +4,19 @@ import useKeyboardControl from './useKeyboardControl';
 
 const RISK_TERMINATION_THRESHOLD = 100;
 const EVENT_COOLDOWN_MS = 1200;
+// DevTools detection: the classic outerWidth/innerWidth heuristic. A 160px
+// threshold is a false-positive machine — browser chrome (tab strip + bookmarks
+// bar + OS title bar), the find bar, and display zoom all produce gaps over
+// 160px, and the old code reported a NEW violation every 4s while the gap
+// persisted (24 risk each) — a student whose window merely had a large chrome
+// gap hit risk 100 and was auto-terminated ~20s into the exam. Only a genuinely
+// docked DevTools panel produces a gap >= 300px, and the detection below now
+// (1) requires two consecutive above-threshold samples so transient exam-start
+// resizes (fullscreen transition, permission prompts) never count, and
+// (2) is edge-triggered — reported once per occurrence, never re-accumulated
+// every 4s while it stays open.
+const DEVTOOLS_GAP_THRESHOLD = 300;
+const DEVTOOLS_CONFIRMATION_SAMPLES = 2;
 const TAB_SWITCH_TERMINATION_COUNT = 2;
 const INACTIVITY_TIMEOUT_MS = 120000;
 const API_BASE_PATH = import.meta.env.VITE_API_BASE_URL || '/assessment/api';
@@ -113,6 +126,8 @@ export default function useSecureExam({
   const tabSwitchCountRef = useRef(0);
   const inactivityTimerRef = useRef(null);
   const warningThresholdNotifiedRef = useRef(false);
+  const devtoolsCandidateCountRef = useRef(0);
+  const devtoolsOpenActiveRef = useRef(false);
 
   const effectivePolicy = useMemo(
     () => ({
@@ -496,10 +511,33 @@ export default function useSecureExam({
     const detectDevtoolsOpen = () => {
       const widthGap = window.outerWidth - window.innerWidth;
       const heightGap = window.outerHeight - window.innerHeight;
-      const likelyOpen = widthGap > 160 || heightGap > 160;
-      if (likelyOpen) {
-        registerSecurityEvent('devtools-open', 'Developer tools appear to be open');
+      const likelyOpen = widthGap > DEVTOOLS_GAP_THRESHOLD || heightGap > DEVTOOLS_GAP_THRESHOLD;
+
+      if (!likelyOpen) {
+        // Gap back to normal — reset both the confirmation counter and the
+        // edge latch so a genuine re-open later is reported again.
+        devtoolsCandidateCountRef.current = 0;
+        devtoolsOpenActiveRef.current = false;
+        return;
       }
+
+      // Require consecutive above-threshold samples (default 2 x 4s) so a
+      // transient window resize during the exam-start fullscreen transition or
+      // a browser permission prompt can never register a violation.
+      devtoolsCandidateCountRef.current += 1;
+      if (devtoolsCandidateCountRef.current < DEVTOOLS_CONFIRMATION_SAMPLES) {
+        return;
+      }
+
+      // Edge-triggered: report ONCE per occurrence. While DevTools stays open
+      // the counter keeps ticking but no further violations are registered, so
+      // risk never compounds to the 100 termination threshold from this signal
+      // alone.
+      if (devtoolsOpenActiveRef.current) {
+        return;
+      }
+      devtoolsOpenActiveRef.current = true;
+      registerSecurityEvent('devtools-open', 'Developer tools appear to be open');
     };
 
     const devtoolsInterval = window.setInterval(detectDevtoolsOpen, 4000);

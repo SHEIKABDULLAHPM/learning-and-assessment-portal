@@ -12,6 +12,7 @@ import {
   SLOT_STATUS,
 } from '../../features/assessment/assessmentService';
 import api from '../../lib/axios';
+import { assetUrl } from '../../lib/assets';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
 import ConfirmDialog from '../../components/common/ConfirmDialog';
 import PageHeader from '../../components/common/PageHeader';
@@ -133,6 +134,7 @@ export default function StudentAllocationsPage() {
     CONFIRMED: 'bg-green-100 text-green-700',
     IN_PROGRESS: 'bg-yellow-100 text-yellow-700',
     COMPLETED: 'bg-gray-100 text-gray-600',
+    EXPIRED: 'bg-orange-100 text-orange-700',
     CANCELLED: 'bg-red-100 text-red-600',
   };
 
@@ -272,12 +274,13 @@ export default function StudentAllocationsPage() {
         </div>
       ) : (
         <div className="bg-white rounded-xl border border-gray-200 overflow-x-auto">
-          <table className="w-full min-w-[720px]">
+          <table className="w-full min-w-[980px]">
             <thead className="bg-gray-50 border-b border-gray-200">
               <tr>
                 <th className="px-5 py-3 text-left text-xs font-semibold text-gray-500 uppercase">#</th>
                 <th className="px-5 py-3 text-left text-xs font-semibold text-gray-500 uppercase">Student</th>
                 <th className="px-5 py-3 text-left text-xs font-semibold text-gray-500 uppercase">Email</th>
+                <th className="px-5 py-3 text-left text-xs font-semibold text-gray-500 uppercase">Profile</th>
                 <th className="px-5 py-3 text-left text-xs font-semibold text-gray-500 uppercase">Status</th>
                 <th className="px-5 py-3 text-left text-xs font-semibold text-gray-500 uppercase">Slot Date</th>
                 <th className="px-5 py-3 text-left text-xs font-semibold text-gray-500 uppercase">Slot Time</th>
@@ -293,17 +296,55 @@ export default function StudentAllocationsPage() {
                   <td className="px-5 py-3 text-sm text-gray-400">{idx + 1}</td>
                   <td className="px-5 py-3">
                     <div className="flex items-center gap-2">
-                      <div className="h-8 w-8 rounded-full bg-indigo-100 flex items-center justify-center">
-                        <span className="text-xs font-semibold text-indigo-600">
-                          {(slot.student?.fullName || slot.student?.email || 'S').charAt(0).toUpperCase()}
+                      {slot.student?.avatarUrl ? (
+                        <img
+                          src={assetUrl(slot.student.avatarUrl)}
+                          alt=""
+                          className="h-8 w-8 rounded-full object-cover bg-indigo-100"
+                        />
+                      ) : (
+                        <div className="h-8 w-8 rounded-full bg-indigo-100 flex items-center justify-center">
+                          <span className="text-xs font-semibold text-indigo-600">
+                            {(slot.student?.fullName || slot.student?.email || 'S').charAt(0).toUpperCase()}
+                          </span>
+                        </div>
+                      )}
+                      <div className="min-w-0">
+                        <span className="text-sm font-medium text-gray-900">
+                          {slot.student?.fullName || 'Student'}
                         </span>
+                        {slot.student?.rollNumber && (
+                          <span className="block text-[11px] text-gray-400">
+                            {slot.student.rollNumber}
+                          </span>
+                        )}
                       </div>
-                      <span className="text-sm font-medium text-gray-900">
-                        {slot.student?.fullName || 'Student'}
-                      </span>
                     </div>
                   </td>
                   <td className="px-5 py-3 text-sm text-gray-500">{slot.student?.email || '—'}</td>
+                  <td className="px-5 py-3">
+                    {slot.student?.department || slot.student?.program || slot.student?.phone ? (
+                      <div className="space-y-0.5 text-[11px] text-gray-600">
+                        {slot.student?.department && (
+                          <span className="block">{slot.student.department}</span>
+                        )}
+                        {slot.student?.program && (
+                          <span className="block text-gray-500">{slot.student.program}</span>
+                        )}
+                        {slot.student?.year && (
+                          <span className="block text-gray-400">
+                            Year {slot.student.year}
+                            {slot.student.semester ? ` / Sem ${slot.student.semester}` : ''}
+                          </span>
+                        )}
+                        {slot.student?.phone && (
+                          <span className="block text-gray-400">{slot.student.phone}</span>
+                        )}
+                      </div>
+                    ) : (
+                      <span className="text-sm text-gray-300">—</span>
+                    )}
+                  </td>
                   <td className="px-5 py-3">
                     <select
                       value={slot.status}

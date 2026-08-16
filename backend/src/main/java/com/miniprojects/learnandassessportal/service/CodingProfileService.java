@@ -60,7 +60,7 @@ public class CodingProfileService {
             String query = "{\"query\":\"query userProfile($username: String!) { " +
                     "matchedUser(username: $username) { " +
                     "username profile { ranking } " +
-                    "submitStats { acSubmissionNum { difficulty count } totalSubmissionNum { difficulty count } } " +
+                    "submitStats { acSubmissionNum { difficulty count submissions } totalSubmissionNum { difficulty count submissions } } " +
                     "submissionCalendar " +
                     "} " +
                     "userContestRanking(username: $username) { rating attendedContestsCount } " +
@@ -98,7 +98,6 @@ public class CodingProfileService {
                     if (submitStats != null) {
                         if (submitStats.has("acSubmissionNum")) {
                             int easy = 0, medium = 0, hard = 0;
-                            int acceptedSubmissions = 0;
                             for (JsonNode node : submitStats.get("acSubmissionNum")) {
                                 String difficulty = node.get("difficulty").asText();
                                 int count = node.get("count").asInt();
@@ -107,26 +106,21 @@ public class CodingProfileService {
                                     case "medium" -> medium = count;
                                     case "hard" -> hard = count;
                                 }
-                                if (node.has("submissions")) {
-                                    acceptedSubmissions += node.get("submissions").asInt();
-                                }
                             }
                             int totalSolved = easy + medium + hard;
                             cp.setLeetcodeProblemsSolved(totalSolved);
                             cp.setLeetcodeEasySolved(easy);
                             cp.setLeetcodeMediumSolved(medium);
                             cp.setLeetcodeHardSolved(hard);
-                            cp.setLeetcodeAcceptedSubmissions(acceptedSubmissions);
+                            // Accepted submissions: use the "All" entry's `submissions`
+                            // (total accepted attempts) — the per-difficulty `count` is
+                            // the solved-count, not accepted submissions.
+                            cp.setLeetcodeAcceptedSubmissions(submissionCount(submitStats.get("acSubmissionNum")));
                         }
                         if (submitStats.has("totalSubmissionNum")) {
-                            int totalSubs = 0;
-                            for (JsonNode node : submitStats.get("totalSubmissionNum")) {
-                                String diff = node.get("difficulty").asText();
-                                if (!"All".equalsIgnoreCase(diff)) {
-                                    totalSubs += node.get("count").asInt();
-                                }
-                            }
-                            cp.setLeetcodeTotalSubmissions(totalSubs);
+                            // Total submissions: same approach — the "All" entry's
+                            // `submissions` field is the true attempt total.
+                            cp.setLeetcodeTotalSubmissions(submissionCount(submitStats.get("totalSubmissionNum")));
                         }
                     }
 
@@ -210,37 +204,6 @@ public class CodingProfileService {
                 cp.setGithubFollowers(userData.has("followers") ? userData.get("followers").asInt() : 0);
                 cp.setGithubFollowing(userData.has("following") ? userData.get("following").asInt() : 0);
 
-                Calendar cal = Calendar.getInstance();
-                int currentYear = cal.get(Calendar.YEAR);
-                String since = currentYear + "-01-01T00:00:00Z";
-
-                try {
-                    ResponseEntity<String> eventsResp = restTemplate.exchange(
-                            "https://api.github.com/users/" + username + "/events?per_page=100",
-                            HttpMethod.GET,
-                            entity,
-                            String.class
-                    );
-
-                    if (eventsResp.getStatusCode() == HttpStatus.OK && eventsResp.getBody() != null) {
-                        JsonNode events = objectMapper.readTree(eventsResp.getBody());
-                        int contributions = 0;
-                        if (events.isArray()) {
-                            for (JsonNode event : events) {
-                                String createdAt = event.has("created_at") ? event.get("created_at").asText() : "";
-                                if (createdAt.startsWith(String.valueOf(currentYear))) {
-                                    contributions++;
-                                }
-                            }
-                        }
-                        cp.setGithubContributions(contributions);
-                    } else if (eventsResp.getStatusCode() == HttpStatus.FORBIDDEN) {
-                        handleRateLimit(cp, eventsResp, "events");
-                    }
-                } catch (Exception ignored) {
-                    cp.setGithubContributions(0);
-                }
-
                 try {
                     ResponseEntity<String> reposResp = restTemplate.exchange(
                             "https://api.github.com/users/" + username + "/repos?sort=updated&per_page=30",
@@ -288,6 +251,43 @@ public class CodingProfileService {
                         handleRateLimit(cp, reposResp, "repos");
                     }
                 } catch (Exception ignored) {
+                }
+
+                // Total contributions: scrape the public profile's "contributions in
+                // the last year" summary (works without a token, reflects GitHub's own
+                // displayed total). Fall back to the events API if the scrape fails.
+                int scrapedContributions = scrapeGithubContributions(username);
+                if (scrapedContributions >= 0) {
+                    cp.setGithubContributions(scrapedContributions);
+                } else {
+                    Calendar cal = Calendar.getInstance();
+                    int currentYear = cal.get(Calendar.YEAR);
+                    try {
+                        ResponseEntity<String> eventsResp = restTemplate.exchange(
+                                "https://api.github.com/users/" + username + "/events?per_page=100",
+                                HttpMethod.GET,
+                                entity,
+                                String.class
+                        );
+
+                        if (eventsResp.getStatusCode() == HttpStatus.OK && eventsResp.getBody() != null) {
+                            JsonNode events = objectMapper.readTree(eventsResp.getBody());
+                            int contributions = 0;
+                            if (events.isArray()) {
+                                for (JsonNode event : events) {
+                                    String createdAt = event.has("created_at") ? event.get("created_at").asText() : "";
+                                    if (createdAt.startsWith(String.valueOf(currentYear))) {
+                                        contributions++;
+                                    }
+                                }
+                            }
+                            cp.setGithubContributions(contributions);
+                        } else if (eventsResp.getStatusCode() == HttpStatus.FORBIDDEN) {
+                            handleRateLimit(cp, eventsResp, "events");
+                        }
+                    } catch (Exception ignored) {
+                        cp.setGithubContributions(0);
+                    }
                 }
 
                 // Fetch language stats
@@ -364,6 +364,59 @@ public class CodingProfileService {
         }
 
         return cp;
+    }
+
+    /**
+     * Extract the total submission count from a submitStats array of
+     * { difficulty, count, submissions } nodes. Prefers the "All" entry's
+     * `submissions` field (the true total attempts / accepted attempts),
+     * otherwise sums the per-difficulty entries.
+     */
+    private int submissionCount(JsonNode nodes) {
+        if (nodes == null || !nodes.isArray() || nodes.isEmpty()) return 0;
+        JsonNode all = null;
+        int sum = 0;
+        for (JsonNode node : nodes) {
+            if ("All".equalsIgnoreCase(node.path("difficulty").asText(""))) {
+                all = node;
+            } else {
+                sum += node.has("submissions") ? node.get("submissions").asInt() : node.get("count").asInt();
+            }
+        }
+        if (all != null) {
+            return all.has("submissions") ? all.get("submissions").asInt() : all.get("count").asInt();
+        }
+        return sum;
+    }
+
+    /**
+     * Scrape the total contribution count from a GitHub profile's public
+     * contributions fragment (e.g. "1,234 contributions in the last year").
+     * Returns -1 if the page could not be fetched or parsed.
+     */
+    private int scrapeGithubContributions(String username) {
+        try {
+            HttpHeaders h = new HttpHeaders();
+            h.set("User-Agent", "Mozilla/5.0");
+            HttpEntity<String> req = new HttpEntity<>(h);
+            ResponseEntity<String> resp = restTemplate.exchange(
+                    "https://github.com/users/" + username + "/contributions",
+                    HttpMethod.GET,
+                    req,
+                    String.class
+            );
+            if (resp.getStatusCode() == HttpStatus.OK && resp.getBody() != null) {
+                java.util.regex.Matcher m = java.util.regex.Pattern
+                        .compile("([\\d,]+)\\s+contributions?\\s+in\\s+the\\s+last\\s+year")
+                        .matcher(resp.getBody());
+                if (m.find()) {
+                    return Integer.parseInt(m.group(1).replace(",", ""));
+                }
+            }
+        } catch (Exception e) {
+            logger.warn("GitHub contributions scrape failed for {}: {}", username, e.getMessage());
+        }
+        return -1;
     }
 
     private void handleRateLimit(CodingProfile cp, ResponseEntity<String> response, String dataType) {

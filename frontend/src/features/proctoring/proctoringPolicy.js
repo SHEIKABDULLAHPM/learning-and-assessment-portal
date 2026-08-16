@@ -92,7 +92,10 @@ export const getViolationRules = (policy) => ({
 export const getSessionPolicy = (policy) => ({
   singleDeviceLogin: policy?.singleDeviceLogin !== false,
   disconnectAutoSubmit: policy?.disconnectAutoSubmit !== false,
-  heartbeatTimeoutSeconds: Math.max(5, policy?.heartbeatTimeoutSeconds ?? 30),
+  // Must match the backend's production heartbeat policy (45s). The frontend
+  // heartbeats every 10s, so 45s tolerates ~3 missed beats without killing an
+  // active assessment during temporary network delay.
+  heartbeatTimeoutSeconds: Math.max(5, policy?.heartbeatTimeoutSeconds ?? 45),
 });
 
 export const getQuestionFlow = (policy) => ({
@@ -111,7 +114,7 @@ export const defaultPolicy = {
   webcamMonitoring: true, screenMonitoring: true,
   faceDetectionEnabled: true, multipleFaceDetection: true, audioMonitoring: true,
   warningThreshold: 3, autoTerminate: true, maxViolationLimit: 5,
-  heartbeatTimeoutSeconds: 30, disconnectAutoSubmit: true, singleDeviceLogin: true,
+  heartbeatTimeoutSeconds: 45, disconnectAutoSubmit: true, singleDeviceLogin: true,
   questionRandomizationEnabled: true, oneQuestionAtATimeMode: false,
   noBackNavigationEnabled: false, hiddenTestCasesEnabled: true,
   // V007 defaults
@@ -126,3 +129,118 @@ export const defaultPolicy = {
   continuousIdentityVerification: true, captureEvidenceOnViolation: true,
   assessmentMonitoringEnabled: true,
 };
+
+/**
+ * Builds the student-facing "Assessment Rules" list from the actual proctoring
+ * policy configuration. Only rules backed by an enabled policy feature are
+ * shown, so what the student sees always matches what is enforced:
+ *
+ * - AI-specific rules (face detection, identity verification, object/device
+ *   detection, audio analysis, AI evidence capture) are emitted ONLY when
+ *   `aiProctoring` is enabled.
+ * - `true` shows the rule, `false` hides it. `undefined`/`null` fall back to
+ *   the application's default policy (`defaultPolicy`) — a missing property
+ *   never flips a rule on or off by itself.
+ * - Rules that share the same user-facing requirement are combined into a
+ *   single statement (e.g. face detection + face visibility + face tracking).
+ *
+ * Returns an array of { icon, text } rules — `icon` is one of the guideline
+ * icon keys used by AssessmentGuidelinesPage, `text` is the student-facing
+ * rule statement.
+ */
+export function buildAssessmentRules(policy) {
+  const p = { ...defaultPolicy, ...(policy || {}) };
+  const ai = isAiProctoringEnabled(p);
+  const rules = [];
+  const push = (icon, text) => rules.push({ icon, text });
+
+  // ── AI proctoring rules (only when AI proctoring is enabled) ──
+  if (ai) {
+    // Face detection, face visibility check, and face tracking all produce the
+    // same user-facing requirement — keep the face in view — so they are shown
+    // as one combined rule.
+    if (p.faceDetectionEnabled || p.faceVisibilityCheck || p.personDetection) {
+      push(
+        'camera',
+        'Keep your face clearly visible and within the camera frame throughout the assessment.',
+      );
+    }
+    if (p.multipleFaceDetection) {
+      push('users', 'Only one person is permitted in the camera view.');
+    }
+    if (p.lookingAwayDetection) {
+      push('eye', 'Avoid repeatedly looking away from the screen.');
+    }
+    if (p.identityVerification || p.profilePhotoMatching) {
+      push('fingerprint', 'Your identity will be verified before the assessment.');
+    }
+    if (p.continuousIdentityVerification) {
+      push('fingerprint', 'Your identity may be re-verified during the assessment.');
+    }
+    if (p.mobilePhoneDetection) {
+      push('phone-off', 'Mobile phones are prohibited.');
+    }
+    if (p.prohibitedObjectDetection) {
+      push('ban',
+        'Unauthorized objects such as books, notes, or secondary devices may be detected and flagged.');
+    }
+    // Audio monitoring covers suspicious-noise detection — one combined rule.
+    if (p.audioMonitoring) {
+      push('mic',
+        'Audio activity may be monitored — suspicious or unusual sounds may be flagged.');
+    }
+    // "Flagged, recorded, and reported" is only true when the policy actually
+    // enables real-time analysis, evidence capture, or live instructor alerts.
+    if (
+      p.realTimeMonitoring ||
+      p.screenshotOnViolation ||
+      p.captureEvidenceOnViolation ||
+      p.liveNotifications
+    ) {
+      push('alert',
+        'Suspicious activity will be flagged, recorded, and reported to your instructor.');
+    }
+  }
+
+  // ── Webcam & screen media rules (AI and non-AI) ──
+  if (p.webcamMonitoring) {
+    push('camera', 'Webcam access is required and the webcam feed is monitored.');
+  } else if (p.webcamRequired) {
+    push('camera', 'A working webcam is required for this assessment.');
+  }
+
+  if (p.screenSharingRequired) {
+    push('monitor', 'Screen sharing is required — screen activity may be monitored.');
+  } else if (p.screenMonitoring) {
+    push('monitor', 'Screen activity will be monitored during the assessment.');
+  }
+
+  // ── Browser & security controls (AI and non-AI) ──
+  if (p.fullscreenRequired) {
+    push('lock', 'Fullscreen mode is required — exiting fullscreen is flagged.');
+  }
+  // Tab switching, multi-tab, and leaving the window share one requirement.
+  if (p.tabSwitchDetectionEnabled || p.multiTabDetectionEnabled) {
+    push('monitor', 'Do not switch tabs, open additional tabs, or leave the assessment window.');
+  }
+  if (!p.copyPasteAllowed) {
+    push('clipboard', 'Copy, paste, and clipboard operations are restricted.');
+  }
+  if (p.rightClickDisabled) {
+    push('mouse', 'Right-click is disabled.');
+  }
+  if (p.keyboardBlockingEnabled) {
+    push('keyboard', 'Restricted keyboard shortcuts are blocked.');
+  }
+  if (p.textSelectionDisabled) {
+    push('scissors', 'Text selection is disabled.');
+  }
+  if (p.singleDeviceLogin) {
+    push('smartphone', 'Only one device or session may be used at a time.');
+  }
+  if (p.disconnectAutoSubmit) {
+    push('alert', 'If your connection drops, your work is auto-submitted.');
+  }
+
+  return rules;
+}

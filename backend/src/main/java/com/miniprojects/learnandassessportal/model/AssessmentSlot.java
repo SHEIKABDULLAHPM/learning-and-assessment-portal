@@ -54,6 +54,6 @@ public class AssessmentSlot {
     private Long attemptCount;
 
     public enum SlotStatus {
-        BOOKED, CONFIRMED, IN_PROGRESS, COMPLETED, CANCELLED
+        BOOKED, CONFIRMED, IN_PROGRESS, COMPLETED, EXPIRED, CANCELLED
     }
 }

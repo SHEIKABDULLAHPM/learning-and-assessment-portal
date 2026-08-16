@@ -29,6 +29,13 @@ public class User {
     @Column(unique = true)
     private String authId;
 
+    // Per-user single-session epoch. Persisted so single-session enforcement is
+    // consistent across multiple backend instances (in-memory tracking made a
+    // token minted on one instance look "stale" on the other, randomly logging
+    // students out under load balancing / failover).
+    @Column
+    private Long sessionEpoch;
+
     @Column(nullable = false)
     @JsonIgnore
     private String passwordHash;

@@ -102,7 +102,7 @@ function EvidenceLightbox({ src, onClose }) {
         <img
           src={src}
           alt="Violation evidence"
-          className="max-h-[60vh] w-auto object-contain"
+          className="max-h-[60dvh] w-auto object-contain"
         />
       </div>
     </Modal>

@@ -139,13 +139,19 @@ def on_audio_data(data: dict):
     """Analyse an audio chunk and broadcast any noise violations."""
     session_id = str(data.get("sessionId", "")).strip()
     audio_b64 = data.get("audioData", "")
+    try:
+        sample_rate = int(data.get("sampleRate") or 0)
+    except (TypeError, ValueError):
+        sample_rate = 0
+    if sample_rate <= 0:
+        sample_rate = 16000
 
     if not session_id or not session_store.exists(session_id):
         return
 
     try:
         audio_bytes = base64.b64decode(audio_b64)
-        violations = current_app.analyzer.analyze_audio(session_id, audio_bytes)
+        violations = current_app.analyzer.analyze_audio(session_id, audio_bytes, sample_rate)
 
         if not violations:
             return

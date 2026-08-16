@@ -10,6 +10,7 @@ public interface AssessmentSubmissionRepository extends JpaRepository<Assessment
     List<AssessmentSubmission> findByAssessment_AssessmentIdAndStudent_UserIdOrderBySubmittedAtDesc(Long assessmentId, Integer userId);
     Optional<AssessmentSubmission> findByAssessment_AssessmentIdAndQuestion_QuestionIdAndStudent_UserId(Long assessmentId, Long questionId, Integer userId);
     List<AssessmentSubmission> findByAssessment_AssessmentIdOrderBySubmittedAtDesc(Long assessmentId);
+    List<AssessmentSubmission> findByAssessment_AssessmentIdAndQuestion_QuestionIdIn(Long assessmentId, List<Long> questionIds);
     void deleteByAssessment_AssessmentId(Long assessmentId);
     void deleteByAssessment_Course_CourseId(Integer courseId);
     void deleteByAssessment_AssessmentIdAndStudent_UserId(Long assessmentId, Integer userId);

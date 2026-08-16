@@ -348,6 +348,16 @@ def analyze_audio():
     data = request.get_json(silent=True) or {}
     session_id = str(data.get("sessionId", "")).strip()
     audio_b64 = data.get("audioData")
+    # True sample rate (Hz) of the captured PCM chunk. Browsers capture at the
+    # hardware rate (typically 44.1/48 kHz), not the engine's 16 kHz default, so
+    # the spectral speech logic must be told the real rate to keep its voice-band
+    # and entropy thresholds meaningful.
+    try:
+        sample_rate = int(data.get("sampleRate") or 0)
+    except (TypeError, ValueError):
+        sample_rate = 0
+    if sample_rate <= 0:
+        sample_rate = 16000
 
     if not session_id or not audio_b64:
         return _error("INVALID_REQUEST", "sessionId and audioData are required", 400)
@@ -364,7 +374,7 @@ def analyze_audio():
         if len(audio_bytes) > config.MAX_AUDIO_BYTES:
             return _error("PAYLOAD_TOO_LARGE", "Decoded audio exceeds configured size limit", 413)
 
-        violations = current_app.analyzer.analyze_audio(session_id, audio_bytes)
+        violations = current_app.analyzer.analyze_audio(session_id, audio_bytes, sample_rate)
 
         if violations:
             enriched = [_add_violation_metadata(session_id, v) for v in violations]

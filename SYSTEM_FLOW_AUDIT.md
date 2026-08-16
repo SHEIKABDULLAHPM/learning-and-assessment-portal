@@ -5,7 +5,7 @@
 **Date:** 2026-08-14
 **Scope:** full UI → backend → API → DB analysis across Admin / Instructor / Student roles, courses, assessments, proctoring, auth/RBAC, practice, profile.
 
-> **Status update (2026-08-15):** nearly every finding below is FIXED in the current tree — C1, H1–H4, marks weighting, maxTests cap, updateQuestion, finish fast-path, result-settings lock, slots matchers, login enumeration, slot-status 400, heartbeat 45, uploads ACL, Linux wiring, and the stale `reference_embedding` / `PracticeSubmissionService` items. The remaining open item is C2 (sequential module unlock, client-side UX only). See **`document/ARCHITECTURE.md` §7** for the full verification matrix.
+> **Status update (2026-08-15):** every finding below is FIXED or STALE in the current tree — C1, H1–H4, marks weighting, maxTests cap, updateQuestion, finish fast-path, result-settings lock, slots matchers, login enumeration, slot-status 400, heartbeat 45, uploads ACL, Linux wiring, the stale `reference_embedding` / `PracticeSubmissionService` items, **C2 (sequential module unlock — now server-enforced** via `AuthorizationPolicyService.assertModuleUnlocked` + locked-module lesson stripping in `ModuleController`), and the **lesson-progress gap (now server-persisted** — `lesson_progress` table (V029 + schema guard), `LessonProgressService`/`Controller`, frontend keeps localStorage as offline fallback). See **`document/ARCHITECTURE.md` §7** for the full verification matrix.
 
 > Every finding below was verified against source during this audit. Line numbers refer to the current working tree. Severity is CRITICAL/HIGH/MEDIUM/LOW.
 
@@ -28,7 +28,7 @@
 
 ### Student
 - ✅ Course browse/enroll/unenroll, quiz taking, practice, slot booking, proctored assessment flow, results.
-- ⚠️ **Gap**: lesson completion/progress is **localStorage-only** (`CoursePlayerPage.jsx:22-34`, `lib/utils.js getCompletedLessonsKey`); no backend completion endpoint, no server-side progress; resets on a new device/browser. `CourseEnrollment.completed` is set only by `finishAssessment`. **MEDIUM**.
+- ✅ **FIXED**: lesson completion/progress was **localStorage-only**; now server-persisted (`lesson_progress` table via `sql/migrations/V029` + `SchemaMigrationConfig` guard, `LessonProgressService` + `LessonProgressController` — `GET /courses/{id}/lesson-progress`, `PUT /lessons/{id}/progress`, both JWT-authenticated with enrollment gates). `CoursePlayerPage` merges server state with the localStorage cache (offline fallback + background convergence). `CourseEnrollment.completed` remains assessment-finish driven.
 - ⚠️ **Gap**: unenroll (`CourseController.unenrollMe:129-140`) deletes only the enrollment row — assessment slots/sessions/submissions/results for that course become orphaned. **MEDIUM**.
 
 ---
@@ -41,8 +41,9 @@
 - `StudentQuizPage.handleSubmit:90-94` requires only ≥1 answer.
 - **Fix**: percentage must be `correct / totalQuestions`.
 
-### C2 — Sequential module unlock is only client-side
-- `CoursePlayerPage.jsx:94-100` + `CourseSidebar.jsx:87` gate module access on "previous quiz ≥ 50%", but the backend only checks **enrollment** for module/lesson/quiz reads (`AuthorizationPolicyService.assertModuleAccess:83-89`, `ModuleController:49-58`, `LessonController:42-58`, `QuizService.getRandomizedQuizForModule`). Any enrolled student can read/take any module's quiz directly by URL. **HIGH**.
+### C2 — Sequential module unlock is only client-side — ✅ FIXED
+- Was: `CoursePlayerPage`/`CourseSidebar` gated module access on "previous quiz ≥ 50%" while the backend only checked **enrollment** for module/lesson/quiz reads, so any enrolled student could read/take a locked module's content directly by URL. **HIGH**.
+- **Fix (server-enforced)**: `AuthorizationPolicyService.assertModuleUnlocked` (called from `assertModuleAccess`) throws 403 unless the previous module's quiz best attempt ≥ 50%; `isStudentModuleLocked` strips locked modules' lessons from `GET /courses/{id}/modules`. All content reads are gated: `GET /modules/{id}`, `GET /modules/{id}/lessons`, `GET /modules/{id}/quizzes`, `GET /modules/{id}/quizzes/random` (via `QuizService.getRandomizedQuizForModule`). Attempt-history reads (`/attempts`, `/pass-status`) stay open — they reveal no content and the player needs them to render lock state. The hard booking gate (`checkAssessmentUnlock`) is unchanged.
 
 ### C3 — WebSocket / assessment authorization summary
 - ✅ Verified **NOT** a hole: `WebSocketAuthInterceptor:65-101` gates `/topic/proctoring/assessment/*` to INSTRUCTOR/ADMIN with ownership checks, and `/topic/proctoring/session/*` to the owning student or owning faculty. Earlier concerns were false positives — the interceptor is correct.
@@ -176,7 +177,7 @@ Covered above: H1 (threshold drift), H2/H3 (assessment-side), plus:
 2. **H2** — Add question-belonging checks to `submitCode`, `saveMcqAnswer`, `saveScriptAnswer` (mirror `runCode:1009-1012`). [critical — hidden-test leak]
 3. **H1** — Unify face thresholds (pick one value; document it) across `docker-compose.yml:204`, `config.py:66`, `analysis.py:26`, `application.properties:87`, `ProctoringService:82`. [high]
 4. **H3** — Extract MCQ re-scoring into a shared helper used by both `finishAssessment` and `finalizeResultFromSubmissions`; exclude script from maxScore in the finalize path. [high]
-5. **C2/H4** — Enforce server-side module unlock (pass previous module quiz) and active-slot gating on `getStudentQuestions`/`runCode`/`submitCode`/`finishAssessment`. [high]
+5. **C2/H4** — ✅ DONE: server-side module unlock enforced (`assertModuleUnlocked` + locked-module lesson stripping); active-slot gating on `getStudentQuestions`/`runCode`/`submitCode`/`finishAssessment` enforced via `enforceSlotTimeOrProctoring` (throws without a today slot, incl. midnight-wrap guard). [high]
 6. **Security sweep** — MySQL creds + bind (`docker-compose:7-10`); explicit CORS allow-list; `SECURITY_COOKIE_SECURE=true` default; unify login error messages; add SecurityConfig matchers for `GET /{id}/proctoring-policy`+`preview` (instructor-gated, no GET write side-effect) and `POST /assessments/*/slots`; lock result settings while sessions active. [medium]
 7. **MED batch** — wire/remove dead `PracticeSubmissionService`; ✅ hook the Linux container flow (done — `LinuxTerminalPanel`); use per-question marks in grading; raise/handle `maxTestsPerExecution`; guard `updateQuestion` partial updates; fix `finishAssessment` fast-path details; fix `InstructorDashboard` course fields (done — now reads `/instructor/dashboard/stats`). [medium]
 8. **LOW batch** — 400 for bad slot status; 0 = unlimited for policy numbers; nonce/`reference_embedding` payload trim; V008 migration gap; server-side quiz timer; `my-results` consumer or removal; heartbeat race mitigations.

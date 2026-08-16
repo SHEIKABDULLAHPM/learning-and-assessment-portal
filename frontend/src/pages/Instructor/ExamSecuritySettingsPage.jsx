@@ -28,7 +28,7 @@ const defaultPolicy = {
   webcamMonitoring: true, screenMonitoring: true,
   faceDetectionEnabled: true, multipleFaceDetection: true, audioMonitoring: true,
   warningThreshold: 3, autoTerminate: true, maxViolationLimit: 5,
-  heartbeatTimeoutSeconds: 30, disconnectAutoSubmit: true, singleDeviceLogin: true,
+  heartbeatTimeoutSeconds: 45, disconnectAutoSubmit: true, singleDeviceLogin: true,
   questionRandomizationEnabled: true, oneQuestionAtATimeMode: false,
   noBackNavigationEnabled: false, hiddenTestCasesEnabled: true,
   microphoneRequired: false, faceVisibilityCheck: true,

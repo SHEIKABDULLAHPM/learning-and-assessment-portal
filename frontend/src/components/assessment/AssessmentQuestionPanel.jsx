@@ -112,6 +112,17 @@ export default function AssessmentQuestionPanel({ question, index }) {
           </div>
         )}
 
+        {/* Code snippet — MCQ questions carry an optional code snippet (the "Code"
+            column of the bulk-upload format); render it so students see it. */}
+        {question.optionsJson && question.starterCode && (
+          <div className="mb-5">
+            <span className="block text-[10px] text-gray-400 uppercase font-medium mb-1.5">
+              Code
+            </span>
+            <MonoBlock>{question.starterCode}</MonoBlock>
+          </div>
+        )}
+
         {/* Structured spec blocks (collapsible) */}
         <div className="space-y-3">
           {question.inputFormat && (

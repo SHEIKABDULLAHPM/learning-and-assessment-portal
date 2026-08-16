@@ -45,7 +45,7 @@ export default function Modal({ isOpen, onClose, title, subtitle, children, size
         role="dialog"
         aria-modal="true"
         className={cn(
-          'relative bg-white rounded-2xl shadow-2xl w-full mx-auto max-h-[90vh] flex flex-col animate-scaleIn overflow-hidden',
+          'relative bg-white rounded-2xl shadow-2xl w-full mx-auto max-h-[90dvh] flex flex-col animate-scaleIn overflow-hidden',
           sizeClasses[size]
         )}
       >

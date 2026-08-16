@@ -50,7 +50,10 @@ import {
 import { getProfile } from "../../features/user/userService";
 import { POPULAR_LANGUAGES } from "../../features/coding/codeService";
 import { DEFAULT_STARTER_CODE } from "../../features/coding/practice";
-import { isAiProctoringEnabled } from "../../features/proctoring/proctoringPolicy";
+import {
+  isAiProctoringEnabled,
+  buildAssessmentRules,
+} from "../../features/proctoring/proctoringPolicy";
 import {
   releaseAllMediaStreams,
   ensureCameraPermission,
@@ -381,6 +384,7 @@ export default function SecureAssessmentPage() {
     onWarning: handleWarning,
     onStatusChange: (payload) => {
       const status = String(payload?.status || "").toUpperCase();
+      const event = String(payload?.event || payload?.eventType || "").toUpperCase();
       const reason = String(
         payload?.rejectionReason || payload?.reason || "",
       ).toUpperCase();
@@ -407,6 +411,35 @@ export default function SecureAssessmentPage() {
       }
 
       if (forcedExitHandledRef.current) return;
+
+      // Only terminal statuses / terminal lifecycle events may end the exam.
+      // The backend broadcasts a session-status event for every state change
+      // (STARTED, HEARTBEAT, APPROVED, IN_PROGRESS, FRAME_ANALYZED,
+      // MEDIA_UPDATED, ...). Treating any of those as a forced exit makes the
+      // assessment terminate seconds after the student starts it — the student
+      // never reaches the questions and no frames ever reach the instructor
+      // monitor. Benign updates are ignored here; the heartbeat poll and the
+      // WebSocket terminal-event branch surface real terminations.
+      const terminalStatuses = [
+        "TERMINATED",
+        "INVALIDATED",
+        "REJECTED",
+        "COMPLETED",
+        "ENDED",
+      ];
+      const terminalEvents = [
+        "SESSION_TERMINATED",
+        "TERMINATED_BY_INSTRUCTOR",
+        "TERMINATED_BY_SLOT_CANCELLATION",
+        "TERMINATED_BY_SLOT_COMPLETION",
+        "REJECTED",
+        "INVALIDATED",
+        "ENDED",
+      ];
+      const isTerminal =
+        terminalStatuses.includes(status) || terminalEvents.includes(event);
+      if (!isTerminal) return;
+
       forcedExitHandledRef.current = true;
       const autoSubmit = [
         "INACTIVITY_TIMEOUT",
@@ -425,6 +458,10 @@ export default function SecureAssessmentPage() {
         "AI_VIOLATION_DETECTED",
         "AUDIO_VIOLATION_DETECTED",
       ].some((t) => reason.includes(t));
+      // A COMPLETED/ENDED session means the assessment is over (slot completed or
+      // the session was ended server-side) — a result should exist, so route the
+      // student to their result instead of the assessment list.
+      const finishedNormally = status === "COMPLETED" || status === "ENDED";
       const humanReason =
         (payload?.rejectionReason || payload?.reason || "").replace(/[_-]+/g, " ") || "terminated by instructor";
       showBanner(
@@ -436,7 +473,7 @@ export default function SecureAssessmentPage() {
       // Securely record the exit, then exit the session regardless of auto-submit status.
       endProctoringSession();
       navigate(
-        autoSubmit
+        autoSubmit || finishedNormally
           ? `/student/assessment/${assessmentId}/result`
           : "/student/assessments",
         { replace: true },
@@ -1151,7 +1188,7 @@ export default function SecureAssessmentPage() {
 
   if (loadingAssessment || loadingQuestions) {
     return (
-      <div className="h-screen bg-slate-50 flex items-center justify-center">
+      <div className="h-dvh bg-slate-50 flex items-center justify-center">
         <LoadingSpinner
           message="Preparing assessment..."
           icon={Shield}
@@ -1219,7 +1256,7 @@ export default function SecureAssessmentPage() {
 
   return (
     <DesktopOnlyGate>
-      <div className="h-screen flex flex-col bg-slate-50 overflow-hidden select-none">
+      <div className="h-dvh flex flex-col bg-slate-50 overflow-hidden select-none">
       <video
         ref={proctoringVideoRef}
         autoPlay
@@ -1295,8 +1332,9 @@ export default function SecureAssessmentPage() {
               </p>
             </div>
 
-            {/* Body */}
-            <div className="px-6 py-5 space-y-4">
+            {/* Body — scrolls when the rules list is long so every applicable
+                rule stays reachable within the fixed overview overlay. */}
+            <div className="px-6 py-5 space-y-4 max-h-[70vh] overflow-y-auto">
               <div className="grid grid-cols-3 gap-3">
                 <div className="rounded-xl bg-slate-50 border border-gray-200 p-3 text-center">
                   <ListChecks className="h-5 w-5 text-indigo-600 mx-auto mb-1" />
@@ -1324,67 +1362,12 @@ export default function SecureAssessmentPage() {
                     <ShieldCheck className="h-3.5 w-3.5 text-indigo-500" /> Assessment Rules
                   </h3>
                   <ul className="grid gap-1.5 text-xs text-gray-600">
-                    {proctoringPolicy?.faceDetectionEnabled !== false && (
-                      <li className="flex items-start gap-2">
+                    {buildAssessmentRules(proctoringPolicy).map((rule) => (
+                      <li key={rule.text} className="flex items-start gap-2">
                         <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500 mt-0.5 shrink-0" />
-                        Keep your face clearly visible to the camera at all times.
+                        {rule.text}
                       </li>
-                    )}
-                    {proctoringPolicy?.tabSwitchDetectionEnabled !== false && (
-                      <li className="flex items-start gap-2">
-                        <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500 mt-0.5 shrink-0" />
-                        Do not switch tabs, minimize the window, or exit fullscreen.
-                      </li>
-                    )}
-                    {proctoringPolicy?.fullscreenRequired === true && (
-                      <li className="flex items-start gap-2">
-                        <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500 mt-0.5 shrink-0" />
-                        Fullscreen mode is required for this assessment.
-                      </li>
-                    )}
-                    {aiProctoringEnabled ? (
-                      <li className="flex items-start gap-2">
-                        <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500 mt-0.5 shrink-0" />
-                        AI proctoring: webcam and screen activity are continuously monitored.
-                      </li>
-                    ) : (
-                      <li className="flex items-start gap-2">
-                        <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500 mt-0.5 shrink-0" />
-                        Standard monitoring is active for this assessment.
-                      </li>
-                    )}
-                    {proctoringPolicy?.copyPasteAllowed !== true && (
-                      <li className="flex items-start gap-2">
-                        <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500 mt-0.5 shrink-0" />
-                        Copy, paste, and clipboard operations are restricted.
-                      </li>
-                    )}
-                    {proctoringPolicy?.rightClickDisabled === true && (
-                      <li className="flex items-start gap-2">
-                        <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500 mt-0.5 shrink-0" />
-                        Right-click context menu is disabled.
-                      </li>
-                    )}
-                    {proctoringPolicy?.keyboardBlockingEnabled === true && (
-                      <li className="flex items-start gap-2">
-                        <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500 mt-0.5 shrink-0" />
-                        Restricted keyboard shortcuts are blocked.
-                      </li>
-                    )}
-                    {proctoringPolicy?.textSelectionDisabled === true && (
-                      <li className="flex items-start gap-2">
-                        <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500 mt-0.5 shrink-0" />
-                        Question text selection is disabled.
-                      </li>
-                    )}
-                    <li className="flex items-start gap-2">
-                      <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500 mt-0.5 shrink-0" />
-                      Unauthorized materials and secondary devices are prohibited.
-                    </li>
-                    <li className="flex items-start gap-2">
-                      <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500 mt-0.5 shrink-0" />
-                      Suspicious activity will be flagged, recorded, and reported.
-                    </li>
+                    ))}
                   </ul>
                 </div>
             </div>

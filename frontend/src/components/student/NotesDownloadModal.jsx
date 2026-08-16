@@ -12,7 +12,7 @@ export default function NotesDownloadModal({ isOpen, onClose, lesson }) {
   return (
     <Modal isOpen={isOpen} onClose={onClose} title={lesson.title} size="2xl">
       {lesson.contentType === 'TEXT' && (
-        <div className="bg-gray-50 p-6 rounded-lg whitespace-pre-wrap text-gray-800 leading-relaxed max-h-[60vh] overflow-y-auto">
+        <div className="bg-gray-50 p-6 rounded-lg whitespace-pre-wrap text-gray-800 leading-relaxed max-h-[60dvh] overflow-y-auto">
           {lesson.textContent}
         </div>
       )}

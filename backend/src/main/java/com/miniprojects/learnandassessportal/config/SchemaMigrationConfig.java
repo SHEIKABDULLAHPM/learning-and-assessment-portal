@@ -31,9 +31,24 @@ public class SchemaMigrationConfig {
                 ensureColumn(jdbcTemplate, "assessments", "negative_marking", "INT NOT NULL DEFAULT 0");
                 ensureColumn(jdbcTemplate, "assessments", "question_count", "INT NULL");
 
+                // Deleting assessment questions must preserve submitted answers:
+                // submissions are DETACHED (question_id -> NULL) and the question's
+                // display data is snapshotted into question_snapshot so historical
+                // results/reports keep rendering after the questions are removed.
+                ensureColumn(jdbcTemplate, "assessment_submissions", "question_snapshot", "LONGTEXT NULL");
+                ensureColumnNullable(jdbcTemplate, "assessment_submissions", "question_id", "BIGINT");
+
                 ensureColumn(jdbcTemplate, "assessment_slots", "slot_date", "DATE NULL");
                 ensureColumn(jdbcTemplate, "assessment_slots", "slot_time", "TIME NULL");
                 ensureColumn(jdbcTemplate, "assessment_slots", "slot_index", "INT NULL");
+
+                // Slot status is persisted as a STRING enum. Widen any legacy MySQL
+                // ENUM column so the newer EXPIRED value can always be stored.
+                try {
+                    jdbcTemplate.execute("ALTER TABLE assessment_slots MODIFY COLUMN status VARCHAR(255) NOT NULL DEFAULT 'BOOKED'");
+                } catch (Exception ex) {
+                    log.warn("Could not widen assessment_slots.status: {}", ex.getMessage());
+                }
                 ensureColumn(jdbcTemplate, "assessment_results", "attempt_number", "INT NULL");
 
                 dropLegacyUniqueIndexOnAssessmentSlots(jdbcTemplate);
@@ -53,6 +68,11 @@ public class SchemaMigrationConfig {
                     log.warn("Could not backfill users.auth_id: {}", ex.getMessage());
                 }
                 ensureColumnNotNull(jdbcTemplate, "users", "auth_id");
+
+                // Per-user single-session epoch persisted for cross-instance
+                // single-session enforcement (ActiveSessionRegistry). NULL means
+                // "no session minted yet" — enforcement is suspended for that user.
+                ensureColumn(jdbcTemplate, "users", "session_epoch", "BIGINT NULL");
 
                 // FACULTY role has been removed; normalize legacy records.
                 try {
@@ -106,6 +126,22 @@ public class SchemaMigrationConfig {
                     "enable_self_registration TINYINT(1) NOT NULL DEFAULT 1, " +
                     "enable_google_auth TINYINT(1) NOT NULL DEFAULT 0, " +
                     "PRIMARY KEY (id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+
+                // Server-persisted lesson progress (V029). The course player used to
+                // keep completion state in localStorage only; this table is the source
+                // of truth so progress follows the student across devices.
+                jdbcTemplate.execute("CREATE TABLE IF NOT EXISTS lesson_progress (" +
+                    "id BIGINT NOT NULL AUTO_INCREMENT, " +
+                    "user_id INT NOT NULL, " +
+                    "lesson_id BIGINT NOT NULL, " +
+                    "completed_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, " +
+                    "PRIMARY KEY (id), " +
+                    "UNIQUE KEY uq_lesson_progress_user_lesson (user_id, lesson_id), " +
+                    "KEY idx_lesson_progress_user (user_id), " +
+                    "KEY idx_lesson_progress_lesson (lesson_id), " +
+                    "CONSTRAINT fk_lesson_progress_user FOREIGN KEY (user_id) REFERENCES users (user_id) ON DELETE CASCADE, " +
+                    "CONSTRAINT fk_lesson_progress_lesson FOREIGN KEY (lesson_id) REFERENCES lessons (lesson_id) ON DELETE CASCADE " +
+                    ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
                 jdbcTemplate.execute("INSERT INTO system_settings (id, enable_self_registration, enable_google_auth) " +
                     "VALUES (1, 1, 0) ON DUPLICATE KEY UPDATE id = id");
             } catch (Exception ex) {
@@ -181,6 +217,15 @@ public class SchemaMigrationConfig {
             log.info("Set NOT NULL constraint on {}.{}", table, column);
         } catch (Exception ex) {
             log.warn("Could not set NOT NULL on {}.{}: {}", table, column, ex.getMessage());
+        }
+    }
+
+    private void ensureColumnNullable(JdbcTemplate jdbcTemplate, String table, String column, String columnType) {
+        try {
+            jdbcTemplate.execute("ALTER TABLE " + table + " MODIFY COLUMN " + column + " " + columnType + " NULL");
+            log.info("Made {}.{} nullable", table, column);
+        } catch (Exception ex) {
+            log.warn("Could not make {}.{} nullable: {}", table, column, ex.getMessage());
         }
     }
 

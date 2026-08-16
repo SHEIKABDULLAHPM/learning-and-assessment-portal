@@ -41,7 +41,7 @@
 | AI engine | Python FastAPI — YOLOv8n person/object detection, face recognition (cosine similarity), head-pose tracker, noise (sound) detection, Flask-SocketIO client to backend |
 | Code execution | Judge0 CE (isolated, 512 MB / 1 CPU) |
 | Linux tasks | Per-student Docker container (`linux-assessment-systemd`), single-command exec API, state-based hidden verifier scripts |
-| Data | MySQL 8, JPA `ddl-auto=validate/update` + runtime `SchemaMigrationConfig` guard + manual `sql/migrations/V001…V028` |
+| Data | MySQL 8, JPA `ddl-auto=validate/update` + runtime `SchemaMigrationConfig` guard + manual `sql/migrations/V001…V029` |
 
 ---
 
@@ -49,7 +49,7 @@
 
 ### 3.1 Backend (`backend/src/main/java/com/miniprojects/learnandassessportal`)
 - **config/** — `SecurityConfig` (URL role matchers), `JwtAuthenticationFilter`, `WebSocketConfig` + `WebSocketAuthInterceptor` (topic ACL), `SchemaMigrationConfig` (column guard), `DataInitializer`, `RequestLoggingFilter`, `WebConfig`.
-- **controller/** — `AuthController`, `AdminController`, `CourseController`, `ModuleController`, `LessonController`, `QuizController`, `AssessmentController`, `ProctoringController`, `CodeExecutionController`, `PracticeProblemController`, `LinuxEnvironmentController`, `ProfileController`.
+- **controller/** — `AuthController`, `AdminController`, `CourseController`, `ModuleController`, `LessonController`, `QuizController`, `AssessmentController`, `ProctoringController`, `CodeExecutionController`, `PracticeProblemController`, `LinuxEnvironmentController`, `ProfileController`, `LessonProgressController`.
 - **service/** — `AssessmentService` (largest: questions, slots, scoring, results, reports, unlock), `ProctoringService`, `QuizService`, `CourseService`, `ModuleService`, `LessonService`, `PracticeProblem/Upload/SubmissionService`, `LinuxEnvironmentService`, `Judge0Service`, `AuthService`, `PasswordResetService`, `RefreshTokenService`, `RateLimiterService`, `EmailDispatcher`, `FileStorageService`, `BulkUploadService`, `ai/` (`AiProctoringGateway`, `HttpAiProctoringGateway`).
 - **security/** — `AuthorizationPolicyService` (owner/access gates + ADMIN bypass), `PermissionService`, `UploadAccessFilter` (avatar ownership), `AiIngestFilter` + `AiIngestSecurityService` (HMAC + nonce TTL), `ActiveSessionRegistry`, `EvidenceEncryptionKeyProvider`, `EncryptedStringConverter`.
 - **model/** — 30 entities: `User`, `Course`, `CourseEnrollment`, `Module`, `Lesson`, `Quiz`, `QuizAttempt`, `Assessment` (+`Category`/`Type`), `AssessmentQuestion`/`TestCase`/`Submission`/`Result`/`Slot`, `ProctoringPolicy`/`Session`/`Violation`/`ActionApproval`, `PracticeProblem`/`Submission`, `CodeExecution`, `RefreshToken`, `PasswordResetToken`, `SystemSetting`, `AuditEvent`, …
@@ -79,13 +79,14 @@
 ### 4.2 Course → Module → Lesson → Quiz → Assessment chain
 ```
 Course ──has──> Module(s) [moduleOrder] ──has──> Lesson(s)
-   │                                              └── completion: localStorage only (frontend)
+   │                                              └── completion: server-persisted (lesson_progress,
+   │                                                  V029) + localStorage offline fallback
    │                                              Quiz(es) per module (randomized draw)
    └── CourseEnrollment (student) ──> assessment
    Assessment ── unlocks when ALL module quizzes ≥ 50% (checkAssessmentUnlock, server-enforced at booking)
 ```
 - Quiz scoring: `percentage = correct / totalQuestions` (≥50% passes) — verified fixed (was `correct/attempted`).
-- **Sequential module unlock is client-side UX** (previous module quiz ≥ 50% unlocks the next module's lessons in the player). The hard server gate is the **assessment booking** (`bookSlot` → `checkAssessmentUnlock` → 403 until all module quizzes passed). Known gap: an enrolled student can still fetch lesson/quiz content of a later module directly by URL. See §7.
+- **Sequential module unlock is server-enforced** (`AuthorizationPolicyService.assertModuleUnlocked`): students get 403 on any content read of a module whose predecessor's quiz best attempt is < 50%, and `GET /courses/{id}/modules` strips locked modules' lessons. Player-side lock UI (`CourseSidebar`) is UX only — the backend is authoritative. The booking gate (`checkAssessmentUnlock`) is unchanged.
 
 ### 4.3 Assessment lifecycle
 ```
@@ -168,14 +169,14 @@ Session lifecycle: `start` → (AI: `PENDING_APPROVAL` → approve/reject) → `
 | `PracticeSubmissionService` dead code | ✅ STALE — wired via `PracticeProblemController` + `PracticePage` |
 | react-query key `['assessment-detail']` vs `['assessment']` | ✅ FIXED (this pass) — shared key |
 | Guidelines question count vs per-attempt draw | ✅ FIXED (this pass) — shows drawn count + note |
-| **C2 sequential module unlock client-side only** | ⚠️ **KNOWN** — see below |
+| **C2 sequential module unlock client-side only** | ✅ **FIXED** — `assertModuleUnlocked` (403) + locked-module lesson stripping in `ModuleController` |
 
 ### Known remaining gaps
-1. **C2 — sequential module unlock is UX-only.** Module N+1 lessons/quizzes are gated in the player UI (prev module quiz ≥ 50%) but an enrolled student can fetch/take them by direct URL. The **hard** server gate is assessment booking (all module quizzes passed). Closing this fully requires a student-aware modules endpoint (hide locked modules' lessons) + gating lesson/quiz reads — a behavioral change with ripple effects (the unlock-status reads must stay open), deferred as a deliberate product decision.
-2. **Env-level LOW items** (documented in `SYSTEM_FLOW_AUDIT.md` §4): MySQL root password/bind posture in compose, CORS allow-list defaults, `SECURITY_COOKIE_SECURE` default, `ActiveSessionRegistry` process-local (dual nodes), evidence-key public default, empty `MAIL_HOST`, `requireDesktop` UA heuristic, AI engine `decode_frame` 500 on malformed base64, engine `violation_reporter` 3 s timeout, slot-schedule timezone (Asia/Kolkata fixed), `YOLO_CONFIDENCE` compose vs config default.
-3. **Lesson progress is localStorage-only** — no server-side completion; resets across devices. `CourseEnrollment.completed` is driven by assessment finish only.
+1. **C2 — sequential module unlock is UX-only.** ✅ **RESOLVED this pass** — server-enforced via `assertModuleUnlocked` (403 on gated content reads) and locked-module lesson stripping in `ModuleController.getModulesByCourse`. Attempt-history reads (`/attempts`, `/pass-status`) intentionally stay open so the player can render lock state.
+2. **Env-level LOW items** (documented in `SYSTEM_FLOW_AUDIT.md`): CORS allow-list defaults (scoped to private/LAN, env-overridable via `CORS_ALLOWED_ORIGINS`), `SECURITY_COOKIE_SECURE` default, `ActiveSessionRegistry` process-local (dual nodes), evidence-key public default, empty `MAIL_HOST`, `requireDesktop` UA heuristic, AI engine `decode_frame` 500 on malformed base64, engine `violation_reporter` 3 s timeout, slot-schedule timezone (Asia/Kolkata fixed). MySQL is already bound to `127.0.0.1:3307` in compose; engine `YOLO_CONFIDENCE` (0.30, frame-detection) is consistent between config and `.env.example`.
+3. **Lesson progress was localStorage-only.** ✅ **RESOLVED this pass** — server-persisted (`lesson_progress` V029 + schema guard, `LessonProgressService`/`LessonProgressController`, `GET /courses/{id}/lesson-progress`, `PUT /lessons/{id}/progress`), with localStorage kept as an offline fallback that converges in the background. `CourseEnrollment.completed` remains assessment-finish driven.
 
 ---
 
 ## 8. Verified-good (no change needed)
-- WS authorization; AI ingest HMAC/nonce; delete cascades; slot booking (capacity/conflict/rebook/midnight-wrap/sweeps); result gating (MANUAL unpublished) + masking; attempt-limit consistency across `bookSlot`/`finishAssessment`/`ProctoringService`; connected-only monitor feeds; non-AI identity gating; seeded per-student question consistency between exam/report/scoring; negative-marking + question-count wiring (backend compiles, 22/22 tests, frontend build).
+- WS authorization; AI ingest HMAC/nonce; delete cascades; slot booking (capacity/conflict/rebook/midnight-wrap/sweeps); result gating (MANUAL unpublished) + masking; attempt-limit consistency across `bookSlot`/`finishAssessment`/`ProctoringService`; connected-only monitor feeds; non-AI identity gating; seeded per-student question consistency between exam/report/scoring; negative-marking + question-count wiring; server-side module unlock; server-persisted lesson progress with localStorage fallback (backend compiles, 26/26 tests incl. `LessonProgressServiceTest`, frontend build).

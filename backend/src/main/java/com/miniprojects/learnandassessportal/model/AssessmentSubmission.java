@@ -27,10 +27,26 @@ public class AssessmentSubmission {
     @JsonIgnoreProperties({"questions"})
     private Assessment assessment;
 
+    /**
+     * The question this answer belongs to. Nullable because when an instructor
+     * deletes questions from an assessment that already has attempts, the answer
+     * is DETACHED (kept for history) rather than cascade-deleted: {@code question}
+     * becomes null and the question's display data is snapshotted into
+     * {@link #questionSnapshot} so results/reports still render the answer.
+     */
     @ManyToOne
-    @JoinColumn(name = "question_id", nullable = false)
+    @JoinColumn(name = "question_id")
     @JsonIgnoreProperties({"testCases", "assessment"})
     private AssessmentQuestion question;
+
+    /**
+     * JSON snapshot of the question's display data (title, description,
+     * difficulty, section, marks, options, sample I/O ...) captured at detach
+     * time (instructor "delete all questions"). Null for normal submissions that
+     * still reference their live question. Never exposed to students.
+     */
+    @Column(name = "question_snapshot", columnDefinition = "LONGTEXT")
+    private String questionSnapshot;
 
     @ManyToOne
     @JoinColumn(name = "student_id", nullable = false)

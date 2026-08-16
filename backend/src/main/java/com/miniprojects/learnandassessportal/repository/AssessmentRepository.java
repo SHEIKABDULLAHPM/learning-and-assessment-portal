@@ -22,9 +22,9 @@ public interface AssessmentRepository extends JpaRepository<Assessment, Long> {
 
     /**
      * Serializes concurrent bookings (and other write transactions) against the
-     * SAME assessment row. bookSlot takes this lock before its SERIALIZABLE
-     * capacity/active-booking reads and the slot INSERT, which removes the
-     * shared-gap-lock vs insert-intention deadlock between simultaneous bookers.
+     * SAME assessment row. bookSlot takes this lock before its capacity/
+     * active-booking reads and the slot INSERT, so simultaneous bookers are
+     * serialized and the capacity checks always see committed state.
      */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select a from Assessment a where a.assessmentId = :assessmentId")

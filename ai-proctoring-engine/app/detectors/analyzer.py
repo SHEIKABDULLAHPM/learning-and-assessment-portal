@@ -346,8 +346,8 @@ class ProctoringAnalyzer:
 
         return None
 
-    def analyze_audio(self, session_id: str, audio_data: bytes) -> List[dict]:
-        results = self.noise_detector.analyze(audio_data)
+    def analyze_audio(self, session_id: str, audio_data: bytes, sample_rate: int = 16000) -> List[dict]:
+        results = self.noise_detector.analyze(audio_data, sample_rate)
         return [self._to_dict(result) for result in results if result.detected]
 
     def remove_session(self, session_id: str) -> None:

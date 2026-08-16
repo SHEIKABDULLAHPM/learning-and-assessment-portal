@@ -13,6 +13,8 @@ public interface AssessmentSlotRepository extends JpaRepository<AssessmentSlot, 
     List<AssessmentSlot> findByStudent_UserIdOrderByBookedAtDesc(Integer userId);
     List<AssessmentSlot> findByAssessment_AssessmentIdOrderByBookedAtDesc(Long assessmentId);
     Optional<AssessmentSlot> findTopByAssessment_AssessmentIdAndStudent_UserIdOrderByBookedAtDesc(Long assessmentId, Integer userId);
+    List<AssessmentSlot> findByAssessment_AssessmentIdAndStudent_UserIdOrderByBookedAtDesc(Long assessmentId, Integer userId);
+    long countByAssessment_AssessmentIdAndStudent_UserIdAndStatus(Long assessmentId, Integer userId, AssessmentSlot.SlotStatus status);
     boolean existsByAssessment_AssessmentIdAndStudent_UserIdAndStatusIn(Long assessmentId, Integer userId, Collection<AssessmentSlot.SlotStatus> statuses);
     Optional<AssessmentSlot> findFirstByAssessment_AssessmentIdAndSlotDateAndSlotIndex(
             Long assessmentId, LocalDate slotDate, Integer slotIndex);

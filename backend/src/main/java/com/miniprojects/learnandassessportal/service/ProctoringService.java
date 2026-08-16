@@ -912,7 +912,11 @@ public class ProctoringService {
         return toSessionPayload(session, "REJECTED");
     }
 
-    @Transactional(readOnly = true)
+    // NOT read-only: live monitoring enforces webcam staleness, which records
+    // CAMERA_DISCONNECTED violations (INSERT) and updates session rows. Running
+    // those writes inside a read-only transaction fails with
+    // "Connection is read-only" and breaks the instructor monitor entirely.
+    @Transactional
     public List<Map<String, Object>> getMonitorSessions(Long assessmentId, String instructorEmail) {
         List<ProctoringSession.SessionStatus> monitorStatuses = List.of(
                 ProctoringSession.SessionStatus.APPROVED,
@@ -2940,6 +2944,9 @@ public class ProctoringService {
         payload.put("audioData", request.getAudioBase64());
         payload.put("chunkId", request.getChunkId());
         payload.put("clientTimestamp", request.getClientTimestamp());
+        if (request.getSampleRate() != null && request.getSampleRate() > 0) {
+            payload.put("sampleRate", request.getSampleRate());
+        }
 
         Exception lastError = null;
         boolean aiReseeded = false;

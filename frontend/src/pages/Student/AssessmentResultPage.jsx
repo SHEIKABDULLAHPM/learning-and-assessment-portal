@@ -3,13 +3,13 @@ import { useParams, Link } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   Trophy, CheckCircle2, XCircle, Code2, MessageSquare,
-  ArrowLeft, Star, Send, Clock, Target, FileText, Hourglass, Download,
+  ArrowLeft, Star, Send, Clock, Target, FileText, Hourglass,
   MonitorSmartphone, Globe, Server, AlertTriangle, MousePointerClick,
   Maximize, Layers, ShieldCheck, CalendarClock, Timer
 } from 'lucide-react';
 import { useAuth } from '../../hooks/useAuth';
 import {
-  getAssessmentResult, requestCodeReview, downloadAssessmentResultsCsv, DIFFICULTY_BADGE
+  getAssessment, getAssessmentResult, requestCodeReview, DIFFICULTY_BADGE
 } from '../../features/assessment/assessmentService';
 import { releaseAllMediaStreams } from '../../features/proctoring/mediaSessionManager';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
@@ -54,6 +54,14 @@ export default function AssessmentResultPage() {
     retry: false,
   });
 
+  // Assessment metadata (category/type) so the result page reflects the
+  // assessment's configured kind — MCQ vs coding vs script vs Linux.
+  const { data: assessment } = useQuery({
+    queryKey: ['assessment', assessmentId],
+    queryFn: () => getAssessment(assessmentId),
+    enabled: !!assessmentId,
+  });
+
   const reviewMutation = useMutation({
     mutationFn: () => requestCodeReview(result.resultId, comment),
     onSuccess: () => {
@@ -65,25 +73,8 @@ export default function AssessmentResultPage() {
     },
   });
 
-  const handleDownload = async () => {
-    try {
-      const blob = await downloadAssessmentResultsCsv(assessmentId, user?.userId);
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `assessment-${assessmentId}-result.csv`;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      URL.revokeObjectURL(url);
-      toast.success('Result downloaded');
-    } catch (err) {
-      toast.error(err.response?.data?.message || 'Failed to download result');
-    }
-  };
-
   if (isLoading) {
-    return <LoadingSpinner message="Loading results..." className="h-screen" />;
+    return <LoadingSpinner message="Loading results..." className="h-dvh" />;
   }
 
   // Result exists but is held (MANUAL visibility + not yet published) — the backend
@@ -173,15 +164,15 @@ export default function AssessmentResultPage() {
             <ArrowLeft className="h-4 w-4 mr-1.5" /> Back to Assessments
           </Link>
           <h1 className="text-2xl font-bold text-gray-900 tracking-tight">{result.assessmentTitle}</h1>
-          <div className="flex items-center justify-between">
-            <p className="text-sm text-gray-500 mt-1">Assessment Results</p>
-            <button
-              type="button"
-              onClick={handleDownload}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium text-white bg-indigo-600 rounded-lg hover:bg-indigo-700"
-            >
-              <Download className="h-4 w-4" /> Download CSV
-            </button>
+          <div className="flex items-center gap-2 mt-1">
+            <p className="text-sm text-gray-500">Assessment Results</p>
+            {(assessment?.category?.name || assessment?.type?.name) && (
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 text-[11px] font-semibold rounded-full bg-indigo-50 text-indigo-700 border border-indigo-100">
+                {[assessment?.category?.name, assessment?.type?.name]
+                  .filter(Boolean)
+                  .join(' · ')}
+              </span>
+            )}
           </div>
         </div>
       </div>
@@ -380,6 +371,7 @@ export default function AssessmentResultPage() {
             </h2>
             {result.questionDetails.map((q, idx) => {
               const diff = DIFFICULTY_BADGE[q.difficulty] || DIFFICULTY_BADGE.EASY;
+              const qLang = String(q.language || '').toLowerCase();
               return (
                 <div
                   key={q.questionId}
@@ -411,17 +403,36 @@ export default function AssessmentResultPage() {
                     </div>
 
                     <div className="flex flex-wrap items-center gap-5 text-sm text-gray-500 mb-3 pl-10">
-                      <span>Language: <strong className="text-gray-700">{q.language}</strong></span>
-                      <span>
-                        Test Cases: <strong className="text-gray-700">{q.totalPassed}/{q.totalTestCases}</strong>
-                      </span>
+                      {String(q.language || '').toLowerCase() === 'mcq' ? (
+                        <span>
+                          Type: <strong className="text-gray-700">Multiple Choice</strong>
+                        </span>
+                      ) : String(q.language || '').toLowerCase() === 'script' ? (
+                        <span>
+                          Type: <strong className="text-gray-700">Script / Text Answer</strong>
+                        </span>
+                      ) : (
+                        <span>Language: <strong className="text-gray-700">{q.language}</strong></span>
+                      )}
+                      {q.language !== 'mcq' && (
+                        <span>
+                          Test Cases: <strong className="text-gray-700">{q.totalPassed}/{q.totalTestCases}</strong>
+                        </span>
+                      )}
+                      {qLang === 'mcq' && q.sourceCode != null && (
+                        <span className="inline-flex items-center gap-1.5">
+                          <span className="text-gray-400">Selected:</span>
+                          <strong className="text-gray-700">{q.sourceCode}</strong>
+                        </span>
+                      )}
                     </div>
 
-                    {/* Code preview */}
-                    {q.sourceCode != null && (
+                    {/* Submitted answer preview — only for actual coding (or script/text)
+                        answers. MCQ options are already shown inline above. */}
+                    {q.sourceCode != null && qLang !== 'mcq' && (
                       <details className="group pl-10">
                         <summary className="text-sm text-indigo-600 cursor-pointer hover:text-indigo-800 font-medium inline-flex items-center gap-1.5">
-                          <FileText className="h-3.5 w-3.5" /> View Submitted Code
+                          <FileText className="h-3.5 w-3.5" /> {qLang === 'script' ? 'View Submitted Answer' : 'View Submitted Code'}
                         </summary>
                         <pre className="mt-2 bg-slate-900 text-slate-200 rounded-xl p-4 text-xs font-mono overflow-x-auto max-h-64 overflow-y-auto">
                           {q.sourceCode}

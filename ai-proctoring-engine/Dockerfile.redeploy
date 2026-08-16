@@ -1,0 +1,15 @@
+# Fast redeploy: the deployed image already contains the full ML dependency
+# stack (tensorflow, torch, ultralytics, mediapipe, deepface, eventlet). Only
+# the application source changed, so layer the repo code on top instead of
+# re-running the multi-GB pip installs.
+FROM harry1709/assessment-ai:v1
+
+WORKDIR /app
+
+COPY requirements.txt .
+RUN python3.11 -m pip install --no-cache-dir -r requirements.txt
+
+COPY . .
+
+EXPOSE 5000
+CMD ["bash", "-lc", "mkdir -p /app/face_embeddings /app/models && gunicorn -k eventlet -w ${GUNICORN_WORKERS:-1} --threads ${GUNICORN_THREADS:-6} --bind 0.0.0.0:5000 --timeout ${GUNICORN_TIMEOUT:-120} main:flask_app"]

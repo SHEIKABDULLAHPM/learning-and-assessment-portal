@@ -1,7 +1,8 @@
 ﻿import { useMemo, useState } from 'react';
-import { X, Plus, Trash2 } from 'lucide-react';
+import { X, Plus, Trash2, Code2, FileText } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { addQuestion, updateAssessmentQuestion } from '../../features/assessment/assessmentService';
+import CodeEditorField from '../editor/CodeEditorField';
 
 function normalizeTestCases(testCases = []) {
   const normalized = (testCases || []).map((tc, idx) => ({
@@ -46,6 +47,7 @@ function buildPayload(form, isMultipleAnswer, kind) {
       correctAnswer,
       sectionName: form.sectionName?.trim() || 'Section 1',
       multipleAnswer: multi,
+      starterCode: form.starterCode || '',
     };
   }
 
@@ -111,7 +113,14 @@ export default function AssessmentQuestionModal({
       difficulty: question?.difficulty || 'EASY',
       description: question?.description || '',
       isMcq,
-      options: isMcq ? parsedOptions : ['', '', '', ''],
+      // MCQ questions use the simplified "Option 1..5" format: exactly five
+      // slots (Option 5 may be left empty). Existing questions with more than
+      // five options are preserved as-is on edit to avoid data loss.
+      options: isMcq
+        ? parsedOptions.length > 5
+          ? parsedOptions
+          : Array.from({ length: 5 }, (_, i) => parsedOptions[i] || '')
+        : ['', '', '', '', ''],
       correctAnswer: question?.correctAnswer || '',
       correctAnswers,
       multipleAnswer: question?.multipleAnswer === true || false,
@@ -130,6 +139,11 @@ export default function AssessmentQuestionModal({
 
   const [form, setForm] = useState(initial);
   const [saving, setSaving] = useState(false);
+  // Per-option edit mode ("text" | "code") for MCQ options that contain code.
+  const [optionModes, setOptionModes] = useState({});
+
+  const toggleOptionMode = (idx) =>
+    setOptionModes((prev) => ({ ...prev, [idx]: prev[idx] === 'code' ? 'text' : 'code' }));
 
   const mcqMode = lockedKind === 'mcq' || (!lockedKind && form.isMcq);
   const linuxMode = lockedKind === 'linux';
@@ -137,21 +151,10 @@ export default function AssessmentQuestionModal({
 
   const update = (key, value) => setForm((prev) => ({ ...prev, [key]: value }));
 
-  const addOption = () =>
-    setForm((prev) => ({ ...prev, options: [...prev.options, ''] }));
-
   const updateOption = (idx, value) =>
     setForm((prev) => ({
       ...prev,
       options: prev.options.map((o, i) => (i === idx ? value : o)),
-    }));
-
-  const removeOption = (idx) =>
-    setForm((prev) => ({
-      ...prev,
-      options: prev.options.filter((_, i) => i !== idx),
-      correctAnswer:
-        prev.correctAnswer === prev.options[idx] ? '' : prev.correctAnswer,
     }));
 
   const addTestCase = (type) => {
@@ -186,8 +189,8 @@ export default function AssessmentQuestionModal({
   const submit = async (e) => {
     e.preventDefault();
 
-    if (!form.title.trim() || !form.description.trim()) {
-      toast.error('Title and description are required');
+    if (!form.title.trim()) {
+      toast.error('Question text is required');
       return;
     }
 
@@ -213,6 +216,10 @@ export default function AssessmentQuestionModal({
         return;
       }
     } else {
+      if (!form.description.trim()) {
+        toast.error('Problem description is required');
+        return;
+      }
       const validCases = form.testCases.filter((tc) => tc.input.trim() && tc.expectedOutput.trim());
       if (validCases.length === 0) {
         toast.error('Add at least one valid test case (input and expected output).');
@@ -245,7 +252,7 @@ export default function AssessmentQuestionModal({
   return (
     <div className="fixed inset-0 z-50 bg-black/60 p-4 flex items-center justify-center" onClick={onClose}>
       <div
-        className="bg-white w-full max-w-5xl rounded-xl shadow-2xl max-h-[90vh] flex flex-col"
+        className="bg-white w-full max-w-5xl rounded-xl shadow-2xl max-h-[90dvh] flex flex-col"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="px-6 py-4 border-b border-gray-200 flex items-center justify-between">
@@ -258,6 +265,22 @@ export default function AssessmentQuestionModal({
         </div>
 
         <form onSubmit={submit} className="p-6 overflow-y-auto space-y-4">
+          {mcqMode ? (
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">Question *</label>
+              <input
+                value={form.title}
+                onChange={(e) => update('title', e.target.value)}
+                placeholder="Enter the question text shown to students"
+                className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm"
+                required
+              />
+              <p className="text-xs text-gray-400 mt-1">
+                The full question text, exactly as students will see it.
+              </p>
+            </div>
+          ) : (
+          <>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1">Question Title *</label>
@@ -295,16 +318,13 @@ export default function AssessmentQuestionModal({
             </p>
           </div>
 
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">Problem Description *</label>
-            <textarea
-              value={form.description}
-              onChange={(e) => update('description', e.target.value)}
-              rows={5}
-              className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm"
-              required
-            />
-          </div>
+          <CodeEditorField
+            label="Problem Description *"
+            value={form.description}
+            onChange={(v) => update('description', v)}
+            rows={5}
+            placeholder="Describe the problem. Use Code mode for questions that involve code snippets."
+          />
 
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-2">Question Type</label>
@@ -342,46 +362,81 @@ export default function AssessmentQuestionModal({
             </div>
             )}
           </div>
+          </>
+          )}
 
           {mcqMode && (
-            <div className="border border-indigo-100 bg-indigo-50/40 rounded-xl p-4 space-y-3">
-              <div className="flex items-center justify-between">
-                <h3 className="text-sm font-semibold text-gray-800">Answer Options</h3>
-                <button
-                  type="button"
-                  onClick={addOption}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-indigo-700 bg-indigo-50 border border-indigo-200 rounded-md hover:bg-indigo-100"
-                >
-                  <Plus className="h-3.5 w-3.5" /> Add Option
-                </button>
-              </div>
-              <div className="space-y-2">
-                {form.options.map((option, idx) => (
-                  <div key={idx} className="flex items-center gap-2">
-                    <span className="w-6 text-center text-xs font-bold text-gray-400">
-                      {String.fromCharCode(65 + idx)}
-                    </span>
-                    <input
-                      value={option}
-                      onChange={(e) => updateOption(idx, e.target.value)}
-                      placeholder={`Option ${String.fromCharCode(65 + idx)}`}
-                      className="flex-1 border border-gray-300 rounded-lg px-3 py-2 text-sm"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => removeOption(idx)}
-                      disabled={form.options.length <= 2}
-                      className="p-1.5 text-red-400 hover:text-red-600 hover:bg-red-50 rounded disabled:opacity-30"
-                      title="Remove option"
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </button>
-                  </div>
-                ))}
-              </div>
+            <div className="border border-indigo-100 bg-indigo-50/40 rounded-xl p-4 space-y-4">
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">
-                  {multiMode ? 'Correct Answers (select all that apply) *' : 'Correct Answer *'}
+                  Code <span className="font-normal text-gray-400">(optional)</span>
+                </label>
+                <CodeEditorField
+                  value={form.starterCode}
+                  onChange={(v) => update('starterCode', v)}
+                  placeholder="Optional code snippet shown with the question"
+                  mode="code"
+                  showModeToggle={false}
+                  minHeight={110}
+                  compact
+                />
+                <p className="text-xs text-gray-400 mt-1">
+                  Shown to students as a code block under the question (e.g. code to analyze).
+                </p>
+              </div>
+
+              <div>
+                <h3 className="text-sm font-semibold text-gray-800 mb-2">
+                  Answer Options <span className="font-normal text-gray-400">(Option 1-4 required, Option 5 optional)</span>
+                </h3>
+                <div className="space-y-2">
+                  {form.options.map((option, idx) => {
+                    const isCodeOption = optionModes[idx] === 'code';
+                    return (
+                      <div
+                        key={idx}
+                        className={`flex gap-2 ${isCodeOption ? 'items-start' : 'items-center'}`}
+                      >
+                        <span className={`w-16 text-right text-xs font-semibold text-gray-400 shrink-0 ${isCodeOption ? 'pt-2.5' : ''}`}>
+                          Option {idx + 1}
+                        </span>
+                        <div className="flex-1 min-w-0">
+                          {isCodeOption ? (
+                            <CodeEditorField
+                              value={option}
+                              onChange={(v) => updateOption(idx, v)}
+                              placeholder={`Option ${idx + 1}`}
+                              showModeToggle={false}
+                              mode="code"
+                              minHeight={110}
+                              compact
+                            />
+                          ) : (
+                            <input
+                              value={option}
+                              onChange={(e) => updateOption(idx, e.target.value)}
+                              placeholder={`Option ${idx + 1}`}
+                              className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm"
+                            />
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => toggleOptionMode(idx)}
+                          className={`p-1.5 rounded-lg transition-colors shrink-0 ${isCodeOption ? 'text-indigo-600 bg-indigo-50' : 'text-gray-400 hover:text-indigo-600 hover:bg-indigo-50'}`}
+                          title={isCodeOption ? 'Switch to plain text' : 'Edit as code snippet'}
+                        >
+                          {isCodeOption ? <FileText className="h-4 w-4" /> : <Code2 className="h-4 w-4" />}
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">
+                  {multiMode ? 'Answer (select all that apply) *' : 'Answer *'}
                 </label>
                 {multiMode ? (
                   <div className="space-y-1.5">

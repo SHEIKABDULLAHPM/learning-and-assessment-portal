@@ -83,13 +83,13 @@ export default function PracticePage() {
   };
 
   if (isLoading) {
-    return <LoadingSpinner message="Loading practice problems..." className="h-screen bg-slate-50" icon={Code2} />;
+    return <LoadingSpinner message="Loading practice problems..." className="h-dvh bg-slate-50" icon={Code2} />;
   }
 
   const activeIndex = problems.findIndex((p) => p.problemId === activeProblem?.problemId);
 
   return (
-    <div className="flex h-screen bg-white overflow-hidden">
+    <div className="flex h-dvh bg-white overflow-hidden">
       {/* Problem Sidebar */}
       <ProblemSidebar
         problems={problems}

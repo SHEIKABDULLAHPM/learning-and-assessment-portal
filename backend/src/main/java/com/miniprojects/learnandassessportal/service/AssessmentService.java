@@ -74,6 +74,7 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Random;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -229,6 +230,18 @@ public class AssessmentService {
     public Assessment createAssessment(CreateAssessmentRequest request, String instructorEmail) {
         User instructor = this.authorizationPolicyService.requireUser(instructorEmail);
         this.authorizationPolicyService.assertInstructorOrAdmin(instructor);
+        if (request.getCourseId() == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "courseId is required");
+        }
+        if (request.getScheduledAt() == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "scheduledAt is required");
+        }
+        if (request.getDurationMinutes() == null || request.getDurationMinutes() <= 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "durationMinutes must be a positive number");
+        }
+        if (request.getTotalSlots() == null || request.getTotalSlots() <= 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "totalSlots must be a positive number");
+        }
         Course course = (Course)this.courseRepository.findById(request.getCourseId()).orElseThrow(() -> new ResponseStatusException((HttpStatusCode)HttpStatus.NOT_FOUND, "Course not found"));
         AssessmentCategory category = null;
         if (request.getCategoryId() != null && !(category = (AssessmentCategory)this.categoryRepository.findById(request.getCategoryId()).orElseThrow(() -> new ResponseStatusException((HttpStatusCode)HttpStatus.NOT_FOUND, "Category not found"))).getEnabled().booleanValue()) {
@@ -587,7 +600,163 @@ public class AssessmentService {
     public void deleteQuestion(Long questionId, String instructorEmail) {
         AssessmentQuestion question = (AssessmentQuestion)this.questionRepository.findById(questionId).orElseThrow(() -> new ResponseStatusException((HttpStatusCode)HttpStatus.NOT_FOUND, QUESTION_NOT_FOUND));
         this.authorizationPolicyService.assertAssessmentOwner(question.getAssessment().getAssessmentId(), instructorEmail);
+        this.detachSubmissionsFromQuestions(Collections.singletonList(question));
         this.questionRepository.deleteById(questionId);
+    }
+
+    /**
+     * Deletes every question (and its test cases) for a single assessment,
+     * owner-gated and scoped strictly by {@code assessmentId} so no other
+     * assessment is touched. Any student submissions referencing the deleted
+     * questions are DETACHED first (question_id set to null with a display-data
+     * snapshot stored on the submission), so historical submitted answers and
+     * assessment results are preserved instead of being orphaned by the RESTRICT
+     * FK or silently wiped.
+     */
+    @Transactional
+    public int deleteAllAssessmentQuestions(Long assessmentId, String instructorEmail) {
+        this.authorizationPolicyService.assertAssessmentOwner(assessmentId, instructorEmail);
+        List<AssessmentQuestion> questions = this.questionRepository.findByAssessment_AssessmentIdOrderByDifficultyAsc(assessmentId);
+        if (questions.isEmpty()) {
+            return 0;
+        }
+        this.detachSubmissionsFromQuestions(questions);
+        this.questionRepository.deleteAll(questions);
+        this.auditLogService.logEvent(instructorEmail, this.actorRoleFor(instructorEmail), "ASSESSMENT_QUESTION",
+                String.valueOf(assessmentId), "ALL_QUESTIONS_DELETED",
+                Map.of("deleted", questions.size(), "cascade", "test cases", "preserved", "submitted answers + results"), null, null, null,
+                "Instructor deleted all assessment questions (historical submissions preserved via snapshot)");
+        return questions.size();
+    }
+
+    /**
+     * Detaches every submission that references one of the given questions so the
+     * question rows can be deleted without hitting the RESTRICT FK on
+     * {@code assessment_submissions.question_id}. Each submission keeps its answer
+     * data (sourceCode/score/status/output/...) and gains a JSON snapshot of the
+     * question's display data, so results and instructor reports keep rendering the
+     * historical answer after the question is gone.
+     */
+    private void detachSubmissionsFromQuestions(List<AssessmentQuestion> questions) {
+        if (questions == null || questions.isEmpty()) {
+            return;
+        }
+        Set<Long> questionIds = questions.stream()
+                .filter(q -> q != null && q.getQuestionId() != null)
+                .map(AssessmentQuestion::getQuestionId)
+                .collect(Collectors.toSet());
+        if (questionIds.isEmpty()) {
+            return;
+        }
+        Long assessmentId = questions.get(0).getAssessment().getAssessmentId();
+        List<AssessmentSubmission> submissions = this.submissionRepository
+                .findByAssessment_AssessmentIdAndQuestion_QuestionIdIn(assessmentId, new ArrayList<>(questionIds));
+        for (AssessmentSubmission sub : submissions) {
+            AssessmentQuestion question = sub.getQuestion();
+            if (question == null || !questionIds.contains(question.getQuestionId())) {
+                continue;
+            }
+            sub.setQuestion(null);
+            sub.setQuestionSnapshot(this.buildQuestionSnapshot(question));
+            this.submissionRepository.save(sub);
+        }
+    }
+
+    /** Captures the display data of a question being deleted so detached submissions stay renderable. */
+    private String buildQuestionSnapshot(AssessmentQuestion q) {
+        if (q == null) {
+            return null;
+        }
+        try {
+            Map<String, Object> snap = new LinkedHashMap<>();
+            snap.put("questionId", q.getQuestionId());
+            snap.put("title", q.getTitle());
+            snap.put("description", q.getDescription());
+            snap.put("difficulty", q.getDifficulty() == null ? null : q.getDifficulty().name());
+            snap.put("sectionName", q.getSectionName());
+            snap.put("marks", q.getMarks());
+            snap.put("multipleAnswer", q.getMultipleAnswer());
+            if (q.getOptionsJson() != null && !q.getOptionsJson().isBlank()) {
+                try {
+                    snap.put("options", this.objectMapper.readValue(q.getOptionsJson(), new TypeReference<List<String>>() {}));
+                } catch (Exception ignored) {
+                    snap.put("options", null);
+                }
+            }
+            snap.put("inputFormat", q.getInputFormat());
+            snap.put("outputFormat", q.getOutputFormat());
+            snap.put("constraints", q.getConstraints());
+            snap.put("sampleInput", q.getSampleInput());
+            snap.put("sampleOutput", q.getSampleOutput());
+            snap.put("starterCode", q.getStarterCode());
+            return this.objectMapper.writeValueAsString(snap);
+        } catch (Exception ex) {
+            return null;
+        }
+    }
+
+    private Map<String, Object> parseQuestionSnapshot(String snapshot) {
+        if (snapshot == null || snapshot.isBlank()) {
+            return null;
+        }
+        try {
+            return this.objectMapper.readValue(snapshot, new TypeReference<LinkedHashMap<String, Object>>() {});
+        } catch (JsonProcessingException ex) {
+            return null;
+        }
+    }
+
+    private static String snapStr(Object value) {
+        return value == null ? null : String.valueOf(value);
+    }
+
+    /** Question id of a submission, falling back to the detached snapshot when the question was deleted. */
+    private Long resolveQuestionId(AssessmentSubmission sub) {
+        if (sub.getQuestion() != null) {
+            return sub.getQuestion().getQuestionId();
+        }
+        Map<String, Object> snap = this.parseQuestionSnapshot(sub.getQuestionSnapshot());
+        Object id = snap == null ? null : snap.get("questionId");
+        return id instanceof Number ? ((Number) id).longValue() : null;
+    }
+
+    /** Question title of a submission, falling back to the detached snapshot when the question was deleted. */
+    private String resolveQuestionTitle(AssessmentSubmission sub) {
+        if (sub.getQuestion() != null) {
+            return sub.getQuestion().getTitle();
+        }
+        Map<String, Object> snap = this.parseQuestionSnapshot(sub.getQuestionSnapshot());
+        Object title = snap == null ? null : snap.get("title");
+        return title == null ? "Deleted question" : String.valueOf(title);
+    }
+
+    /** Difficulty name of a submission's question, falling back to the detached snapshot. */
+    private String resolveDifficultyName(AssessmentSubmission sub) {
+        if (sub.getQuestion() != null) {
+            return sub.getQuestion().getDifficulty() == null ? null : sub.getQuestion().getDifficulty().name();
+        }
+        Map<String, Object> snap = this.parseQuestionSnapshot(sub.getQuestionSnapshot());
+        Object difficulty = snap == null ? null : snap.get("difficulty");
+        return difficulty == null ? null : String.valueOf(difficulty);
+    }
+
+    /** Marks of a submission's question, falling back to the detached snapshot (default 1). */
+    private double resolveQuestionMarks(AssessmentSubmission sub) {
+        if (sub.getQuestion() != null && sub.getQuestion().getMarks() != null && sub.getQuestion().getMarks() > 0) {
+            return sub.getQuestion().getMarks().doubleValue();
+        }
+        Map<String, Object> snap = this.parseQuestionSnapshot(sub.getQuestionSnapshot());
+        Object marks = snap == null ? null : snap.get("marks");
+        if (marks instanceof Number n && n.intValue() > 0) {
+            return n.doubleValue();
+        }
+        return 1.0;
+    }
+
+    /** True when the submission still references a live question OR carries a detached snapshot. */
+    private boolean submissionQuestionResolvable(AssessmentSubmission sub) {
+        return sub.getQuestion() != null
+                || (sub.getQuestionSnapshot() != null && !sub.getQuestionSnapshot().isBlank());
     }
 
     @Transactional
@@ -891,46 +1060,108 @@ public class AssessmentService {
         return Map.of("unlocked", true, "reason", "All prerequisites met");
     }
 
-    @Transactional(isolation=Isolation.SERIALIZABLE)
+    // Default isolation (REPEATABLE READ). SERIALIZABLE made every plain read
+    // inside this transaction take a SHARED lock, so two concurrent bookers each
+    // held an S lock on the assessment row and then both tried to upgrade it to
+    // the FOR UPDATE X lock — an S-to-X upgrade deadlock that failed ~80% of
+    // simultaneous bookings (surfaced as raw 500s before the lock guard below).
+    // The pessimistic write lock alone serializes bookers; the capacity counts
+    // run after it, so they always see committed state.
+    @Transactional
     public AssessmentSlot bookSlot(Long assessmentId, Integer userId, AssessmentSlotRequest request) {
         int capacity;
         Assessment assessment = this.getAssessmentById(assessmentId);
         if (request == null || request.getSlotDate() == null || request.getSlotIndex() == null) {
             throw new ResponseStatusException((HttpStatusCode)HttpStatus.BAD_REQUEST, "slotDate and slotIndex are required");
         }
-        // Take a pessimistic write lock on the assessment row so concurrent
-        // bookings for the same assessment are serialized — eliminating the
-        // shared-gap-lock vs insert-intention deadlock between simultaneous
-        // bookers under SERIALIZABLE (which otherwise surfaced as a raw 500).
-        this.assessmentRepository.findByIdForUpdate(assessmentId).orElseThrow(() -> new ResponseStatusException((HttpStatusCode)HttpStatus.NOT_FOUND, "Assessment not found"));
-        int n = capacity = assessment.getTotalSlots() != null ? assessment.getTotalSlots() : Integer.MAX_VALUE;
-        if (this.slotRepository.countByAssessment_AssessmentIdAndStatusIn(assessmentId, ACTIVE_SLOT_STATUSES) >= (long)capacity) {
-            throw new ResponseStatusException((HttpStatusCode)HttpStatus.CONFLICT, "All slots are full");
-        }
+        // ── Read-only pre-checks (no assessment lock needed) ────────────────────
+        // These validations depend only on committed state, never on mutual
+        // exclusion between concurrent bookings, so they run BEFORE the
+        // pessimistic lock below. That shrinks the serialized critical section
+        // to the capacity/duplicate checks and the INSERT — the lock is the
+        // capacity-enforcement bottleneck by design, and holding it for fewer
+        // queries keeps hundreds of concurrent bookings of the same slot window
+        // fast (e.g. 500 students booking at exam start).
+        // Lazily auto-expire this student's own stale bookings whose exam window has
+        // ended without attendance BEFORE the capacity / active-booking checks, so a
+        // missed slot is closed on the spot and can never block a fresh booking — the
+        // hourly sweep is only the backstop for students who never rebook.
+        this.expireStaleBookings(assessment, userId);
         Map<String, Object> unlockStatus = this.checkAssessmentUnlock(assessmentId, userId);
         if (!Boolean.TRUE.equals(unlockStatus.get("unlocked"))) {
             throw new ResponseStatusException((HttpStatusCode)HttpStatus.FORBIDDEN, "Assessment is locked. " + String.valueOf(unlockStatus.get("reason")));
         }
+        User student = (User)this.userRepository.findById(userId).orElseThrow(() -> new ResponseStatusException((HttpStatusCode)HttpStatus.NOT_FOUND, STUDENT_NOT_FOUND));
+        LocalDate slotDate = request.getSlotDate();
+        Integer slotIndex = request.getSlotIndex();
+        LocalTime slotTime = this.resolveSlotTime(assessment, slotIndex);
+        // ── Serialized critical section ─────────────────────────────────────────
+        // Take a pessimistic write lock on the assessment row so concurrent
+        // bookings for the same assessment are serialized — the capacity and
+        // window checks then run against committed state. Residual lock
+        // conflicts are converted to a clean 409 by the guards below.
+        try {
+            this.assessmentRepository.findByIdForUpdate(assessmentId).orElseThrow(() -> new ResponseStatusException((HttpStatusCode)HttpStatus.NOT_FOUND, "Assessment not found"));
+        } catch (org.springframework.dao.CannotAcquireLockException | org.springframework.dao.DeadlockLoserDataAccessException ex) {
+            // A transient lock conflict / deadlock between concurrent bookings.
+            // The student can simply retry; surface a clean 409 instead of a 500.
+            throw new ResponseStatusException((HttpStatusCode)HttpStatus.CONFLICT, "This slot is temporarily busy. Please try again.");
+        }
+        capacity = assessment.getTotalSlots() != null ? assessment.getTotalSlots() : Integer.MAX_VALUE;
+        if (this.slotRepository.countByAssessment_AssessmentIdAndStatusIn(assessmentId, ACTIVE_SLOT_STATUSES) >= (long)capacity) {
+            throw new ResponseStatusException((HttpStatusCode)HttpStatus.CONFLICT, "All slots are full");
+        }
+        // An unattended (expired) booking consumes an attempt just like a finished one,
+        // so a student may only rebook when the instructor has enabled reattempts
+        // (attemptLimit > 1, or unlimited when null).
         Integer attemptLimit = assessment.getAttemptLimit();
-        if (attemptLimit != null && attemptLimit >= 1 && this.resultRepository.countByAssessment_AssessmentIdAndStudent_UserId(assessmentId, userId) >= (long)attemptLimit.intValue()) {
-            throw new ResponseStatusException((HttpStatusCode)HttpStatus.CONFLICT, "Assessment already completed. Reattempt is not allowed.");
+        long attemptsUsed = this.resultRepository.countByAssessment_AssessmentIdAndStudent_UserId(assessmentId, userId) + this.slotRepository.countByAssessment_AssessmentIdAndStudent_UserIdAndStatus(assessmentId, userId, AssessmentSlot.SlotStatus.EXPIRED);
+        if (attemptLimit != null && attemptLimit >= 1 && attemptsUsed >= (long)attemptLimit.intValue()) {
+            throw new ResponseStatusException((HttpStatusCode)HttpStatus.CONFLICT, "Attempt limit reached. You have used all " + attemptLimit + " allowed attempt(s).");
         }
         if (this.slotRepository.existsByAssessment_AssessmentIdAndStudent_UserIdAndStatusIn(assessmentId, userId, ACTIVE_SLOT_STATUSES)) {
             throw new ResponseStatusException((HttpStatusCode)HttpStatus.CONFLICT, "You already have an active booking for this assessment");
         }
-        this.validateSlotSelection(assessment, request.getSlotDate(), request.getSlotIndex());
+        this.validateSlotSelection(assessment, slotDate, slotIndex);
         int windowCapacity = assessment.getTotalSlots() != null ? assessment.getTotalSlots() : Integer.MAX_VALUE;
-        long windowActiveCount = this.slotRepository.countByAssessment_AssessmentIdAndSlotDateAndSlotIndexAndStatusIn(assessmentId, request.getSlotDate(), request.getSlotIndex(), ACTIVE_SLOT_STATUSES);
+        long windowActiveCount = this.slotRepository.countByAssessment_AssessmentIdAndSlotDateAndSlotIndexAndStatusIn(assessmentId, slotDate, slotIndex, ACTIVE_SLOT_STATUSES);
         if (windowActiveCount >= (long)windowCapacity) {
             throw new ResponseStatusException((HttpStatusCode)HttpStatus.CONFLICT, "This time slot is full");
         }
-        User student = (User)this.userRepository.findById(userId).orElseThrow(() -> new ResponseStatusException((HttpStatusCode)HttpStatus.NOT_FOUND, STUDENT_NOT_FOUND));
-        AssessmentSlot slot = AssessmentSlot.builder().assessment(assessment).student(student).status(AssessmentSlot.SlotStatus.BOOKED).slotDate(request.getSlotDate()).slotIndex(request.getSlotIndex()).slotTime(this.resolveSlotTime(assessment, request.getSlotIndex())).build();
+        // The unique key uq_slot_student_window (assessment, student, date, index)
+        // permits only ONE slot row per window for a student. A finished
+        // (COMPLETED) or unattended (EXPIRED/CANCELLED) booking from an earlier
+        // attempt already occupies that row — reactivate it in place instead of
+        // INSERTing a duplicate. The old flow let the INSERT fail on the unique
+        // constraint and then recover, which corrupted the persistence context
+        // (HHH000099 assertion -> raw 500) on every same-window rebooking.
+        Optional<AssessmentSlot> existingRow = this.slotRepository
+                .findTopByAssessment_AssessmentIdAndStudent_UserIdAndSlotDateAndSlotIndex(assessmentId, userId, slotDate, slotIndex);
+        if (existingRow.isPresent()) {
+            AssessmentSlot existing = existingRow.get();
+            if (ACTIVE_SLOT_STATUSES.contains(existing.getStatus())) {
+                throw new ResponseStatusException((HttpStatusCode)HttpStatus.CONFLICT, "You already have an active booking for this assessment");
+            }
+            existing.setStatus(AssessmentSlot.SlotStatus.BOOKED);
+            existing.setBookedAt(LocalDateTime.now());
+            existing.setSlotTime(slotTime);
+            AssessmentSlot reactivated = this.slotRepository.save(existing);
+            try {
+                assessment.setBookedSlots((int)this.slotRepository.countByAssessment_AssessmentIdAndStatusIn(assessmentId, ACTIVE_SLOT_STATUSES));
+                this.assessmentRepository.save(assessment);
+            } catch (org.springframework.dao.CannotAcquireLockException | org.springframework.dao.DeadlockLoserDataAccessException ex) {
+                throw new ResponseStatusException((HttpStatusCode)HttpStatus.CONFLICT, "This slot is temporarily busy. Please try again.");
+            }
+            return reactivated;
+        }
+        AssessmentSlot slot = AssessmentSlot.builder().assessment(assessment).student(student).status(AssessmentSlot.SlotStatus.BOOKED).slotDate(slotDate).slotIndex(slotIndex).slotTime(slotTime).build();
         try {
             slot = (AssessmentSlot)this.slotRepository.save(slot);
         }
         catch (DataIntegrityViolationException ex) {
-            AssessmentSlot existing = this.slotRepository.findTopByAssessment_AssessmentIdAndStudent_UserIdAndSlotDateAndSlotIndex(assessmentId, userId, request.getSlotDate(), request.getSlotIndex()).orElseThrow(() -> new ResponseStatusException((HttpStatusCode)HttpStatus.CONFLICT, "This slot is no longer available. Please refresh and try again."));
+            // Safety net for a concurrent same-window booking that slipped past
+            // the lookup above — reactivate the row that won the race.
+            AssessmentSlot existing = this.slotRepository.findTopByAssessment_AssessmentIdAndStudent_UserIdAndSlotDateAndSlotIndex(assessmentId, userId, slotDate, slotIndex).orElseThrow(() -> new ResponseStatusException((HttpStatusCode)HttpStatus.CONFLICT, "This slot is no longer available. Please refresh and try again."));
             if (!ACTIVE_SLOT_STATUSES.contains((Object)existing.getStatus())) {
                 existing.setStatus(AssessmentSlot.SlotStatus.BOOKED);
                 existing.setBookedAt(LocalDateTime.now());
@@ -943,9 +1174,59 @@ public class AssessmentService {
             // The student can simply retry; surface a clean 409 instead of a 500.
             throw new ResponseStatusException((HttpStatusCode)HttpStatus.CONFLICT, "This slot is temporarily busy. Please try again.");
         }
-        assessment.setBookedSlots((int)this.slotRepository.countByAssessment_AssessmentIdAndStatusIn(assessmentId, ACTIVE_SLOT_STATUSES));
-        this.assessmentRepository.save(assessment);
+        try {
+            assessment.setBookedSlots((int)this.slotRepository.countByAssessment_AssessmentIdAndStatusIn(assessmentId, ACTIVE_SLOT_STATUSES));
+            this.assessmentRepository.save(assessment);
+        } catch (org.springframework.dao.CannotAcquireLockException | org.springframework.dao.DeadlockLoserDataAccessException ex) {
+            // The booked_slots counter update can also hit a gap-lock deadlock
+            // between concurrent bookers — same graceful 409, never a 500.
+            throw new ResponseStatusException((HttpStatusCode)HttpStatus.CONFLICT, "This slot is temporarily busy. Please try again.");
+        }
         return slot;
+    }
+
+    /**
+     * Auto-expires this student's bookings whose exam window has ended without a
+     * finished attempt (no-show). The booking is closed as EXPIRED (locked) — or
+     * COMPLETED when a result already exists — so it can never be started and is
+     * excluded from the active-booking checks that would otherwise block a new
+     * booking. Mirrors the rules of the hourly sweep (cleanupExpiredSlotBookings),
+     * including the finish grace period and the midnight-wrapping guard; this is
+     * the lazy, on-demand path so a stale slot cannot hold a rebooking hostage
+     * between sweeps.
+     */
+    private void expireStaleBookings(Assessment assessment, Integer userId) {
+        LocalDate today = AssessmentSlotTimeUtil.today();
+        LocalTime now = AssessmentSlotTimeUtil.now();
+        for (AssessmentSlot slot : this.slotRepository.findByAssessment_AssessmentIdAndStudent_UserIdOrderByBookedAtDesc(assessment.getAssessmentId(), userId)) {
+            if (!ACTIVE_SLOT_STATUSES.contains((Object)slot.getStatus())) {
+                continue;
+            }
+            if (slot.getSlotDate() == null || slot.getSlotTime() == null) {
+                continue;
+            }
+            boolean windowEnded;
+            if (slot.getSlotDate().isBefore(today)) {
+                // Previous-day active bookings are unconditionally stale.
+                windowEnded = true;
+            } else if (slot.getSlotDate().isAfter(today)) {
+                windowEnded = false;
+            } else {
+                LocalTime slotEnd = slot.getSlotTime().plusMinutes(this.effectiveSlotMinutes(assessment));
+                // Midnight-wrapping windows (e.g. 23:00 + 60 min = 00:00) must NOT be
+                // expired the instant the window OPENS — slotEnd wraps to 00:00, so
+                // "now isAfter slotEnd" is true immediately. The next-day branch above
+                // cleans these up once the date rolls.
+                boolean wrapsMidnight = slotEnd.isBefore(slot.getSlotTime()) || slotEnd.equals(slot.getSlotTime());
+                windowEnded = !wrapsMidnight && now.isAfter(slotEnd.plusSeconds(FINISH_GRACE_SECONDS));
+            }
+            if (!windowEnded) {
+                continue;
+            }
+            boolean hasResult = this.resultRepository.findTopByAssessment_AssessmentIdAndStudent_UserIdOrderByAttemptNumberDesc(assessment.getAssessmentId(), userId).isPresent();
+            slot.setStatus(hasResult ? AssessmentSlot.SlotStatus.COMPLETED : AssessmentSlot.SlotStatus.EXPIRED);
+            this.slotRepository.save(slot);
+        }
     }
 
     public List<AssessmentSlot> getStudentSlots(Integer userId) {
@@ -985,7 +1266,11 @@ public class AssessmentService {
         Map<Integer, Long> counts = this.resultRepository.countByStudentForAssessment(assessmentId).stream().collect(Collectors.toMap(row -> ((Number)row[0]).intValue(), row -> ((Number)row[1]).longValue()));
         for (AssessmentSlot slot : slots) {
             if (slot.getStudent() == null) continue;
-            slot.setAttemptCount(counts.getOrDefault(slot.getStudent().getUserId(), 0L));
+            // Attempts used = finished results + expired (no-show) bookings, so the
+            // instructor sees that a missed slot consumed one of the attempts.
+            long used = counts.getOrDefault(slot.getStudent().getUserId(), 0L);
+            used += this.slotRepository.countByAssessment_AssessmentIdAndStudent_UserIdAndStatus(assessmentId, slot.getStudent().getUserId(), AssessmentSlot.SlotStatus.EXPIRED);
+            slot.setAttemptCount(used);
         }
     }
 
@@ -1167,6 +1452,9 @@ public class AssessmentService {
             List<AssessmentSubmission> submissions = this.submissionRepository.findByAssessment_AssessmentIdAndStudent_UserIdOrderBySubmittedAtDesc(assessmentId, userId);
             LinkedHashMap<Long, AssessmentSubmission> latestPerQuestion = new LinkedHashMap<Long, AssessmentSubmission>();
             for (AssessmentSubmission sub : submissions) {
+                // Detached historical answers (question deleted by the instructor)
+                // can no longer be scored — skip them so no NPE and no stale scoring.
+                if (sub.getQuestion() == null) continue;
                 latestPerQuestion.putIfAbsent(sub.getQuestion().getQuestionId(), sub);
             }
             // Auto-score Linux script answers from the assessment's marked sheet
@@ -1516,6 +1804,9 @@ public class AssessmentService {
      */
     private ScoredSubmissions scoreLatestSubmissions(Long assessmentId, Integer userId, LinkedHashMap<Long, AssessmentSubmission> latestPerQuestion) {
         for (AssessmentSubmission sub : latestPerQuestion.values()) {
+            // Detached answers (their question was deleted) cannot be re-scored —
+            // skip them so scoring never dereferences a null question.
+            if (sub.getQuestion() == null) continue;
             if (!"mcq".equalsIgnoreCase(sub.getLanguage())) continue;
             AssessmentQuestion question = this.questionRepository.findById(sub.getQuestion().getQuestionId()).orElse(null);
             String studentAnswer = sub.getSourceCode() != null ? sub.getSourceCode().trim() : "";
@@ -1545,7 +1836,10 @@ public class AssessmentService {
                 // from the pass percentage.
                 continue;
             }
-            AssessmentQuestion weightQ = sub.getQuestion() != null ? this.questionRepository.findById(sub.getQuestion().getQuestionId()).orElse(null) : null;
+            // Detached answers (their question was deleted) are excluded from the
+            // score denominator too — they can no longer be fairly scored.
+            if (sub.getQuestion() == null) continue;
+            AssessmentQuestion weightQ = this.questionRepository.findById(sub.getQuestion().getQuestionId()).orElse(null);
             double marks = weightQ != null && weightQ.getMarks() != null && weightQ.getMarks() > 0 ? weightQ.getMarks().doubleValue() : 1.0;
             double subScore = sub.getScore() != null ? sub.getScore().doubleValue() : 0.0;
             totalScore += subScore * marks;
@@ -1618,7 +1912,13 @@ public class AssessmentService {
                 this.slotRepository.save(slot);
                 continue;
             }
-            this.slotRepository.delete(slot);
+            // No-show / unattended booking: close it as EXPIRED (locked) instead of
+            // deleting it. The closed booking is kept as an audit record, can never
+            // be started, is excluded from every active-booking/capacity count, and
+            // counts against the attempt limit so rebooking is only possible when
+            // the instructor has enabled reattempts.
+            slot.setStatus(AssessmentSlot.SlotStatus.EXPIRED);
+            this.slotRepository.save(slot);
         }
         List<AssessmentSlot> staleCancelled = this.slotRepository.findByStatusInAndSlotDateBefore(List.of(AssessmentSlot.SlotStatus.CANCELLED), today);
         staleCancelled.addAll(this.slotRepository.findByStatusInAndSlotDateAndSlotTimeBefore(List.of(AssessmentSlot.SlotStatus.CANCELLED), today, now));
@@ -1805,6 +2105,7 @@ public class AssessmentService {
         List<AssessmentSubmission> submissions = this.submissionRepository.findByAssessment_AssessmentIdAndStudent_UserIdOrderBySubmittedAtDesc(aid, userId);
         LinkedHashMap<Long, AssessmentSubmission> latestPerQuestion = new LinkedHashMap<Long, AssessmentSubmission>();
         for (AssessmentSubmission sub : submissions) {
+            if (sub.getQuestion() == null) continue; // detached historical answer — not part of this attempt's progress
             latestPerQuestion.putIfAbsent(sub.getQuestion().getQuestionId(), sub);
         }
         boolean evaluated = this.evaluateLinuxMarkedSheet(assessment,
@@ -1844,6 +2145,7 @@ public class AssessmentService {
         List<AssessmentSubmission> submissions = this.submissionRepository.findByAssessment_AssessmentIdAndStudent_UserIdOrderBySubmittedAtDesc(aid, userId);
         LinkedHashMap<Long, AssessmentSubmission> latestPerQuestion = new LinkedHashMap<Long, AssessmentSubmission>();
         for (AssessmentSubmission sub : submissions) {
+            if (sub.getQuestion() == null) continue; // detached historical answer — not part of this attempt's progress
             latestPerQuestion.putIfAbsent(sub.getQuestion().getQuestionId(), sub);
         }
         int passed = 0;
@@ -2043,6 +2345,9 @@ public class AssessmentService {
             List<AssessmentSubmission> submissions = this.submissionRepository.findByAssessment_AssessmentIdAndStudent_UserIdOrderBySubmittedAtDesc(assessmentId, userId);
             LinkedHashMap<Long, AssessmentSubmission> latestPerQuestion = new LinkedHashMap<Long, AssessmentSubmission>();
             for (AssessmentSubmission sub : submissions) {
+                // Detached historical answers (question deleted by the instructor)
+                // cannot be re-scored here — keep them out of this attempt's scoring.
+                if (sub.getQuestion() == null) continue;
                 latestPerQuestion.putIfAbsent(sub.getQuestion().getQuestionId(), sub);
             }
             // Phase A — auto-score Linux script answers from the assessment's
@@ -2135,10 +2440,11 @@ public class AssessmentService {
         List<AssessmentSubmission> submissions = this.submissionRepository.findByAssessment_AssessmentIdAndStudent_UserIdOrderBySubmittedAtDesc(assessmentId, userId);
         LinkedHashMap<Long, AssessmentSubmission> latestPerQuestion = new LinkedHashMap<Long, AssessmentSubmission>();
         for (AssessmentSubmission sub : submissions) {
-            latestPerQuestion.putIfAbsent(sub.getQuestion().getQuestionId(), sub);
+            if (!this.submissionQuestionResolvable(sub)) continue;
+            latestPerQuestion.putIfAbsent(this.resolveQuestionId(sub), sub);
         }
         for (AssessmentSubmission sub : latestPerQuestion.values()) {
-            details.add(AssessmentResultResponse.QuestionSubmissionDetail.builder().questionId(sub.getQuestion().getQuestionId()).questionTitle(sub.getQuestion().getTitle()).difficulty(sub.getQuestion().getDifficulty().name()).sourceCode(sub.getSourceCode()).language(sub.getLanguage()).totalTestCases(sub.getTotalTestCases()).totalPassed(sub.getTotalPassed()).score(sub.getScore()).status(sub.getStatus().name()).build());
+            details.add(AssessmentResultResponse.QuestionSubmissionDetail.builder().questionId(this.resolveQuestionId(sub)).questionTitle(this.resolveQuestionTitle(sub)).difficulty(this.resolveDifficultyName(sub)).sourceCode(sub.getSourceCode()).language(sub.getLanguage()).totalTestCases(sub.getTotalTestCases()).totalPassed(sub.getTotalPassed()).score(sub.getScore()).status(sub.getStatus().name()).build());
         }
         return details;
     }
@@ -2186,9 +2492,10 @@ public class AssessmentService {
         List<AssessmentSubmission> submissions = this.submissionRepository.findByAssessment_AssessmentIdAndStudent_UserIdOrderBySubmittedAtDesc(assessmentId, userId);
         LinkedHashMap<Long, AssessmentSubmission> latest = new LinkedHashMap<Long, AssessmentSubmission>();
         for (AssessmentSubmission sub2 : submissions) {
-            latest.putIfAbsent(sub2.getQuestion().getQuestionId(), sub2);
+            if (!this.submissionQuestionResolvable(sub2)) continue;
+            latest.putIfAbsent(this.resolveQuestionId(sub2), sub2);
         }
-        List details = latest.values().stream().map(sub -> AssessmentResultResponse.QuestionSubmissionDetail.builder().questionId(sub.getQuestion().getQuestionId()).questionTitle(sub.getQuestion().getTitle()).difficulty(sub.getQuestion().getDifficulty().name()).sourceCode(Boolean.TRUE.equals(assessment.getShowDetailedResult()) ? sub.getSourceCode() : null).language(sub.getLanguage()).totalTestCases(sub.getTotalTestCases()).totalPassed(sub.getTotalPassed()).score(Boolean.TRUE.equals(assessment.getShowDetailedResult()) ? sub.getScore() : null).status(sub.getStatus().name()).build()).toList();
+        List details = latest.values().stream().map(sub -> AssessmentResultResponse.QuestionSubmissionDetail.builder().questionId(this.resolveQuestionId(sub)).questionTitle(this.resolveQuestionTitle(sub)).difficulty(this.resolveDifficultyName(sub)).sourceCode(Boolean.TRUE.equals(assessment.getShowDetailedResult()) ? sub.getSourceCode() : null).language(sub.getLanguage()).totalTestCases(sub.getTotalTestCases()).totalPassed(sub.getTotalPassed()).score(Boolean.TRUE.equals(assessment.getShowDetailedResult()) ? sub.getScore() : null).status(sub.getStatus().name()).build()).toList();
         Long durationSeconds = null;
         ProctoringDetailsDto proctoring = null;
         if (Boolean.TRUE.equals(assessment.getShowProctoringInfo()) && (proctoring = this.proctoringService.getStudentProctoringDetails(assessmentId, userId)) != null) {
@@ -2210,7 +2517,8 @@ public class AssessmentService {
         List<AssessmentSubmission> submissions = this.submissionRepository.findByAssessment_AssessmentIdAndStudent_UserIdOrderBySubmittedAtDesc(assessmentId, studentId);
         LinkedHashMap<Long, AssessmentSubmission> latestSubmissions = new LinkedHashMap<Long, AssessmentSubmission>();
         for (AssessmentSubmission sub2 : submissions) {
-            latestSubmissions.putIfAbsent(sub2.getQuestion().getQuestionId(), sub2);
+            if (!this.submissionQuestionResolvable(sub2)) continue;
+            latestSubmissions.putIfAbsent(this.resolveQuestionId(sub2), sub2);
         }
         List<AssessmentQuestion> questions = this.getAssignedQuestions(assessmentId, studentId);
         boolean showDetailedResult = Boolean.TRUE.equals(assessment.getShowDetailedResult());
@@ -2223,6 +2531,34 @@ public class AssessmentService {
             if (sub3 != null) {
                 detail.submissionId(sub3.getSubmissionId()).sourceCode(showDetailedResult ? sub3.getSourceCode() : null).language(sub3.getLanguage()).visibleTestsPassed(sub3.getVisibleTestsPassed()).hiddenTestsPassed(sub3.getHiddenTestsPassed()).totalTestCases(sub3.getTotalTestCases()).totalPassed(sub3.getTotalPassed()).score(showDetailedResult ? sub3.getScore() : null).status(sub3.getStatus().name()).output(sub3.getOutput()).error(sub3.getError()).submittedAt(sub3.getSubmittedAt());
             }
+            questionDetails.add(detail.build());
+        }
+        // Historical answers whose questions were deleted (detached submissions) are
+        // not covered by the live-question loop above — render them from the snapshot
+        // so the report still shows what the student actually submitted.
+        for (AssessmentSubmission sub : latestSubmissions.values()) {
+            if (sub.getQuestion() != null) continue; // already rendered from the live question loop
+            Map<String, Object> snap = this.parseQuestionSnapshot(sub.getQuestionSnapshot());
+            AssessmentReportResponse.ReportQuestionDetail.ReportQuestionDetailBuilder detail = AssessmentReportResponse.ReportQuestionDetail.builder()
+                    .questionId(this.resolveQuestionId(sub))
+                    .questionTitle(this.resolveQuestionTitle(sub))
+                    .difficulty(this.resolveDifficultyName(sub));
+            if (snap != null) {
+                detail.description(snapStr(snap.get("description"))).inputFormat(snapStr(snap.get("inputFormat"))).outputFormat(snapStr(snap.get("outputFormat"))).constraints(snapStr(snap.get("constraints"))).sampleInput(snapStr(snap.get("sampleInput"))).sampleOutput(snapStr(snap.get("sampleOutput"))).starterCode(snapStr(snap.get("starterCode")));
+            }
+            detail.expectedTestCases(List.of())
+                    .submissionId(sub.getSubmissionId())
+                    .sourceCode(showDetailedResult ? sub.getSourceCode() : null)
+                    .language(sub.getLanguage())
+                    .visibleTestsPassed(sub.getVisibleTestsPassed())
+                    .hiddenTestsPassed(sub.getHiddenTestsPassed())
+                    .totalTestCases(sub.getTotalTestCases())
+                    .totalPassed(sub.getTotalPassed())
+                    .score(showDetailedResult ? sub.getScore() : null)
+                    .status(sub.getStatus().name())
+                    .output(sub.getOutput())
+                    .error(sub.getError())
+                    .submittedAt(sub.getSubmittedAt());
             questionDetails.add(detail.build());
         }
         ProctoringDetailsDto proctoring = Boolean.TRUE.equals(assessment.getShowProctoringInfo()) ? this.proctoringService.getStudentProctoringDetails(assessmentId, studentId) : null;
@@ -2242,7 +2578,7 @@ public class AssessmentService {
         LocalDateTime submittedAt = result != null ? result.getCompletedAt() : null;
         AssessmentResultResponse resultResponse = null;
         if (result != null) {
-            List detailList = latestSubmissions.values().stream().map(sub -> AssessmentResultResponse.QuestionSubmissionDetail.builder().questionId(sub.getQuestion().getQuestionId()).questionTitle(sub.getQuestion().getTitle()).difficulty(sub.getQuestion().getDifficulty().name()).sourceCode(showDetailedResult ? sub.getSourceCode() : null).language(sub.getLanguage()).totalTestCases(sub.getTotalTestCases()).totalPassed(sub.getTotalPassed()).score(showDetailedResult ? sub.getScore() : null).status(sub.getStatus().name()).build()).toList();
+            List detailList = latestSubmissions.values().stream().map(sub -> AssessmentResultResponse.QuestionSubmissionDetail.builder().questionId(this.resolveQuestionId(sub)).questionTitle(this.resolveQuestionTitle(sub)).difficulty(this.resolveDifficultyName(sub)).sourceCode(showDetailedResult ? sub.getSourceCode() : null).language(sub.getLanguage()).totalTestCases(sub.getTotalTestCases()).totalPassed(sub.getTotalPassed()).score(showDetailedResult ? sub.getScore() : null).status(sub.getStatus().name()).build()).toList();
             resultResponse = this.buildResultResponse(result, assessment, detailList);
             resultResponse.setDurationSeconds(proctoring != null ? proctoring.getDurationSeconds() : null);
         }
@@ -2258,7 +2594,9 @@ public class AssessmentService {
         if (assessment == null || assessment.getAttemptLimit() == null || assessment.getAttemptLimit() < 1) {
             return false;
         }
-        return this.resultRepository.countByAssessment_AssessmentIdAndStudent_UserId(assessmentId, userId) >= (long)assessment.getAttemptLimit().intValue();
+        // Expired (no-show) bookings consume attempts just like finished results.
+        long attemptsUsed = this.resultRepository.countByAssessment_AssessmentIdAndStudent_UserId(assessmentId, userId) + this.slotRepository.countByAssessment_AssessmentIdAndStudent_UserIdAndStatus(assessmentId, userId, AssessmentSlot.SlotStatus.EXPIRED);
+        return attemptsUsed >= (long)assessment.getAttemptLimit().intValue();
     }
 
     @PreAuthorize(value="hasAuthority('ASSESSMENT_REVIEW')")
@@ -2433,11 +2771,12 @@ public class AssessmentService {
         List<AssessmentSubmission> submissions = this.submissionRepository.findByAssessment_AssessmentIdAndStudent_UserIdOrderBySubmittedAtDesc(assessment.getAssessmentId(), student.getUserId());
         LinkedHashMap<Long, AssessmentSubmission> latestPerQuestion = new LinkedHashMap<Long, AssessmentSubmission>();
         for (AssessmentSubmission sub : submissions) {
-            latestPerQuestion.putIfAbsent(sub.getQuestion().getQuestionId(), sub);
+            if (!this.submissionQuestionResolvable(sub)) continue;
+            latestPerQuestion.putIfAbsent(this.resolveQuestionId(sub), sub);
         }
         List<ReviewableSubmissionResponse.ReviewQuestionSubmission> submissionDetails = new ArrayList<ReviewableSubmissionResponse.ReviewQuestionSubmission>();
         for (AssessmentSubmission sub : latestPerQuestion.values()) {
-            submissionDetails.add(ReviewableSubmissionResponse.ReviewQuestionSubmission.builder().questionId(sub.getQuestion().getQuestionId()).questionTitle(sub.getQuestion().getTitle()).language(sub.getLanguage()).sourceCode(sub.getSourceCode()).totalTestCases(sub.getTotalTestCases()).totalPassed(sub.getTotalPassed()).build());
+            submissionDetails.add(ReviewableSubmissionResponse.ReviewQuestionSubmission.builder().questionId(this.resolveQuestionId(sub)).questionTitle(this.resolveQuestionTitle(sub)).language(sub.getLanguage()).sourceCode(sub.getSourceCode()).totalTestCases(sub.getTotalTestCases()).totalPassed(sub.getTotalPassed()).build());
         }
         return ReviewableSubmissionResponse.builder().resultId(result.getResultId()).totalScore(result.getTotalScore()).maxScore(result.getMaxScore()).percentage(result.getPercentage()).reviewStatus(result.getReviewStatus() == null ? AssessmentResult.ReviewStatus.PENDING.name() : result.getReviewStatus().name()).studentComment(result.getStudentComment()).instructorFeedback(result.getInstructorFeedback()).completedAt(result.getCompletedAt() == null ? null : result.getCompletedAt().toString()).assessmentId(assessment.getAssessmentId()).assessmentTitle(assessment.getTitle()).studentUserId(student.getUserId()).studentName(student.getFullName()).studentEmail(student.getEmail()).submissions(submissionDetails).build();
     }
@@ -2664,7 +3003,7 @@ public class AssessmentService {
         policy.setWarningThreshold(3);
         policy.setAutoTerminate(true);
         policy.setMaxViolationLimit(5);
-        policy.setHeartbeatTimeoutSeconds(30);
+        policy.setHeartbeatTimeoutSeconds(45);
         policy.setDisconnectAutoSubmit(true);
         policy.setSingleDeviceLogin(true);
         policy.setQuestionRandomizationEnabled(true);

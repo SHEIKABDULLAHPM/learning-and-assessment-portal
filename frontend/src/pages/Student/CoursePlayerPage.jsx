@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useCallback } from 'react';
+import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { BookOpen, Menu, ChevronLeft, ChevronRight, FileText, ArrowLeft } from 'lucide-react';
@@ -26,22 +26,62 @@ export default function CoursePlayerPage() {
     } catch { return new Set(); }
   });
 
-  // Persist completed lessons to localStorage
+  // Mirror of completedLessons for read access outside the state updater.
+  const completedLessonsRef = useRef(completedLessons);
+  useEffect(() => { completedLessonsRef.current = completedLessons; });
+
+  // Persist completed lessons to localStorage (offline fallback cache)
   useEffect(() => {
     if (userId) {
       localStorage.setItem(getCompletedLessonsKey(courseId, userId), JSON.stringify([...completedLessons]));
     }
   }, [completedLessons, courseId, userId]);
 
+  // Load server-persisted progress and merge with the localStorage cache. The
+  // server is the source of truth; any completions that exist only locally
+  // (e.g. made while offline) are pushed up in the background so the two
+  // converge. If the server is unreachable, the local cache simply stays put.
+  useEffect(() => {
+    if (!userId || !courseId) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await api.get(`/courses/${courseId}/lesson-progress`);
+        if (cancelled) return;
+        const serverSet = new Set(res.data || []);
+        setCompletedLessons((prev) => new Set([...prev, ...serverSet]));
+        // Best-effort convergence for offline-made completions (idempotent).
+        let local;
+        try {
+          local = new Set(JSON.parse(localStorage.getItem(getCompletedLessonsKey(courseId, userId)) || '[]'));
+        } catch { local = new Set(); }
+        local.forEach((id) => {
+          if (!serverSet.has(id)) {
+            api.put(`/lessons/${id}/progress`, { completed: true }).catch(() => {});
+          }
+        });
+      } catch {
+        // Offline / backend down: keep the localStorage fallback as-is.
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [courseId, userId]);
+
   const toggleLessonComplete = useCallback((lessonId, e) => {
     e.stopPropagation();
+    const completing = !completedLessonsRef.current.has(lessonId);
     setCompletedLessons((prev) => {
       const next = new Set(prev);
-      if (next.has(lessonId)) next.delete(lessonId);
-      else next.add(lessonId);
+      if (completing) next.add(lessonId);
+      else next.delete(lessonId);
       return next;
     });
-  }, []);
+    if (userId) {
+      // Best-effort sync; localStorage (persisted by the effect above) remains
+      // the offline fallback if this request fails.
+      api.put(`/lessons/${lessonId}/progress`, { completed: completing }).catch(() => {});
+    }
+  }, [userId]);
 
   // Fetch course structure
   const { data: course, isLoading } = useQuery({
@@ -159,11 +199,11 @@ export default function CoursePlayerPage() {
     : 0;
 
   if (isLoading) {
-    return <LoadingSpinner message="Loading course content..." className="h-screen bg-slate-50" icon={BookOpen} />;
+    return <LoadingSpinner message="Loading course content..." className="h-dvh bg-slate-50" icon={BookOpen} />;
   }
 
   return (
-    <div className="flex h-screen bg-slate-50 overflow-hidden">
+    <div className="flex h-dvh bg-slate-50 overflow-hidden">
       {/* Sidebar */}
       <CourseSidebar
         course={course}

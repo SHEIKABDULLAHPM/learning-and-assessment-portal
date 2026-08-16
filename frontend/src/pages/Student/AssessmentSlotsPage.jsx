@@ -500,7 +500,9 @@ export default function AssessmentSlotsPage() {
                           ? "gray"
                           : slot.status === "CANCELLED"
                             ? "red"
-                            : "indigo"
+                            : slot.status === "EXPIRED"
+                              ? "orange"
+                              : "indigo"
                       }
                     >
                       {SLOT_STATUS[slot.status]?.label || slot.status}
@@ -573,6 +575,16 @@ export default function AssessmentSlotsPage() {
                     View Result
                     <ArrowRight className="h-4 w-4" />
                   </Link>
+                ) : slot.status === "EXPIRED" ? (
+                  <div className="flex flex-col items-end gap-1.5 shrink-0">
+                    <span className="inline-flex items-center gap-1.5 px-4 py-2.5 text-sm font-semibold text-orange-700 bg-orange-50 border border-orange-200 rounded-lg whitespace-nowrap">
+                      <Lock className="h-4 w-4" />
+                      Expired
+                    </span>
+                    <span className="text-[11px] text-orange-600 font-medium text-right">
+                      Missed slot — closed. Book again if attempts remain.
+                    </span>
+                  </div>
                 ) : null}
               </div>
             ))

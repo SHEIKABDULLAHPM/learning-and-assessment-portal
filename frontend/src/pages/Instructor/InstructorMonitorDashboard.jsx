@@ -1962,7 +1962,7 @@ function ViolationTimelineModal({ session, logs, onClose }) {
             Close
           </button>
         </div>
-        <div className="max-h-[65vh] space-y-2 overflow-auto p-4">
+        <div className="max-h-[65dvh] space-y-2 overflow-auto p-4">
           {!timeline.length && (
             <p className="text-xs text-gray-500">
               No violations recorded for this student in current assessment

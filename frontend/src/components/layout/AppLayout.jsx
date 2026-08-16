@@ -164,7 +164,7 @@ export default function AppLayout({
   );
 
   return (
-    <div className="flex flex-col lg:flex-row h-screen bg-slate-50">
+    <div className="flex flex-col lg:flex-row h-dvh bg-slate-50">
       {/* ─── Mobile top bar ───────────────────────────────────── */}
       <header className="lg:hidden flex items-center justify-between h-14 px-4 bg-white border-b border-gray-200 shrink-0 z-30">
         <button

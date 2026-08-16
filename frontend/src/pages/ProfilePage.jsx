@@ -6,7 +6,7 @@ import {
   ExternalLink, RefreshCw, Trophy,
   CheckCircle, Hash, Briefcase, Users, MapPin,
   PenLine, Save, Trash2,
-  Plus, Check, CalendarDays, Bell, Monitor, LogOut, Settings, ShieldCheck, Brain
+  Plus, Check, Bell, Monitor, LogOut, Settings, ShieldCheck, Brain
 } from 'lucide-react';
 import { useAuth } from '../hooks/useAuth';
 import {
@@ -441,6 +441,11 @@ export default function ProfilePage() {
     const hard = lc?.leetcodeHardSolved ?? 0;
     const rank = lc?.leetcodeGlobalRank;
     const contestRating = lc?.leetcodeContestRating;
+    const totalSubmissions = Number(lc?.leetcodeTotalSubmissions ?? 0);
+    const acceptedSubmissions = Number(lc?.leetcodeAcceptedSubmissions ?? 0);
+    const acceptancePct = totalSubmissions > 0
+      ? Math.round((acceptedSubmissions / totalSubmissions) * 100)
+      : null;
 
     return (
       <div className="bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden h-full">
@@ -515,28 +520,38 @@ export default function ProfilePage() {
             )}
 
             {/* Stats Row */}
-            {(rank || contestRating) && (
-              <div className={`grid gap-3 ${rank && contestRating ? 'grid-cols-2' : 'grid-cols-1'}`}>
-                {rank && (
-                  <div className="bg-gradient-to-br from-orange-50 to-white rounded-xl border border-orange-100 p-3.5">
-                    <p className="text-[10px] uppercase tracking-wider text-gray-500 mb-0.5">Global Rank</p>
-                    <div className="flex items-center gap-1.5">
-                      <Award className="h-4 w-4 text-orange-500" />
-                      <span className="text-lg font-bold text-gray-900">#{rank}</span>
-                    </div>
+            <div className={`grid gap-3 ${rank && contestRating ? 'grid-cols-2' : 'grid-cols-1'}`}>
+              {rank && (
+                <div className="bg-gradient-to-br from-orange-50 to-white rounded-xl border border-orange-100 p-3.5">
+                  <p className="text-[10px] uppercase tracking-wider text-gray-500 mb-0.5">Global Rank</p>
+                  <div className="flex items-center gap-1.5">
+                    <Award className="h-4 w-4 text-orange-500" />
+                    <span className="text-lg font-bold text-gray-900">#{rank}</span>
                   </div>
-                )}
-                {contestRating && (
-                  <div className="bg-gradient-to-br from-purple-50 to-white rounded-xl border border-purple-100 p-3.5">
-                    <p className="text-[10px] uppercase tracking-wider text-gray-500 mb-0.5">Contest Rating</p>
-                    <div className="flex items-center gap-1.5">
-                      <Trophy className="h-4 w-4 text-purple-500" />
-                      <span className="text-lg font-bold text-gray-900">{contestRating}</span>
-                    </div>
+                </div>
+              )}
+              {contestRating && (
+                <div className="bg-gradient-to-br from-purple-50 to-white rounded-xl border border-purple-100 p-3.5">
+                  <p className="text-[10px] uppercase tracking-wider text-gray-500 mb-0.5">Contest Rating</p>
+                  <div className="flex items-center gap-1.5">
+                    <Trophy className="h-4 w-4 text-purple-500" />
+                    <span className="text-lg font-bold text-gray-900">{contestRating}</span>
                   </div>
-                )}
-              </div>
-            )}
+                </div>
+              )}
+              {acceptancePct !== null && (
+                <div className="bg-gradient-to-br from-emerald-50 to-white rounded-xl border border-emerald-100 p-3.5">
+                  <p className="text-[10px] uppercase tracking-wider text-gray-500 mb-0.5">Acceptance Rate</p>
+                  <div className="flex items-center gap-1.5">
+                    <CheckCircle className="h-4 w-4 text-emerald-500" />
+                    <span className="text-lg font-bold text-gray-900">{acceptancePct}%</span>
+                  </div>
+                  <p className="text-[10px] text-gray-400 mt-0.5">
+                    {acceptedSubmissions.toLocaleString()} / {totalSubmissions.toLocaleString()} accepted
+                  </p>
+                </div>
+              )}
+            </div>
 
             {/* 52-Week Submission Heatmap */}
             {lc?.leetcodeSubmissionCalendar && <SubmissionHeatmap calendarJson={lc.leetcodeSubmissionCalendar} />}
@@ -724,9 +739,6 @@ export default function ProfilePage() {
               </div>
             </div>
 
-            {/* Contribution Graph */}
-            {renderContributionGraph(gh)}
-
             {/* Last Updated + Refresh */}
             <div className="flex items-center justify-between pt-3 border-t border-gray-100">
               <span className="text-xs text-gray-400">
@@ -751,82 +763,6 @@ export default function ProfilePage() {
       </div>
     );
   };
-
-  const renderContributionGraph = (gh) => {
-    const activityJson = gh?.githubRecentActivity;
-    if (!activityJson) return null;
-
-    try {
-      const activity = JSON.parse(activityJson);
-      if (!activity?.length) return null;
-
-      // Build day-level counts from events for last ~90 days
-      const dayCounts = {};
-      const now = new Date();
-      activity.forEach(a => {
-        if (a.createdAt) {
-          const d = new Date(a.createdAt).toISOString().slice(0, 10);
-          dayCounts[d] = (dayCounts[d] || 0) + 1;
-        }
-      });
-
-      // Generate last 90 days grid
-      const days = [];
-      const maxCount = Math.max(1, ...Object.values(dayCounts));
-      for (let i = 89; i >= 0; i--) {
-        const d = new Date(now);
-        d.setDate(d.getDate() - i);
-        const key = d.toISOString().slice(0, 10);
-        const count = dayCounts[key] || 0;
-        const level = count === 0 ? 0 : Math.min(4, Math.ceil((count / maxCount) * 4));
-        days.push({ key, count, level });
-      }
-
-      const weeks = [];
-      for (let i = 0; i < days.length; i += 7) {
-        weeks.push(days.slice(i, i + 7));
-      }
-
-      const levelColors = [
-        'bg-gray-100',
-        'bg-emerald-200',
-        'bg-emerald-300',
-        'bg-emerald-400',
-        'bg-emerald-500',
-      ];
-
-      return (
-        <div className="bg-gray-50 rounded-xl p-4">
-          <p className="text-xs font-semibold text-gray-500 mb-3 uppercase tracking-wider">
-            <CalendarDays className="h-3.5 w-3.5 inline mr-1 -mt-0.5" />
-            Activity (Last 90 Days)
-          </p>
-          <div className="overflow-x-auto pb-1">
-            <div className="flex gap-0.5" style={{ minWidth: Math.max(weeks.length * 8, 200) }}>
-              {weeks.map((week, wi) => (
-                <div key={wi} className="flex flex-col gap-0.5">
-                  {week.map(day => (
-                    <div key={day.key}
-                      className={`h-2.5 w-2.5 rounded-sm ${levelColors[day.level]} ${day.count > 0 ? 'hover:ring-1 hover:ring-gray-400' : ''}`}
-                      title={`${day.key}: ${day.count} events`} />
-                  ))}
-                </div>
-              ))}
-            </div>
-          </div>
-          <div className="flex items-center gap-1 mt-2 justify-end">
-            <span className="text-[10px] text-gray-400">Less</span>
-            {levelColors.map((c, i) => (
-              <div key={i} className={`h-2.5 w-2.5 rounded-sm ${c}`} />
-            ))}
-            <span className="text-[10px] text-gray-400">More</span>
-          </div>
-        </div>
-      );
-    } catch { return null; }
-  };
-
-
 
   const renderCodingProfiles = () => (
     <div className="animate-fadeIn">

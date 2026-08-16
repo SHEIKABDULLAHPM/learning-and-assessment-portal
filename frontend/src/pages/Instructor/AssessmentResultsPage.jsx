@@ -85,7 +85,20 @@ export default function AssessmentResultsPage() {
         title="Assessment Results"
         backTo="/instructor/assessments"
         backLabel="Back to Assessments"
-        subtitle={assessment?.title}
+        subtitle={assessment ? (
+          <span className="inline-flex items-center gap-2">
+            <span>{assessment.title}</span>
+            {(assessment?.category?.name || assessment?.type?.name) && (
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 text-[11px] font-semibold rounded-full bg-indigo-50 text-indigo-700 border border-indigo-100">
+                {[assessment?.category?.name, assessment?.type?.name]
+                  .filter(Boolean)
+                  .join(' · ')}
+              </span>
+            )}
+          </span>
+        ) : (
+          assessment?.title
+        )}
         actions={
           <button
             type="button"

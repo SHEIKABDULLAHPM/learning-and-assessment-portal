@@ -11,9 +11,9 @@ An AI-powered online learning and examination platform with real-time proctoring
 
 ## 2. Project Overview
 
-The Learning and Assessment Portal is a full-stack web application designed for educational institutions to deliver online courses, conduct coding assessments, and monitor exams through AI-based proctoring. The platform supports three user roles — **Admin**, **Instructor**, and **Student** — each with distinct responsibilities and access levels.
+The Learning and Assessment Portal is a full-stack web application designed for educational institutions to deliver online courses, conduct coding, MCQ, and Linux assessments, and monitor exams through AI-based proctoring. The platform supports three user roles — **Admin**, **Instructor**, and **Student** — each with distinct responsibilities and access levels.
 
-Students can enroll in courses, learn through structured modules (videos, PDFs, text lessons), take quizzes, and appear for coding assessments in a secure, proctored environment. Instructors manage course content, create assessments, set proctoring policies, and monitor live exam sessions. The Admin oversees the entire system — managing users, assigning courses/assessments to instructors, and controlling enrollments.
+Students can enroll in courses, learn through structured modules (videos, PDFs, text lessons), take quizzes, and appear for **coding, MCQ, or Linux task assessments** in a secure, proctored environment. Instructors manage course content, create assessments (with configurable pass marks, negative marking, and per-attempt question draws), set proctoring policies, and monitor live exam sessions. The Admin oversees the entire system — managing users, assigning courses/assessments to instructors, and controlling enrollments. Lesson completion is persisted server-side, so a student's course progress follows them across devices.
 
 The AI Proctoring Engine continuously analyzes webcam frames and audio to detect suspicious behavior such as multiple faces, phone usage, face mismatch, looking away, and background speech. All violations are logged in real-time and reported to the instructor monitoring dashboard via WebSocket.
 
@@ -32,7 +32,7 @@ Traditional examination systems face several critical challenges:
 | **Coding assessments lack automation** | Manual evaluation is slow and inconsistent |
 | **Scalability issues** | On-premise solutions cannot handle large student volumes at once |
 
-There is a need for a single, unified platform that combines course delivery, automated coding assessments, and AI-powered proctoring with real-time monitoring — all in one place.
+There is a need for a single, unified platform that combines course delivery, automated assessments (coding, MCQ, Linux), and AI-powered proctoring with real-time monitoring — all in one place.
 
 ---
 
@@ -42,7 +42,7 @@ The Learning and Assessment Portal provides an all-in-one solution:
 
 - **Centralized course management** where Admins create courses and assign them to Instructors
 - **Interactive learning** with video, PDF, and text-based lessons organized into modules
-- **Automated coding assessments** with compilation and test case evaluation via JDoodle API
+- **Automated assessments in three formats** — coding (isolated Judge0 compilation + visible/hidden test cases), MCQ (auto-graded with optional negative marking), and Linux task labs (real per-student Docker terminals graded by state-based verifier scripts)
 - **AI-powered proctoring** using computer vision (YOLOv8, MediaPipe, DeepFace/Facenet) to detect cheating in real-time
 - **Live monitoring dashboard** where instructors see all active exam sessions, violations, and student activity
 - **Role-based access control** ensuring each user type has only the permissions they need
@@ -53,7 +53,7 @@ The Learning and Assessment Portal provides an all-in-one solution:
 ## 5. Objectives
 
 1. **Build a secure online examination platform** with real-time AI proctoring
-2. **Automate coding assessment evaluation** using cloud compilation and test cases
+2. **Automate assessment evaluation** — isolated Judge0 compilation + hidden test cases for coding, auto-graded MCQ with optional negative marking, and verifier-script-graded Linux tasks
 3. **Provide structured course delivery** with modular lessons, quizzes, and progress tracking
 4. **Enable live monitoring** of exam sessions with instant violation alerts
 5. **Implement role-based access** with clear separation of Admin, Instructor, and Student responsibilities
@@ -67,11 +67,11 @@ The Learning and Assessment Portal provides an all-in-one solution:
 | Feature | Description |
 |---|---|
 | **Course Management** | Admin creates courses; Instructors manage content (modules, lessons, quizzes) |
-| **Coding Assessments** | Admin creates assessments; Instructors manage questions, slots, and proctoring policy |
+| **Assessments (Coding / MCQ / Linux)** | Admin creates assessments; Instructors manage questions (coding problems, MCQs, Linux tasks), slots, grading, and proctoring policy |
 | **AI Proctoring** | Real-time face verification, object detection, head pose tracking, audio analysis |
 | **Live Monitoring** | Instructor dashboard shows active sessions, violations, and student actions |
 | **Secure Exam Environment** | Fullscreen enforcement, keyboard blocking, tab-switch detection, copy-paste prevention |
-| **Automated Grading** | Code compilation via JDoodle, test case execution, score calculation |
+| **Automated Grading** | Coding compiled/executed on self-hosted Judge0 with hidden test cases; MCQ auto-graded with configurable negative marking; Linux tasks graded by hidden verifier scripts |
 | **Role-Based Access** | Admin, Instructor, and Student each have tailored permissions |
 | **File Upload** | Bulk CSV upload for course content, assessment questions, and practice problems |
 | **Google OAuth Login** | Single sign-on with Google accounts |
@@ -86,9 +86,12 @@ The Learning and Assessment Portal provides an all-in-one solution:
 | **Rejoin Feature** | Instructor can allow students to rejoin terminated sessions; blocked rejoin for critical violations |
 | **Single-Session + Desktop-Only Exam** | In-memory **ActiveSessionRegistry** (userId to epoch) enforces one active session per user; access tokens carry a `sessEpoch` claim; `DesktopOnlyGate` + `useIsDesktop` restrict exam pages to desktop devices |
 | **Threshold Calibration (0.45)** | FaceNet match threshold relaxed 0.70 to 0.45 across engine, backend (`proctoring.identity-confidence-threshold`), and frontend so genuine students are reliably verified; detection recovery ladder keeps identity matching strict |
-| **Randomized Per-Student Questions** | Seeded selection of 1 EASY + 1 MEDIUM question per student; the instructor report only shows the questions each student was actually given |
-| **Assessment Result Settings** | Per-assessment `passMarks` (default 100), `attemptLimit`, `resultVisibility` (IMMEDIATE/MANUAL + publish), `showProctoringInfo`, `showDetailedResult` |
+| **Randomized Per-Student Questions** | Seeded per-student shuffle of question order for MCQ/Linux/mixed assessments (sections stay grouped); coding uses the seeded 1 EASY + 1 MEDIUM draw; the instructor report only shows the questions each student was actually given |
+| **Assessment Result Settings** | Per-assessment `passMarks`, `negativeMarking` (% of a question's marks deducted per wrong MCQ, 0–100), `questionCount` (per-attempt random draw from the whole bank; blank = present every question / legacy coding draw), `attemptLimit`, `resultVisibility` (IMMEDIATE/MANUAL + publish), `showProctoringInfo`, `showDetailedResult` |
 | **Violation Evidence Capture** | Capture-on-violation snapshots the latest webcam + screen frames into `screenshotData` (evidence images shown on the instructor report) |
+| **Server-Persisted Lesson Progress** | `lesson_progress` table (migration V029 + runtime schema guard) + `LessonProgressService`/`Controller`; the course player syncs completion server-side with localStorage as an offline fallback that converges |
+| **Server-Enforced Module Unlock** | Sequential module unlock enforced in the backend (`assertModuleUnlocked` 403 gate + locked-module lesson stripping in `ModuleController`); the player-side lock UI is UX only |
+| **Resizable Linux Workspace** | The Linux exam terminal defaults to ~55% of the pane with a drag handle (25–75%) and auto-re-fit via xterm ResizeObserver |
 | **Deduplicated AI Monitoring** | Consecutive-frame + person-box IoU merging reduce single-frame false-positive violation bursts |
 | **Instructor Assessment Report** | Per-student report with questions + submissions + expected test cases + proctoring violations with evidence |
 
@@ -121,10 +124,11 @@ flowchart TB
 - Auto-graded quizzes with randomized questions
 
 ### 7.2 Assessment Engine Module
-- Coding assessments with multiple questions per exam
+- Three assessment formats: **coding** (Monaco editor + Judge0 execution), **MCQ** (auto-graded options, optional negative marking), and **Linux** (per-student Docker terminal + state-based verifier scripts)
 - Slot-based booking system for scheduling
-- Code compilation via JDoodle API (supports Java, Python, C++, etc.)
-- Hidden test cases for fair evaluation
+- Code compilation via self-hosted **Judge0 CE** (supports Java, Python, C++, etc.)
+- Visible + hidden test cases for fair evaluation; wrong MCQ answers deduct configurable negative marking (percentage floor at 0)
+- Configurable per-attempt question count (seeded random draw per student) and question randomization for all assessment kinds
 - Reattempt and code review workflows
 
 ### 7.3 Proctoring Engine Module
@@ -179,7 +183,7 @@ flowchart TB
 
 ### Student
 - Enroll in courses and access learning materials
-- Take quizzes and coding assessments
+- Take quizzes and coding, MCQ, and Linux assessments
 - Book exam slots
 - Appear for proctored exams with webcam and microphone
 - View results and feedback
@@ -222,6 +226,8 @@ flowchart TB
 | Apache PDFBox | PDF text extraction |
 | Commons CSV | CSV parsing |
 | Google API Client | Google OAuth verification |
+| Judge0 CE client | Isolated code execution (compile + visible/hidden test cases) — self-hosted, replaces external JDoodle |
+| Docker Engine API | Per-student Linux assessment container lifecycle (create/exec/teardown) |
 
 ### AI Proctoring Engine
 | Technology | Purpose |
@@ -356,9 +362,14 @@ flowchart TB
         S6 --> S7[View Available Assessments]
         S7 --> S8[Book Exam Slot]
         S8 --> S9[Attend Proctored Exam]
-        S9 --> S10[Write Code in Monaco Editor]
-        S10 --> S11[Compile & Run via JDoodle]
-        S11 --> S12[Submit Answers]
+        S9 --> S9a{Assessment type?}
+        S9a -->|Coding| S10[Write Code in Monaco Editor]
+        S10 --> S11[Compile & Run via Judge0]
+        S9a -->|MCQ| S10b[Answer MCQ questions]
+        S9a -->|Linux| S10c[Work in Linux terminal + Verify Task]
+        S10 --> S12[Submit Answers]
+        S10b --> S12
+        S10c --> S12
         S12 --> S13[View Assessment Results]
         S13 --> S14[Request Code Review if Eligible]
         S1 --> S15["Profile Management<br/>(Personal Info · Academic Fields ·<br/>Avatar Upload · Password Change)"]
@@ -431,10 +442,15 @@ flowchart TD
     P5C --> P5D[Instructor: Takes Actions if Needed]
 
     Phase5 --> Phase6[Phase 6: Evaluation]
-    Phase6 --> P6A[Student: Writes Code in Monaco Editor]
-    P6A --> P6B[Code Compiled via JDoodle]
+    Phase6 --> P6T{Assessment type?}
+    P6T -->|Coding| P6A[Student: Writes Code in Monaco Editor]
+    P6A --> P6B[Code Compiled via Judge0]
     P6B --> P6C["Test Cases Evaluated (Visible + Hidden)"]
+    P6T -->|MCQ| P6E[Answers auto-graded; wrong = -negativeMarking%]
+    P6T -->|Linux| P6F[Hidden verifier scripts grade container state]
     P6C --> P6D[Score Calculated & Stored]
+    P6E --> P6D
+    P6F --> P6D
 
     Phase6 --> Phase7[Phase 7: Review]
     Phase7 --> P7A[Student: Views Results]
@@ -522,9 +538,14 @@ flowchart TD
     D2 --> D3[View exam guidelines]
     D3 --> D4[Proctoring setup - camera/mic check & face registration]
     D4 --> D5[Take exam - full-screen proctored]
-    D5 --> D5a[Code in Monaco editor]
+    D5 --> D5t{Assessment type?}
+    D5t -->|Coding| D5a[Code in Monaco editor]
     D5a --> D5b[Compile and run code]
+    D5t -->|MCQ| D5e[Select options]
+    D5t -->|Linux| D5f[Work in Linux terminal + Verify Task]
     D5b --> D5c[Submit answers]
+    D5e --> D5c
+    D5f --> D5c
     D5c --> D5d[View results]
     B --> E[Practice]
     E --> E1[Solve coding practice problems]
@@ -559,12 +580,13 @@ Courses are the top-level content container. Each course has:
 Course content can be uploaded via CSV for bulk module/lesson creation.
 
 ### 13.3 Assessment Module
-Assessments are coding exams tied to a course. Key components:
-- **Questions**: Coding problems with descriptions, starter code, difficulty level, and test cases (public + hidden)
-- **Slots**: Date/time slots that students can book
-- **Submissions**: Student code submissions per question with compile/test results
-- **Results**: Aggregated scores, percentages, attempt tracking
-- **Code Review**: Instructors can review and provide feedback on submissions
+Assessments are exams tied to a course, in one of three formats (**CODING**, **MCQ**, **LINUX**). Key components:
+- **Questions**: For coding — problem description, starter code, difficulty (EASY/MEDIUM/HARD), and test cases (visible + hidden); for MCQ — question text, options, correct answer, and marks; for Linux — task description plus a hidden `verification_script` and an optional per-assessment `linuxMarkedSheet` (bundled default if blank)
+- **Per-attempt configuration**: `passMarks`, `negativeMarking` (0–100, % of a question's marks deducted per wrong MCQ, percentage clamped ≥ 0), `questionCount` (random draw of N questions from the whole bank, seeded per student; blank keeps the default: all questions for MCQ/Linux, 1 EASY + 1 MEDIUM for coding), and `questionRandomizationEnabled` (seeded shuffle of question order for MCQ/Linux/mixed with sections kept grouped)
+- **Slots**: Date/time slots that students can book; slot windows enforce start/end (including midnight-wrapping late slots) with capacity and attempt-limit checks
+- **Submissions**: For coding — code per question with compile/test results; for MCQ — answers per question; for Linux — verifier-script results (PASSED/PARTIAL/FAILED) with manual-review fallback (PENDING excluded from the denominator)
+- **Results**: Aggregated scores, percentages (attempt-numbered), attempt tracking, publish gating
+- **Code Review**: Instructors can review and provide feedback on coding submissions
 
 ### 13.4 Proctoring Module
 The proctoring system ensures exam integrity:
@@ -732,23 +754,31 @@ flowchart TD
     G --> H[Student attends exam]
 
     subgraph EXAM["Exam Session"]
-        H1[Guidelines page - Read instructions]
+        H1[Guidelines page - Read instructions + drawn question count]
         H2[Proctoring setup - Camera/mic check, face register]
         H3[Full-screen exam starts - Proctoring begins]
-        H3a[Read question description]
-        H3b[Write code in Monaco Editor]
-        H3c[Compile and Run via JDoodle API]
-        H3d[View output and test case results]
-        H3e[Submit answer]
+        H3a[Read question spec - collapsible input/output/constraints/examples]
+        H3b{Assessment type?}
+        H3b -->|Coding| H3c[Write code in Monaco Editor - Run/Submit via Judge0]
+        H3b -->|MCQ| H3d[Select options - saved per question]
+        H3b -->|Linux| H3e[Work in resizable Docker terminal - Verify Task]
+        H3f[View output and test case results]
+        H3g[Submit answer]
         H1 --> H2 --> H3
-        H3 --> H3a --> H3b --> H3c --> H3d --> H3e
-        H3e --> H4[Finish exam - Exam submitted]
+        H3 --> H3a --> H3b
+        H3c --> H3f
+        H3d --> H3f
+        H3e --> H3f
+        H3f --> H3g
+        H3g --> H4[Finish exam - Exam submitted]
     end
 
     H --> EXAM
     H4 --> I[Backend evaluates]
-    I --> I1[Each test case runs against submitted code]
-    I --> I2[Score = passed test cases / total test cases × 100]
+    I --> I1[Coding: each test case runs against submitted code on Judge0]
+    I --> I1a[MCQ: exact match scoring; wrong = -negativeMarking% of marks]
+    I --> I1b[Linux: hidden verifier scripts auto-grade live container state]
+    I --> I2[Score = passed / total × 100 (percentage clamped >= 0)]
     I --> I3[Hidden test cases not shown during exam]
     I --> I4[Result stored with attempt number]
     I2 --> J[Student views result]
@@ -764,12 +794,12 @@ sequenceDiagram
     participant S as Student
     participant F as Frontend
     participant B as Backend
-    participant JD as JDoodle API
+    participant JD as Judge0 CE API
 
     S->>F: Click Run / Submit
     F->>B: POST /api/assessments/run or /api/assessments/submit
     Note over F,B: Sends code + language + test cases + assessmentId in body
-    B->>JD: Compile + Execute request
+    B->>JD: Compile + Execute submission (isolated container)
     JD-->>B: stdout, stderr, exit code, execution time, memory
     B->>B: Evaluate output against expected test case output
     B-->>F: Return results
@@ -870,6 +900,7 @@ flowchart TD
     SL --> CL["CourseListPage → CoursePlayerPage"]
     CL --> CR["ContentRenderer"]
     CL --> CS["CourseSidebar"]
+    CL --> LP["LessonProgressSync<br/>{server-persisted + localStorage fallback}"]
     CL --> QIP["QuizInProgress / QuizResults"]
     SL --> PP["PracticePage"]
     PP --> PS["ProblemSidebar"]
@@ -881,8 +912,10 @@ flowchart TD
     SL --> PSP["ProctoringSetupPage<br/>{WebcamPreview · Face Registration · quality check}"]
     SL --> SAPG["SecureAssessmentPage"]
     SAPG --> ET["ExamTimer"]
-    SAPG --> AQP["AssessmentQuestionPanel"]
-    SAPG --> CE["CodeEditor Monaco"]
+    SAPG --> AQP["AssessmentQuestionPanel<br/>{LeetCode-style spec, collapsible sections}"]
+    SAPG --> CE["CodeEditor Monaco (coding)"]
+    SAPG --> MCQ["McqAnswerPanel (MCQ)"]
+    SAPG --> LTP["LinuxTerminalPanel<br/>{resizable xterm workspace}"]
     SAPG --> VA["ViolationAlert"]
     SAPG --> OP2["Output panel"]
     SL --> ARPG["AssessmentResultPage"]
@@ -948,10 +981,12 @@ flowchart LR
             AI["ai/"]
             AIG["AiProctoringGateway.java<br/>{Interface}"]
             HAI["HttpAiProctoringGateway.java<br/>{HTTP implementation, retry/fallback, response parsing}"]
-            SVC_CLASSES["* 25+ service classes"]
+            SVC_CLASSES["* 26 service classes"]
             SVC_NEW["CodingProfileService.java<br/>{LeetCode GraphQL · GitHub REST · LinkedIn}"]
             SVC_NEW2["PracticeSubmissionService.java<br/>{Submission lifecycle · scoring}"]
             SVC_NEW3["FrameCacheService.java<br/>{Frame deduplication · caching}"]
+            SVC_NEW4["LessonProgressService.java<br/>{Server-persisted lesson completion}"]
+            SVC_NEW5["Judge0Service.java · LinuxEnvironmentService.java<br/>{Code execution · per-student Linux containers}"]
             UTILS["utils/"]
             JWTU["JwtUtils.java<br/>{JWT generation/validation}"]
             AI --> AIG
@@ -1037,10 +1072,12 @@ flowchart TD
 | `lessons` | Individual lessons | Video/PDF/text content with ordering |
 | `quizzes` | Module quizzes | MCQ assessments within modules |
 | `questions` | Quiz questions | MCQ options and correct answer |
-| `quiz_attempts` | Student quiz results | Scores and attempt tracking |
+| `quizattempts` | Student quiz results | Scores and attempt tracking (table: `quizattempts`) |
 | `course_enrollments` | Student-course links | Enrollment records with completion status |
-| `assessments` | Coding exams | Exam metadata, scheduling, and instructor assignment |
-| `assessment_questions` | Coding problems | Problem descriptions and starter code |
+| `lesson_progress` | Student lesson completion | Server-persisted per (user, lesson) completion with timestamps — the course player's source of truth (localStorage is the offline fallback) |
+| `assessments` | Exams (CODING / MCQ / LINUX) | Exam metadata, type, scheduling, `passMarks`, `negativeMarking`, `questionCount`, `linuxMarkedSheet`, and instructor assignment |
+| `assessment_categories` / `assessment_types` | Exam taxonomy | Categories (e.g. Programming) and types (CODING, MCQ, LINUX) managed by Admin |
+| `assessment_questions` | Exam questions | Coding problems (description, starter code, difficulty, `verification_script`), MCQ items (options + correct answer + marks), or Linux tasks |
 | `assessment_test_cases` | Test cases | Input/output pairs for code evaluation |
 | `assessment_slots` | Exam time slots | Bookable date/time slots per assessment |
 | `assessment_submissions` | Student code submissions | Submitted code and test results per question |
@@ -1055,7 +1092,7 @@ flowchart TD
 | `coding_profiles` | External coding profiles | LeetCode stats (rating, rank, solved, contest), GitHub (repos, followers, contributions, stars, forks, languages, pinned repos), LinkedIn URL |
 | `refresh_tokens` | Auth tokens | JWT refresh token storage and rotation |
 | `audit_events` | Audit log | Before/after snapshots for sensitive operations |
-| `code_executions` | Code compilation history | JDoodle execution results, stdout, stderr |
+| `code_executions` | Code compilation history | Judge0 execution results, stdout, stderr |
 
 ### Key Relationships
 
@@ -1064,6 +1101,7 @@ flowchart TD
 - **Courses → Modules → Lessons/Quizzes**: Cascade delete when course is removed
 - **Courses → Assessments**: One course can have many assessments
 - **Users → CourseEnrollments**: Many-to-many through enrollment table
+- **Users → Lessons → LessonProgress**: One row per (user, lesson), cascade-deleted with the user or lesson
 - **Assessments → ProctoringPolicy**: One-to-one
 - **Assessments → ProctoringSessions**: One assessment has many sessions
 - **ProctoringSessions → ProctoringViolations**: One session has many violations
@@ -1072,6 +1110,8 @@ flowchart TD
 
 - Unique constraints on `course_enrollments(course_id, student_id)`
 - Unique constraints on `users(email)` and `users(authId)`
+- Unique constraint on `lesson_progress(user_id, lesson_id)` — idempotent toggles
+- Unique constraints on `assessment_results(assessment_id, student_id, attempt_number)` and `assessment_submissions(assessment_id, question_id, student_id)` (cross-instance safety nets)
 - Foreign key indexes on all join columns
 
 ---
@@ -1159,11 +1199,11 @@ learning-and-assessment-portal/
 │   ├── Dockerfile
 │   ├── pom.xml
 │   └── src/main/java/com/miniprojects/learnandassessportal/
-│       ├── controller/             # REST API endpoints (12 controllers: +ProfileController)
-│       ├── service/                # Business logic (25+ services: +CodingProfileService, +PracticeSubmissionService)
-│       ├── model/                  # JPA entities (26+ entities: +CodingProfile, +PracticeSubmission, +TestCase)
-│       ├── repository/             # Data access (26+ repositories)
-│       ├── dto/                    # Request/Response DTOs (40+ files: +ProfileResponse, +ProfileUpdateRequest, +ChangePasswordRequest)
+│       ├── controller/             # REST API endpoints (14 controllers: +ProfileController, +LessonProgressController)
+│       ├── service/                # Business logic (26 services: +CodingProfileService, +PracticeSubmissionService, +LessonProgressService, Judge0Service, LinuxEnvironmentService)
+│       ├── model/                  # JPA entities (31 entities: +CodingProfile, +PracticeSubmission, +TestCase, +LessonProgress)
+│       ├── repository/             # Data access (30 repositories)
+│       ├── dto/                    # Request/Response DTOs (40+ files: +ProfileResponse, +ProfileUpdateRequest, +ChangePasswordRequest, +LessonProgressRequest)
 │       ├── config/                 # Security, WebSocket, CORS config
 │       ├── security/               # Permissions, auth policies (+AiIngestFilter, +CachedBodyHttpServletRequest)
 │       └── exception/              # Global error handling
@@ -1224,6 +1264,8 @@ learning-and-assessment-portal/
 | **Method-level** | `@PreAuthorize` with granular permissions (COURSE_CREATE, etc.) |
 | **Ownership checks** | `AuthorizationPolicyService` validates entity ownership |
 | **Permission matrix** | `PermissionService` maps roles to granted authorities |
+| **Server-side module unlock** | Students get 403 on any content read of a module whose predecessor quiz is not passed; locked modules' lessons are stripped from course responses (`assertModuleUnlocked` + `isStudentModuleLocked`) |
+| **Progress ownership** | Lesson progress is always keyed to the JWT user (never a client-supplied userId) and enrollment-gated via `assertCourseAccess` |
 
 ### Data Security
 
@@ -1336,16 +1378,28 @@ learning-and-assessment-portal/
 
 ```mermaid
 flowchart TB
-    subgraph DC["Docker Compose"]
+    subgraph DC["Docker Compose (10 services)"]
         direction TB
-        DB[("mysql<br/>:3307")]
+        DB[("mysql<br/>:3307 (host-bound 127.0.0.1)")]
         BE["backend<br/>:8081"]
+        BE2["backend-2<br/>{dual Spring node}"]
         AI["ai-proctoring<br/>:5000 (internal)"]
         FE["frontend<br/>:3000 (nginx)"]
+        JDB[("judge0-db")]
+        JR["judge0-redis"]
+        JS["judge0-server"]
+        JW["judge0-workers"]
+        LXE["Linux exam envs<br/>{per (assessment, student) Docker containers}"]
 
         DB <--> BE
+        DB <--> BE2
         BE <--> AI
         BE --> FE
+        BE --> JS
+        JS --> JDB
+        JS --> JR
+        JS --> JW
+        BE --> LXE
 
         subgraph OPT["Optional Profiles"]
             CD["caddy<br/>:80/443<br/>{profile: prod}"]
@@ -1380,10 +1434,13 @@ docker compose down -v
 
 | Service | Dockerfile | Base Image | Health Check | Key Port |
 |---|---|---|---|---|
-| `mysql` | Official image | `mysql:8.0` | mysqladmin ping | 3307:3306 |
+| `mysql` | Official image | `mysql:8.0` | mysqladmin ping | 127.0.0.1:3307:3306 |
 | `backend` | Custom | `eclipse-temurin:21-jdk-alpine` | netcat TCP check | 8081:8081 |
+| `backend-2` | Custom | `eclipse-temurin:21-jdk-alpine` | netcat TCP check | 8082/8083 (internal) |
 | `frontend` | Custom | `nginx:stable-alpine` | wget to localhost | 3000:80 |
 | `ai-proctoring-engine` | Custom | `nvidia/cuda:12.1.1-cudnn8-devel-ubuntu22.04` | curl health endpoint | (internal only) |
+| `judge0-db` / `judge0-redis` / `judge0-server` / `judge0-workers` | Judge0 CE | official Judge0 images | TCP checks | (internal only) |
+| Linux exam envs | Dynamic | `linux-assessment-systemd` (created per assessment+student by the backend via the Docker API) | — | (internal) |
 | `nginx-proxy` (profile) | Official | `nginx:1.27-alpine` | — | 80, 443 |
 | `certbot` (profile) | Official | `certbot/certbot` | — | — |
 
@@ -1549,7 +1606,7 @@ docker compose down -v
 | **AI-Powered** | Real-time detection of 12+ violation types using multiple ML models |
 | **Scalable** | Docker-based microservices architecture with independent scaling |
 | **Configurable** | Per-assessment proctoring policies with 30+ settings (AI/Non-AI, webcam/screen toggles) |
-| **Automated** | Auto-graded coding assessments with hidden test cases |
+| **Automated** | Auto-graded assessments (coding via Judge0 + hidden test cases, MCQ with negative marking, Linux verifier scripts) |
 | **Real-Time** | WebSocket-based live monitoring and instant violation alerts |
 | **Secure** | JWT auth, encrypted storage, HMAC verification, AI callback filter, role-based access |
 | **Profile-Rich** | Comprehensive user profiles with academic fields, coding platform integration (LeetCode, GitHub, LinkedIn), and student dashboards |
@@ -1565,14 +1622,14 @@ docker compose down -v
 | Limitation | Description | Potential Fix |
 |---|---|---|
 | **CPU-bound AI** | Without GPU, frame processing is slow (2-3 FPS) | Cloud inference or GPU-equipped server |
-| **No screen recording analysis** | Only webcam is analyzed, not screen content | Add OCR/screen analysis module |
+| **No screen content analysis** | Screen feed is shown to the monitor but its content is not analyzed (no OCR) | Add OCR/screen analysis module |
 | **Single AI engine instance** | Not horizontally scalable for large exams | Add load balancer + multiple AI workers |
 | **No plagiarism detection** | Code submissions not compared against peers | Integrate MOSS or similar tool |
-| **No MCQ assessment type** | Only coding assessments supported | Extend assessment module for MCQs |
-| **No video streaming** | Monitoring shows text data only, not live video | Add WebRTC-based video streaming |
+| **No true real-time video** | Monitor shows cached webcam/screen frames (connected-only, best-effort), not a live WebRTC stream | Add WebRTC/LiveKit streaming (`infra/media/` present) |
 | **Basic notification system** | Only toast notifications, no email/SMS | Add email notification service |
 | **No offline support** | Requires continuous internet connection | PWA offline capabilities |
-| **Language-limited code execution** | JDoodle supports limited languages | Add more compiler APIs |
+| **Judge0 language set bounded** | Judge0 CE ships a fixed compiler allow-list | Extend the Judge0 language allow-list |
+| **Linux env depends on Docker daemon** | Per-student Linux containers need Docker API access; stale-container name conflicts can block startup | Auto-clean stale containers on assignment |
 | **Basic learning analytics** | Student dashboards show summary stats but lack visual charts | Add charts/graphs for progress trends |
 
 ---
@@ -1583,7 +1640,7 @@ docker compose down -v
 
 2. **Plagiarism Detection**: Integrate MOSS (Measure of Software Similarity) or JPlag to compare code submissions
 
-3. **MCQ/Fill-in-the-blank Assessments**: Extend the assessment engine beyond coding to support multiple question types
+3. **Additional question types**: Fill-in-the-blank, essay/diagram questions beyond the current CODING / MCQ / LINUX formats (MCQ and Linux assessments themselves are now implemented)
 
 4. **AI-Based Auto-Scheduling**: Automatically assign assessment slots based on student preferences and availability
 
@@ -1616,7 +1673,7 @@ docker compose down -v
 The Learning and Assessment Portal successfully delivers:
 
 - ✅ **Working online course delivery** with video, PDF, and text lessons organized into structured modules
-- ✅ **Automated coding assessments** with JDoodle compilation, test case evaluation, and instant scoring
+- ✅ **Automated assessments in three formats** — coding (Judge0 compilation + hidden test cases + instant scoring), MCQ (auto-graded with optional negative marking), and Linux task labs (verifier-script grading in per-student containers)
 - ✅ **AI-powered proctoring** detecting phones, multiple persons, face mismatch, looking away, eye closure, and suspicious audio — with configurable AI/Non-AI mode and webcam/screen feed toggles
 - ✅ **Real-time monitoring dashboard** with WebSocket-based violation alerts and instructor intervention capabilities (approve, reject, warn, terminate, override, allow rejoin)
 - ✅ **Role-based access** with Admin creating/assigning/CRUD, Instructors managing owned content, and Students learning/exams
@@ -1625,6 +1682,9 @@ The Learning and Assessment Portal successfully delivers:
 - ✅ **AI identity verification** with face quality gating (brightness + sharpness), DeepFace Facenet registration, and continuous cosine-similarity verification
 - ✅ **Secure exam environment** with fullscreen enforcement, keyboard blocking, tab-switch detection, copy-paste prevention, and identity verification
 - ✅ **Practice submission system** with persistent attempt tracking, test case evaluation, and status/score computation
+- ✅ **Server-persisted lesson progress** (V029 + schema guard) with localStorage offline fallback — progress follows the student across devices
+- ✅ **Server-enforced sequential module unlock** — students cannot read/take locked modules' content by URL
+- ✅ **Per-attempt question configuration** — negative marking, question count, and seeded per-student randomization across all assessment kinds
 - ✅ **Instructor rejoin feature** allowing selective unblocking of terminated sessions for legitimate reconnections
 - ✅ **Docker deployment** with four containers (frontend, backend, database, AI engine) that start in a single command
 - ✅ **Scalable architecture** with independent services communicating via REST and WebSocket
@@ -1635,4 +1695,4 @@ The platform serves as a production-ready solution for educational institutions 
 
 ---
 
-*Document generated in July 2026*
+*Document generated in July 2026 · updated August 2026 (CODING/MCQ/LINUX assessment types, Judge0 code execution, negative marking + per-attempt question draw, resizable Linux workspace, server-persisted lesson progress, server-side module unlock, 10-service Docker topology)*

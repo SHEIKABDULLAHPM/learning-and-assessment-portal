@@ -48,8 +48,9 @@ const MODE_CONFIG = {
       'Upload multiple-choice questions with up to five options and an optional code snippet.',
     requirements: [
       'Question and Answer are required; Code is optional.',
-      'Answer must exactly match one of the options.',
-      'At least two options are required.',
+      'Options 1-4 are required; Option 5 may be left empty when not needed.',
+      'Answer accepts "Option 1"-"Option 5", "1"-"5", "A"-"E", or the exact option text.',
+      'Duplicate question texts are imported as-is — every CSV row becomes a question.',
     ],
   },
   linux: {

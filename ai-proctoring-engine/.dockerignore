@@ -12,3 +12,7 @@ Dockerfile
 venv/
 .venv/
 *.egg-info/
+# Git LFS pointer for facenet_weights.h5 — never bake the 133-byte stub into
+# the image (it would clobber the real ~88MB weights). Weights are provisioned
+# at runtime into the mounted /app/models volume.
+models/

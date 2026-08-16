@@ -1,9 +1,11 @@
 package com.miniprojects.learnandassessportal.security;
 
+import com.miniprojects.learnandassessportal.model.User;
+import com.miniprojects.learnandassessportal.repository.UserRepository;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.security.SecureRandom;
-import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Enforces single-session login by tracking a per-user "session epoch".
@@ -15,35 +17,53 @@ import java.util.concurrent.ConcurrentHashMap;
  * previous session's access tokens are immediately rejected by
  * {@link com.miniprojects.learnandassessportal.config.JwtAuthenticationFilter}.
  *
- * The map is intentionally in-memory (single backend instance). After a backend
- * restart the map is empty and enforcement is paused until the next login mints a
- * fresh epoch.
+ * The epoch is persisted on the user row (users.session_epoch) so enforcement is
+ * identical on every backend instance. An in-memory map would let a token minted
+ * on instance A be judged "stale" by instance B (which never saw the mint),
+ * randomly logging students out once traffic is load-balanced / failed over —
+ * breaking assessment sessions mid-exam. With the DB as the single source of
+ * truth, all instances agree on the current epoch at all times.
+ *
+ * A user with no epoch yet (never logged in on this deployment / row null) is
+ * treated as valid so enforcement is never stricter than the data supports.
  */
 @Component
 public class ActiveSessionRegistry {
 
-    private final ConcurrentHashMap<Long, Long> epochByUser = new ConcurrentHashMap<>();
+    private final UserRepository userRepository;
     private final SecureRandom random = new SecureRandom();
+
+    public ActiveSessionRegistry(UserRepository userRepository) {
+        this.userRepository = userRepository;
+    }
 
     /**
      * Mints a fresh epoch for the user, replacing any previous one. Returns the new epoch.
      */
+    @Transactional
     public long mint(Long userId) {
         long epoch = Math.abs(random.nextLong());
         if (epoch == 0L) {
             epoch = 1L;
         }
-        epochByUser.put(userId, epoch);
+        Integer id = userId == null ? null : userId.intValue();
+        if (id != null) {
+            final long newEpoch = epoch;
+            userRepository.findById(id).ifPresent(user -> {
+                user.setSessionEpoch(newEpoch);
+                userRepository.save(user);
+            });
+        }
         return epoch;
     }
 
     /**
      * Reuses the user's current epoch (for a refresh rotation). If none has been minted
-     * yet (e.g. backend restarted before the user logged in again), a fresh epoch is
-     * minted.
+     * yet (e.g. backend restarted before the user logged in again), a fresh epoch is minted.
      */
+    @Transactional
     public long reuseOrMint(Long userId) {
-        Long epoch = epochByUser.get(userId);
+        Long epoch = readEpoch(userId);
         if (epoch != null) {
             return epoch;
         }
@@ -52,14 +72,14 @@ public class ActiveSessionRegistry {
 
     /**
      * @return {@code true} if the token's epoch matches the user's active epoch, or if the
-     *         registry holds no entry (no login yet / backend restarted) so enforcement is
-     *         temporarily suspended.
+     *         user has no persisted epoch (no login yet) so enforcement is suspended.
      */
+    @Transactional(readOnly = true)
     public boolean isValid(Long userId, Long epoch) {
         if (userId == null || epoch == null) {
             return true;
         }
-        Long active = epochByUser.get(userId);
+        Long active = readEpoch(userId);
         if (active == null) {
             return true;
         }
@@ -67,9 +87,23 @@ public class ActiveSessionRegistry {
     }
 
     /** Clears the stored epoch for a user (e.g. deliberate logout). */
+    @Transactional
     public void clear(Long userId) {
-        if (userId != null) {
-            epochByUser.remove(userId);
+        Integer id = userId == null ? null : userId.intValue();
+        if (id != null) {
+            userRepository.findById(id).ifPresent(user -> {
+                user.setSessionEpoch(null);
+                userRepository.save(user);
+            });
         }
+    }
+
+    private Long readEpoch(Long userId) {
+        if (userId == null) {
+            return null;
+        }
+        return userRepository.findById(userId.intValue())
+                .map(User::getSessionEpoch)
+                .orElse(null);
     }
 }

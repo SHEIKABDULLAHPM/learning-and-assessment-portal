@@ -1,4 +1,8 @@
 import api from '../../lib/axios';
+import {
+  buildAssessmentRules,
+  defaultPolicy as DEFAULT_PROCTORING_POLICY,
+} from '../proctoring/proctoringPolicy';
 
 // ─── Assessment CRUD ──────────────────────────────────────────
 
@@ -92,6 +96,11 @@ export const deleteQuestion = async (questionId) => {
 };
 
 export const deleteAssessmentQuestion = deleteQuestion;
+
+export const deleteAllAssessmentQuestions = async (assessmentId) => {
+  const response = await api.delete(`/assessments/${assessmentId}/questions`);
+  return response.data;
+};
 
 export const updateAssessmentQuestion = async (questionId, question) => {
   const response = await api.put(`/assessments/questions/${questionId}`, question);
@@ -415,6 +424,7 @@ export const SLOT_STATUS = {
   CONFIRMED: { label: 'Confirmed', color: 'text-green-600', bg: 'bg-green-100' },
   IN_PROGRESS: { label: 'In Progress', color: 'text-yellow-600', bg: 'bg-yellow-100' },
   COMPLETED: { label: 'Completed', color: 'text-gray-600', bg: 'bg-gray-100' },
+  EXPIRED: { label: 'Expired', color: 'text-orange-600', bg: 'bg-orange-100' },
   CANCELLED: { label: 'Cancelled', color: 'text-red-600', bg: 'bg-red-100' },
 };
 
@@ -428,10 +438,17 @@ export const DIFFICULTY_BADGE = {
  * Builds the assessment guideline list dynamically from the assessment's type
  * and its proctoring policy, so students only see rules that actually apply
  * (e.g. no "camera is monitored" line for an assessment with webcam monitoring
- * turned off). Falls back to a safe baseline when the policy is unavailable.
+ * turned off, and no AI rules for a non-AI assessment). Falls back to the
+ * application's default policy when the policy is unavailable.
  */
 export function buildAssessmentGuidelines(assessment, policy = null) {
-  const p = policy || assessment?.proctoringPolicy || {};
+  // Merge the raw policy over the application defaults so a missing property
+  // never accidentally flips a rule on or off (true → show, false → hide,
+  // undefined/null → default policy).
+  const p = {
+    ...DEFAULT_PROCTORING_POLICY,
+    ...(policy || assessment?.proctoringPolicy || {}),
+  };
   const cat = (assessment?.category?.name || '').toLowerCase();
   const type = (assessment?.type?.name || '').toLowerCase();
   const isMcq =
@@ -443,84 +460,42 @@ export function buildAssessmentGuidelines(assessment, policy = null) {
 
   const guidelines = [
     {
-      icon: '⏱️',
-      text: `The assessment is timed at ${assessment?.durationMinutes ?? 'the configured'} minutes. The timer starts once you begin and the exam auto-submits when time expires.`,
+      icon: 'timer',
+      text: `Timed at ${assessment?.durationMinutes ?? 'the configured'} minutes — auto-submits when time expires.`,
     },
   ];
 
   if (isMcq) {
     guidelines.push({
-      icon: '☑️',
-      text: 'Select the best answer for each question. Questions marked "Multiple Answer" allow more than one selection.',
+      icon: 'check',
+      text: 'Select the best answer. Questions marked "Multiple Answer" accept more than one.',
     });
   } else if (isLinux) {
     guidelines.push({
-      icon: '💻',
-      text: 'Complete each task in the Linux terminal workspace. Tasks are auto-graded from the actual state of your environment.',
+      icon: 'terminal',
+      text: 'Complete each task in the Linux terminal. Tasks are graded from the live state of your environment.',
     });
   } else {
     guidelines.push({
-      icon: '🧩',
-      text: 'Write your solution in the code editor. Use Run to test against the sample inputs before submitting.',
+      icon: 'code',
+      text: 'Write your solution in the editor and run it against the sample inputs before submitting.',
     });
   }
 
-  const flag = (value, defaultsTo = false) => (p[value] ?? defaultsTo) === true;
+  // Question-flow / delivery rules (shared across AI and non-AI proctoring).
+  if (p.oneQuestionAtATimeMode) {
+    guidelines.push({ icon: 'arrow-right', text: 'Questions appear one at a time — save your answer before moving on.' });
+  }
+  if (p.noBackNavigationEnabled) {
+    guidelines.push({ icon: 'ban', text: 'You cannot return to previously answered questions.' });
+  }
+  if (!isMcq && p.hiddenTestCasesEnabled) {
+    guidelines.push({ icon: 'flask', text: 'Some questions are graded against hidden test cases too.' });
+  }
 
-  if (flag('tabSwitchDetectionEnabled', true)) {
-    guidelines.push({ icon: '🖥️', text: 'Do not switch browser tabs during the assessment. Tab switching is monitored and flagged.' });
-  }
-  if (!flag('copyPasteAllowed')) {
-    guidelines.push({ icon: '📋', text: 'Copy and paste is disabled throughout the exam.' });
-  }
-  if (flag('screenMonitoring', true)) {
-    guidelines.push({ icon: '👁️', text: 'Screen activity is continuously monitored.' });
-  }
-  if (flag('webcamMonitoring', true)) {
-    guidelines.push({
-      icon: '📷',
-      text: `Camera monitoring is enabled during the assessment${flag('webcamRequired', true) ? '. A working webcam is required' : ''}.`,
-    });
-  }
-  if (flag('audioMonitoring', true)) {
-    guidelines.push({ icon: '🎙️', text: 'Audio is monitored during the assessment.' });
-  }
-  if (flag('identityVerification', true) || flag('continuousIdentityVerification', true)) {
-    guidelines.push({ icon: '🪪', text: 'Your identity is verified against your profile photo before and continuously during the exam.' });
-  }
-  if (flag('multipleFaceDetection', true)) {
-    guidelines.push({ icon: '👥', text: 'Only one person may appear in the camera frame at any time.' });
-  }
-  if (flag('mobilePhoneDetection', true) || flag('prohibitedObjectDetection', true)) {
-    guidelines.push({ icon: '📵', text: 'Use of mobile phones, books, notes or other unauthorized materials is monitored and flagged.' });
-  }
-  if (flag('fullscreenRequired', true)) {
-    guidelines.push({ icon: '🔒', text: 'The exam runs in full-screen mode. Exiting fullscreen is flagged.' });
-  }
-  if (flag('rightClickDisabled', true)) {
-    guidelines.push({ icon: '🖱️', text: 'Right-click is disabled during the assessment.' });
-  }
-  if (flag('keyboardBlockingEnabled', true)) {
-    guidelines.push({ icon: '⌨️', text: 'Keyboard shortcuts are restricted during the exam.' });
-  }
-  if (flag('textSelectionDisabled', true)) {
-    guidelines.push({ icon: '✂️', text: 'Text selection is disabled during the assessment.' });
-  }
-  if (flag('singleDeviceLogin', true)) {
-    guidelines.push({ icon: '📱', text: 'Only one device/session is allowed at a time for this assessment.' });
-  }
-  if (flag('oneQuestionAtATimeMode')) {
-    guidelines.push({ icon: '➡️', text: 'Questions are shown one at a time. You must save your answer before moving to the next question.' });
-  }
-  if (flag('noBackNavigationEnabled')) {
-    guidelines.push({ icon: '🚫', text: 'You cannot navigate back to previously answered questions.' });
-  }
-  if (flag('disconnectAutoSubmit', true)) {
-    guidelines.push({ icon: '⚠️', text: 'If your connection drops, your work so far is auto-submitted.' });
-  }
-  if (!isMcq && flag('hiddenTestCasesEnabled', true)) {
-    guidelines.push({ icon: '🧪', text: 'Some questions are graded against hidden test cases in addition to the visible ones.' });
-  }
+  // Proctoring / security / media rules — built from the actual policy
+  // configuration (AI rules only when AI proctoring is enabled).
+  guidelines.push(...buildAssessmentRules(policy || assessment?.proctoringPolicy));
 
   return guidelines;
 }

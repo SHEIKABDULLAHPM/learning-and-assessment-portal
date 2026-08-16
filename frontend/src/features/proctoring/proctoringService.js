@@ -106,6 +106,7 @@ export const analyzeAudio = async (
   audioBase64,
   chunkId,
   clientTimestamp,
+  sampleRate = 16000,
 ) => {
   const response = await api.post(
     `/proctoring/sessions/${sessionId}/analyze-audio`,
@@ -113,6 +114,7 @@ export const analyzeAudio = async (
       audioBase64,
       chunkId,
       clientTimestamp: String(clientTimestamp),
+      sampleRate: Number(sampleRate) || 16000,
     },
     {
       headers: { "X-Session-Token": sessionToken },

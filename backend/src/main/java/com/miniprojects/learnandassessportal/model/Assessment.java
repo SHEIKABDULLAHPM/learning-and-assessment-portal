@@ -39,12 +39,17 @@ public class Assessment {
     @JsonIgnoreProperties({"passwordHash", "accountStatus", "createdAt"})
     private User instructor;
 
-    @ManyToOne(fetch = FetchType.LAZY)
+    // EAGER (default ManyToOne): category/type are tiny reference rows and are read
+    // by determineAssessmentKind during finish/auto-submit. The @Async auto-submit
+    // path runs off the servlet thread where open-session-in-view does not apply, so
+    // LAZY here surfaced LazyInitializationException and silently dropped every
+    // inactivity-timeout result ("Async auto-submit failed ... no session").
+    @ManyToOne
     @JoinColumn(name = "category_id")
     @JsonIgnoreProperties({"types"})
     private AssessmentCategory category;
 
-    @ManyToOne(fetch = FetchType.LAZY)
+    @ManyToOne
     @JoinColumn(name = "type_id")
     @JsonIgnoreProperties({"category"})
     private AssessmentType type;

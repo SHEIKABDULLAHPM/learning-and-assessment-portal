@@ -367,6 +367,11 @@ export default function useProctoring({
       analyser.fftSize = 2048;
       source.connect(analyser);
       audioContextRef.current = audioContext;
+      // The engine's speech-spectrum logic (voice band, entropy) is calibrated
+      // per sample rate. Browsers capture at the hardware rate (usually 44.1/48
+      // kHz), so the true rate must travel with the PCM chunk — analyzing it as
+      // a fixed 16 kHz stream would misplace every frequency bin.
+      const sampleRate = audioContext.sampleRate || 16000;
       const buffer = new Float32Array(analyser.fftSize);
       audioIntervalRef.current = setInterval(async () => {
         if (audioInFlightRef.current) return;
@@ -384,7 +389,14 @@ export default function useProctoring({
         const audioBase64 = btoa(binary);
         audioInFlightRef.current = true;
         try {
-          const result = await analyzeAudio(sid, token, audioBase64, `audio-${Date.now()}`, Date.now());
+          const result = await analyzeAudio(
+            sid,
+            token,
+            audioBase64,
+            `audio-${Date.now()}`,
+            Date.now(),
+            sampleRate,
+          );
           (result?.violations || []).forEach((v) => {
             emitViolation(
               v.violationType || v.violation || 'UNKNOWN_AUDIO_VIOLATION',

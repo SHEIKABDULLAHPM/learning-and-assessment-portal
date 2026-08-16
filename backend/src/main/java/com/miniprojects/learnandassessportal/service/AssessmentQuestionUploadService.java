@@ -40,6 +40,13 @@ import java.util.regex.Pattern;
  * MCQ (8 columns):
  *   Question, Code (optional), Option 1 .. Option 5, Answer
  *
+ *   - Question and Answer are required; Code is optional.
+ *   - Options 1-4 are required; Option 5 may be left empty when not needed.
+ *   - Answer accepts "Option 1"-"Option 5", "1"-"5", "A"-"E", or the exact
+ *     option text (case-insensitive).
+ *   - Duplicate question texts are imported as-is (each CSV row always produces
+ *     a question); de-duplicating the source sheet is up to the instructor.
+ *
  * Linux (4 columns):
  *   Title (Required), Description, Difficulty (Easy/medium/Hard), Marks (Number)
  */
@@ -379,7 +386,12 @@ public class AssessmentQuestionUploadService {
     private Map<String, String> resolveHeaders(List<String> actualHeaders, List<String> requiredHeaders) {
         Map<String, String> resolved = new LinkedHashMap<>();
         for (String actual : actualHeaders) {
-            String normalized = actual.toLowerCase().replaceAll("\\s+", " ").trim();
+            // Strip a UTF-8 BOM and collapse whitespace so Excel/Sheets exports
+            // (which often prefix the first column with \uFEFF) map cleanly.
+            String normalized = actual.toLowerCase()
+                    .replace("\uFEFF", "")
+                    .replaceAll("\\s+", " ")
+                    .trim();
             String stripped = normalized.replaceAll("\\s*\\([^)]*\\)\\s*$", "").trim();
             String key = requiredHeaders.contains(normalized) ? normalized
                     : (requiredHeaders.contains(stripped) ? stripped : null);
@@ -423,6 +435,13 @@ public class AssessmentQuestionUploadService {
      * Processes an MCQ row: question text, optional code snippet, up to five options and
      * the answer. Options are stored as optionsJson; no test cases are created.
      * Difficulty is not part of the MCQ CSV format and defaults to MEDIUM.
+     *
+     * Validation follows the documented format:
+     *  - Question and Answer are required; Code is optional.
+     *  - Options 1-4 are required; Option 5 may be left empty when not needed.
+     *  - Answer accepts "Option 1"-"Option 5", "1"-"5", "A"-"E", or the exact
+     *    option text (case-insensitive).
+     *  - Duplicate question texts are imported as-is (no duplicate rejection).
      */
     private void processMcqRow(CSVRecord record, Map<String, String> headerMap,
                                Assessment assessment, int rowNum) {
@@ -432,23 +451,24 @@ public class AssessmentQuestionUploadService {
         }
 
         List<String> options = new ArrayList<>();
-        for (int i = 1; i <= 5; i++) {
+        for (int i = 1; i <= 4; i++) {
             String option = getField(record, headerMap, "option " + i);
-            if (!option.isEmpty()) {
-                options.add(option);
+            if (option.isEmpty()) {
+                throw new IllegalArgumentException(
+                        "Option " + i + " is empty. Options 1-4 are required; only Option 5 may be left empty.");
             }
+            options.add(option);
         }
-        if (options.size() < 2) {
-            throw new IllegalArgumentException("At least two options are required");
+        String option5 = getField(record, headerMap, "option 5");
+        if (!option5.isEmpty()) {
+            options.add(option5);
         }
 
-        String correctAnswer = getField(record, headerMap, "answer");
-        if (correctAnswer.isEmpty()) {
+        String answer = getField(record, headerMap, "answer");
+        if (answer.isEmpty()) {
             throw new IllegalArgumentException("Answer is empty");
         }
-        if (!options.contains(correctAnswer)) {
-            throw new IllegalArgumentException("Answer must match one of the options");
-        }
+        String correctAnswer = resolveMcqAnswer(answer, options);
 
         String code = getField(record, headerMap, "code");
 
@@ -470,6 +490,50 @@ public class AssessmentQuestionUploadService {
                 .build();
 
         questionRepository.save(question);
+    }
+
+    /**
+     * Resolves the Answer cell to the option text it refers to.
+     *
+     * Accepts (case-insensitive, tolerant of punctuation/spacing):
+     *  - "Option 1".."Option 5" (the documented format)
+     *  - "1".."5"
+     *  - "A".."E"
+     *  - the exact option text (fallback, matching the sample sheets)
+     *
+     * Index-style answers always resolve to the N-th option; exact-text matching
+     * is only a fallback so an option literally named "Option 1" is unambiguous.
+     * The stored correctAnswer is the option's exact text, which is what the
+     * student answer panel and the scorer compare against.
+     */
+    private String resolveMcqAnswer(String answer, List<String> options) {
+        String compact = answer.toLowerCase().replaceAll("[^a-z0-9]", "");
+
+        int index = -1;
+        if (compact.matches("option([1-5])")) {
+            index = Integer.parseInt(compact.substring("option".length()));
+        } else if (compact.matches("[1-5]")) {
+            index = Integer.parseInt(compact);
+        } else if (compact.matches("[a-e]")) {
+            index = compact.charAt(0) - 'a' + 1;
+        }
+
+        if (index != -1) {
+            if (index > options.size()) {
+                throw new IllegalArgumentException(
+                        "Answer '" + answer + "' references Option " + index
+                                + ", but only " + options.size() + " option(s) were provided");
+            }
+            return options.get(index - 1);
+        }
+
+        for (String option : options) {
+            if (option.equalsIgnoreCase(answer.trim())) {
+                return option;
+            }
+        }
+        throw new IllegalArgumentException(
+                "Invalid answer '" + answer + "'. Expected 'Option 1'-'Option 5', '1'-'5', 'A'-'E', or the exact option text.");
     }
 
     /**

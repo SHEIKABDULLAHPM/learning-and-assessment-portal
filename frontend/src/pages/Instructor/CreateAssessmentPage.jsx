@@ -4,8 +4,9 @@ import { useQuery, useMutation } from '@tanstack/react-query';
 import {
   PlusCircle, Trash2, ChevronDown, ChevronUp,
   Calendar, Clock, MapPin, Users, Save, Code2,
-  Layers, GitBranch, Monitor
+  Layers, GitBranch, Monitor, FileText
 } from 'lucide-react';
+import CodeEditorField from '../../components/editor/CodeEditorField';
 import {
   createAssessment,
   getEnabledAssessmentCategories,
@@ -75,6 +76,14 @@ export default function CreateAssessmentPage() {
   ]);
 
   const [expandedQ, setExpandedQ] = useState(0);
+  // Per-option edit mode ("text" | "code") for MCQ options that contain code.
+  // Keyed by `${questionIndex}:${optionIndex}`.
+  const [optionModes, setOptionModes] = useState({});
+
+  const toggleOptionMode = (qIdx, optIdx) => {
+    const key = `${qIdx}:${optIdx}`;
+    setOptionModes((prev) => ({ ...prev, [key]: prev[key] === 'code' ? 'text' : 'code' }));
+  };
 
   const { data: courses = [], isLoading: loadingCourses } = useQuery({
     queryKey: ['instructor-courses'],
@@ -243,6 +252,7 @@ export default function CreateAssessmentPage() {
           options,
           correctAnswer: q.correctAnswer || '',
           multipleAnswer: !!q.multipleAnswer,
+          starterCode: q.starterCode || '',
         };
       }
       if (formatKind === 'linux') {
@@ -616,15 +626,25 @@ export default function CreateAssessmentPage() {
                     </div>
                   </div>
 
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-1">Description *</label>
-                    <textarea
+                  {formatKind === 'mcq' ? (
+                    <CodeEditorField
+                      label="Description *"
                       value={q.description}
-                      onChange={(e) => updateQuestion(qIdx, 'description', e.target.value)}
-                      className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-500 focus:border-transparent h-24 resize-none"
-                      placeholder="Describe the problem..."
+                      onChange={(v) => updateQuestion(qIdx, 'description', v)}
+                      rows={4}
+                      placeholder="Describe the problem. Use Code mode for questions that involve code snippets."
                     />
-                  </div>
+                  ) : (
+                    <div>
+                      <label className="block text-sm font-medium text-gray-700 mb-1">Description *</label>
+                      <textarea
+                        value={q.description}
+                        onChange={(e) => updateQuestion(qIdx, 'description', e.target.value)}
+                        className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-500 focus:border-transparent h-24 resize-none"
+                        placeholder="Describe the problem..."
+                      />
+                    </div>
+                  )}
 
                   {formatKind === 'mcq' && (
                     <>
@@ -642,24 +662,56 @@ export default function CreateAssessmentPage() {
                           </label>
                         </div>
                         <div className="space-y-2">
-                          {(q.options || []).map((opt, optIdx) => (
-                            <div key={optIdx} className="flex items-center gap-2">
-                              <span className="text-xs font-bold text-gray-400 w-5">
-                                {String.fromCharCode(65 + optIdx)}.
-                              </span>
-                              <input
-                                type="text"
-                                value={opt}
-                                onChange={(e) => {
-                                  const options = [...q.options];
-                                  options[optIdx] = e.target.value;
-                                  updateQuestion(qIdx, 'options', options);
-                                }}
-                                className="flex-1 border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
-                                placeholder={`Option ${optIdx + 1}`}
-                              />
-                            </div>
-                          ))}
+                          {(q.options || []).map((opt, optIdx) => {
+                            const isCodeOption = optionModes[`${qIdx}:${optIdx}`] === 'code';
+                            return (
+                              <div
+                                key={optIdx}
+                                className={`flex gap-2 ${isCodeOption ? 'items-start' : 'items-center'}`}
+                              >
+                                <span className={`text-xs font-bold text-gray-400 w-5 shrink-0 ${isCodeOption ? 'pt-2.5' : ''}`}>
+                                  {String.fromCharCode(65 + optIdx)}.
+                                </span>
+                                <div className="flex-1 min-w-0">
+                                  {isCodeOption ? (
+                                    <CodeEditorField
+                                      value={opt}
+                                      onChange={(v) => {
+                                        const options = [...q.options];
+                                        options[optIdx] = v;
+                                        updateQuestion(qIdx, 'options', options);
+                                      }}
+                                      placeholder={`Option ${optIdx + 1}`}
+                                      showModeToggle={false}
+                                      mode="code"
+                                      minHeight={110}
+                                      compact
+                                    />
+                                  ) : (
+                                    <input
+                                      type="text"
+                                      value={opt}
+                                      onChange={(e) => {
+                                        const options = [...q.options];
+                                        options[optIdx] = e.target.value;
+                                        updateQuestion(qIdx, 'options', options);
+                                      }}
+                                      className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
+                                      placeholder={`Option ${optIdx + 1}`}
+                                    />
+                                  )}
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => toggleOptionMode(qIdx, optIdx)}
+                                  className={`p-1.5 rounded-lg transition-colors shrink-0 ${isCodeOption ? 'text-indigo-600 bg-indigo-50' : 'text-gray-400 hover:text-indigo-600 hover:bg-indigo-50'}`}
+                                  title={isCodeOption ? 'Switch to plain text' : 'Edit as code snippet'}
+                                >
+                                  {isCodeOption ? <FileText className="h-4 w-4" /> : <Code2 className="h-4 w-4" />}
+                                </button>
+                              </div>
+                            );
+                          })}
                         </div>
                       </div>
                       <div>
@@ -677,6 +729,23 @@ export default function CreateAssessmentPage() {
                               <option key={option} value={option}>{option}</option>
                             ))}
                         </select>
+                      </div>
+                      <div>
+                        <label className="block text-sm font-medium text-gray-700 mb-1">
+                          Code <span className="font-normal text-gray-400">(optional)</span>
+                        </label>
+                        <CodeEditorField
+                          value={q.starterCode}
+                          onChange={(v) => updateQuestion(qIdx, 'starterCode', v)}
+                          placeholder="Optional code snippet shown with the question"
+                          mode="code"
+                          showModeToggle={false}
+                          minHeight={110}
+                          compact
+                        />
+                        <p className="text-xs text-gray-400 mt-1">
+                          Shown to students as a code block under the question (e.g. code to analyze).
+                        </p>
                       </div>
                     </>
                   )}
