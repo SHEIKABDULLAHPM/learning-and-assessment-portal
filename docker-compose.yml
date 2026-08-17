@@ -230,7 +230,7 @@ services:
       SECRET_KEY: ${AI_SECRET_KEY:?AI_SECRET_KEY is required}
       YOLO_CONFIDENCE: ${YOLO_CONFIDENCE:-0.30}
       YOLO_MODEL: yolov8n.pt
-      YOLO_DEVICE: cuda:0
+      YOLO_DEVICE: ${YOLO_DEVICE:-cuda:0}
       YOLO_USE_FP16: ${YOLO_USE_FP16:-true}
       YOLO_IMGSZ: ${YOLO_IMGSZ:-640}
       FRAME_SKIP: ${FRAME_SKIP:-2}

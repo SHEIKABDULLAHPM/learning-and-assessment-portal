@@ -3,6 +3,9 @@
 **/.env
 !.env.example
 
+# Freebuff desktop app local state (SQLite DBs) — never commit machine-local state
+.freebuff/
+
 # Plaintext session/auth tokens that must never be committed
 *cookies*.txt
 *cookies*_*.txt
