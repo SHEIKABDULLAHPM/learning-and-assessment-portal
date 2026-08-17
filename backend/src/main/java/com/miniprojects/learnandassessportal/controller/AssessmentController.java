@@ -63,8 +63,7 @@ public class AssessmentController {
         if (user == null || user.getRole() == User.Role.ADMIN) {
             return allEnabled;
         }
-        List<Long> assignedTypeIds = instructorTypeAssignmentRepository.findByUser_UserId(user.getUserId())
-                .stream().map(a -> a.getType().getTypeId()).collect(java.util.stream.Collectors.toList());
+        List<Long> assignedTypeIds = instructorTypeAssignmentRepository.findAssignedTypeIdsByUserId(user.getUserId());
         if (assignedTypeIds.isEmpty()) {
             return java.util.Collections.emptyList();
         }
@@ -88,8 +87,7 @@ public class AssessmentController {
         if (user == null || user.getRole() == User.Role.ADMIN) {
             return allTypes;
         }
-        List<Long> assignedTypeIds = instructorTypeAssignmentRepository.findByUser_UserId(user.getUserId())
-                .stream().map(a -> a.getType().getTypeId()).collect(java.util.stream.Collectors.toList());
+        List<Long> assignedTypeIds = instructorTypeAssignmentRepository.findAssignedTypeIdsByUserId(user.getUserId());
         if (assignedTypeIds.isEmpty()) {
             return java.util.Collections.emptyList();
         }
@@ -325,6 +323,31 @@ public class AssessmentController {
         }
     }
 
+    /**
+     * Validates and previews a CSV upload WITHOUT importing — every row is shown
+     * with its status (OK / ERROR + message) so the instructor can fix the sheet
+     * before confirming the real import.
+     */
+    @PostMapping("/{assessmentId}/questions/upload-csv/preview")
+    public ResponseEntity<?> previewQuestionsCsv(
+            @PathVariable Long assessmentId,
+            @RequestParam("file") MultipartFile file,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        if (userDetails == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        }
+        try {
+            Map<String, Object> result = assessmentQuestionUploadService.previewUpload(
+                    assessmentId, file, userDetails.getUsername());
+            return ResponseEntity.ok(result);
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(Map.of("error", e.getMessage()));
+        } catch (Exception e) {
+            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
+                    .body(Map.of("error", "Failed to preview CSV: " + e.getMessage()));
+        }
+    }
+
     @GetMapping(value = "/questions/template-csv", produces = "text/csv")
     public ResponseEntity<String> downloadAssessmentTemplateCsv(
             @RequestParam(value = "mode", required = false, defaultValue = "coding") String mode) {
@@ -543,9 +566,12 @@ public class AssessmentController {
     public ResponseEntity<AssessmentResultResponse> finishAssessment(
             @PathVariable Long assessmentId,
             @RequestParam(required = false) Integer userId,
+            @RequestBody(required = false) FinishAssessmentRequest request,
             @AuthenticationPrincipal UserDetails userDetails) {
         Integer resolvedUserId = resolveStudentId(userDetails, userId);
-        AssessmentResultResponse result = assessmentService.finishAssessment(assessmentId, resolvedUserId);
+        Integer bookmarkedCount = (request != null && request.getBookmarkedQuestionIds() != null)
+                ? request.getBookmarkedQuestionIds().size() : null;
+        AssessmentResultResponse result = assessmentService.finishAssessment(assessmentId, resolvedUserId, bookmarkedCount);
         try {
             linuxEnvironmentService.stopEnvironment(assessmentId, resolvedUserId);
         } catch (Exception ignored) {

@@ -4,6 +4,7 @@ import {
 } from 'lucide-react';
 import {
   uploadQuestionsCsv,
+  previewQuestionsCsv,
   downloadAssessmentQuestionTemplate,
   ASSESSMENT_QUESTION_CSV_HEADERS,
   ASSESSMENT_QUESTION_SAMPLE_ROW,
@@ -18,9 +19,10 @@ import toast from 'react-hot-toast';
 /**
  * Category-specific CSV bulk upload interface for assessment questions.
  *
- * The "Bulk Upload CSV" button opens the bulk upload modal for the assessment's
- * category: Coding → coding template (test cases), MCQ → options + correct answer,
- * Linux Script → title/description/difficulty/marks format.
+ * Two-step flow: choose a CSV → the backend validates EVERY row (required fields,
+ * question type, correct answers, duplicates) and returns a per-row preview WITHOUT
+ * importing anything → the instructor reviews the rows/errors, fixes the sheet if
+ * needed, and only then confirms the real import.
  *
  * @param {string|number} assessmentId
  * @param {function} onUploadSuccess - called after a successful upload to refresh data
@@ -37,6 +39,7 @@ const MODE_CONFIG = {
     requirements: [
       'Question Title, Difficulty Level (Easy / Medium / Hard) and Problem Description are required.',
       'Test case columns are optional — rows without test cases still import.',
+      'Duplicate question texts are detected and reported as row errors.',
     ],
   },
   mcq: {
@@ -45,12 +48,14 @@ const MODE_CONFIG = {
     headers: MCQ_QUESTION_CSV_HEADERS,
     sampleRow: MCQ_QUESTION_SAMPLE_ROW,
     description:
-      'Upload multiple-choice questions with up to five options and an optional code snippet.',
+      'Upload mixed single-answer, multiple-answer and fill-in-the-blank questions in one file.',
     requirements: [
-      'Question and Answer are required; Code is optional.',
-      'Options 1-4 are required; Option 5 may be left empty when not needed.',
+      'Question, Question Type and Answer are required; Code is optional.',
+      'Question Type accepts SINGLE_ANSWER (default), MULTIPLE_ANSWER, or FILL_BLANK.',
+      'SINGLE_ANSWER / MULTIPLE_ANSWER: Options 1-4 required; Option 5 optional. Multiple answers are comma-separated.',
+      'FILL_BLANK: no options needed; the Answer cell holds the expected text (comma-separated = accepted variants).',
       'Answer accepts "Option 1"-"Option 5", "1"-"5", "A"-"E", or the exact option text.',
-      'Duplicate question texts are imported as-is — every CSV row becomes a question.',
+      'Duplicate question texts are detected and reported as row errors.',
     ],
   },
   linux: {
@@ -63,18 +68,36 @@ const MODE_CONFIG = {
     requirements: [
       'Title and Description are required; Difficulty and Marks are optional.',
       'Difficulty must be Easy, Medium, or Hard (defaults to Medium).',
-      'Marks must be a positive number (defaults to 1).',
+      'Marks must be a positive number (defaults to the assessment marks-per-question).',
       'Parenthesized header annotations (e.g. "Title (Required)") are accepted.',
+      'Duplicate question texts are detected and reported as row errors.',
     ],
-  },};
+  },
+};
 
 export default function AssessmentCSVUpload({ assessmentId, onUploadSuccess, mode = 'coding' }) {
   const fileInputRef = useRef(null);
-  const [isUploading, setIsUploading] = useState(false);
-  const [report, setReport] = useState(null);
   const [showUploadModal, setShowUploadModal] = useState(false);
+  const [isPreviewing, setIsPreviewing] = useState(false);
+  const [isUploading, setIsUploading] = useState(false);
+  const [preview, setPreview] = useState(null);
+  const [pendingFile, setPendingFile] = useState(null);
+  const [report, setReport] = useState(null);
 
   const config = MODE_CONFIG[mode] || MODE_CONFIG.coding;
+
+  const resetFlow = () => {
+    setPreview(null);
+    setPendingFile(null);
+    setReport(null);
+  };
+
+  const closeModal = () => {
+    setShowUploadModal(false);
+    setPreview(null);
+    setPendingFile(null);
+    setIsPreviewing(false);
+  };
 
   const handleFileChange = async (event) => {
     const file = event.target.files[0];
@@ -92,13 +115,36 @@ export default function AssessmentCSVUpload({ assessmentId, onUploadSuccess, mod
       return;
     }
 
-    setIsUploading(true);
-    setReport(null);
-
+    setIsPreviewing(true);
+    setPreview(null);
+    setPendingFile(null);
     try {
-      const result = await uploadQuestionsCsv(assessmentId, file);
+      const result = await previewQuestionsCsv(assessmentId, file);
+      setPreview(result);
+      setPendingFile(file);
+      if (result.errorCount === 0) {
+        toast.success(`${result.successCount} row(s) validated — ready to import.`);
+      } else if (result.successCount > 0) {
+        toast.info(`${result.successCount} valid, ${result.errorCount} row(s) need fixing.`);
+      } else {
+        toast.error('No valid rows — fix the errors below before importing.');
+      }
+    } catch (error) {
+      const msg = error.response?.data?.error || error.response?.data?.message || 'Failed to preview CSV';
+      toast.error(typeof msg === 'string' ? msg : 'Failed to preview CSV');
+    } finally {
+      setIsPreviewing(false);
+      event.target.value = null;
+    }
+  };
+
+  const confirmImport = async () => {
+    if (!pendingFile) return;
+    setIsUploading(true);
+    try {
+      const result = await uploadQuestionsCsv(assessmentId, pendingFile);
       setReport(result);
-      setShowUploadModal(false);
+      closeModal();
 
       if (result.errorCount === 0) {
         toast.success(`${result.successCount} question(s) imported successfully!`);
@@ -114,12 +160,12 @@ export default function AssessmentCSVUpload({ assessmentId, onUploadSuccess, mod
     } catch (error) {
       const msg = error.response?.data?.error || error.response?.data?.message || 'Failed to upload CSV';
       toast.error(typeof msg === 'string' ? msg : 'Failed to upload CSV');
-      setReport(null);
     } finally {
       setIsUploading(false);
-      event.target.value = null;
     }
   };
+
+  const readyCount = preview?.successCount ?? 0;
 
   return (
     <div className="space-y-4">
@@ -134,16 +180,19 @@ export default function AssessmentCSVUpload({ assessmentId, onUploadSuccess, mod
         </button>
 
         <button
-          onClick={() => setShowUploadModal(true)}
-          disabled={isUploading}
+          onClick={() => {
+            resetFlow();
+            setShowUploadModal(true);
+          }}
+          disabled={isUploading || isPreviewing}
           className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 disabled:opacity-50 font-medium text-sm transition-colors shadow-sm"
         >
-          {isUploading ? (
+          {isUploading || isPreviewing ? (
             <Loader2 className="animate-spin h-4 w-4" />
           ) : (
             <UploadCloud className="h-4 w-4" />
           )}
-          {isUploading ? 'Uploading...' : 'Bulk Upload CSV'}
+          {isUploading ? 'Importing...' : isPreviewing ? 'Validating...' : 'Bulk Upload CSV'}
         </button>
 
         <input
@@ -158,85 +207,185 @@ export default function AssessmentCSVUpload({ assessmentId, onUploadSuccess, mod
       {/* Category-specific bulk upload interface */}
       <Modal
         isOpen={showUploadModal}
-        onClose={() => setShowUploadModal(false)}
-        title={config.title}
-        size="2xl"
+        onClose={closeModal}
+        title={preview ? `${config.title} — Preview` : config.title}
+        size={preview ? '3xl' : '2xl'}
       >
-        <div className="space-y-4">
-          <div className="flex items-center gap-2">
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-indigo-50 text-indigo-700 text-xs font-semibold rounded-full">
-              <FileSpreadsheet className="h-3.5 w-3.5" />
-              {config.badge}
-            </span>
-            <p className="text-sm text-gray-600">{config.description}</p>
-          </div>
-
-          <div className="overflow-x-auto border border-gray-200 rounded-lg">
-            <table className="min-w-full text-xs">
-              <thead className="bg-gray-50">
-                <tr>
-                  {config.headers.map((header) => (
-                    <th key={header} className="px-2 py-2 text-left font-semibold text-gray-600 whitespace-nowrap">
-                      {header}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                <tr className="border-t border-gray-200">
-                  {config.sampleRow.map((cell, idx) => (
-                    <td key={idx} className="px-2 py-2 text-gray-600 whitespace-nowrap">
-                      {cell}
-                    </td>
-                  ))}
-                </tr>
-              </tbody>
-            </table>
-          </div>
-
-          <ul className="space-y-1.5 text-xs text-gray-500 bg-gray-50 border border-gray-100 rounded-lg p-3">
-            {config.requirements.map((req, idx) => (
-              <li key={idx} className="flex items-start gap-2">
-                <span className="text-indigo-400 mt-0.5">•</span>
-                {req}
-              </li>
-            ))}
-            <li className="flex items-start gap-2">
-              <span className="text-indigo-400 mt-0.5">•</span>
-              Keep headers unchanged and quote values containing commas or new lines.
-            </li>
-          </ul>
-
-          <div className="flex items-center justify-between gap-2 pt-2">
-            <button
-              onClick={() => downloadAssessmentQuestionTemplate(mode)}
-              className="inline-flex items-center gap-1.5 px-3 py-2 border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 text-sm font-medium"
-            >
-              <Download className="h-4 w-4" />
-              Download Template
-            </button>
+        {!preview ? (
+          <div className="space-y-4">
             <div className="flex items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-indigo-50 text-indigo-700 text-xs font-semibold rounded-full">
+                <FileSpreadsheet className="h-3.5 w-3.5" />
+                {config.badge}
+              </span>
+              <p className="text-sm text-gray-600">{config.description}</p>
+            </div>
+
+            <div className="overflow-x-auto border border-gray-200 rounded-lg">
+              <table className="min-w-full text-xs">
+                <thead className="bg-gray-50">
+                  <tr>
+                    {config.headers.map((header) => (
+                      <th key={header} className="px-2 py-2 text-left font-semibold text-gray-600 whitespace-nowrap">
+                        {header}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr className="border-t border-gray-200">
+                    {config.sampleRow.map((cell, idx) => (
+                      <td key={idx} className="px-2 py-2 text-gray-600 whitespace-nowrap">
+                        {cell}
+                      </td>
+                    ))}
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+
+            <ul className="space-y-1.5 text-xs text-gray-500 bg-gray-50 border border-gray-100 rounded-lg p-3">
+              {config.requirements.map((req, idx) => (
+                <li key={idx} className="flex items-start gap-2">
+                  <span className="text-indigo-400 mt-0.5">•</span>
+                  {req}
+                </li>
+              ))}
+              <li className="flex items-start gap-2">
+                <span className="text-indigo-400 mt-0.5">•</span>
+                Keep headers unchanged and quote values containing commas or new lines.
+              </li>
+            </ul>
+
+            <div className="flex items-center justify-between gap-2 pt-2">
               <button
-                onClick={() => setShowUploadModal(false)}
-                className="px-3 py-2 border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 text-sm font-medium"
+                onClick={() => downloadAssessmentQuestionTemplate(mode)}
+                className="inline-flex items-center gap-1.5 px-3 py-2 border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 text-sm font-medium"
               >
-                Cancel
+                <Download className="h-4 w-4" />
+                Download Template
               </button>
-              <button
-                onClick={() => fileInputRef.current?.click()}
-                disabled={isUploading}
-                className="inline-flex items-center gap-1.5 px-3 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 disabled:opacity-50 text-sm font-medium"
-              >
-                {isUploading ? (
-                  <Loader2 className="animate-spin h-4 w-4" />
-                ) : (
-                  <UploadCloud className="h-4 w-4" />
-                )}
-                {isUploading ? 'Uploading...' : 'Upload CSV'}
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={closeModal}
+                  className="px-3 py-2 border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 text-sm font-medium"
+                >
+                  Cancel
+                </button>
+                <button
+                  onClick={() => fileInputRef.current?.click()}
+                  disabled={isPreviewing}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 disabled:opacity-50 text-sm font-medium"
+                >
+                  {isPreviewing ? (
+                    <Loader2 className="animate-spin h-4 w-4" />
+                  ) : (
+                    <UploadCloud className="h-4 w-4" />
+                  )}
+                  {isPreviewing ? 'Validating...' : 'Choose CSV File'}
+                </button>
+              </div>
             </div>
           </div>
-        </div>
+        ) : (
+          <div className="space-y-4">
+            {/* Preview summary */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="text-center p-3 rounded-lg bg-gray-50">
+                <p className="text-xl font-bold text-gray-900">{preview.totalRows}</p>
+                <p className="text-xs text-gray-500">Total Rows</p>
+              </div>
+              <div className="text-center p-3 rounded-lg bg-green-50">
+                <p className="text-xl font-bold text-green-600">{readyCount}</p>
+                <p className="text-xs text-green-600">Ready to Import</p>
+              </div>
+              <div className="text-center p-3 rounded-lg bg-red-50">
+                <p className="text-xl font-bold text-red-600">{preview.errorCount}</p>
+                <p className="text-xs text-red-600">Errors</p>
+              </div>
+            </div>
+
+            <p className="text-xs text-gray-500 flex items-start gap-1.5">
+              <AlertTriangle className="h-3.5 w-3.5 text-amber-500 shrink-0 mt-0.5" />
+              Nothing has been imported yet. Fix the rows flagged below in your sheet, then re-choose the file,
+              or confirm the import to add the valid questions.
+            </p>
+
+            {/* Per-row preview */}
+            {preview.rows?.length > 0 && (
+              <div className="border border-gray-200 rounded-lg overflow-hidden">
+                <div className="overflow-y-auto max-h-80">
+                  <table className="min-w-full text-xs">
+                    <thead className="bg-gray-50 sticky top-0">
+                      <tr>
+                        <th className="px-3 py-2 text-left font-semibold text-gray-600">Row</th>
+                        <th className="px-3 py-2 text-left font-semibold text-gray-600">Question</th>
+                        <th className="px-3 py-2 text-left font-semibold text-gray-600">Type</th>
+                        <th className="px-3 py-2 text-left font-semibold text-gray-600">Status</th>
+                        <th className="px-3 py-2 text-left font-semibold text-gray-600">Message</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-gray-100">
+                      {preview.rows.map((row) => (
+                        <tr key={row.row} className={row.status === 'OK' ? 'bg-white' : 'bg-red-50/40'}>
+                          <td className="px-3 py-2 font-mono text-gray-500">{row.row}</td>
+                          <td className="px-3 py-2 text-gray-800 font-medium max-w-xs truncate" title={row.title}>
+                            {row.title || '—'}
+                          </td>
+                          <td className="px-3 py-2 text-gray-600">{row.type || '—'}</td>
+                          <td className="px-3 py-2">
+                            {row.status === 'OK' ? (
+                              <span className="inline-flex items-center gap-1 text-green-700 font-semibold">
+                                <CheckCircle2 className="h-3.5 w-3.5" /> OK
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 text-red-600 font-semibold">
+                                <XCircle className="h-3.5 w-3.5" /> Error
+                              </span>
+                            )}
+                          </td>
+                          <td className="px-3 py-2 text-red-700">{row.error || ''}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+
+            <div className="flex items-center justify-between gap-2 pt-2">
+              <button
+                onClick={() => fileInputRef.current?.click()}
+                disabled={isPreviewing || isUploading}
+                className="inline-flex items-center gap-1.5 px-3 py-2 border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 text-sm font-medium disabled:opacity-50"
+              >
+                <UploadCloud className="h-4 w-4" />
+                Choose a different file
+              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={closeModal}
+                  disabled={isUploading}
+                  className="px-3 py-2 border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 text-sm font-medium disabled:opacity-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  onClick={confirmImport}
+                  disabled={isUploading || readyCount === 0}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 disabled:opacity-50 text-sm font-medium"
+                >
+                  {isUploading ? (
+                    <Loader2 className="animate-spin h-4 w-4" />
+                  ) : (
+                    <CheckCircle2 className="h-4 w-4" />
+                  )}
+                  {isUploading ? 'Importing...' : `Import ${readyCount} Question${readyCount === 1 ? '' : 's'}`}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
       </Modal>
 
       {/* Upload report */}
@@ -279,7 +428,7 @@ export default function AssessmentCSVUpload({ assessmentId, onUploadSuccess, mod
               <div className="flex items-center gap-2 text-amber-700 bg-amber-50 rounded-lg p-3">
                 <AlertTriangle className="h-5 w-5 shrink-0" />
                 <p className="text-sm font-medium">
-                  Partially imported. {report.errorCount} row(s) had errors.
+                  Partially imported. {report.errorCount} row(s) had errors and were skipped.
                 </p>
               </div>
             ) : (

@@ -27,6 +27,8 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.atLeastOnce;
+import static org.mockito.Mockito.atMost;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -72,7 +74,9 @@ class AssessmentQuestionUploadServiceTest {
 
     private List<AssessmentQuestion> savedQuestions() {
         ArgumentCaptor<AssessmentQuestion> captor = ArgumentCaptor.forClass(AssessmentQuestion.class);
-        verify(questionRepository, atLeastOnce()).save(captor.capture());
+        // atMost(100): captures every save while still tolerating zero saves
+        // (e.g. when every row is rejected as a duplicate).
+        verify(questionRepository, atMost(100)).save(captor.capture());
         return captor.getAllValues();
     }
 
@@ -228,20 +232,23 @@ class AssessmentQuestionUploadServiceTest {
     // ─── Duplicate questions ──────────────────────────────────────
 
     @Test
-    void importsDuplicateQuestionWithinFile() throws Exception {
+    void rejectsDuplicateQuestionWithinFile() throws Exception {
         String csv = HEADER + "\n"
                 + row("What is 2+2?", "", "3", "4", "5", "6", "", "Option 2") + "\n"
-                + row("what is   2+2 ?", "", "3", "4", "5", "6", "", "Option 2");
+                + row("What is 2+2?", "", "3", "4", "5", "6", "", "Option 2");
 
         Map<String, Object> result = upload(csv, mcqAssessment(1L));
 
-        assertEquals(2, result.get("successCount"));
-        assertEquals(0, result.get("errorCount"));
-        assertEquals(2, savedQuestions().size());
+        // The second row is an exact duplicate of the first → reported as a
+        // row-level error and never imported twice.
+        assertEquals(1, result.get("successCount"));
+        assertEquals(1, result.get("errorCount"));
+        assertEquals(1, savedQuestions().size());
+        assertTrue(result.get("errors").toString().contains("Duplicate question"));
     }
 
     @Test
-    void importsQuestionAlreadyPresentInAssessment() throws Exception {
+    void rejectsQuestionAlreadyPresentInAssessment() throws Exception {
         Assessment assessment = mcqAssessment(1L);
         AssessmentQuestion existing = AssessmentQuestion.builder()
                 .title("What is 2+2?")
@@ -250,13 +257,43 @@ class AssessmentQuestionUploadServiceTest {
                 .thenReturn(List.of(existing));
 
         String csv = HEADER + "\n" + row(
-                "what is  2+2?", "", "3", "4", "5", "6", "", "Option 2");
+                "What is 2+2?", "", "3", "4", "5", "6", "", "Option 2");
 
         Map<String, Object> result = upload(csv, assessment);
 
+        // A question already in the bank is a duplicate → row error, not imported.
+        assertEquals(0, result.get("successCount"));
+        assertEquals(1, result.get("errorCount"));
+        assertEquals(0, savedQuestions().size());
+        assertTrue(result.get("errors").toString().contains("Duplicate question"));
+    }
+
+    // ─── Preview (validate without importing) ────────────────────
+
+    @Test
+    void previewValidatesRowsWithoutPersistingAnything() throws Exception {
+        Assessment assessment = mcqAssessment(1L);
+        String csv = HEADER + "\n"
+                + row("Good question 1?", "", "a", "b", "c", "d", "", "Option 1") + "\n"
+                + row("", "", "a", "b", "c", "d", "", "Option 1");
+        when(assessmentRepository.findById(assessment.getAssessmentId()))
+                .thenReturn(Optional.of(assessment));
+
+        Map<String, Object> result = uploadService.previewUpload(
+                assessment.getAssessmentId(), csv(csv), "instructor@example.com");
+
+        // Summary matches the import summary (1 valid, 1 error) ...
+        assertEquals(2, result.get("totalRows"));
         assertEquals(1, result.get("successCount"));
-        assertEquals(0, result.get("errorCount"));
-        assertEquals(1, savedQuestions().size());
+        assertEquals(1, result.get("errorCount"));
+        // ... and the per-row preview is exposed (row 3 = the empty-question row).
+        List<?> rows = (List<?>) result.get("rows");
+        assertEquals(2, rows.size());
+        assertEquals("OK", ((Map<?, ?>) rows.get(0)).get("status"));
+        assertEquals("ERROR", ((Map<?, ?>) rows.get(1)).get("status"));
+        assertEquals(3, ((Map<?, ?>) rows.get(1)).get("row"));
+        // Nothing was persisted during the preview.
+        verify(questionRepository, never()).save(any(AssessmentQuestion.class));
     }
 
     // ─── Multi-row partial import ─────────────────────────────────

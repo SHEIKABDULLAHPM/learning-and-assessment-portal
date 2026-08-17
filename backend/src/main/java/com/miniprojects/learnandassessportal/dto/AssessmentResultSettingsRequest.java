@@ -9,8 +9,12 @@ import lombok.NoArgsConstructor;
 @AllArgsConstructor
 public class AssessmentResultSettingsRequest {
     private Integer passMarks;
-    private Integer negativeMarking;
+    private Double negativeMarking;
+    /** Total marks for a full attempt (coding assessments). Marks per question is auto-derived from this ÷ questions per attempt. */
+    private Integer totalMarks;
     private Integer questionCount;
+    private Integer marksPerQuestion;
+    private Integer partialCredit;
     private Integer attemptLimit;
     private String resultVisibility;   // IMMEDIATE | MANUAL
     private Boolean showProctoringInfo;

@@ -1,9 +1,10 @@
 import { useParams } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { Code2, Trash2, PlusCircle, Eye, EyeOff, Edit2, TerminalSquare, Save, RotateCcw } from 'lucide-react';
+import { Code2, Trash2, PlusCircle, Eye, EyeOff, Edit2, TerminalSquare, Save, RotateCcw, Copy, Hash, CheckCircle2, XCircle } from 'lucide-react';
 import {
   getAssessmentQuestions,
   getAssessment,
+  addQuestion,
   deleteAssessmentQuestion,
   deleteAllAssessmentQuestions,
   getLinuxMarkedSheet,
@@ -97,6 +98,46 @@ export default function ManageAssessmentQuestionsPage() {
     onError: (err) => toast.error(err.response?.data?.message || 'Failed to delete all questions'),
   });
 
+  const duplicateMutation = useMutation({
+    mutationFn: (q) => {
+      const payload = {
+        title: `${q.title} (Copy)`,
+        difficulty: q.difficulty,
+        description: q.description || '',
+        sectionName: q.sectionName,
+        starterCode: q.starterCode || '',
+        marks: q.marks || 1,
+      };
+      if (isMcqQuestion(q)) {
+        const qType = q.questionType || (q.multipleAnswer ? 'MULTIPLE_ANSWER' : 'SINGLE_ANSWER');
+        payload.questionType = qType;
+        payload.multipleAnswer = qType === 'MULTIPLE_ANSWER';
+        payload.correctAnswer = q.correctAnswer || '';
+        if (qType !== 'FILL_BLANK') {
+          payload.options = parseOptions(q.optionsJson);
+        }
+      } else {
+        payload.inputFormat = q.inputFormat || '';
+        payload.outputFormat = q.outputFormat || '';
+        payload.constraints = q.constraints || '';
+        payload.sampleInput = q.sampleInput || '';
+        payload.sampleOutput = q.sampleOutput || '';
+        payload.verificationScript = q.verificationScript || '';
+        payload.testCases = (q.testCases || []).map((tc) => ({
+          input: tc.input,
+          expectedOutput: tc.expectedOutput,
+          isHidden: !!tc.isHidden,
+        }));
+      }
+      return addQuestion(assessmentId, payload);
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['assessment-questions', assessmentId] });
+      toast.success('Question duplicated');
+    },
+    onError: (err) => toast.error(err.response?.data?.message || 'Failed to duplicate question'),
+  });
+
   const diffColors = {
     EASY: 'bg-green-100 text-green-700',
     MEDIUM: 'bg-yellow-100 text-yellow-700',
@@ -114,18 +155,48 @@ export default function ManageAssessmentQuestionsPage() {
   };
 
   const isMcqQuestion = (q) => {
+    if (q.questionType === 'FILL_BLANK') return true;
     if (!q.optionsJson) return false;
     return parseOptions(q.optionsJson).length > 0;
   };
 
+  const questionTypeLabel = (q) => {
+    if (q.questionType === 'MULTIPLE_ANSWER') return 'MCQ · Multiple Answer';
+    if (q.questionType === 'FILL_BLANK') return 'Fill in the Blank';
+    if (q.questionType === 'SINGLE_ANSWER') return 'MCQ · Single Answer';
+    if (q.multipleAnswer) return 'MCQ · Multiple Answer';
+    if (q.optionsJson && parseOptions(q.optionsJson).length > 0) return 'MCQ · Single Answer';
+    return null;
+  };
+
+  const questionTypeBadgeClass = (q) => {
+    if (q.questionType === 'FILL_BLANK') return 'bg-amber-50 text-amber-700 border border-amber-200';
+    if (q.questionType === 'MULTIPLE_ANSWER' || q.multipleAnswer) return 'bg-violet-50 text-violet-700 border border-violet-200';
+    return 'bg-indigo-50 text-indigo-700 border border-indigo-100';
+  };
+
+  // MCQ questions are only complete once a correct answer is configured.
+  const answerStatus = (q) => {
+    if (!isMcqQuestion(q)) return null;
+    if (q.questionType === 'FILL_BLANK') {
+      return !!(q.correctAnswer && q.correctAnswer.trim());
+    }
+    return !!(q.correctAnswer && q.correctAnswer.trim());
+  };
+
   const formatAnswer = (q) => {
+    if (q.questionType === 'FILL_BLANK' && q.correctAnswer) {
+      try {
+        const arr = JSON.parse(q.correctAnswer);
+        if (Array.isArray(arr)) return arr.join(' | ');
+      } catch { /* fall through */ }
+      return q.correctAnswer;
+    }
     if (q.multipleAnswer && q.correctAnswer) {
       try {
         const arr = JSON.parse(q.correctAnswer);
         if (Array.isArray(arr)) return arr.join(', ');
-      } catch {
-        // fall through to the raw value
-      }
+      } catch { /* fall through */ }
     }
     return q.correctAnswer || '';
   };
@@ -256,16 +327,39 @@ export default function ManageAssessmentQuestionsPage() {
                       <span className="text-sm font-bold text-gray-400">#{idx + 1}</span>
                       <h3 className="font-semibold text-gray-900">{q.title}</h3>
                       {isMcqQuestion(q) ? (
-                        <span className="px-2 py-0.5 text-xs font-semibold rounded-full bg-indigo-50 text-indigo-700 border border-indigo-100">
-                          MCQ{q.multipleAnswer ? ' · Multiple Answer' : ''}
+                        <span className={`px-2 py-0.5 text-xs font-semibold rounded-full ${questionTypeBadgeClass(q)}`}>
+                          {questionTypeLabel(q)}
                         </span>
                       ) : (
                         <span className={`px-2 py-0.5 text-xs font-semibold rounded-full ${diffColors[q.difficulty]}`}>
                           {q.difficulty}
                         </span>
                       )}
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 text-xs font-semibold rounded-full bg-gray-100 text-gray-700">
+                        <Hash className="h-3 w-3 text-indigo-500" />
+                        {q.marks ?? 1} mark{q.marks === 1 ? '' : 's'}
+                      </span>
+                      {isMcqQuestion(q) && (
+                        answerStatus(q) ? (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-semibold rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
+                            <CheckCircle2 className="h-3 w-3" /> Answer set
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-semibold rounded-full bg-red-50 text-red-600 border border-red-200">
+                            <XCircle className="h-3 w-3" /> Answer missing
+                          </span>
+                        )
+                      )}
                     </div>
                     <div className="flex items-center gap-1">
+                      <button
+                        onClick={() => duplicateMutation.mutate(q)}
+                        disabled={duplicateMutation.isPending}
+                        title="Duplicate question"
+                        className="p-1.5 text-gray-400 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg"
+                      >
+                        <Copy className="h-4 w-4" />
+                      </button>
                       <button
                         onClick={() => {
                           setEditingQuestion(q);
@@ -286,19 +380,26 @@ export default function ManageAssessmentQuestionsPage() {
 
                 {isMcqQuestion(q) ? (
                   <div className="space-y-2">
-                    <div className="flex flex-wrap gap-2">
-                      {parseOptions(q.optionsJson).map((opt, optIdx) => (
-                        <span
-                          key={optIdx}
-                          className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs rounded-lg border border-indigo-100 bg-indigo-50/40 text-gray-700"
-                        >
-                          <span className="font-bold text-indigo-500">
-                            {String.fromCharCode(65 + optIdx)}.
+                    {q.questionType !== 'FILL_BLANK' && parseOptions(q.optionsJson).length > 0 && (
+                      <div className="flex flex-wrap gap-2">
+                        {parseOptions(q.optionsJson).map((opt, optIdx) => (
+                          <span
+                            key={optIdx}
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs rounded-lg border border-indigo-100 bg-indigo-50/40 text-gray-700"
+                          >
+                            <span className="font-bold text-indigo-500">
+                              {String.fromCharCode(65 + optIdx)}.
+                            </span>
+                            {opt}
                           </span>
-                          {opt}
-                        </span>
-                      ))}
-                    </div>
+                        ))}
+                      </div>
+                    )}
+                    {q.questionType === 'FILL_BLANK' && (
+                      <p className="text-xs text-amber-600 font-medium">
+                        Fill-in-the-Blank question — students type the answer directly.
+                      </p>
+                    )}
                     <p className="text-xs text-gray-500">
                       Answer: <span className="font-medium text-gray-700">{formatAnswer(q)}</span>
                       <span className="text-gray-400"> · the answer stays on the server, students never see it</span>

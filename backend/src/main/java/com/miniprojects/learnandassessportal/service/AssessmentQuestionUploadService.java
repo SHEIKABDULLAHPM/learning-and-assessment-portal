@@ -24,6 +24,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 /**
  * Service for bulk-uploading assessment questions from CSV files.
@@ -78,6 +79,9 @@ public class AssessmentQuestionUploadService {
             "option 1", "option 2", "option 3", "option 4", "option 5",
             "answer"
     );
+
+    /** Optional MCQ header — defaults to SINGLE_ANSWER when absent. */
+    private static final String MCQ_OPTIONAL_QUESTION_TYPE_HEADER = "question type";
 
     private static final List<String> LINUX_REQUIRED_HEADERS = List.of(
             "title", "description", "difficulty", "marks"
@@ -147,6 +151,7 @@ public class AssessmentQuestionUploadService {
         String header = String.join(",", List.of(
                 "Question",
                 "Code",
+                "Question Type",
                 "Option 1",
                 "Option 2",
                 "Option 3",
@@ -154,9 +159,10 @@ public class AssessmentQuestionUploadService {
                 "Option 5",
                 "Answer"
         ));
-        String row = String.join(",", List.of(
+        String row1 = String.join(",", List.of(
                 csv("Which command prints the current working directory?"),
                 csv(""),
+                csv("SINGLE_ANSWER"),
                 csv("pwd"),
                 csv("cd"),
                 csv("ls"),
@@ -164,7 +170,29 @@ public class AssessmentQuestionUploadService {
                 csv("cat"),
                 csv("pwd")
         ));
-        return header + "\n" + row + "\n";
+        String row2 = String.join(",", List.of(
+                csv("Which of these are valid Linux file permissions?"),
+                csv(""),
+                csv("MULTIPLE_ANSWER"),
+                csv("rwx"),
+                csv("r--"),
+                csv("wx-"),
+                csv("r-x"),
+                csv(""),
+                csv("rwx,r--")
+        ));
+        String row3 = String.join(",", List.of(
+                csv("The default shell on most Linux systems is ___."),
+                csv(""),
+                csv("FILL_BLANK"),
+                csv(""),
+                csv(""),
+                csv(""),
+                csv(""),
+                csv(""),
+                csv("bash")
+        ));
+        return header + "\n" + row1 + "\n" + row2 + "\n" + row3 + "\n";
     }
 
     private String getLinuxTemplateCsv() {
@@ -211,7 +239,9 @@ public class AssessmentQuestionUploadService {
 
     /**
      * Parses CSV and creates questions with test cases for the given assessment.
-     * Returns a result map with counts and error details.
+     * Two-phase: parse + validate first (see {@link #parseUpload}), then persist
+     * only the valid rows. Duplicate question texts are reported as row-level
+     * errors and never imported twice.
      */
     @Transactional
     public Map<String, Object> uploadQuestions(Long assessmentId, MultipartFile file, String instructorEmail) throws Exception {
@@ -221,8 +251,46 @@ public class AssessmentQuestionUploadService {
 
         validateFile(file);
 
-        String mode = determineMode(assessment);
+        ParseResult parsed = parseUpload(assessment, file);
+        for (ParsedRow row : parsed.rows) {
+            if (row.error != null || row.question == null) continue;
+            questionRepository.save(row.question);
+            if (row.testCases != null) {
+                for (AssessmentTestCase tc : row.testCases) {
+                    testCaseRepository.save(tc);
+                }
+            }
+        }
+        return parsed.summary();
+    }
 
+    /**
+     * Validates and parses the CSV exactly like {@link #uploadQuestions} but
+     * WITHOUT persisting anything, so the instructor can preview every row,
+     * inspect row-level errors, and fix the sheet before the real import.
+     * Returns the same summary plus a per-row preview list.
+     */
+    public Map<String, Object> previewUpload(Long assessmentId, MultipartFile file, String instructorEmail) throws Exception {
+        authorizationPolicyService.assertAssessmentOwner(assessmentId, instructorEmail);
+        Assessment assessment = assessmentRepository.findById(assessmentId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Assessment not found"));
+
+        validateFile(file);
+
+        ParseResult parsed = parseUpload(assessment, file);
+        Map<String, Object> result = parsed.summary();
+        result.put("rows", parsed.rows.stream().map(ParsedRow::toPreviewMap).toList());
+        return result;
+    }
+
+    /**
+     * Shared parse+validate phase for both import and preview. Builds every row
+     * into an unsaved question (with its test cases) or a row-level error, and
+     * rejects duplicates — against the existing question bank AND earlier rows in
+     * the same file — by normalized question text.
+     */
+    private ParseResult parseUpload(Assessment assessment, MultipartFile file) throws Exception {
+        String mode = determineMode(assessment);
         List<String> requiredHeaders;
         if ("mcq".equals(mode)) {
             requiredHeaders = MCQ_REQUIRED_HEADERS;
@@ -232,9 +300,12 @@ public class AssessmentQuestionUploadService {
             requiredHeaders = REQUIRED_HEADERS;
         }
 
-
-        List<Map<String, Object>> rowErrors = new ArrayList<>();
-        int successCount = 0;
+        List<ParsedRow> rows = new ArrayList<>();
+        Set<String> seenTitles = questionRepository
+                .findByAssessment_AssessmentIdOrderByDifficultyAsc(assessment.getAssessmentId())
+                .stream()
+                .map(q -> normalizeTitle(q.getTitle()))
+                .collect(Collectors.toCollection(HashSet::new));
         int totalRows = 0;
 
         try (Reader reader = new InputStreamReader(file.getInputStream(), StandardCharsets.UTF_8);
@@ -262,32 +333,112 @@ public class AssessmentQuestionUploadService {
             for (CSVRecord record : parser) {
                 totalRows++;
                 int rowNum = totalRows + 1; // +1 for header row
+                ParsedRow row;
                 try {
                     if ("mcq".equals(mode)) {
-                        processMcqRow(record, headerMap, assessment, rowNum);
+                        row = buildMcqRow(record, headerMap, assessment, rowNum);
                     } else if ("linux".equals(mode)) {
-                        processLinuxRow(record, headerMap, assessment, rowNum);
+                        row = buildLinuxRow(record, headerMap, assessment, rowNum);
                     } else {
-                        processRow(record, headerMap, assessment, rowNum);
+                        row = buildCodingRow(record, headerMap, assessment, rowNum);
                     }
-
-                    successCount++;
                 } catch (Exception e) {
-                    rowErrors.add(Map.of("row", rowNum, "error", e.getMessage()));
+                    rows.add(ParsedRow.error(rowNum, null, null, e.getMessage()));
+                    continue;
                 }
+                if (row.error != null) {
+                    rows.add(row);
+                    continue;
+                }
+                String normalized = normalizeTitle(row.title);
+                if (seenTitles.contains(normalized)) {
+                    rows.add(ParsedRow.error(rowNum, row.title, row.typeLabel,
+                            "Duplicate question — \"" + row.title + "\" already exists in this assessment"));
+                    continue;
+                }
+                seenTitles.add(normalized);
+                rows.add(row);
             }
         }
-
-        Map<String, Object> result = new LinkedHashMap<>();
-        result.put("totalRows", totalRows);
-        result.put("successCount", successCount);
-        result.put("errorCount", rowErrors.size());
-        result.put("errors", rowErrors);
-        return result;
+        return new ParseResult(rows, totalRows);
     }
 
-    private void processRow(CSVRecord record, Map<String, String> headerMap,
-                            Assessment assessment, int rowNum) {
+    /** Normalized question text used for duplicate detection (trim + lowercase + collapsed whitespace). */
+    private static String normalizeTitle(String title) {
+        if (title == null) return "";
+        return title.trim().toLowerCase(Locale.ROOT).replaceAll("\\s+", " ");
+    }
+
+    /** A parsed CSV row: either a ready-to-save question (+ test cases) or a row-level error. */
+    private static final class ParsedRow {
+        final int row;
+        final String title;
+        final String typeLabel;
+        final AssessmentQuestion question;
+        final List<AssessmentTestCase> testCases;
+        final String error;
+
+        ParsedRow(int row, String title, String typeLabel, AssessmentQuestion question,
+                  List<AssessmentTestCase> testCases, String error) {
+            this.row = row;
+            this.title = title;
+            this.typeLabel = typeLabel;
+            this.question = question;
+            this.testCases = testCases;
+            this.error = error;
+        }
+
+        static ParsedRow ok(int row, String title, String typeLabel, AssessmentQuestion question,
+                            List<AssessmentTestCase> testCases) {
+            return new ParsedRow(row, title, typeLabel, question, testCases, null);
+        }
+
+        static ParsedRow error(int row, String title, String typeLabel, String error) {
+            return new ParsedRow(row, title, typeLabel, null, null, error);
+        }
+
+        Map<String, Object> toPreviewMap() {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("row", row);
+            m.put("title", title == null ? "" : title);
+            m.put("type", typeLabel == null ? "" : typeLabel);
+            m.put("status", error == null ? "OK" : "ERROR");
+            m.put("error", error == null ? "" : error);
+            return m;
+        }
+    }
+
+    private static final class ParseResult {
+        final List<ParsedRow> rows;
+        final int totalRows;
+
+        ParseResult(List<ParsedRow> rows, int totalRows) {
+            this.rows = rows;
+            this.totalRows = totalRows;
+        }
+
+        Map<String, Object> summary() {
+            int success = (int) rows.stream().filter(r -> r.error == null && r.question != null).count();
+            List<Map<String, Object>> errors = rows.stream()
+                    .filter(r -> r.error != null)
+                    .map(r -> {
+                        Map<String, Object> e = new LinkedHashMap<>();
+                        e.put("row", r.row);
+                        e.put("error", r.error);
+                        return e;
+                    })
+                    .toList();
+            Map<String, Object> result = new LinkedHashMap<>();
+            result.put("totalRows", totalRows);
+            result.put("successCount", success);
+            result.put("errorCount", errors.size());
+            result.put("errors", errors);
+            return result;
+        }
+    }
+
+    private ParsedRow buildCodingRow(CSVRecord record, Map<String, String> headerMap,
+                                     Assessment assessment, int rowNum) {
         String title = getField(record, headerMap, "question title");
         String difficulty = getField(record, headerMap, "difficulty level").toUpperCase().trim();
         String description = getField(record, headerMap, "problem description");
@@ -309,7 +460,7 @@ public class AssessmentQuestionUploadService {
                     "Invalid Difficulty Level: '" + difficulty + "'. Must be EASY, MEDIUM, or HARD");
         }
 
-        // Build question
+        // Build question (not saved here — the import phase persists it)
         AssessmentQuestion question = AssessmentQuestion.builder()
                 .title(title)
                 .description(description)
@@ -322,43 +473,43 @@ public class AssessmentQuestionUploadService {
                 .assessment(assessment)
                 .build();
 
-        question = questionRepository.save(question);
-
-        // Build test cases
+        List<AssessmentTestCase> testCases = new ArrayList<>();
         int order = 1;
 
         // Visible test cases (2)
-        order = addTestCaseIfPresent(record, headerMap, "test case 1 input", "test case 1 output",
-                false, order, question);
-        order = addTestCaseIfPresent(record, headerMap, "test case 2 input", "test case 2 output",
-                false, order, question);
+        order = addTestCase(record, headerMap, "test case 1 input", "test case 1 output",
+                false, order, question, testCases);
+        order = addTestCase(record, headerMap, "test case 2 input", "test case 2 output",
+                false, order, question, testCases);
 
         // Hidden test cases (4)
-        order = addTestCaseIfPresent(record, headerMap, "hidden test case 1 input", "hidden test case 1 output",
-                true, order, question);
-        order = addTestCaseIfPresent(record, headerMap, "hidden test case 2 input", "hidden test case 2 output",
-                true, order, question);
-        order = addTestCaseIfPresent(record, headerMap, "hidden test case 3 input", "hidden test case 3 output",
-                true, order, question);
-        addTestCaseIfPresent(record, headerMap, "hidden test case 4 input", "hidden test case 4 output",
-                true, order, question);
+        order = addTestCase(record, headerMap, "hidden test case 1 input", "hidden test case 1 output",
+                true, order, question, testCases);
+        order = addTestCase(record, headerMap, "hidden test case 2 input", "hidden test case 2 output",
+                true, order, question, testCases);
+        order = addTestCase(record, headerMap, "hidden test case 3 input", "hidden test case 3 output",
+                true, order, question, testCases);
+        addTestCase(record, headerMap, "hidden test case 4 input", "hidden test case 4 output",
+                true, order, question, testCases);
+
+        return ParsedRow.ok(rowNum, title, "Coding", question, testCases);
     }
 
-    private int addTestCaseIfPresent(CSVRecord record, Map<String, String> headerMap,
-                                     String inputKey, String outputKey,
-                                     boolean isHidden, int order, AssessmentQuestion question) {
+    private int addTestCase(CSVRecord record, Map<String, String> headerMap,
+                            String inputKey, String outputKey,
+                            boolean isHidden, int order, AssessmentQuestion question,
+                            List<AssessmentTestCase> testCases) {
         String input = getField(record, headerMap, inputKey);
         String expectedOutput = getField(record, headerMap, outputKey);
 
         if (!input.isEmpty() && !expectedOutput.isEmpty()) {
-            AssessmentTestCase tc = AssessmentTestCase.builder()
+            testCases.add(AssessmentTestCase.builder()
                     .input(input)
                     .expectedOutput(expectedOutput)
                     .isHidden(isHidden)
                     .testCaseOrder(order)
                     .question(question)
-                    .build();
-            testCaseRepository.save(tc);
+                    .build());
             return order + 1;
         }
         return order;
@@ -432,52 +583,111 @@ public class AssessmentQuestionUploadService {
     }
 
     /**
-     * Processes an MCQ row: question text, optional code snippet, up to five options and
-     * the answer. Options are stored as optionsJson; no test cases are created.
-     * Difficulty is not part of the MCQ CSV format and defaults to MEDIUM.
+     * Builds an MCQ row: question text, optional code snippet, question type,
+     * up to five options and the answer. Options are stored as optionsJson; no
+     * test cases are created. Difficulty defaults to MEDIUM. The question is NOT
+     * persisted here — the import phase saves it after duplicate detection.
      *
-     * Validation follows the documented format:
-     *  - Question and Answer are required; Code is optional.
-     *  - Options 1-4 are required; Option 5 may be left empty when not needed.
-     *  - Answer accepts "Option 1"-"Option 5", "1"-"5", "A"-"E", or the exact
-     *    option text (case-insensitive).
-     *  - Duplicate question texts are imported as-is (no duplicate rejection).
+     * Question Type column accepts: SINGLE_ANSWER (default), MULTIPLE_ANSWER, FILL_BLANK.
+     *  - SINGLE_ANSWER / MULTIPLE_ANSWER: Options 1-4 required, Option 5 optional.
+     *    Answer for SINGLE: one option. Answer for MULTIPLE: comma-separated options.
+     *  - FILL_BLANK: no options required. Answer is the expected text (or comma-separated
+     *    accepted variants). Stored as a JSON array when multiple, plain string when single.
      */
-    private void processMcqRow(CSVRecord record, Map<String, String> headerMap,
-                               Assessment assessment, int rowNum) {
+    private ParsedRow buildMcqRow(CSVRecord record, Map<String, String> headerMap,
+                                  Assessment assessment, int rowNum) {
         String title = getField(record, headerMap, "question");
         if (title.isEmpty()) {
             throw new IllegalArgumentException("Question is empty");
         }
 
-        List<String> options = new ArrayList<>();
-        for (int i = 1; i <= 4; i++) {
-            String option = getField(record, headerMap, "option " + i);
-            if (option.isEmpty()) {
-                throw new IllegalArgumentException(
-                        "Option " + i + " is empty. Options 1-4 are required; only Option 5 may be left empty.");
-            }
-            options.add(option);
-        }
-        String option5 = getField(record, headerMap, "option 5");
-        if (!option5.isEmpty()) {
-            options.add(option5);
+        String typeStr = getField(record, headerMap, "question type").toUpperCase().trim();
+        AssessmentQuestion.QuestionType qType;
+        if ("MULTIPLE_ANSWER".equals(typeStr) || "MULTIPLE".equals(typeStr)) {
+            qType = AssessmentQuestion.QuestionType.MULTIPLE_ANSWER;
+        } else if ("FILL_BLANK".equals(typeStr) || "FILL".equals(typeStr) || "FILL-IN-THE-BLANK".equals(typeStr)) {
+            qType = AssessmentQuestion.QuestionType.FILL_BLANK;
+        } else {
+            qType = AssessmentQuestion.QuestionType.SINGLE_ANSWER;
         }
 
-        String answer = getField(record, headerMap, "answer");
-        if (answer.isEmpty()) {
-            throw new IllegalArgumentException("Answer is empty");
+        String optionsJson = null;
+        String correctAnswer;
+        boolean isMultiple = qType == AssessmentQuestion.QuestionType.MULTIPLE_ANSWER;
+
+        if (qType == AssessmentQuestion.QuestionType.FILL_BLANK) {
+            // FILL_BLANK: no options needed, answer is free text
+            String answer = getField(record, headerMap, "answer");
+            if (answer.isEmpty()) {
+                throw new IllegalArgumentException("Answer is empty");
+            }
+            // Multiple accepted answers: comma-separated → JSON array; single → plain string
+            String[] parts = answer.split(",");
+            if (parts.length > 1) {
+                List<String> accepted = new ArrayList<>();
+                for (String p : parts) {
+                    String trimmed = p.trim();
+                    if (!trimmed.isEmpty()) accepted.add(trimmed);
+                }
+                try {
+                    correctAnswer = OBJECT_MAPPER.writeValueAsString(accepted);
+                } catch (Exception e) {
+                    correctAnswer = answer.trim();
+                }
+            } else {
+                correctAnswer = answer.trim();
+            }
+        } else {
+            // SINGLE_ANSWER / MULTIPLE_ANSWER: options required
+            List<String> options = new ArrayList<>();
+            for (int i = 1; i <= 4; i++) {
+                String option = getField(record, headerMap, "option " + i);
+                if (option.isEmpty()) {
+                    throw new IllegalArgumentException(
+                            "Option " + i + " is empty. Options 1-4 are required; only Option 5 may be left empty.");
+                }
+                options.add(option);
+            }
+            String option5 = getField(record, headerMap, "option 5");
+            if (!option5.isEmpty()) {
+                options.add(option5);
+            }
+
+            String answer = getField(record, headerMap, "answer");
+            if (answer.isEmpty()) {
+                throw new IllegalArgumentException("Answer is empty");
+            }
+
+            if (isMultiple) {
+                // Multiple answer: comma-separated option references/texts
+                String[] parts = answer.split(",");
+                List<String> chosenTexts = new ArrayList<>();
+                for (String part : parts) {
+                    String trimmed = part.trim();
+                    if (!trimmed.isEmpty()) {
+                        chosenTexts.add(resolveMcqAnswer(trimmed, options));
+                    }
+                }
+                if (chosenTexts.isEmpty()) {
+                    throw new IllegalArgumentException("No valid answers resolved from '" + answer + "'");
+                }
+                try {
+                    correctAnswer = OBJECT_MAPPER.writeValueAsString(chosenTexts);
+                } catch (Exception e) {
+                    correctAnswer = answer.trim();
+                }
+            } else {
+                correctAnswer = resolveMcqAnswer(answer, options);
+            }
+
+            try {
+                optionsJson = OBJECT_MAPPER.writeValueAsString(options);
+            } catch (Exception e) {
+                throw new IllegalArgumentException("Failed to serialize options: " + e.getMessage());
+            }
         }
-        String correctAnswer = resolveMcqAnswer(answer, options);
 
         String code = getField(record, headerMap, "code");
-
-        String optionsJson;
-        try {
-            optionsJson = OBJECT_MAPPER.writeValueAsString(options);
-        } catch (Exception e) {
-            throw new IllegalArgumentException("Failed to serialize options: " + e.getMessage());
-        }
 
         AssessmentQuestion question = AssessmentQuestion.builder()
                 .title(title)
@@ -486,10 +696,16 @@ public class AssessmentQuestionUploadService {
                 .starterCode(code.isEmpty() ? null : code)
                 .optionsJson(optionsJson)
                 .correctAnswer(correctAnswer)
+                .questionType(qType)
+                .multipleAnswer(isMultiple)
+                .marks(assessment.getMarksPerQuestion() != null ? assessment.getMarksPerQuestion() : 1)
                 .assessment(assessment)
                 .build();
 
-        questionRepository.save(question);
+        String typeLabel = qType == AssessmentQuestion.QuestionType.MULTIPLE_ANSWER ? "Multiple Answer"
+                : qType == AssessmentQuestion.QuestionType.FILL_BLANK ? "Fill in the Blank"
+                : "Single Answer";
+        return ParsedRow.ok(rowNum, title, typeLabel, question, null);
     }
 
     /**
@@ -537,12 +753,13 @@ public class AssessmentQuestionUploadService {
     }
 
     /**
-     * Processes a Linux Script row: title, description, difficulty and marks.
+     * Builds a Linux Script row: title, description, difficulty and marks.
      * No test cases are created — the assessment's marked sheet evaluates the
-     * student's final container state at finish time. Marks default to 1 when blank.
+     * student's final container state at finish time. Marks default to the
+     * assessment's marks-per-question (or 1) when blank. Not persisted here.
      */
-    private void processLinuxRow(CSVRecord record, Map<String, String> headerMap,
-                                 Assessment assessment, int rowNum) {
+    private ParsedRow buildLinuxRow(CSVRecord record, Map<String, String> headerMap,
+                                    Assessment assessment, int rowNum) {
         String title = getField(record, headerMap, "title");
         String description = getField(record, headerMap, "description");
         String difficulty = getField(record, headerMap, "difficulty").toUpperCase().trim();
@@ -562,7 +779,10 @@ public class AssessmentQuestionUploadService {
                     "Invalid Difficulty: '" + difficulty + "'. Must be Easy, Medium, or Hard");
         }
 
-        int marks = 1;
+        // Default to the assessment's configured marks per question when the CSV
+        // leaves the marks cell blank, so Total Marks = Marks per Question × Count
+        // holds for uploaded questions too. An explicit CSV value always wins.
+        int marks = assessment.getMarksPerQuestion() != null ? assessment.getMarksPerQuestion() : 1;
         if (!marksStr.isEmpty()) {
             try {
                 marks = Integer.parseInt(marksStr);
@@ -582,7 +802,7 @@ public class AssessmentQuestionUploadService {
                 .assessment(assessment)
                 .build();
 
-        questionRepository.save(question);
+        return ParsedRow.ok(rowNum, title, "Linux Script", question, null);
     }
 
 

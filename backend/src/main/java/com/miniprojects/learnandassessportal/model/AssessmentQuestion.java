@@ -62,6 +62,11 @@ public class AssessmentQuestion {
     @Builder.Default
     private Boolean multipleAnswer = false;
 
+    /** Explicit question type: SINGLE_ANSWER, MULTIPLE_ANSWER, or FILL_BLANK. */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "question_type", length = 30)
+    private QuestionType questionType;
+
     /** Marks awarded for a correct answer (defaults to 1 per question). */
     @Column(nullable = false)
     @Builder.Default
@@ -89,5 +94,9 @@ public class AssessmentQuestion {
 
     public enum Difficulty {
         EASY, MEDIUM, HARD
+    }
+
+    public enum QuestionType {
+        SINGLE_ANSWER, MULTIPLE_ANSWER, FILL_BLANK
     }
 }

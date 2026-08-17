@@ -28,13 +28,22 @@ public class SchemaMigrationConfig {
                 ensureColumn(jdbcTemplate, "assessments", "slot_end_date", "DATE NULL");
                 ensureColumn(jdbcTemplate, "assessments", "slot_start_hour", "INT NULL");
 
-                ensureColumn(jdbcTemplate, "assessments", "negative_marking", "INT NOT NULL DEFAULT 0");
+                ensureColumn(jdbcTemplate, "assessments", "negative_marking", "DOUBLE NOT NULL DEFAULT 0");
+                try {
+                    jdbcTemplate.execute("ALTER TABLE assessments MODIFY COLUMN negative_marking DOUBLE NOT NULL DEFAULT 0");
+                } catch (Exception ex) {
+                    log.warn("Could not widen assessments.negative_marking to DOUBLE: {}", ex.getMessage());
+                }
                 ensureColumn(jdbcTemplate, "assessments", "question_count", "INT NULL");
+                ensureColumn(jdbcTemplate, "assessments", "marks_per_question", "INT NULL");
+                ensureColumn(jdbcTemplate, "assessments", "partial_credit", "INT NULL");
 
                 // Deleting assessment questions must preserve submitted answers:
                 // submissions are DETACHED (question_id -> NULL) and the question's
                 // display data is snapshotted into question_snapshot so historical
                 // results/reports keep rendering after the questions are removed.
+                ensureColumn(jdbcTemplate, "assessment_questions", "question_type", "VARCHAR(30) NULL");
+
                 ensureColumn(jdbcTemplate, "assessment_submissions", "question_snapshot", "LONGTEXT NULL");
                 ensureColumnNullable(jdbcTemplate, "assessment_submissions", "question_id", "BIGINT");
 
@@ -120,6 +129,8 @@ public class SchemaMigrationConfig {
                 jdbcTemplate.execute("UPDATE users SET email_notifications = 1 WHERE email_notifications IS NULL OR email_notifications = 0");
                 jdbcTemplate.execute("UPDATE users SET assessment_reminders = 1 WHERE assessment_reminders IS NULL OR assessment_reminders = 0");
                 jdbcTemplate.execute("UPDATE users SET course_updates = 0 WHERE course_updates IS NULL OR course_updates = 1");
+                // Bookmarked count on results (result breakdown display)
+                ensureColumn(jdbcTemplate, "assessment_results", "bookmarked_count", "INT NULL DEFAULT 0");
                 // System settings table
                 jdbcTemplate.execute("CREATE TABLE IF NOT EXISTS system_settings (" +
                     "id INT NOT NULL AUTO_INCREMENT, " +

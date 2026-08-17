@@ -23,6 +23,8 @@ public class AssessmentQuestionRequest {
     private String correctAnswer;
     private String sectionName;
     private Boolean multipleAnswer;
+    /** Explicit question type: SINGLE_ANSWER, MULTIPLE_ANSWER, or FILL_BLANK. */
+    private String questionType;
     private Integer marks;
     private List<TestCaseRequest> testCases;
     /** Hidden per-question Linux verifier script (CHECK|id|PASS|FAIL|message). */

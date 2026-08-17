@@ -120,6 +120,20 @@ export const uploadQuestionsCsv = async (assessmentId, file) => {
   return response.data;
 };
 
+// Validate + preview a CSV upload WITHOUT importing anything. Returns the same
+// summary plus a per-row preview (row, question, type, status, error) so the
+// instructor can fix errors before confirming the real import.
+export const previewQuestionsCsv = async (assessmentId, file) => {
+  const formData = new FormData();
+  formData.append('file', file);
+  const response = await api.post(
+    `/assessments/${assessmentId}/questions/upload-csv/preview`,
+    formData,
+    { headers: { 'Content-Type': 'multipart/form-data' } }
+  );
+  return response.data;
+};
+
 export const ASSESSMENT_QUESTION_CSV_HEADERS = [
   'Question Title',
   'Difficulty Level',
@@ -146,6 +160,7 @@ export const ASSESSMENT_QUESTION_CSV_HEADERS = [
 export const MCQ_QUESTION_CSV_HEADERS = [
   'Question',
   'Code',
+  'Question Type',
   'Option 1',
   'Option 2',
   'Option 3',
@@ -157,6 +172,7 @@ export const MCQ_QUESTION_CSV_HEADERS = [
 export const MCQ_QUESTION_SAMPLE_ROW = [
   'Which command prints the current working directory?',
   '',
+  'SINGLE_ANSWER',
   'pwd',
   'cd',
   'ls',
@@ -324,8 +340,10 @@ export const saveScriptAnswer = async (assessmentId, questionId, script) => {
   return response.data;
 };
 
-export const finishAssessment = async (assessmentId, userId) => {
-  const response = await api.post(`/assessments/${assessmentId}/finish`, null, {
+export const finishAssessment = async (assessmentId, userId, bookmarkedQuestionIds = []) => {
+  const response = await api.post(`/assessments/${assessmentId}/finish`, {
+    bookmarkedQuestionIds,
+  }, {
     params: { userId },
   });
   return response.data;

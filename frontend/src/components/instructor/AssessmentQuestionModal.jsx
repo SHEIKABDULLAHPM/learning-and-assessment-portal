@@ -11,15 +11,13 @@ function normalizeTestCases(testCases = []) {
     input: tc.input || '',
     expectedOutput: tc.expectedOutput || '',
   }));
-
   if (normalized.length === 0) {
     return [{ id: `new-${Date.now()}`, type: 'VISIBLE', input: '', expectedOutput: '' }];
   }
-
   return normalized;
 }
 
-function buildPayload(form, isMultipleAnswer, kind) {
+function buildPayload(form, kind) {
   if (kind === 'linux') {
     return {
       title: form.title.trim(),
@@ -27,27 +25,50 @@ function buildPayload(form, isMultipleAnswer, kind) {
       description: form.description.trim(),
       sectionName: form.sectionName?.trim() || 'Section 1',
       marks: Number(form.marks) > 0 ? Number(form.marks) : 1,
-      verificationScript: form.verificationScript?.trim() || "",
+      verificationScript: form.verificationScript?.trim() || '',
     };
   }
 
+  const qType = form.questionType || 'SINGLE_ANSWER';
+
   if (form.isMcq) {
-    const options = (form.options || []).map((o) => (o || '').trim()).filter(Boolean);
-    const multi = isMultipleAnswer || form.multipleAnswer;
-    const correctAnswer = multi
-      ? JSON.stringify(
-          (form.correctAnswers || []).filter((a) => options.includes(a)),
-        )
-      : form.correctAnswer || '';
-    return {
+    const common = {
       title: form.title.trim(),
       difficulty: form.difficulty,
       description: form.description.trim(),
+      marks: Number(form.marks) > 0 ? Number(form.marks) : 1,
+      sectionName: form.sectionName?.trim() || 'Section 1',
+      starterCode: form.starterCode || '',
+    };
+
+    if (qType === 'FILL_BLANK') {
+      const rawAnswer = (form.fillBlankAnswer || '').trim();
+      let correctAnswer;
+      if (rawAnswer.includes(',')) {
+        const parts = rawAnswer.split(',').map((s) => s.trim()).filter(Boolean);
+        correctAnswer = parts.length > 1 ? JSON.stringify(parts) : rawAnswer;
+      } else {
+        correctAnswer = rawAnswer;
+      }
+      return {
+        ...common,
+        correctAnswer,
+        questionType: 'FILL_BLANK',
+        multipleAnswer: false,
+      };
+    }
+
+    const options = (form.options || []).map((o) => (o || '').trim()).filter(Boolean);
+    const multi = qType === 'MULTIPLE_ANSWER';
+    const correctAnswer = multi
+      ? JSON.stringify((form.correctAnswers || []).filter((a) => options.includes(a)))
+      : form.correctAnswer || '';
+    return {
+      ...common,
       options,
       correctAnswer,
-      sectionName: form.sectionName?.trim() || 'Section 1',
+      questionType: qType,
       multipleAnswer: multi,
-      starterCode: form.starterCode || '',
     };
   }
 
@@ -74,16 +95,20 @@ function buildPayload(form, isMultipleAnswer, kind) {
   };
 }
 
+const QUESTION_TYPES = [
+  { value: 'SINGLE_ANSWER', label: 'Single Correct', desc: 'One correct option (radio)' },
+  { value: 'MULTIPLE_ANSWER', label: 'Multiple Correct', desc: 'Two or more correct options (checkbox)' },
+  { value: 'FILL_BLANK', label: 'Fill in the Blank', desc: 'Type the answer (text input)' },
+];
+
 export default function AssessmentQuestionModal({
   assessmentId,
   question,
   onClose,
   onSuccess,
-  isMultipleAnswer = false,
   kind = 'generic',
 }) {
   const isEditing = Boolean(question);
-  const multiMode = isMultipleAnswer || question?.multipleAnswer === true;
   const lockedKind = ['coding', 'mcq', 'linux'].includes(kind) ? kind : null;
 
   const initial = useMemo(() => {
@@ -93,19 +118,33 @@ export default function AssessmentQuestionModal({
         const parsed = JSON.parse(question.optionsJson);
         if (Array.isArray(parsed)) parsedOptions = parsed.map(String);
       }
-    } catch {
-      // ignore malformed optionsJson; treat as a coding question
-    }
+    } catch { /* ignore */ }
     const isMcq = lockedKind === 'mcq' ? true : lockedKind ? false : parsedOptions.length > 0;
 
+    // Resolve questionType: explicit > derived from multipleAnswer
+    let questionType = question?.questionType || null;
+    if (!questionType && isMcq) {
+      if (question?.multipleAnswer === true) questionType = 'MULTIPLE_ANSWER';
+      else if (parsedOptions.length === 0 && question?.correctAnswer) questionType = 'FILL_BLANK';
+      else questionType = 'SINGLE_ANSWER';
+    }
+    if (!questionType) questionType = 'SINGLE_ANSWER';
+
     let correctAnswers = [];
-    if (isMcq && question?.multipleAnswer === true && question?.correctAnswer) {
+    if (isMcq && questionType === 'MULTIPLE_ANSWER' && question?.correctAnswer) {
       try {
         const parsed = JSON.parse(question.correctAnswer);
         if (Array.isArray(parsed)) correctAnswers = parsed.map(String);
-      } catch {
-        correctAnswers = [];
-      }
+      } catch { correctAnswers = []; }
+    }
+
+    let fillBlankAnswer = '';
+    if (isMcq && questionType === 'FILL_BLANK' && question?.correctAnswer) {
+      try {
+        const parsed = JSON.parse(question.correctAnswer);
+        if (Array.isArray(parsed)) fillBlankAnswer = parsed.join(', ');
+        else fillBlankAnswer = question.correctAnswer;
+      } catch { fillBlankAnswer = question.correctAnswer; }
     }
 
     return {
@@ -113,17 +152,16 @@ export default function AssessmentQuestionModal({
       difficulty: question?.difficulty || 'EASY',
       description: question?.description || '',
       isMcq,
-      // MCQ questions use the simplified "Option 1..5" format: exactly five
-      // slots (Option 5 may be left empty). Existing questions with more than
-      // five options are preserved as-is on edit to avoid data loss.
+      questionType,
       options: isMcq
         ? parsedOptions.length > 5
           ? parsedOptions
           : Array.from({ length: 5 }, (_, i) => parsedOptions[i] || '')
         : ['', '', '', '', ''],
-      correctAnswer: question?.correctAnswer || '',
+      correctAnswer: question?.multipleAnswer ? '' : (question?.correctAnswer || ''),
       correctAnswers,
-      multipleAnswer: question?.multipleAnswer === true || false,
+      fillBlankAnswer,
+      multipleAnswer: questionType === 'MULTIPLE_ANSWER',
       sectionName: question?.sectionName || 'Section 1',
       inputFormat: question?.inputFormat || '',
       outputFormat: question?.outputFormat || '',
@@ -139,7 +177,6 @@ export default function AssessmentQuestionModal({
 
   const [form, setForm] = useState(initial);
   const [saving, setSaving] = useState(false);
-  // Per-option edit mode ("text" | "code") for MCQ options that contain code.
   const [optionModes, setOptionModes] = useState({});
 
   const toggleOptionMode = (idx) =>
@@ -148,9 +185,11 @@ export default function AssessmentQuestionModal({
   const mcqMode = lockedKind === 'mcq' || (!lockedKind && form.isMcq);
   const linuxMode = lockedKind === 'linux';
   const codingMode = lockedKind === 'coding' || (!lockedKind && !form.isMcq);
+  const qType = form.questionType || 'SINGLE_ANSWER';
+  const isFillBlank = mcqMode && qType === 'FILL_BLANK';
+  const isMulti = mcqMode && qType === 'MULTIPLE_ANSWER';
 
   const update = (key, value) => setForm((prev) => ({ ...prev, [key]: value }));
-
   const updateOption = (idx, value) =>
     setForm((prev) => ({
       ...prev,
@@ -160,76 +199,48 @@ export default function AssessmentQuestionModal({
   const addTestCase = (type) => {
     setForm((prev) => ({
       ...prev,
-      testCases: [
-        ...prev.testCases,
-        {
-          id: `new-${Date.now()}-${Math.random()}`,
-          type,
-          input: '',
-          expectedOutput: '',
-        },
-      ],
+      testCases: [...prev.testCases, { id: `new-${Date.now()}-${Math.random()}`, type, input: '', expectedOutput: '' }],
     }));
   };
-
   const updateTestCase = (id, field, value) => {
     setForm((prev) => ({
       ...prev,
       testCases: prev.testCases.map((tc) => (tc.id === id ? { ...tc, [field]: value } : tc)),
     }));
   };
-
   const removeTestCase = (id) => {
-    setForm((prev) => ({
-      ...prev,
-      testCases: prev.testCases.filter((tc) => tc.id !== id),
-    }));
+    setForm((prev) => ({ ...prev, testCases: prev.testCases.filter((tc) => tc.id !== id) }));
   };
 
   const submit = async (e) => {
     e.preventDefault();
-
-    if (!form.title.trim()) {
-      toast.error('Question text is required');
-      return;
-    }
+    if (!form.title.trim()) { toast.error('Question text is required'); return; }
 
     if (linuxMode) {
-      if (!form.marks || Number(form.marks) < 1) {
-        toast.error('Script questions need marks of at least 1.');
-        return;
-      }
+      if (!form.marks || Number(form.marks) < 1) { toast.error('Script questions need marks of at least 1.'); return; }
     } else if (mcqMode) {
-      const options = (form.options || []).map((o) => (o || '').trim()).filter(Boolean);
-      if (options.length < 2) {
-        toast.error('MCQ questions need at least two options.');
-        return;
-      }
-      if (multiMode) {
-        const chosen = (form.correctAnswers || []).filter((a) => options.includes(a));
-        if (chosen.length < 1) {
-          toast.error('Select at least one correct answer.');
-          return;
+      if (!form.marks || Number(form.marks) < 1) { toast.error('Marks must be at least 1.'); return; }
+      if (isFillBlank) {
+        if (!(form.fillBlankAnswer || '').trim()) { toast.error('Enter the correct answer for the blank.'); return; }
+      } else {
+        const options = (form.options || []).map((o) => (o || '').trim()).filter(Boolean);
+        if (options.length < 2) { toast.error('MCQ questions need at least two options.'); return; }
+        if (isMulti) {
+          const chosen = (form.correctAnswers || []).filter((a) => options.includes(a));
+          if (chosen.length < 1) { toast.error('Select at least one correct answer.'); return; }
+        } else if (!form.correctAnswer) {
+          toast.error('Select the correct answer.'); return;
         }
-      } else if (!form.correctAnswer) {
-        toast.error('Select the correct answer.');
-        return;
       }
     } else {
-      if (!form.description.trim()) {
-        toast.error('Problem description is required');
-        return;
-      }
+      if (!form.description.trim()) { toast.error('Problem description is required'); return; }
       const validCases = form.testCases.filter((tc) => tc.input.trim() && tc.expectedOutput.trim());
-      if (validCases.length === 0) {
-        toast.error('Add at least one valid test case (input and expected output).');
-        return;
-      }
+      if (validCases.length === 0) { toast.error('Add at least one valid test case.'); return; }
     }
 
     setSaving(true);
     try {
-      const payload = buildPayload(form, multiMode, lockedKind);
+      const payload = buildPayload(form, lockedKind);
       if (isEditing) {
         await updateAssessmentQuestion(question.questionId, payload);
         toast.success('Question updated');
@@ -265,6 +276,42 @@ export default function AssessmentQuestionModal({
         </div>
 
         <form onSubmit={submit} className="p-6 overflow-y-auto space-y-4">
+          {/* Question Type Selector — only for MCQ-kind assessments */}
+          {mcqMode && (
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-2">Question Type *</label>
+              <div className="grid grid-cols-3 gap-2">
+                {QUESTION_TYPES.map((t) => (
+                  <button
+                    key={t.value}
+                    type="button"
+                    onClick={() => {
+                      update('questionType', t.value);
+                      if (t.value === 'FILL_BLANK') {
+                        update('correctAnswers', []);
+                        update('correctAnswer', '');
+                      }
+                    }}
+                    className={[
+                      'px-3 py-2.5 rounded-lg border text-left transition-colors',
+                      qType === t.value
+                        ? 'border-indigo-500 bg-indigo-50 shadow-sm'
+                        : 'border-gray-200 bg-white hover:border-indigo-300 hover:bg-indigo-50/40',
+                    ].join(' ')}
+                  >
+                    <span className={`text-xs font-semibold ${qType === t.value ? 'text-indigo-700' : 'text-gray-700'}`}>
+                      {t.label}
+                    </span>
+                    <span className={`block text-[11px] mt-0.5 ${qType === t.value ? 'text-indigo-500' : 'text-gray-400'}`}>
+                      {t.desc}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Question text — shared across all MCQ types */}
           {mcqMode ? (
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1">Question *</label>
@@ -276,7 +323,9 @@ export default function AssessmentQuestionModal({
                 required
               />
               <p className="text-xs text-gray-400 mt-1">
-                The full question text, exactly as students will see it.
+                {isFillBlank
+                  ? 'Use ___ or a blank space to indicate where the student should type their answer.'
+                  : 'The full question text, exactly as students will see it.'}
               </p>
             </div>
           ) : (
@@ -327,7 +376,7 @@ export default function AssessmentQuestionModal({
           />
 
           <div>
-            <label className="block text-sm font-medium text-gray-700 mb-2">Question Type</label>
+            <label className="block text-sm font-medium text-gray-700 mb-2">Question Format</label>
             {lockedKind ? (
               <span className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-indigo-50 text-indigo-700 border border-indigo-200">
                 {lockedKind === 'mcq' ? 'Multiple Choice' : lockedKind === 'linux' ? 'Script (Linux)' : 'Coding'}
@@ -365,7 +414,54 @@ export default function AssessmentQuestionModal({
           </>
           )}
 
+          {/* Common MCQ fields — difficulty, marks, explanation (all three types) */}
           {mcqMode && (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">Difficulty</label>
+                <select
+                  value={form.difficulty}
+                  onChange={(e) => update('difficulty', e.target.value)}
+                  className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm"
+                >
+                  <option value="EASY">Easy</option>
+                  <option value="MEDIUM">Medium</option>
+                  <option value="HARD">Hard</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">Marks *</label>
+                <input
+                  type="number"
+                  min="1"
+                  value={form.marks}
+                  onChange={(e) => update('marks', Number(e.target.value))}
+                  className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm"
+                />
+                <p className="text-xs text-gray-400 mt-1">
+                  Points awarded for a correct answer.
+                </p>
+              </div>
+            </div>
+          )}
+
+          {mcqMode && (
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">
+                Explanation <span className="font-normal text-gray-400">(optional)</span>
+              </label>
+              <textarea
+                value={form.description || ''}
+                onChange={(e) => update('description', e.target.value)}
+                rows={3}
+                placeholder="Optional explanation shown with the question (context, hints, or instructions)"
+                className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm"
+              />
+            </div>
+          )}
+
+          {/* MCQ Section — options + answer */}
+          {mcqMode && !isFillBlank && (
             <div className="border border-indigo-100 bg-indigo-50/40 rounded-xl p-4 space-y-4">
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">
@@ -393,10 +489,7 @@ export default function AssessmentQuestionModal({
                   {form.options.map((option, idx) => {
                     const isCodeOption = optionModes[idx] === 'code';
                     return (
-                      <div
-                        key={idx}
-                        className={`flex gap-2 ${isCodeOption ? 'items-start' : 'items-center'}`}
-                      >
+                      <div key={idx} className={`flex gap-2 ${isCodeOption ? 'items-start' : 'items-center'}`}>
                         <span className={`w-16 text-right text-xs font-semibold text-gray-400 shrink-0 ${isCodeOption ? 'pt-2.5' : ''}`}>
                           Option {idx + 1}
                         </span>
@@ -436,9 +529,9 @@ export default function AssessmentQuestionModal({
 
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">
-                  {multiMode ? 'Answer (select all that apply) *' : 'Answer *'}
+                  {isMulti ? 'Correct Answers (select all that apply) *' : 'Correct Answer *'}
                 </label>
-                {multiMode ? (
+                {isMulti ? (
                   <div className="space-y-1.5">
                     {form.options.map((option, idx) =>
                       option.trim() ? (
@@ -457,16 +550,12 @@ export default function AssessmentQuestionModal({
                             onChange={(e) => {
                               const value = option.trim();
                               const current = form.correctAnswers || [];
-                              const next = e.target.checked
-                                ? [...current, value]
-                                : current.filter((a) => a !== value);
+                              const next = e.target.checked ? [...current, value] : current.filter((a) => a !== value);
                               update('correctAnswers', next);
                             }}
                             className="h-4 w-4 rounded border-gray-300 text-emerald-600 focus:ring-emerald-500"
                           />
-                          <span className="font-bold mr-1">
-                            {String.fromCharCode(65 + idx)}.
-                          </span>
+                          <span className="font-bold mr-1">{String.fromCharCode(65 + idx)}.</span>
                           {option.trim()}
                         </label>
                       ) : null,
@@ -495,6 +584,48 @@ export default function AssessmentQuestionModal({
             </div>
           )}
 
+          {/* Fill-in-the-Blank Section */}
+          {mcqMode && isFillBlank && (
+            <div className="border border-indigo-100 bg-indigo-50/40 rounded-xl p-4 space-y-4">
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">
+                  Code <span className="font-normal text-gray-400">(optional)</span>
+                </label>
+                <CodeEditorField
+                  value={form.starterCode}
+                  onChange={(v) => update('starterCode', v)}
+                  placeholder="Optional code snippet shown with the question"
+                  mode="code"
+                  showModeToggle={false}
+                  minHeight={110}
+                  compact
+                />
+                <p className="text-xs text-gray-400 mt-1">
+                  Shown to students as a code block under the question.
+                </p>
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">
+                  Correct Answer <span className="font-normal text-gray-400">*</span>
+                </label>
+                <input
+                  value={form.fillBlankAnswer || ''}
+                  onChange={(e) => update('fillBlankAnswer', e.target.value)}
+                  placeholder="e.g. bash, or: bash,zsh,sh (comma-separated accepted variants)"
+                  className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm font-mono"
+                />
+                <p className="text-xs text-gray-400 mt-1">
+                  The expected answer. Comma-separated values create multiple accepted variants (all matched case-insensitively).
+                  Students never see this.
+                </p>
+              </div>
+              <p className="text-xs text-gray-500">
+                Fill-in-the-blank questions present a text field to students. Matching is case-insensitive.
+              </p>
+            </div>
+          )}
+
+          {/* Linux Section */}
           {linuxMode && (
             <div className="border border-emerald-100 bg-emerald-50/40 rounded-xl p-4 space-y-3">
               <h3 className="text-sm font-semibold text-gray-800">Script Question</h3>
@@ -535,6 +666,7 @@ export default function AssessmentQuestionModal({
             </div>
           )}
 
+          {/* Coding Section */}
           {codingMode && (
           <>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">

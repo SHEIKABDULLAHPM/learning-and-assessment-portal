@@ -265,7 +265,7 @@ public class AssessmentService {
             allowedCompilers = Arrays.stream(request.getAllowedCompilers().split(",")).map(String::trim).map(String::toLowerCase).distinct().collect(Collectors.joining(","));
         }
         this.validateCompilersWithinType(type, allowedCompilers);
-        Assessment assessment = Assessment.builder().title(request.getTitle()).description(request.getDescription()).course(course).instructor(instructor).category(category).type(type).allowedCompilers(allowedCompilers).scheduledAt(request.getScheduledAt()).durationMinutes(request.getDurationMinutes()).venue(VENUE_ONLINE).totalSlots(request.getTotalSlots()).slotStartDate(request.getSlotStartDate() != null ? request.getSlotStartDate() : request.getScheduledAt().toLocalDate()).slotEndDate(request.getSlotEndDate() != null ? request.getSlotEndDate() : request.getScheduledAt().toLocalDate()).slotStartHour(request.getSlotStartHour() != null ? request.getSlotStartHour() : 9).slotEndHour(request.getSlotEndHour() != null ? request.getSlotEndHour() : 18).passMarks(request.getPassMarks() != null ? request.getPassMarks() : 100).negativeMarking(request.getNegativeMarking() != null ? request.getNegativeMarking() : 0).questionCount(request.getQuestionCount()).attemptLimit(request.getAttemptLimit()).resultVisibility(this.parseResultVisibility(request.getResultVisibility())).showProctoringInfo(request.getShowProctoringInfo() != null ? request.getShowProctoringInfo() : true).showDetailedResult(request.getShowDetailedResult() != null ? request.getShowDetailedResult() : true).status(Assessment.AssessmentStatus.SCHEDULED).build();
+        Assessment assessment = Assessment.builder().title(request.getTitle()).description(request.getDescription()).course(course).instructor(instructor).category(category).type(type).allowedCompilers(allowedCompilers).scheduledAt(request.getScheduledAt()).durationMinutes(request.getDurationMinutes()).venue(VENUE_ONLINE).totalSlots(request.getTotalSlots()).slotStartDate(request.getSlotStartDate() != null ? request.getSlotStartDate() : request.getScheduledAt().toLocalDate()).slotEndDate(request.getSlotEndDate() != null ? request.getSlotEndDate() : request.getScheduledAt().toLocalDate()).slotStartHour(request.getSlotStartHour() != null ? request.getSlotStartHour() : 9).slotEndHour(request.getSlotEndHour() != null ? request.getSlotEndHour() : 18).passMarks(request.getPassMarks() != null ? request.getPassMarks() : 100).negativeMarking(request.getNegativeMarking() != null ? request.getNegativeMarking() : 0).questionCount(request.getQuestionCount()).attemptLimit(request.getAttemptLimit()).resultVisibility(this.parseResultVisibility(request.getResultVisibility())).showProctoringInfo(request.getShowProctoringInfo() != null ? request.getShowProctoringInfo() : true).showDetailedResult(request.getShowDetailedResult() != null ? request.getShowDetailedResult() : true).marksPerQuestion(request.getMarksPerQuestion()).partialCredit(request.getPartialCredit()).status(Assessment.AssessmentStatus.SCHEDULED).build();
         assessment = (Assessment)this.assessmentRepository.save(assessment);
         this.applyPolicyRequest(this.ensureDefaultProctoringPolicy(assessment), request.getProctoringPolicy());
         if (request.getQuestions() != null) {
@@ -364,7 +364,7 @@ public class AssessmentService {
                 sanitized.add(copy);
             }
         }
-        Assessment copy = Assessment.builder().assessmentId(a.getAssessmentId()).title(a.getTitle()).description(a.getDescription()).course(a.getCourse()).instructor(a.getInstructor()).category(a.getCategory()).type(a.getType()).allowedCompilers(a.getAllowedCompilers()).scheduledAt(a.getScheduledAt()).durationMinutes(a.getDurationMinutes()).venue(a.getVenue()).totalSlots(a.getTotalSlots()).slotStartDate(a.getSlotStartDate()).slotEndDate(a.getSlotEndDate()).slotStartHour(a.getSlotStartHour()).slotEndHour(a.getSlotEndHour()).bookedSlots(a.getBookedSlots()).status(a.getStatus()).createdAt(a.getCreatedAt()).proctoringPolicy(a.getProctoringPolicy()).passMarks(a.getPassMarks()).negativeMarking(a.getNegativeMarking()).questionCount(a.getQuestionCount()).attemptLimit(a.getAttemptLimit()).resultVisibility(a.getResultVisibility()).showProctoringInfo(a.getShowProctoringInfo()).showDetailedResult(a.getShowDetailedResult()).questions(sanitized).build();
+        Assessment copy = Assessment.builder().assessmentId(a.getAssessmentId()).title(a.getTitle()).description(a.getDescription()).course(a.getCourse()).instructor(a.getInstructor()).category(a.getCategory()).type(a.getType()).allowedCompilers(a.getAllowedCompilers()).scheduledAt(a.getScheduledAt()).durationMinutes(a.getDurationMinutes()).venue(a.getVenue()).totalSlots(a.getTotalSlots()).slotStartDate(a.getSlotStartDate()).slotEndDate(a.getSlotEndDate()).slotStartHour(a.getSlotStartHour()).slotEndHour(a.getSlotEndHour()).bookedSlots(a.getBookedSlots()).status(a.getStatus()).createdAt(a.getCreatedAt()).proctoringPolicy(a.getProctoringPolicy()).passMarks(a.getPassMarks()).negativeMarking(a.getNegativeMarking()).questionCount(a.getQuestionCount()).attemptLimit(a.getAttemptLimit()).resultVisibility(a.getResultVisibility()).showProctoringInfo(a.getShowProctoringInfo()).showDetailedResult(a.getShowDetailedResult()).marksPerQuestion(a.getMarksPerQuestion()).partialCredit(a.getPartialCredit()).questions(sanitized).build();
         return copy;
     }
 
@@ -382,7 +382,7 @@ public class AssessmentService {
         }
         User instructor = this.authorizationPolicyService.requireUser(instructorEmail);
         Course course = (Course)this.courseRepository.findById(courseId).orElseThrow(() -> new ResponseStatusException((HttpStatusCode)HttpStatus.NOT_FOUND, "Course not found"));
-        Assessment assessment = Assessment.builder().title(course.getTitle() + " Assessment").description("Assessment for " + course.getTitle()).course(course).instructor(instructor).scheduledAt(LocalDateTime.now().plusDays(7L)).durationMinutes(60).venue(VENUE_ONLINE).totalSlots(30).slotStartDate(AssessmentSlotTimeUtil.today().plusDays(7L)).slotEndDate(AssessmentSlotTimeUtil.today().plusDays(7L)).slotStartHour(9).slotEndHour(18).status(Assessment.AssessmentStatus.DRAFT).passMarks(100).negativeMarking(0).resultVisibility(Assessment.ResultVisibility.IMMEDIATE).showProctoringInfo(true).showDetailedResult(true).build();
+        Assessment assessment = Assessment.builder().title(course.getTitle() + " Assessment").description("Assessment for " + course.getTitle()).course(course).instructor(instructor).scheduledAt(LocalDateTime.now().plusDays(7L)).durationMinutes(60).venue(VENUE_ONLINE).totalSlots(30).slotStartDate(AssessmentSlotTimeUtil.today().plusDays(7L)).slotEndDate(AssessmentSlotTimeUtil.today().plusDays(7L)).slotStartHour(9).slotEndHour(18).status(Assessment.AssessmentStatus.DRAFT).passMarks(100).negativeMarking(0.0).resultVisibility(Assessment.ResultVisibility.IMMEDIATE).showProctoringInfo(true).showDetailedResult(true).build();
         assessment = (Assessment)this.assessmentRepository.save(assessment);
         this.ensureDefaultProctoringPolicy(assessment);
         return assessment;
@@ -529,13 +529,36 @@ public class AssessmentService {
         boolean hasOptions = qReq.getOptions() != null && !qReq.getOptions().isEmpty();
         boolean hasAnswer = qReq.getCorrectAnswer() != null && !qReq.getCorrectAnswer().isBlank();
         boolean hasTestCases = qReq.getTestCases() != null && !qReq.getTestCases().isEmpty();
+
+        // Resolve questionType: explicit > derived from multipleAnswer + options
+        AssessmentQuestion.QuestionType resolvedType = null;
+        if (qReq.getQuestionType() != null && !qReq.getQuestionType().isBlank()) {
+            try {
+                resolvedType = AssessmentQuestion.QuestionType.valueOf(qReq.getQuestionType().trim().toUpperCase());
+            } catch (IllegalArgumentException e) {
+                throw new ResponseStatusException((HttpStatusCode)HttpStatus.BAD_REQUEST, "Invalid question type: " + qReq.getQuestionType());
+            }
+        } else if (typed && "mcq".equals(kind)) {
+            resolvedType = Boolean.TRUE.equals(qReq.getMultipleAnswer())
+                    ? AssessmentQuestion.QuestionType.MULTIPLE_ANSWER
+                    : AssessmentQuestion.QuestionType.SINGLE_ANSWER;
+        }
+
         if (typed) {
             if ("mcq".equals(kind)) {
-                if (qReq.getOptions() == null || qReq.getOptions().size() < 2) {
-                    throw new ResponseStatusException((HttpStatusCode)HttpStatus.BAD_REQUEST, "A Multiple Choice assessment requires questions with at least two options");
-                }
-                if (!hasAnswer) {
-                    throw new ResponseStatusException((HttpStatusCode)HttpStatus.BAD_REQUEST, "A Multiple Choice assessment requires a correct answer to be set for each question");
+                // FILL_BLANK: requires correctAnswer, no options needed
+                if (resolvedType == AssessmentQuestion.QuestionType.FILL_BLANK) {
+                    if (!hasAnswer) {
+                        throw new ResponseStatusException((HttpStatusCode)HttpStatus.BAD_REQUEST, "A Fill-in-the-Blank question requires a correct answer");
+                    }
+                } else {
+                    // SINGLE_ANSWER / MULTIPLE_ANSWER: requires ≥2 options + correctAnswer
+                    if (qReq.getOptions() == null || qReq.getOptions().size() < 2) {
+                        throw new ResponseStatusException((HttpStatusCode)HttpStatus.BAD_REQUEST, "A Multiple Choice assessment requires questions with at least two options");
+                    }
+                    if (!hasAnswer) {
+                        throw new ResponseStatusException((HttpStatusCode)HttpStatus.BAD_REQUEST, "A Multiple Choice assessment requires a correct answer to be set for each question");
+                    }
                 }
             } else if ("linux".equals(kind)) {
                 if (hasOptions) {
@@ -565,7 +588,14 @@ public class AssessmentService {
                 optionsJson = null;
             }
         }
-        AssessmentQuestion question = AssessmentQuestion.builder().title(qReq.getTitle()).description(qReq.getDescription()).difficulty(AssessmentQuestion.Difficulty.valueOf(qReq.getDifficulty().toUpperCase())).inputFormat(qReq.getInputFormat()).outputFormat(qReq.getOutputFormat()).constraints(qReq.getConstraints()).sampleInput(qReq.getSampleInput()).sampleOutput(qReq.getSampleOutput()).starterCode(qReq.getStarterCode()).optionsJson(optionsJson).correctAnswer(qReq.getCorrectAnswer()).sectionName(qReq.getSectionName()).multipleAnswer(qReq.getMultipleAnswer() != null ? qReq.getMultipleAnswer() : false).marks(qReq.getMarks() != null ? qReq.getMarks() : 1).verificationScript(qReq.getVerificationScript() != null && !qReq.getVerificationScript().isBlank() ? qReq.getVerificationScript() : null).assessment(assessment).build();
+
+        // Marks default: an explicit per-question marks value wins; otherwise the
+        // instructor-configured assessment-level marksPerQuestion is used, falling
+        // back to 1. This keeps Total Marks = Marks per Question × Question Count
+        // consistent no matter how the question is created (modal, CSV, or API).
+        Integer defaultMarks = qReq.getMarks() != null ? qReq.getMarks()
+                : (assessment.getMarksPerQuestion() != null ? assessment.getMarksPerQuestion() : 1);
+        AssessmentQuestion question = AssessmentQuestion.builder().title(qReq.getTitle()).description(qReq.getDescription()).difficulty(AssessmentQuestion.Difficulty.valueOf(qReq.getDifficulty().toUpperCase())).inputFormat(qReq.getInputFormat()).outputFormat(qReq.getOutputFormat()).constraints(qReq.getConstraints()).sampleInput(qReq.getSampleInput()).sampleOutput(qReq.getSampleOutput()).starterCode(qReq.getStarterCode()).optionsJson(optionsJson).correctAnswer(qReq.getCorrectAnswer()).sectionName(qReq.getSectionName()).multipleAnswer(qReq.getMultipleAnswer() != null ? qReq.getMultipleAnswer() : false).questionType(resolvedType).marks(defaultMarks).verificationScript(qReq.getVerificationScript() != null && !qReq.getVerificationScript().isBlank() ? qReq.getVerificationScript() : null).assessment(assessment).build();
         question = (AssessmentQuestion)this.questionRepository.save(question);
         // Linux (script) questions carry no test cases — the assessment's marked
         // sheet evaluates the final container state at finish time instead.
@@ -796,6 +826,13 @@ public class AssessmentService {
         if (request.getMultipleAnswer() != null) {
             question.setMultipleAnswer(request.getMultipleAnswer());
         }
+        if (request.getQuestionType() != null && !request.getQuestionType().isBlank()) {
+            try {
+                question.setQuestionType(AssessmentQuestion.QuestionType.valueOf(request.getQuestionType().trim().toUpperCase()));
+            } catch (IllegalArgumentException e) {
+                throw new ResponseStatusException((HttpStatusCode)HttpStatus.BAD_REQUEST, "Invalid question type: " + request.getQuestionType());
+            }
+        }
         if (request.getMarks() != null) {
             question.setMarks(request.getMarks());
         }
@@ -812,8 +849,13 @@ public class AssessmentService {
         boolean updateHasAnswer = request.getCorrectAnswer() != null && !request.getCorrectAnswer().isBlank();
         if (updateTyped) {
             if ("mcq".equals(updateKind)) {
-                if (updateHasOptions && updateOptions.size() < 2) {
-                    throw new ResponseStatusException((HttpStatusCode)HttpStatus.BAD_REQUEST, "A Multiple Choice assessment requires questions with at least two options");
+                AssessmentQuestion.QuestionType updateResolvedType = question.getQuestionType();
+                if (updateResolvedType == AssessmentQuestion.QuestionType.FILL_BLANK) {
+                    // FILL_BLANK: correctAnswer is required, options are not needed
+                } else {
+                    if (updateHasOptions && updateOptions.size() < 2) {
+                        throw new ResponseStatusException((HttpStatusCode)HttpStatus.BAD_REQUEST, "A Multiple Choice assessment requires questions with at least two options");
+                    }
                 }
             } else if ("linux".equals(updateKind)) {
                 if (updateHasOptions) {
@@ -946,6 +988,8 @@ public class AssessmentService {
      * Evaluates an MCQ answer. For Multiple Answer questions both the stored
      * correctAnswer and the student answer are JSON arrays of option texts and
      * must match exactly (order-insensitive). Standard MCQ compares case-insensitively.
+     * Fill-in-the-blank compares case-insensitively; if correctAnswer is a JSON
+     * array of strings, the student answer must match any one of them.
      */
     private boolean isMcqAnswerCorrect(AssessmentQuestion question, String studentAnswer) {
         String student = studentAnswer == null ? "" : studentAnswer.trim();
@@ -962,7 +1006,18 @@ public class AssessmentService {
             }
         }
         String correct = question.getCorrectAnswer() == null ? "" : question.getCorrectAnswer().trim();
-        return !student.isEmpty() && student.equalsIgnoreCase(correct);
+        if (student.isEmpty()) return false;
+        // FILL_BLANK: correctAnswer may be a JSON array of accepted answers
+        if (question.getQuestionType() == AssessmentQuestion.QuestionType.FILL_BLANK && correct.startsWith("[")) {
+            try {
+                List<String> accepted = this.objectMapper.readValue(correct, new TypeReference<List<String>>() {});
+                String lower = student.toLowerCase();
+                return accepted.stream().anyMatch(a -> a != null && lower.equals(a.trim().toLowerCase()));
+            } catch (Exception ex) {
+                // fall through to exact match
+            }
+        }
+        return student.equalsIgnoreCase(correct);
     }
 
     /**
@@ -988,10 +1043,13 @@ public class AssessmentService {
         return ordered;
     }
 
-    /** True when at least one question is MCQ (has selectable options or is marked multiple-answer). */
+    /** True when at least one question is MCQ-like (has selectable options, is marked multiple-answer, or is FILL_BLANK). */
     private boolean hasMcqQuestions(List<AssessmentQuestion> questions) {
         if (questions == null) return false;
-        return questions.stream().anyMatch(q -> (q.getOptionsJson() != null && !q.getOptionsJson().isBlank()) || Boolean.TRUE.equals(q.getMultipleAnswer()));
+        return questions.stream().anyMatch(q ->
+                (q.getOptionsJson() != null && !q.getOptionsJson().isBlank())
+                || Boolean.TRUE.equals(q.getMultipleAnswer())
+                || q.getQuestionType() == AssessmentQuestion.QuestionType.FILL_BLANK);
     }
 
     /**
@@ -1030,6 +1088,7 @@ public class AssessmentService {
         safeQuestion.setCorrectAnswer(null);
         safeQuestion.setSectionName(question.getSectionName());
         safeQuestion.setMultipleAnswer(question.getMultipleAnswer());
+        safeQuestion.setQuestionType(question.getQuestionType());
         safeQuestion.setMarks(question.getMarks());
         safeQuestion.setTestCases(visibleCases);
         return safeQuestion;
@@ -1541,7 +1600,7 @@ public class AssessmentService {
                         passed ? AssessmentSubmission.SubmissionStatus.PASSED
                                 : partial ? AssessmentSubmission.SubmissionStatus.PARTIAL
                                 : AssessmentSubmission.SubmissionStatus.FAILED,
-                        passed ? 100.0 : 0.0,
+                        passed ? 100.0 : (partial ? this.partialCreditScore(assessment, ordered.get(i)) : 0.0),
                         "Q" + (i + 1) + " " + outcome, null);
             }
             return true;
@@ -1565,8 +1624,13 @@ public class AssessmentService {
             Integer exitCode = run.get("exitCode") == null ? -1 : ((Number) run.get("exitCode")).intValue();
             LinuxVerifierResult parsed = parseVerifierOutput(output, exitCode);
             if (parsed == null) continue; // verifier produced no outcome — leave the question as-is
+            // Apply the instructor-configured partial-credit rule: a PARTIAL outcome
+            // earns the configured fixed marks (0 = no partial credit) instead of the
+            // verifier's proportional percentage.
+            double finalScore = parsed.status == AssessmentSubmission.SubmissionStatus.PARTIAL
+                    ? this.partialCreditScore(assessment, question) : parsed.score;
             upsertLinuxSubmission(assessment, student, question, latestPerQuestion,
-                    parsed.status, parsed.score, parsed.outputJson, parsed.checks);
+                    parsed.status, finalScore, parsed.outputJson, parsed.checks);
             anyEvaluated = true;
         }
         return anyEvaluated;
@@ -1666,6 +1730,24 @@ public class AssessmentService {
             summary.append(total == 0 ? "No requirements were satisfied." : "No requirements were satisfied (0 of " + total + ").");
         }
         return new LinuxVerifierResult(status, score, checks, summary.toString());
+    }
+
+    /**
+     * Instructor-configured partial-credit rule for a PARTIAL Linux task result.
+     * {@code partialCredit} is a fixed marks value awarded for a PARTIAL outcome
+     * (0 = no partial credit). Expressed on the stored percentage-like score
+     * scale: (partialCredit ÷ question marks) × 100, clamped to [0, 100]. A null
+     * setting means the instructor never enabled partial credit, so a PARTIAL
+     * result earns 0 marks (matching the Assessment.partialCredit contract).
+     */
+    private double partialCreditScore(Assessment assessment, AssessmentQuestion question) {
+        Integer partialCredit = assessment.getPartialCredit();
+        if (partialCredit == null) {
+            return 0.0;
+        }
+        double marks = question.getMarks() != null && question.getMarks() > 0 ? question.getMarks().doubleValue() : 1.0;
+        double pct = partialCredit.doubleValue() / marks * 100.0;
+        return Math.max(0.0, Math.min(100.0, pct));
     }
 
     /** Persists (or creates) the script submission for a question with the computed outcome and check details. */
@@ -1842,8 +1924,13 @@ public class AssessmentService {
             AssessmentQuestion weightQ = this.questionRepository.findById(sub.getQuestion().getQuestionId()).orElse(null);
             double marks = weightQ != null && weightQ.getMarks() != null && weightQ.getMarks() > 0 ? weightQ.getMarks().doubleValue() : 1.0;
             double subScore = sub.getScore() != null ? sub.getScore().doubleValue() : 0.0;
-            totalScore += subScore * marks;
-            scorable += 100.0 * marks;
+            // Raw-marks model: the per-question score is stored as a percentage-like
+            // value (100.0 for a correct answer, -negativeMarking for a wrong MCQ, or
+            // the test-case % for coding). Converting it into that question's marks:
+            //   correct  -> +marks        ; wrong MCQ -> -negativeMarking% of marks
+            //   coding   -> passed% of marks (partial credit)
+            totalScore += (subScore / 100.0) * marks;
+            scorable += marks;
         }
         // Count unanswered MCQ/coding questions as 0 marks. Previously the denominator
         // only covered questions with an existing submission, so a student could answer
@@ -1855,7 +1942,7 @@ public class AssessmentService {
             for (AssessmentQuestion q : this.getAssignedQuestions(assessmentId, userId)) {
                 if (latestPerQuestion.containsKey(q.getQuestionId())) continue;
                 double marks = q.getMarks() != null && q.getMarks() > 0 ? q.getMarks().doubleValue() : 1.0;
-                scorable += 100.0 * marks;
+                scorable += marks;
             }
         }
         return new ScoredSubmissions(totalScore, scorable);
@@ -1992,10 +2079,13 @@ public class AssessmentService {
     /**
      * Rejects MCQ answers whose option text(s) are not among the question's stored
      * options. Multiple-answer payloads are JSON arrays; single-answer is plain text.
+     * Fill-in-the-blank answers pass through (no options to validate against).
      * Empty/blank selections are handled by the caller (they clear the answer), so
      * this only runs for non-blank selections.
      */
     private void validateMcqSelection(AssessmentQuestion question, String selectedOption) {
+        // FILL_BLANK: any non-empty text answer is valid
+        if (question.getQuestionType() == AssessmentQuestion.QuestionType.FILL_BLANK) return;
         String optionsRaw = question.getOptionsJson();
         if (optionsRaw == null || optionsRaw.isBlank()) return; // legacy/unlisted question — cannot validate
         Set<String> options;
@@ -2326,6 +2416,10 @@ public class AssessmentService {
      * attempt_number) is the cross-instance backstop for double-finishes.
      */
     public AssessmentResultResponse finishAssessment(Long assessmentId, Integer userId) {
+        return finishAssessment(assessmentId, userId, null);
+    }
+
+    public AssessmentResultResponse finishAssessment(Long assessmentId, Integer userId, Integer bookmarkedCount) {
         Assessment assessment = this.getAssessmentById(assessmentId);
         User student = (User)this.userRepository.findById(userId).orElseThrow(() -> new ResponseStatusException((HttpStatusCode)HttpStatus.NOT_FOUND, STUDENT_NOT_FOUND));
         Object finishLock = FINISH_LOCKS.computeIfAbsent(assessmentId + ":" + userId, k -> new Object());
@@ -2394,6 +2488,7 @@ public class AssessmentService {
                 result.setMaxScore(maxScore);
                 result.setPercentage(percentage);
                 result.setCodeReviewEligible(codeReviewEligible);
+                result.setBookmarkedCount(bookmarkedCount != null ? bookmarkedCount : 0);
                 try {
                     this.resultRepository.saveAndFlush(result);
                 } catch (DataIntegrityViolationException e) {
@@ -2450,17 +2545,24 @@ public class AssessmentService {
     }
 
     private AssessmentResultResponse buildResultResponse(AssessmentResult result, Assessment assessment, List<AssessmentResultResponse.QuestionSubmissionDetail> details) {
-        AssessmentResultResponse.ExecutionSummary executionSummary = this.buildExecutionSummary(assessment.getAssessmentId(), result.getStudent().getUserId(), details);
+        Integer bmCount = result.getBookmarkedCount() != null ? result.getBookmarkedCount() : 0;
+        AssessmentResultResponse.ExecutionSummary executionSummary = this.buildExecutionSummary(assessment.getAssessmentId(), result.getStudent().getUserId(), details, bmCount);
         boolean passed = result.getPercentage() >= (double)(assessment.getPassMarks() != null ? assessment.getPassMarks() : 100);
-        return AssessmentResultResponse.builder().resultId(result.getResultId()).assessmentId(assessment.getAssessmentId()).assessmentTitle(assessment.getTitle()).totalScore(result.getTotalScore()).maxScore(result.getMaxScore()).percentage(result.getPercentage()).passed(passed).passMarks(assessment.getPassMarks()).attemptNumber(result.getAttemptNumber()).attemptLimit(assessment.getAttemptLimit()).resultVisibility(assessment.getResultVisibility().name()).published(result.getPublished()).codeReviewEligible(result.getCodeReviewEligible()).reviewStatus(result.getReviewStatus().name()).instructorFeedback(result.getInstructorFeedback()).completedAt(result.getCompletedAt()).executionSummary(executionSummary).questionDetails(details).build();
+        return AssessmentResultResponse.builder().resultId(result.getResultId()).assessmentId(assessment.getAssessmentId()).assessmentTitle(assessment.getTitle()).totalScore(result.getTotalScore()).maxScore(result.getMaxScore()).percentage(result.getPercentage()).passed(passed).passMarks(assessment.getPassMarks()).attemptNumber(result.getAttemptNumber()).attemptLimit(assessment.getAttemptLimit()).resultVisibility(assessment.getResultVisibility().name()).published(result.getPublished()).codeReviewEligible(result.getCodeReviewEligible()).reviewStatus(result.getReviewStatus().name()).instructorFeedback(result.getInstructorFeedback()).completedAt(result.getCompletedAt()).bookmarkedCount(bmCount).executionSummary(executionSummary).questionDetails(details).build();
     }
 
-    private AssessmentResultResponse.ExecutionSummary buildExecutionSummary(Long assessmentId, Integer userId, List<AssessmentResultResponse.QuestionSubmissionDetail> details) {
+    private AssessmentResultResponse.ExecutionSummary buildExecutionSummary(Long assessmentId, Integer userId, List<AssessmentResultResponse.QuestionSubmissionDetail> details, Integer bookmarkedCount) {
         if (details == null) {
             return null;
         }
-        int totalQuestions = this.getAssignedQuestions(assessmentId, userId).size();
-        int answeredQuestions = details.size();
+        Assessment assessment = this.getAssessmentById(assessmentId);
+        List<AssessmentQuestion> assignedQuestions = this.getAssignedQuestions(assessmentId, userId);
+        int totalQuestions = assignedQuestions.size();
+        // Build a lookup from submission details for quick access
+        LinkedHashMap<Long, AssessmentResultResponse.QuestionSubmissionDetail> detailMap = new LinkedHashMap<Long, AssessmentResultResponse.QuestionSubmissionDetail>();
+        for (AssessmentResultResponse.QuestionSubmissionDetail d : details) {
+            detailMap.put(d.getQuestionId(), d);
+        }
         int fullyPassed = 0;
         int partiallyPassed = 0;
         int failed = 0;
@@ -2480,7 +2582,72 @@ public class AssessmentService {
             ++failed;
         }
         double accuracy = totalTestCases > 0 ? (double)passedTestCases / (double)totalTestCases * 100.0 : 0.0;
-        return AssessmentResultResponse.ExecutionSummary.builder().totalQuestions(totalQuestions).answeredQuestions(answeredQuestions).totalTestCases(totalTestCases).passedTestCases(passedTestCases).fullyPassed(fullyPassed).partiallyPassed(partiallyPassed).failed(failed).accuracyPercent((double)Math.round(accuracy * 100.0) / 100.0).build();
+        // ── Result breakdown (raw-marks model) ──────────────────
+        // Mirrors scoreLatestSubmissions exactly so finalScore always equals the
+        // stored totalScore: a per-question score of 100.0 (PASSED) contributes +marks,
+        // a negative score (wrong MCQ) contributes a deduction of |score|% of marks,
+        // and a partial coding score contributes that % of marks. Applies uniformly to
+        // SINGLE_ANSWER / MULTIPLE_ANSWER / FILL_BLANK MCQs and to coding.
+        // ── Status counts (single source of truth) ──────────────────
+        // Answered is derived from the submitted questions; Not Answered is always
+        // computed as Total − Answered (never counted independently) so the two can
+        // never disagree. Wrong = Answered − Correct keeps the count invariant exact.
+        int attempted = 0;
+        int correctCount = 0;
+        double totalMarksSum = 0.0;
+        double correctMarksSum = 0.0;
+        double negativeMarksSum = 0.0;
+        for (AssessmentQuestion q : assignedQuestions) {
+            double qMarks = q.getMarks() != null && q.getMarks() > 0 ? q.getMarks().doubleValue() : 0.0;
+            if (qMarks <= 0) qMarks = 1.0;
+            totalMarksSum += qMarks;
+            AssessmentResultResponse.QuestionSubmissionDetail sub = detailMap.get(q.getQuestionId());
+            if (sub == null || sub.getStatus() == null) {
+                continue; // not attempted
+            }
+            String status = sub.getStatus();
+            String lang = sub.getLanguage() != null ? sub.getLanguage().toLowerCase().trim() : "";
+            if ("PENDING".equals(status) && "script".equals(lang)) {
+                continue; // Linux script awaiting manual review — treated as not attempted for breakdown
+            }
+            // A question with ANY submission counts as attempted. An empty/"cleared"
+            // answer is removed server-side (saveMcqAnswer deletes the row), so a
+            // present detail means the student submitted a real answer.
+            attempted++;
+            double subScore = sub.getScore() != null ? sub.getScore().doubleValue() : 0.0;
+            if (subScore > 0) {
+                // PASSED (score 100.0 → +marks), or PARTIAL coding (score pc → pc% of marks)
+                correctMarksSum += (subScore / 100.0) * qMarks;
+                if (subScore >= 99.999) {
+                    correctCount++; // fully correct answer
+                }
+            } else if (subScore < 0) {
+                // Wrong MCQ: score is -negativeMarking → deduct negativeMarking% of marks
+                negativeMarksSum += (-subScore / 100.0) * qMarks;
+            }
+        }
+        int notAttempted = totalQuestions - attempted;
+        int wrongCount = attempted - correctCount;
+        double finalScoreVal = correctMarksSum - negativeMarksSum;
+        return AssessmentResultResponse.ExecutionSummary.builder()
+                .totalQuestions(totalQuestions)
+                .totalTestCases(totalTestCases)
+                .passedTestCases(passedTestCases)
+                .fullyPassed(fullyPassed)
+                .partiallyPassed(partiallyPassed)
+                .failed(failed)
+                .accuracyPercent((double)Math.round(accuracy * 100.0) / 100.0)
+                .answeredQuestions(attempted)
+                .attempted(attempted)
+                .notAttempted(notAttempted)
+                .correct(correctCount)
+                .wrong(wrongCount)
+                .bookmarked(bookmarkedCount != null ? bookmarkedCount : 0)
+                .totalMarks((double)Math.round(totalMarksSum * 100.0) / 100.0)
+                .correctMarks((double)Math.round(correctMarksSum * 100.0) / 100.0)
+                .negativeMarks((double)Math.round(negativeMarksSum * 100.0) / 100.0)
+                .finalScore((double)Math.round(finalScoreVal * 100.0) / 100.0)
+                .build();
     }
 
     public AssessmentResultResponse getResult(Long assessmentId, Integer userId) {
@@ -2662,7 +2829,52 @@ public class AssessmentService {
 
     private AssessmentResultSettingsResponse buildResultSettings(Assessment assessment) {
         Long assessmentId = assessment.getAssessmentId();
-        return AssessmentResultSettingsResponse.builder().assessmentId(assessmentId).passMarks(assessment.getPassMarks()).negativeMarking(assessment.getNegativeMarking()).questionCount(assessment.getQuestionCount()).attemptLimit(assessment.getAttemptLimit()).resultVisibility(assessment.getResultVisibility().name()).showProctoringInfo(assessment.getShowProctoringInfo()).showDetailedResult(assessment.getShowDetailedResult()).build();
+        String kind = this.determineAssessmentKind(assessment);
+        int bankSize = assessment.getQuestions() != null ? assessment.getQuestions().size() : 0;
+        int totalMarks;
+        Integer marksPerQuestion;
+        if ("coding".equals(kind)) {
+            // Coding: Total Marks = Questions per Attempt × Marks per Question.
+            // Marks per Question was auto-derived from the instructor's Total Marks
+            // ÷ Questions per Attempt at save time, so the preview reflects the max
+            // a student can actually score in one attempt (same effective count as
+            // getAssignedQuestions). Falls back to a 100-mark default when never
+            // configured.
+            Integer perAttempt = assessment.getQuestionCount();
+            int effective = (perAttempt != null && perAttempt > 0)
+                    ? Math.min(perAttempt.intValue(), bankSize)
+                    : bankSize;
+            Integer mpq = assessment.getMarksPerQuestion();
+            if (mpq != null && mpq > 0 && effective > 0) {
+                totalMarks = effective * mpq;
+                marksPerQuestion = mpq;
+            } else {
+                marksPerQuestion = effective > 0 ? (int) Math.ceil(100.0 / effective) : null;
+                totalMarks = marksPerQuestion != null ? effective * marksPerQuestion : 100;
+            }
+        } else {
+            // MCQ / Linux: Total Marks = Questions per Attempt × Marks per Question.
+            // Questions per Attempt = assessment.questionCount (null → the full
+            // bank), capped at the bank size exactly like getAssignedQuestions, so
+            // the settings preview matches the max any student can actually score.
+            Integer perAttempt = assessment.getQuestionCount();
+            Integer mpq = assessment.getMarksPerQuestion();
+            if (mpq != null && mpq > 0) {
+                int effectiveCount = (perAttempt != null && perAttempt > 0)
+                        ? Math.min(perAttempt.intValue(), bankSize)
+                        : bankSize;
+                totalMarks = effectiveCount * mpq;
+            } else {
+                // Marks per question not configured — fall back to the sum of the
+                // questions' own marks (heterogeneous per-question marks).
+                totalMarks = assessment.getQuestions() != null
+                        ? assessment.getQuestions().stream()
+                                .mapToInt(q -> q.getMarks() != null ? q.getMarks() : 1).sum()
+                        : 0;
+            }
+            marksPerQuestion = assessment.getMarksPerQuestion();
+        }
+        return AssessmentResultSettingsResponse.builder().assessmentId(assessmentId).passMarks(assessment.getPassMarks()).negativeMarking(assessment.getNegativeMarking()).questionCount(assessment.getQuestionCount()).marksPerQuestion(marksPerQuestion).partialCredit(assessment.getPartialCredit()).totalMarks(totalMarks > 0 ? totalMarks : null).attemptLimit(assessment.getAttemptLimit()).resultVisibility(assessment.getResultVisibility().name()).showProctoringInfo(assessment.getShowProctoringInfo()).showDetailedResult(assessment.getShowDetailedResult()).build();
     }
 
     @Transactional
@@ -2685,6 +2897,9 @@ public class AssessmentService {
             }
             assessment.setNegativeMarking(request.getNegativeMarking());
         }
+        if (request.getTotalMarks() != null && request.getTotalMarks() < 1) {
+            throw new ResponseStatusException((HttpStatusCode)HttpStatus.BAD_REQUEST, "Total marks must be at least 1");
+        }
         if (request.getQuestionCount() != null) {
             if (request.getQuestionCount() < 1) {
                 throw new ResponseStatusException((HttpStatusCode)HttpStatus.BAD_REQUEST, "Question count must be at least 1");
@@ -2706,7 +2921,53 @@ public class AssessmentService {
         if (request.getShowDetailedResult() != null) {
             assessment.setShowDetailedResult(request.getShowDetailedResult());
         }
+        if (request.getMarksPerQuestion() != null) {
+            if (request.getMarksPerQuestion() < 1) {
+                throw new ResponseStatusException((HttpStatusCode)HttpStatus.BAD_REQUEST, "Marks per question must be at least 1");
+            }
+            assessment.setMarksPerQuestion(request.getMarksPerQuestion());
+        }
+        if (request.getPartialCredit() != null) {
+            if (request.getPartialCredit() < 0) {
+                throw new ResponseStatusException((HttpStatusCode)HttpStatus.BAD_REQUEST, "Partial credit cannot be negative");
+            }
+            assessment.setPartialCredit(request.getPartialCredit());
+        }
         this.assessmentRepository.save(assessment);
+        // Push the configured marks down to every question so the instructor's
+        // setting governs scoring end-to-end: Total Marks = Marks per Question ×
+        // Questions per Attempt. Coding derives Marks per Question automatically
+        // from the instructor's Total Marks and Questions per Attempt (capped at
+        // the bank size), so the two can never be configured inconsistently.
+        // MCQ/Linux apply the instructor's exact marks-per-question value.
+        String kind = this.determineAssessmentKind(assessment);
+        if (assessment.getQuestions() != null && !assessment.getQuestions().isEmpty()) {
+            int bankSize = assessment.getQuestions().size();
+            if ("coding".equals(kind)) {
+                Integer perAttempt = assessment.getQuestionCount();
+                int effective = (perAttempt != null && perAttempt > 0)
+                        ? Math.min(perAttempt.intValue(), bankSize)
+                        : bankSize;
+                int baseTotal = 100;
+                if (request.getTotalMarks() != null && request.getTotalMarks() > 0) {
+                    baseTotal = request.getTotalMarks();
+                } else if (assessment.getMarksPerQuestion() != null && effective > 0) {
+                    // Total Marks not sent — preserve the previously derived total.
+                    baseTotal = effective * assessment.getMarksPerQuestion();
+                }
+                int marksEach = (int) Math.ceil((double) baseTotal / effective);
+                for (AssessmentQuestion q : assessment.getQuestions()) {
+                    q.setMarks(marksEach);
+                }
+                assessment.setMarksPerQuestion(marksEach);
+                this.assessmentRepository.save(assessment);
+            } else if (request.getMarksPerQuestion() != null) {
+                for (AssessmentQuestion q : assessment.getQuestions()) {
+                    q.setMarks(request.getMarksPerQuestion());
+                }
+                this.assessmentRepository.save(assessment);
+            }
+        }
         return this.getResultSettings(assessmentId);
     }
 
@@ -2946,17 +3207,17 @@ public class AssessmentService {
         if (request.getAssessmentMonitoringEnabled() != null) {
             policy.setAssessmentMonitoringEnabled(request.getAssessmentMonitoringEnabled());
         }
-        // Camera/microphone are only required for AI proctoring. When the
-        // instructor configures a non-AI assessment, the webcam and microphone
-        // must never be required or enabled — regardless of what was sent — so
-        // that non-AI exams do not capture or monitor the student's camera/mic
-        // without a deliberate, AI-driven reason.
+        // Microphone capture and audio analysis require the AI engine, and a
+        // non-AI exam must never hard-require a camera. But webcam monitoring
+        // itself is fully supported without AI: the student's webcam frames are
+        // streamed to the instructor's live monitor (never AI-analyzed), so an
+        // instructor may deliberately enable it on a non-AI assessment. Keep
+        // microphone/audio and the mandatory-camera flag off for non-AI, but let
+        // webcamMonitoring / optionalWebcamRequired persist as configured.
         if (!Boolean.TRUE.equals(policy.getAiProctoring())) {
-            policy.setWebcamMonitoring(false);
             policy.setWebcamRequired(false);
             policy.setMicrophoneRequired(false);
             policy.setAudioMonitoring(false);
-            policy.setOptionalWebcamRequired(false);
         }
     }
 

@@ -565,7 +565,12 @@ export default function SecureAssessmentPage() {
     if (sessionStartedRef.current) return;
     sessionStartedRef.current = true;
     setExamStarted(true);
-    startExamSession({ startAnalysis: false });
+    // Start the proctoring analysis loop (webcam + screen frame streaming)
+    // immediately — the instructor's live monitor must see the student's feeds
+    // from the moment the session is live, not only after the 30s pre-exam
+    // overview countdown. The countdown effect below calls startAnalysisLoop
+    // again as an idempotent safety net (it clears + recreates the intervals).
+    startExamSession({ startAnalysis: true });
     setPreExamCountdown(30);
     setShowPreExamOverview(true);
   }, [
@@ -683,10 +688,10 @@ export default function SecureAssessmentPage() {
         });
         setLangMap(restored);
       }
-      if (Array.isArray(draft.bookmarkSet)) setBookmarkSet(new Set(draft.bookmarkSet));
-      if (Array.isArray(draft.reviewSet)) setReviewSet(new Set(draft.reviewSet));
-      if (Array.isArray(draft.visitedSet)) setVisitedSet(new Set(draft.visitedSet));
-      if (Array.isArray(draft.skippedSet)) setSkippedSet(new Set(draft.skippedSet));
+      if (Array.isArray(draft.bookmarkSet)) setBookmarkSet(new Set(draft.bookmarkSet.map(String)));
+      if (Array.isArray(draft.reviewSet)) setReviewSet(new Set(draft.reviewSet.map(String)));
+      if (Array.isArray(draft.visitedSet)) setVisitedSet(new Set(draft.visitedSet.map(String)));
+      if (Array.isArray(draft.skippedSet)) setSkippedSet(new Set(draft.skippedSet.map(String)));
       if (draft.mcqAnswers && typeof draft.mcqAnswers === "object") {
         setMcqAnswers(draft.mcqAnswers);
       }
@@ -785,6 +790,37 @@ export default function SecureAssessmentPage() {
   const oneQuestionMode = !!proctoringPolicy?.oneQuestionAtATimeMode;
   const noBackNavigation = !!proctoringPolicy?.noBackNavigationEnabled;
 
+  // Drop restored-draft ids that are no longer part of this attempt's question
+  // set (the instructor may have changed the question bank or the per-attempt
+  // count since the draft was saved). Without this, stale ids would inflate the
+  // finish-confirmation counts (Answered can exceed Total), pollute the navigator
+  // palette, and over-report the bookmarked count to the backend.
+  useEffect(() => {
+    if (!questions.length) return;
+    const valid = new Set(questions.map((q) => String(q.questionId)));
+    const pruneSet = (set) =>
+      new Set([...set].map(String).filter((id) => valid.has(id)));
+    setBookmarkSet((prev) => pruneSet(prev));
+    setReviewSet((prev) => pruneSet(prev));
+    setVisitedSet((prev) => pruneSet(prev));
+    setSkippedSet((prev) => pruneSet(prev));
+    setSubmittedQuestions((prev) => pruneSet(prev));
+    setMcqAnswers((prev) =>
+      Object.fromEntries(Object.entries(prev).filter(([k]) => valid.has(String(k)))),
+    );
+    setScriptAnswers((prev) =>
+      Object.fromEntries(Object.entries(prev).filter(([k]) => valid.has(String(k)))),
+    );
+    setLangMap((prev) =>
+      Object.fromEntries(Object.entries(prev).filter(([k]) => valid.has(String(k)))),
+    );
+    setCodeMap((prev) =>
+      Object.fromEntries(
+        Object.entries(prev).filter(([key]) => valid.has(String(key).split(":")[0])),
+      ),
+    );
+  }, [questions]);
+
   useEffect(() => {
     if (!noBackNavigation) return;
     const push = () =>
@@ -854,7 +890,7 @@ export default function SecureAssessmentPage() {
     onSuccess: (r) => {
       lastActionRef.current = "submit";
       setTestResults((p) => ({ ...p, [currentQuestionId]: r }));
-      setSubmittedQuestions((p) => new Set([...p, currentQuestionId]));
+      setSubmittedQuestions((p) => new Set([...p, String(currentQuestionId)]));
       toast.success("Submitted against all test cases!");
     },
     onError: (e) =>
@@ -886,14 +922,14 @@ export default function SecureAssessmentPage() {
       });
       setSubmittedQuestions((prev) => {
         const next = new Set(prev);
-        if (data.selectedOption) next.add(variables.questionId);
-        else next.delete(variables.questionId);
+        if (data.selectedOption) next.add(String(variables.questionId));
+        else next.delete(String(variables.questionId));
         return next;
       });
       setSkippedSet((prev) => {
-        if (!data.selectedOption || !prev.has(variables.questionId)) return prev;
+        if (!data.selectedOption || !prev.has(String(variables.questionId))) return prev;
         const next = new Set(prev);
-        next.delete(variables.questionId);
+        next.delete(String(variables.questionId));
         return next;
       });
     },
@@ -916,14 +952,14 @@ export default function SecureAssessmentPage() {
       });
       setSubmittedQuestions((prev) => {
         const next = new Set(prev);
-        if (data.script) next.add(variables.questionId);
-        else next.delete(variables.questionId);
+        if (data.script) next.add(String(variables.questionId));
+        else next.delete(String(variables.questionId));
         return next;
       });
       setSkippedSet((prev) => {
-        if (!data.script || !prev.has(variables.questionId)) return prev;
+        if (!data.script || !prev.has(String(variables.questionId))) return prev;
         const next = new Set(prev);
-        next.delete(variables.questionId);
+        next.delete(String(variables.questionId));
         return next;
       });
     },
@@ -932,7 +968,7 @@ export default function SecureAssessmentPage() {
   });
 
   const finishMutation = useMutation({
-    mutationFn: () => finishAssessment(assessmentId, user.userId),
+    mutationFn: () => finishAssessment(assessmentId, user.userId, [...bookmarkSet]),
     onSuccess: async () => {
       await endProctoringSession();
       // Exam is over — now the Linux container can be torn down (finishAssessment
@@ -1006,32 +1042,42 @@ export default function SecureAssessmentPage() {
 
   const toggleBookmark = () => {
     if (!currentQuestionId) return;
+    const id = String(currentQuestionId);
     setBookmarkSet((prev) => {
       const next = new Set(prev);
-      next.has(currentQuestionId)
-        ? next.delete(currentQuestionId)
-        : next.add(currentQuestionId);
+      next.has(id) ? next.delete(id) : next.add(id);
       return next;
     });
   };
 
   const toggleReview = () => {
     if (!currentQuestionId) return;
+    const id = String(currentQuestionId);
     setReviewSet((prev) => {
       const next = new Set(prev);
-      next.has(currentQuestionId)
-        ? next.delete(currentQuestionId)
-        : next.add(currentQuestionId);
+      next.has(id) ? next.delete(id) : next.add(id);
       return next;
     });
   };
 
+  // A question counts as answered when it has a saved submission, a stored MCQ /
+  // script answer, or typed code — regardless of whether the question id in the
+  // draft is a number or a string (localStorage round-trips strip the type).
+  const questionHasAnswer = (qid) => {
+    const id = String(qid);
+    return (
+      submittedQuestions.has(id) ||
+      submittedQuestions.has(qid) ||
+      Object.prototype.hasOwnProperty.call(mcqAnswers, id) ||
+      Object.prototype.hasOwnProperty.call(scriptAnswers, id) ||
+      Object.entries(codeMap).some(
+        ([key, code]) => !!code?.trim() && String(key).split(":")[0] === id,
+      )
+    );
+  };
+
   const handleFinish = () => {
-    if (
-      submittedQuestions.size === 0 &&
-      Object.keys(mcqAnswers).length === 0 &&
-      Object.keys(scriptAnswers).length === 0
-    ) {
+    if (!questions.some((q) => questionHasAnswer(q.questionId))) {
       toast.error("Answer at least one question first.");
       return;
     }
@@ -1122,16 +1168,21 @@ export default function SecureAssessmentPage() {
   }, []);
 
   // ─── Derived status ───────────────────────────────────────────
+  // All question ids are normalized to strings — the draft round-trips through
+  // localStorage (which strips number types) and codeMap keys are strings, while
+  // submittedQuestions holds whatever type the caller passed. A mixed set would
+  // make `Set.has()` lookups fail for half the entries.
   const answeredSet = useMemo(() => {
-    const set = new Set(submittedQuestions);
+    const set = new Set();
+    submittedQuestions.forEach((qid) => set.add(String(qid)));
     Object.entries(codeMap).forEach(([key, code]) => {
       if (code && code.trim()) {
         const qid = String(key).split(":")[0];
         if (qid) set.add(qid);
       }
     });
-    Object.keys(mcqAnswers).forEach((qid) => set.add(qid));
-    Object.keys(scriptAnswers).forEach((qid) => set.add(qid));
+    Object.keys(mcqAnswers).forEach((qid) => set.add(String(qid)));
+    Object.keys(scriptAnswers).forEach((qid) => set.add(String(qid)));
     return set;
   }, [codeMap, submittedQuestions, mcqAnswers, scriptAnswers]);
 
@@ -1139,8 +1190,9 @@ export default function SecureAssessmentPage() {
   // "Not Viewed" from "Viewed but unanswered".
   useEffect(() => {
     const qid = questions[activeQuestionIdx]?.questionId;
-    if (!qid) return;
-    setVisitedSet((prev) => (prev.has(qid) ? prev : new Set([...prev, qid])));
+    if (qid == null) return;
+    const id = String(qid);
+    setVisitedSet((prev) => (prev.has(id) ? prev : new Set([...prev, id])));
   }, [activeQuestionIdx, questions]);
 
   // ─── Sections: group questions by their section name ──────────────
@@ -1209,13 +1261,14 @@ export default function SecureAssessmentPage() {
     ? parseQuestionOptions(currentQuestion)
     : [];
   // Question panel selection is driven by the question/assessment type:
-  //  - MCQ question (has options)               -> McqAnswerPanel
-  //  - Linux/script assessment (no options)     -> ScriptAnswerPanel
-  //  - Coding assessment                        -> editor + output
+  //  - MCQ question (has options or questionType)  -> McqAnswerPanel
+  //  - FILL_BLANK (questionType)                   -> McqAnswerPanel
+  //  - Linux/script assessment (no options)        -> ScriptAnswerPanel
+  //  - Coding assessment                           -> editor + output
   const assessmentKind = resolveAssessmentKind(assessment);
 
   const questionKind = currentQuestionId
-    ? currentQuestionOptions.length > 0
+    ? (currentQuestionOptions.length > 0 || currentQuestion?.questionType === 'FILL_BLANK' || currentQuestion?.questionType === 'SINGLE_ANSWER' || currentQuestion?.questionType === 'MULTIPLE_ANSWER')
       ? "mcq"
       : assessmentKind === "linux"
         ? "script"
@@ -1231,8 +1284,8 @@ export default function SecureAssessmentPage() {
     : "";
   const currentResult = testResults[currentQuestionId];
   const isRunning = runMutation.isPending || submitMutation.isPending;
-  const isBookmarked = bookmarkSet.has(currentQuestionId);
-  const isReviewed = reviewSet.has(currentQuestionId);
+  const isBookmarked = bookmarkSet.has(String(currentQuestionId));
+  const isReviewed = reviewSet.has(String(currentQuestionId));
 
   // Per-question evaluation status from the live progress payload.
   const currentLinuxEntry = currentQuestionId
@@ -1248,8 +1301,18 @@ export default function SecureAssessmentPage() {
   const studentDepartment = profile?.department || "—";
   const avatarUrl = assetUrl(profilePhotoUrl || profile?.avatarUrl);
 
+  // ── Status counts (current question set only) ───────────────────
+  // Answered is always derived from the current questions (Total − Not Answered),
+  // never from the raw state-set size: a restored draft can carry ids for
+  // questions that are no longer in this attempt (the instructor changed the
+  // bank or the per-attempt count), which would otherwise inflate the count
+  // beyond the total.
   const unansweredCount = questions.filter(
-    (q) => !answeredSet.has(q.questionId),
+    (q) => !answeredSet.has(String(q.questionId)),
+  ).length;
+  const answeredCount = questions.length - unansweredCount;
+  const bookmarkedCount = questions.filter((q) =>
+    bookmarkSet.has(String(q.questionId)),
   ).length;
 
   const assessmentTypeName = (assessment?.type?.name || "").toLowerCase();
@@ -1772,7 +1835,12 @@ export default function SecureAssessmentPage() {
             <div className="flex items-center justify-between px-3 py-2 bg-white border-b border-gray-200 shrink-0">
               <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-indigo-600">
                 <ListChecks className="h-4 w-4" />
-                {currentQuestion?.multipleAnswer ? "Multiple Answer" : "Standard MCQ"}
+                {currentQuestion?.questionType === "FILL_BLANK"
+                  ? "Fill in the Blank"
+                  : currentQuestion?.multipleAnswer ||
+                      currentQuestion?.questionType === "MULTIPLE_ANSWER"
+                    ? "Multiple Answer"
+                    : "Single Answer"}
               </span>
               {/* Save state + clear are rendered inside the answer panel */}
             </div>
@@ -2000,7 +2068,7 @@ export default function SecureAssessmentPage() {
               <p className="text-[11px] text-gray-500 font-medium mt-0.5">Total</p>
             </div>
             <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-center">
-              <p className="text-2xl font-black text-emerald-600">{answeredSet.size}</p>
+              <p className="text-2xl font-black text-emerald-600">{answeredCount}</p>
               <p className="text-[11px] text-emerald-600/70 font-medium mt-0.5">Answered</p>
             </div>
             <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-center">
@@ -2008,7 +2076,7 @@ export default function SecureAssessmentPage() {
               <p className="text-[11px] text-red-500/70 font-medium mt-0.5">Not Answered</p>
             </div>
             <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-center">
-              <p className="text-2xl font-black text-amber-600">{bookmarkSet.size}</p>
+              <p className="text-2xl font-black text-amber-600">{bookmarkedCount}</p>
               <p className="text-[11px] text-amber-600/70 font-medium mt-0.5">Bookmarked</p>
             </div>
           </div>

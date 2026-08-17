@@ -4,6 +4,7 @@ import {
   RotateCcw,
 } from "lucide-react";
 import { cn } from "../../lib/utils";
+import { useState } from "react";
 
 const LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 
@@ -11,10 +12,11 @@ const LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
  * McqAnswerPanel — answer-selection area for a single MCQ question, rendered inside
  * the shared assessment shell (same split-pane as the coding editor).
  *
- * Supports both question formats:
- *  - Standard MCQ: exactly one answer (radio-style selection).
- *  - Multiple Answer: any subset of options (checkbox-style), stored as a JSON array
+ * Supports three question formats:
+ *  - SINGLE_ANSWER: exactly one answer (radio-style selection).
+ *  - MULTIPLE_ANSWER: any subset of options (checkbox-style), stored as a JSON array
  *    of option texts, mirroring the backend isMcqAnswerCorrect contract.
+ *  - FILL_BLANK: free-text input, case-insensitive matching.
  *
  * The panel is stateless with respect to persistence — the parent owns the save
  * mutation (onSave/onClear) and passes `value` + `isSaving` back in.
@@ -27,12 +29,16 @@ export default function McqAnswerPanel({
   onClear,
 }) {
   const options = parseOptions(question?.optionsJson);
-  const isMultiple = options.length > 0 && Boolean(question?.multipleAnswer);
+  const qType = question?.questionType || (question?.multipleAnswer ? 'MULTIPLE_ANSWER' : 'SINGLE_ANSWER');
+  const isMultiple = qType === 'MULTIPLE_ANSWER';
+  const isFillBlank = qType === 'FILL_BLANK';
 
   const currentSingle = value || "";
   const currentMulti = parseSelection(value);
 
-  const isAnswered = isMultiple ? currentMulti.length > 0 : Boolean(currentSingle);
+  const isAnswered = isFillBlank
+    ? Boolean(value && value.trim())
+    : isMultiple ? currentMulti.length > 0 : Boolean(currentSingle);
 
   const choose = (option) => {
     if (isSaving) return;
@@ -46,8 +52,26 @@ export default function McqAnswerPanel({
     }
   };
 
+  const handleTextChange = (text) => {
+    if (isSaving) return;
+    onSave?.(question.questionId, text);
+  };
+
   const isSelected = (option) =>
     isMultiple ? currentMulti.includes(option) : currentSingle === option;
+
+  if (isFillBlank) {
+    return (
+      <FillBlankPanel
+        question={question}
+        value={value}
+        isSaving={isSaving}
+        isAnswered={isAnswered}
+        onTextChange={handleTextChange}
+        onClear={() => onClear?.(question.questionId)}
+      />
+    );
+  }
 
   return (
     <div className="flex-1 min-h-0 overflow-y-auto p-6 flex flex-col">
@@ -138,6 +162,77 @@ export default function McqAnswerPanel({
             {isMultiple
               ? "Select one or more options to save your answer."
               : "Select an option to save your answer automatically."}
+          </span>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function FillBlankPanel({ question, value, isSaving, isAnswered, onTextChange, onClear }) {
+  const [localValue, setLocalValue] = useState(value || '');
+  const debounceRef = useState(null);
+
+  const handleChange = (text) => {
+    setLocalValue(text);
+    if (debounceRef.current) clearTimeout(debounceRef.current);
+    debounceRef.current = setTimeout(() => {
+      onTextChange(text);
+    }, 800);
+  };
+
+  const handleBlur = () => {
+    if (debounceRef.current) clearTimeout(debounceRef.current);
+    onTextChange(localValue);
+  };
+
+  return (
+    <div className="flex-1 min-h-0 overflow-y-auto p-6 flex flex-col">
+      <div className="flex items-center justify-between gap-2 mb-4 shrink-0">
+        <p className="text-sm font-medium text-gray-700">
+          Type your answer below
+        </p>
+        {isAnswered && (
+          <button
+            type="button"
+            onClick={onClear}
+            disabled={isSaving}
+            className="inline-flex shrink-0 items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold text-gray-500 border border-gray-200 hover:text-red-600 hover:border-red-300 hover:bg-red-50 disabled:opacity-50 transition-colors"
+          >
+            <RotateCcw className="h-3 w-3" />
+            Clear
+          </button>
+        )}
+      </div>
+
+      <div className="flex-1">
+        <input
+          value={localValue}
+          onChange={(e) => handleChange(e.target.value)}
+          onBlur={handleBlur}
+          disabled={isSaving}
+          placeholder="Type your answer here..."
+          className="w-full border border-gray-300 rounded-xl px-4 py-3 text-sm font-mono focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 disabled:opacity-60"
+        />
+        <p className="text-xs text-gray-400 mt-2">
+          Matching is case-insensitive. Comma-separated accepted variants are possible (set by instructor).
+        </p>
+      </div>
+
+      <div className="mt-4 pb-1 flex items-center gap-1.5 text-xs shrink-0">
+        {isSaving ? (
+          <span className="inline-flex items-center gap-1.5 font-medium text-amber-600">
+            <span className="h-3 w-3 rounded-full border-2 border-amber-500 border-t-transparent animate-spin" />
+            Saving answer...
+          </span>
+        ) : isAnswered ? (
+          <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-600">
+            <CheckCircle2 className="h-4 w-4" />
+            Answer saved
+          </span>
+        ) : (
+          <span className="text-gray-400">
+            Type your answer to save it automatically.
           </span>
         )}
       </div>

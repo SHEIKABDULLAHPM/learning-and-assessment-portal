@@ -68,6 +68,12 @@ export default function AssessmentQuestionPanel({ question, index }) {
 
   const diff = DIFFICULTY_BADGE[question.difficulty] || DIFFICULTY_BADGE.EASY;
   const visibleTestCases = (question.testCases || []).filter((tc) => !tc.isHidden);
+  // MCQ-like questions (options, or an explicit single/multiple/fill-blank type)
+  // carry an optional code snippet shown to students. Coding questions show their
+  // starter code in the editor instead, so this block stays MCQ-only.
+  const isMcqLike =
+    !!question.optionsJson ||
+    ['SINGLE_ANSWER', 'MULTIPLE_ANSWER', 'FILL_BLANK'].includes(question.questionType);
 
   return (
     <div
@@ -113,8 +119,9 @@ export default function AssessmentQuestionPanel({ question, index }) {
         )}
 
         {/* Code snippet — MCQ questions carry an optional code snippet (the "Code"
-            column of the bulk-upload format); render it so students see it. */}
-        {question.optionsJson && question.starterCode && (
+            column of the bulk-upload format) across ALL three types, including
+            fill-in-the-blank (which has no optionsJson); render it so students see it. */}
+        {isMcqLike && question.starterCode && (
           <div className="mb-5">
             <span className="block text-[10px] text-gray-400 uppercase font-medium mb-1.5">
               Code

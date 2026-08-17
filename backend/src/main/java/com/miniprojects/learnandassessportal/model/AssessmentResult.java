@@ -65,6 +65,9 @@ public class AssessmentResult {
     @Builder.Default
     private LocalDateTime completedAt = LocalDateTime.now();
 
+    @Builder.Default
+    private Integer bookmarkedCount = 0;
+
     public enum ReviewStatus {
         PENDING, REVIEW_REQUESTED, REVIEWED
     }

@@ -4,6 +4,7 @@ import lombok.Data;
 import lombok.NoArgsConstructor;
 import lombok.AllArgsConstructor;
 
+import java.util.List;
 import java.util.Map;
 
 @Data
@@ -14,6 +15,8 @@ public class FinishAssessmentRequest {
     private Integer userId;
     // Map of questionId -> { sourceCode, language }
     private Map<Long, QuestionCode> submissions;
+    // Question IDs the student bookmarked during the exam
+    private List<Long> bookmarkedQuestionIds;
 
     @Data
     @NoArgsConstructor

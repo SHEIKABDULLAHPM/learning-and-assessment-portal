@@ -50,21 +50,21 @@ export default function QuestionNavigator({
   };
 
   const answeredCount = questions.filter((q) =>
-    answeredSet.has(q.questionId),
+    answeredSet.has(String(q.questionId)),
   ).length;
   const bookmarkCount = questions.filter((q) =>
-    bookmarkSet.has(q.questionId),
+    bookmarkSet.has(String(q.questionId)),
   ).length;
-  const reviewCount = questions.filter((q) => reviewSet.has(q.questionId)).length;
+  const reviewCount = questions.filter((q) => reviewSet.has(String(q.questionId))).length;
   const pct =
     questions.length > 0 ? Math.round((answeredCount / questions.length) * 100) : 0;
 
   const statusFor = (idx) => {
     if (idx === activeQuestionIdx) return 'current';
     const q = questions[idx];
-    const answered = answeredSet.has(q?.questionId);
-    const bookmarked = bookmarkSet.has(q?.questionId);
-    const reviewed = reviewSet.has(q?.questionId);
+    const answered = answeredSet.has(String(q?.questionId));
+    const bookmarked = bookmarkSet.has(String(q?.questionId));
+    const reviewed = reviewSet.has(String(q?.questionId));
     if (answered && (bookmarked || reviewed)) return 'answered-bookmarked';
     if (bookmarked) return 'bookmarked';
     if (reviewed) return 'reviewed';

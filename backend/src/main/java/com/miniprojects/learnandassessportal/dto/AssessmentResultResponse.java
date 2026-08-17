@@ -30,6 +30,7 @@ public class AssessmentResultResponse {
     private String instructorFeedback;
     private LocalDateTime completedAt;   // submission time
     private Long durationSeconds;
+    private Integer bookmarkedCount;
     private ExecutionSummary executionSummary;
     private ProctoringDetailsDto proctoring;
     private List<QuestionSubmissionDetail> questionDetails;
@@ -47,6 +48,16 @@ public class AssessmentResultResponse {
         private Integer partiallyPassed;
         private Integer failed;
         private Double accuracyPercent;
+        // ── Result breakdown ────────────────────────────────────
+        private Integer attempted;
+        private Integer notAttempted;
+        private Integer correct;
+        private Integer wrong;
+        private Integer bookmarked;
+        private Double totalMarks;
+        private Double correctMarks;
+        private Double negativeMarks;
+        private Double finalScore;
     }
 
     @Data

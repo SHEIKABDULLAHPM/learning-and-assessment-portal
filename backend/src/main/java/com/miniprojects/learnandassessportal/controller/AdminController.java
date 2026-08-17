@@ -500,8 +500,7 @@ public class AdminController {
     public List<Map<String, Object>> getInstructorsWithAssignedTypes() {
         List<User> instructors = userRepository.findByRole(User.Role.INSTRUCTOR);
         return instructors.stream().map(inst -> {
-            List<InstructorTypeAssignment> assignments = instructorTypeAssignmentRepository.findByUser_UserId(inst.getUserId());
-            List<Long> typeIds = assignments.stream().map(a -> a.getType().getTypeId()).collect(Collectors.toList());
+            List<Long> typeIds = instructorTypeAssignmentRepository.findAssignedTypeIdsByUserId(inst.getUserId());
             return Map.of(
                 "userId", inst.getUserId(),
                 "fullName", inst.getFullName(),
@@ -513,8 +512,7 @@ public class AdminController {
 
     @GetMapping("/instructors/{instructorId}/assigned-types")
     public List<Long> getInstructorAssignedTypeIds(@PathVariable Integer instructorId) {
-        List<InstructorTypeAssignment> assignments = instructorTypeAssignmentRepository.findByUser_UserId(instructorId);
-        return assignments.stream().map(a -> a.getType().getTypeId()).collect(Collectors.toList());
+        return instructorTypeAssignmentRepository.findAssignedTypeIdsByUserId(instructorId);
     }
 
     @PutMapping("/instructors/{instructorId}/assigned-types")
@@ -533,8 +531,10 @@ public class AdminController {
         @SuppressWarnings("unchecked")
         List<Number> typeIds = (List<Number>) body.get("typeIds");
         if (typeIds != null && !typeIds.isEmpty()) {
+            java.util.Set<Long> seen = new java.util.HashSet<>();
             for (Number num : typeIds) {
                 Long typeId = num.longValue();
+                if (!seen.add(typeId)) continue; // skip duplicates
                 AssessmentType type = typeRepository.findById(typeId)
                         .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Type ID " + typeId + " not found"));
                 InstructorTypeAssignment assignment = InstructorTypeAssignment.builder()

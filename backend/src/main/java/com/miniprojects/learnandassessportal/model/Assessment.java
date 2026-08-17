@@ -115,7 +115,7 @@ public class Assessment {
      */
     @Column(name = "negative_marking", nullable = false)
     @Builder.Default
-    private Integer negativeMarking = 0;
+    private Double negativeMarking = 0.0;
 
     /**
      * Number of questions randomly drawn per student from the question bank when
@@ -124,6 +124,20 @@ public class Assessment {
      */
     @Column(name = "question_count", nullable = true)
     private Integer questionCount;
+
+    /**
+     * Instructor-configured default marks per question for MCQ/Linux assessments.
+     * NULL means each question's own marks field is used.
+     */
+    @Column(name = "marks_per_question")
+    private Integer marksPerQuestion;
+
+    /**
+     * Instructor-configured partial-credit marks awarded for a PARTIAL Linux task
+     * result. NULL means no partial credit (0 marks for anything less than PASSED).
+     */
+    @Column(name = "partial_credit")
+    private Integer partialCredit;
 
     @Column(nullable = true)
     private Integer attemptLimit;

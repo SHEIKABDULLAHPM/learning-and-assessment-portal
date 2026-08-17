@@ -27,8 +27,10 @@ public class CreateAssessmentRequest {
     private Integer slotStartHour;
     private Integer slotEndHour;
     private Integer passMarks;
-    private Integer negativeMarking;
+    private Double negativeMarking;
     private Integer questionCount;
+    private Integer marksPerQuestion;
+    private Integer partialCredit;
     private Integer attemptLimit;
     private String resultVisibility;
     private Boolean showProctoringInfo;

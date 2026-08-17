@@ -121,11 +121,18 @@ export default function AssessmentResultPage() {
     );
   }
 
-  const passed = result.passed ?? result.percentage >= (result.passMarks ?? 100);
+  const passed = result.passed ?? result.percentage >= (result.passMarks ?? 0);
   const scoreColor = passed ? 'text-emerald-600' : 'text-red-500';
   const scoreRingColor = passed ? 'border-emerald-200' : 'border-red-100';
   const summary = result.executionSummary;
   const proctoring = result.proctoring;
+  const finalScoreDisplay = (
+    (summary?.finalScore != null ? summary.finalScore : result.totalScore) ?? 0
+  ).toFixed(1).replace(/\.0$/, '');
+  const totalMarksDisplay = (
+    (summary?.totalMarks != null ? summary.totalMarks : result.maxScore) ?? 0
+  ).toFixed(1).replace(/\.0$/, '');
+  const fmtMarks = (v) => ((v ?? 0).toFixed(1).replace(/\.0$/, ''));
 
   const submissionMeta = [
     {
@@ -148,7 +155,7 @@ export default function AssessmentResultPage() {
     {
       icon: Target,
       label: 'Pass Marks',
-      value: result.passMarks != null ? `${result.passMarks}%` : '100%',
+      value: result.passMarks != null ? `${result.passMarks}%` : '—',
     },
   ];
 
@@ -199,15 +206,16 @@ export default function AssessmentResultPage() {
               <div>
                 <p className="text-xs text-gray-400 uppercase tracking-wide font-semibold">Total Score</p>
                 <p className="text-2xl font-bold text-gray-900">
-                  {result.totalScore?.toFixed(0)}/{result.maxScore?.toFixed(0)}
+                  {finalScoreDisplay}/{totalMarksDisplay}
                 </p>
+                <p className="text-[11px] text-gray-400 mt-0.5">Correct − Negative</p>
               </div>
               <div>
                 <p className="text-xs text-gray-400 uppercase tracking-wide font-semibold flex items-center gap-1">
                   <Target className="h-3 w-3" /> Answered
                 </p>
                 <p className="text-2xl font-bold text-gray-900">
-                  {summary?.answeredQuestions ?? (result.questionDetails?.length || 0)}
+                  {summary?.attempted ?? summary?.answeredQuestions ?? (result.questionDetails?.length || 0)}
                 </p>
               </div>
               <div>
@@ -249,33 +257,86 @@ export default function AssessmentResultPage() {
           <div className="bg-white rounded-2xl shadow-sm border border-gray-200 overflow-hidden">
             <div className="px-6 py-4 bg-gradient-to-r from-indigo-50 to-violet-50 border-b border-indigo-100 flex items-center gap-2">
               <ShieldCheck className="h-5 w-5 text-indigo-600" />
-              <h2 className="text-lg font-semibold text-gray-900">Execution Summary</h2>
+              <h2 className="text-lg font-semibold text-gray-900">Result Breakdown</h2>
             </div>
             <div className="p-6">
-              <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-                <div className="rounded-xl bg-slate-50 border border-gray-200 p-4 text-center">
-                  <p className="text-2xl font-black text-gray-900">{summary.totalQuestions}</p>
-                  <p className="text-xs text-gray-500 font-medium mt-1">Total Questions</p>
-                </div>
-                <div className="rounded-xl bg-emerald-50 border border-emerald-100 p-4 text-center">
-                  <p className="text-2xl font-black text-emerald-600">{summary.passedTestCases}</p>
-                  <p className="text-xs text-emerald-600 font-medium mt-1">Test Cases Passed</p>
-                </div>
-                <div className="rounded-xl bg-amber-50 border border-amber-100 p-4 text-center">
-                  <p className="text-2xl font-black text-amber-600">{summary.partiallyPassed}</p>
-                  <p className="text-xs text-amber-600 font-medium mt-1">Partially Solved</p>
-                </div>
-                <div className="rounded-xl bg-red-50 border border-red-100 p-4 text-center">
-                  <p className="text-2xl font-black text-red-500">{summary.failed}</p>
-                  <p className="text-xs text-red-500 font-medium mt-1">Failed</p>
-                </div>
+              {/* Primary breakdown table */}
+              <div className="rounded-xl border border-gray-200 overflow-hidden mb-6">
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr className="bg-slate-50 border-b border-gray-200">
+                      <th className="text-left px-4 py-2.5 font-semibold text-gray-600">Metric</th>
+                      <th className="text-right px-4 py-2.5 font-semibold text-gray-600">Value</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-100">
+                    <tr>
+                      <td className="px-4 py-2.5 text-gray-700">Total Questions</td>
+                      <td className="px-4 py-2.5 text-right font-bold text-gray-900">{summary.totalQuestions}</td>
+                    </tr>
+                    <tr>
+                      <td className="px-4 py-2.5 text-gray-700">Answered</td>
+                      <td className="px-4 py-2.5 text-right font-bold text-emerald-600">{summary.attempted ?? summary.answeredQuestions}</td>
+                    </tr>
+                    <tr>
+                      <td className="px-4 py-2.5 text-gray-700">Not Answered</td>
+                      <td className="px-4 py-2.5 text-right font-bold text-red-500">{summary.notAttempted ?? (summary.totalQuestions - (summary.attempted ?? summary.answeredQuestions ?? 0))}</td>
+                    </tr>
+                    <tr>
+                      <td className="px-4 py-2.5 text-gray-700">Correct</td>
+                      <td className="px-4 py-2.5 text-right font-bold text-emerald-600">{summary.correct ?? '—'}</td>
+                    </tr>
+                    <tr>
+                      <td className="px-4 py-2.5 text-gray-700">Wrong</td>
+                      <td className="px-4 py-2.5 text-right font-bold text-red-500">{summary.wrong ?? '—'}</td>
+                    </tr>
+                    <tr>
+                      <td className="px-4 py-2.5 text-gray-700">Bookmarked</td>
+                      <td className="px-4 py-2.5 text-right font-bold text-amber-600">{summary.bookmarked ?? 0}</td>
+                    </tr>
+                    <tr className="border-t-2 border-gray-200">
+                      <td className="px-4 py-2.5 text-gray-700 font-semibold">Total Marks</td>
+                      <td className="px-4 py-2.5 text-right font-bold text-gray-900">{totalMarksDisplay}</td>
+                    </tr>
+                    <tr>
+                      <td className="px-4 py-2.5 text-gray-700">Correct Marks</td>
+                      <td className="px-4 py-2.5 text-right font-bold text-emerald-600">
+                        +{fmtMarks(summary.correctMarks)}
+                      </td>
+                    </tr>
+                    <tr>
+                      <td className="px-4 py-2.5 text-gray-700">Negative Marks</td>
+                      <td className="px-4 py-2.5 text-right font-bold text-red-500">
+                        {summary.negativeMarks > 0 ? `-${fmtMarks(summary.negativeMarks)}` : '0'}
+                      </td>
+                    </tr>
+                    <tr className="bg-slate-50 border-t-2 border-gray-200">
+                      <td className="px-4 py-2.5 font-bold text-gray-900">Final Score</td>
+                      <td className={cn('px-4 py-2.5 text-right font-black text-lg', passed ? 'text-emerald-600' : 'text-red-500')}>
+                        {finalScoreDisplay} / {totalMarksDisplay}
+                      </td>
+                    </tr>
+                    <tr className="bg-slate-50 border-t-2 border-gray-200">
+                      <td className="px-4 py-2.5 font-bold text-gray-900">Status</td>
+                      <td className="px-4 py-2.5 text-right">
+                        <span className={cn(
+                          'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold',
+                          passed ? 'bg-emerald-100 text-emerald-700' : 'bg-red-100 text-red-600',
+                        )}>
+                          {passed ? 'Passed' : 'Failed'}
+                        </span>
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
               </div>
 
+              {/* Coding test case progress (if applicable) */}
               {summary.totalTestCases > 0 && (
-                <div className="mt-5">
+                <div>
                   <div className="flex items-center justify-between text-sm mb-2">
                     <span className="text-gray-500 font-medium">
-                      {summary.passedTestCases}/{summary.totalTestCases} hidden test cases
+                      Test Cases: {summary.passedTestCases}/{summary.totalTestCases}
                     </span>
                     <span className="text-gray-900 font-bold">{summary.accuracyPercent?.toFixed(1)}% accuracy</span>
                   </div>
