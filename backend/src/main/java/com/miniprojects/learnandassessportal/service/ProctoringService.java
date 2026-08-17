@@ -180,6 +180,10 @@ public class ProctoringService {
     private static final int DEFAULT_HEARTBEAT_TIMEOUT_SECONDS = 45;
     private static final double RISK_TERMINATION_THRESHOLD = 100.0;
     private static final long WEBCAM_STALE_THRESHOLD_SECONDS = 6;
+    // Screen frames are pushed every 5s; a feed that stops updating for this
+    // long (4+ missed frames) is reported to the monitor as disconnected so the
+    // green "Screen" badge never outlives the actual stream.
+    private static final long SCREEN_STALE_THRESHOLD_SECONDS = 20;
     private final Map<String, Long> aiUnavailableWarningAt = new ConcurrentHashMap<>();
     private final Map<String, Long> identityMismatchCooldownAt = new ConcurrentHashMap<>();
     private final Map<String, Boolean> warningThresholdNotified = new ConcurrentHashMap<>();
@@ -982,6 +986,19 @@ public class ProctoringService {
                 .map(s -> {
                     ProctoringSession refreshed = enforceWebcamStaleness(s);
                     Map<String, Object> payload = toSessionPayload(refreshed, "LIVE");
+                    // Live readiness reflects actual frame flow, not the
+                    // creation-time session flags. A webcam/screen stream that
+                    // has stopped producing frames (loop never started, student
+                    // closed the tab, track ended silently) flips the monitor's
+                    // Cam/Screen badge to disconnected and hides the feed — and
+                    // recovers automatically the moment frames resume.
+                    long now = System.currentTimeMillis();
+                    Long webcamAgeMs = frameCacheService.getWebcamFrameAgeMs(s.getSessionId());
+                    payload.put("webcamReady", webcamAgeMs != null
+                            && now - webcamAgeMs <= WEBCAM_STALE_THRESHOLD_SECONDS * 1000L);
+                    Long screenAgeMs = frameCacheService.getScreenFrameAgeMs(s.getSessionId());
+                    payload.put("screenReady", screenAgeMs != null
+                            && now - screenAgeMs <= SCREEN_STALE_THRESHOLD_SECONDS * 1000L);
                     ProctoringViolation latestViolation = latestViolations.get(s.getSessionId());
                     if (latestViolation != null) {
                         payload.put("latestViolationType", latestViolation.getViolationType());

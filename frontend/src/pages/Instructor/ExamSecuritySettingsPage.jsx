@@ -129,15 +129,14 @@ const normalizePolicyPayload = (value) => {
     maxViolationLimit: Math.max(1, Number(value?.maxViolationLimit ?? defaultPolicy.maxViolationLimit)),
     heartbeatTimeoutSeconds: Math.max(5, Number(value?.heartbeatTimeoutSeconds ?? defaultPolicy.heartbeatTimeoutSeconds)),
   };
-  // Camera/microphone are only required for AI proctoring. For non-AI exams the
-  // webcam/mic fields are hidden in the UI, so force them off here to match the
-  // backend invariant and never leak a default-on webcam/mic to a non-AI exam.
+  // Microphone capture / audio analysis and a mandatory camera require AI
+  // proctoring, so force those off for non-AI exams. Webcam MONITORING is fully
+  // supported without AI — frames are streamed to the instructor's live monitor
+  // (never AI-analyzed) — so it stays configurable in non-AI mode.
   if (normalized.aiProctoring === false) {
-    normalized.webcamMonitoring = false;
     normalized.webcamRequired = false;
     normalized.microphoneRequired = false;
     normalized.audioMonitoring = false;
-    normalized.optionalWebcamRequired = false;
   }
   return normalized;
 };
@@ -500,7 +499,10 @@ export default function ExamSecuritySettingsPage() {
             <div className="border-t border-gray-100 pt-3">
               <h4 className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-3">Media & Screen Sharing</h4>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                {MEDIA_FIELDS.filter((f) => isAi || f.key.startsWith('screen')).map((f) => renderToggleCard(f))}
+                {/* Webcam Monitoring is available in non-AI mode too (streamed to
+                    the live monitor, never AI-analyzed). "Require Webcam" stays
+                    AI-only. */}
+                {MEDIA_FIELDS.filter((f) => isAi || f.key !== 'webcamRequired').map((f) => renderToggleCard(f))}
               </div>
             </div>
             <div className="border-t border-gray-100 pt-3">

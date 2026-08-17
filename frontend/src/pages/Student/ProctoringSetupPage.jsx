@@ -425,9 +425,13 @@ export default function ProctoringSetupPage() {
   const stepKeys = [];
   stepKeys.push("permissions");
 
-  // Camera step: show for AI mode always; for non-AI only when instructor explicitly enables it
+  // Camera step: show for AI mode always; for non-AI when the instructor
+  // enabled webcam monitoring (streamed to the live monitor) or explicitly
+  // made the webcam optional. The step stays skippable for non-AI exams.
   const showCameraStep =
-    aiProctoringEnabled || proctoringPolicy?.optionalWebcamRequired === true;
+    aiProctoringEnabled ||
+    proctoringPolicy?.webcamMonitoring === true ||
+    proctoringPolicy?.optionalWebcamRequired === true;
   if (showCameraStep) {
     stepKeys.push("camera");
   }
@@ -660,7 +664,9 @@ export default function ProctoringSetupPage() {
   // Determine if current step requirements are met
   const isCameraRequired = aiProctoringEnabled;
   const isCameraOptional =
-    !aiProctoringEnabled && proctoringPolicy?.optionalWebcamRequired === true;
+    !aiProctoringEnabled &&
+    (proctoringPolicy?.webcamMonitoring === true ||
+      proctoringPolicy?.optionalWebcamRequired === true);
   const isScreenRequired =
     aiProctoringEnabled ||
     (!aiProctoringEnabled && proctoringPolicy?.screenSharingRequired === true);
