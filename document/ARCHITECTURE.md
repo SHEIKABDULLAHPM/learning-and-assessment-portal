@@ -1,7 +1,7 @@
 # Architecture & System Flow — Learning & Assessment Portal
 
-**Branch:** `feature/aug15` (working tree) · **Last verified:** 2026-08-15
-**Scope:** complete system analysis — topology, module map, core end-to-end flows (assessment, AI/non-AI proctoring, course chain, code execution, Linux), data model, security, and a consistency verification against `SYSTEM_FLOW_AUDIT.md`.
+**Branch:** `feature/aug17` (working tree) · **Last verified:** 2026-08-18
+**Scope:** complete system analysis — topology, module map, core end-to-end flows (assessment, AI/non-AI proctoring, course chain, code execution, Linux), data model, security, and a consistency verification against `SYSTEM_FLOW_AUDIT.md`. This pass re-verifies the aug17 tree: mixed question types (SINGLE/MULTIPLE/FILL_BLANK), standardized scoring (`marksPerQuestion`/`partialCredit`), two-step CSV upload with preview, non-AI webcam monitoring, live frame-readiness, migrations V030–V033, and the production Judge0 sandbox fix.
 
 ---
 
@@ -28,7 +28,7 @@
                                  └─────────────────────┘
 ```
 
-**Services (`docker-compose.yml`)**: `mysql` (3307:3306), `backend` + `backend-2` (dual Spring instances, `TZ=Asia/Kolkata`), `frontend` (nginx, serves the Vite build + proxies `/assessment/*`), `ai-proctoring-engine` (FastAPI), `judge0-db/redis/server/workers`, `lap-network`. The Linux assessment environment is created per-student by the backend via the Docker API.
+**Services (`docker-compose.yml`)**: `mysql` (3307:3306), `backend` + `backend-2` (dual Spring instances, `TZ=Asia/Kolkata`), `frontend` (nginx, serves the Vite build + proxies `/assessment/*`), `ai-proctoring-engine` (FastAPI), `judge0-db/redis/server/workers`, `lap-network`. The Linux assessment environment is created per-student by the backend via the Docker API. **Production (aiserver:/Data/aiproc, compose project `aiproc`)** shares an external `reverse-proxy` nginx with several other projects; the backend mounts `/var/run/docker.sock` and Judge0 runs a custom on-server `judge0-cgv2:latest` image (documented in `document/deploy/docker-compose.pcdp.yml`).
 
 ---
 
@@ -37,11 +37,11 @@
 | Layer | Technology |
 |---|---|
 | Backend | Java 21+, Spring Boot (Web, Security, Data JPA, WebSocket/STOMP, Scheduling, Validation, Lombok), JWT + refresh-token rotation, bcrypt |
-| Frontend | React 18 + Vite, react-router, TanStack Query, Tailwind v4, shadcn-style UI, Monaco editor, xterm.js, @stomp/stompjs + sockjs-client, lucide icons |
+| Frontend | React 19 + Vite 7, react-router 7, TanStack Query 5, Tailwind v4, shadcn-style UI, Monaco editor, xterm.js, @stomp/stompjs + sockjs-client, lucide icons |
 | AI engine | Python FastAPI — YOLOv8n person/object detection, face recognition (cosine similarity), head-pose tracker, noise (sound) detection, Flask-SocketIO client to backend |
-| Code execution | Judge0 CE (isolated, 512 MB / 1 CPU) |
+| Code execution | Judge0 CE (isolated, 512 MB / 1 CPU); production uses the custom `judge0-cgv2` image (isolate box-id `% 100`, cgroup-v2, sudoers) |
 | Linux tasks | Per-student Docker container (`linux-assessment-systemd`), single-command exec API, state-based hidden verifier scripts |
-| Data | MySQL 8, JPA `ddl-auto=validate/update` + runtime `SchemaMigrationConfig` guard + manual `sql/migrations/V001…V029` |
+| Data | MySQL 8, JPA `ddl-auto=validate/update` + runtime `SchemaMigrationConfig` guard + manual `sql/migrations/V001…V033` |
 
 ---
 
@@ -50,15 +50,15 @@
 ### 3.1 Backend (`backend/src/main/java/com/miniprojects/learnandassessportal`)
 - **config/** — `SecurityConfig` (URL role matchers), `JwtAuthenticationFilter`, `WebSocketConfig` + `WebSocketAuthInterceptor` (topic ACL), `SchemaMigrationConfig` (column guard), `DataInitializer`, `RequestLoggingFilter`, `WebConfig`.
 - **controller/** — `AuthController`, `AdminController`, `CourseController`, `ModuleController`, `LessonController`, `QuizController`, `AssessmentController`, `ProctoringController`, `CodeExecutionController`, `PracticeProblemController`, `LinuxEnvironmentController`, `ProfileController`, `LessonProgressController`.
-- **service/** — `AssessmentService` (largest: questions, slots, scoring, results, reports, unlock), `ProctoringService`, `QuizService`, `CourseService`, `ModuleService`, `LessonService`, `PracticeProblem/Upload/SubmissionService`, `LinuxEnvironmentService`, `Judge0Service`, `AuthService`, `PasswordResetService`, `RefreshTokenService`, `RateLimiterService`, `EmailDispatcher`, `FileStorageService`, `BulkUploadService`, `ai/` (`AiProctoringGateway`, `HttpAiProctoringGateway`).
+- **service/** — `AssessmentService` (largest: questions, slots, scoring, results, reports, unlock), `ProctoringService`, `AssessmentQuestionUploadService` (two-step parse→validate→preview→import), `FrameCacheService` (timestamped frame cache → live readiness), `QuizService`, `CourseService`, `ModuleService`, `LessonService`, `LessonProgressService`, `PracticeProblem/Upload/SubmissionService`, `LinuxEnvironmentService`, `Judge0Service`, `AuthService`, `PasswordResetService`, `RefreshTokenService`, `RateLimiterService`, `EmailDispatcher`, `FileStorageService`, `BulkUploadService`, `ai/` (`AiProctoringGateway`, `HttpAiProctoringGateway`).
 - **security/** — `AuthorizationPolicyService` (owner/access gates + ADMIN bypass), `PermissionService`, `UploadAccessFilter` (avatar ownership), `AiIngestFilter` + `AiIngestSecurityService` (HMAC + nonce TTL), `ActiveSessionRegistry`, `EvidenceEncryptionKeyProvider`, `EncryptedStringConverter`.
-- **model/** — 30 entities: `User`, `Course`, `CourseEnrollment`, `Module`, `Lesson`, `Quiz`, `QuizAttempt`, `Assessment` (+`Category`/`Type`), `AssessmentQuestion`/`TestCase`/`Submission`/`Result`/`Slot`, `ProctoringPolicy`/`Session`/`Violation`/`ActionApproval`, `PracticeProblem`/`Submission`, `CodeExecution`, `RefreshToken`, `PasswordResetToken`, `SystemSetting`, `AuditEvent`, …
+- **model/** — 31 entities: `User`, `Course`, `CourseEnrollment`, `Module`, `Lesson`, `Quiz`, `QuizAttempt`, `Assessment` (+`Category`/`Type`), `AssessmentQuestion`/`TestCase`/`Submission`/`Result`/`Slot`, `ProctoringPolicy`/`Session`/`Violation`/`ActionApproval`, `PracticeProblem`/`Submission`, `CodeExecution`, `RefreshToken`, `PasswordResetToken`, `SystemSetting`, `AuditEvent`, …
 
 ### 3.2 Frontend (`frontend/src`)
 - **features/** — `auth`, `admin`, `instructor`, `student`, `assessment` (service + panel components), `proctoring` (service, policy helpers, media-session manager), `coding` (practice + Judge0 client), `user`.
 - **pages/** — Admin (dashboard, users, enrollments, categories, settings), Instructor (dashboard, courses, assessments + 8 sub-pages incl. settings/security/questions/students/results/report, practice, monitoring), Student (dashboard, courses + player + quiz, practice, assessment slots, guidelines, proctoring setup, secure exam, results), `ProfilePage`.
 - **routes/** — `AppRoutes.jsx` (45 routes; `ProtectedRoute` role gate, admin/student/instructor layouts).
-- **components/** — shared UI (Button, Badge, Modal, EmptyState, PageHeader, StatCard, LoadingSpinner), assessment (ExamTimer, QuestionNavigator, AssessmentQuestionPanel, AssessmentOutputPanel, McqAnswerPanel, ScriptAnswerPanel, LinuxTerminalPanel, LinuxProgress, ViolationAlert), student (CourseSidebar, ContentRenderer, SlotCalendar, quiz parts), instructor (ModuleAccordion, LessonSection), layout (AppLayout, Student/Instructor/AdminLayout), common (AuthProvider, ProtectedRoute, DesktopOnlyGate, PageHeader…).
+- **components/** — shared UI (Button, Badge, Modal, EmptyState, PageHeader, StatCard, LoadingSpinner), assessment (ExamTimer, QuestionNavigator, AssessmentQuestionPanel, AssessmentOutputPanel, McqAnswerPanel, ScriptAnswerPanel, LinuxTerminalPanel, LinuxProgress, ViolationAlert), instructor (ModuleAccordion, LessonSection, AssessmentCSVUpload — two-step upload with preview), student (CourseSidebar, ContentRenderer, SlotCalendar, quiz parts), layout (AppLayout, Student/Instructor/AdminLayout), common (AuthProvider, ProtectedRoute, DesktopOnlyGate, PageHeader…).
 
 ### 3.3 AI engine (`ai-proctoring-engine/`)
 - `app/routes/` — `analysis.py` (`/register-face`, `/analyze-frame`, `/analyze-audio`), `sessions.py` (`/start`, `/stop`, `/status`, `/violations`), `health.py`.
@@ -72,7 +72,7 @@
 
 ### 4.1 Auth & RBAC
 1. Login (`/auth/login`, identifier+password) → bcrypt verify → JWT access token (15 min) + rotating refresh token (HttpOnly cookie, `withCredentials`) → `/auth/me` rehydrates the session.
-2. `JwtAuthenticationFilter` validates JWT + `ActiveSessionRegistry` (single-device enforcement per assessment); 401 → refresh interceptor (single in-flight, rotation + reuse detection).
+2. `JwtAuthenticationFilter` validates JWT + `ActiveSessionRegistry` (single-device enforcement). The epoch is **persisted on `users.session_epoch` (V031)** so both backend nodes agree on which access tokens are valid (an in-memory-only registry made tokens minted on one instance look stale on the other under load balancing); 401 → refresh interceptor (single in-flight, rotation + reuse detection).
 3. **RBAC**: URL matchers (ADMIN/INSTRUCTOR/STUDENT) in `SecurityConfig` + `@PreAuthorize` on service methods + per-resource ownership checks in `AuthorizationPolicyService` (ADMIN bypasses). Verified: no URL/`@PreAuthorize` contradictions; owner checks consistent across course/module/lesson/quiz/assessment/proctoring.
 4. WS: handshake `permitAll`, but CONNECT/SUBSCRIBE gated by `WebSocketAuthInterceptor` — `/topic/proctoring/assessment/*` = owning INSTRUCTOR/ADMIN, `/topic/proctoring/session/*` = owning student or owning faculty. Correct.
 
@@ -92,8 +92,9 @@ Course ──has──> Module(s) [moduleOrder] ──has──> Lesson(s)
 ```
 Create (instructor, type/category, compilers, duration, pass marks, negative marking,
        questions/attempt, attempt limit, slots, proctoring policy)
-  → Configure (questions: coding/MCQ/Linux, marks, sections, hidden tests, verification scripts)
-  → Settings (pass marks %, negative marking %, questions per attempt, attempt limit,
+  → Configure (questions: coding/MCQ/Linux, question types SINGLE/MULTIPLE/FILL_BLANK, marks, sections, hidden tests, verification scripts)
+  → Import (two-step CSV: parse → row-level validate + duplicate detect → no-save preview → import)
+  → Settings (pass marks %, negative marking %, marks per question, partial credit, questions per attempt, attempt limit,
              result visibility, proctoring-info/detail flags)
   → Security (AI/non-AI, webcam/screen/audio, tab-switch limits, fullscreen, copy-paste, …)
   → Student: enroll → guidelines → book slot (server unlock gate + capacity + attempt limit)
@@ -104,9 +105,9 @@ Create (instructor, type/category, compilers, duration, pass marks, negative mar
   → Result (IMMEDIATE or MANUAL+published; detailed/source-code gated by showDetailedResult)
   → Code review request (90% ≤ score < 99%, recomputed live)
 ```
-**Question assignment** (`getAssignedQuestions`, single source of truth): MCQ/Linux/mixed → all questions (seeded random order per student when randomization on); coding → seeded 1-EASY + 1-MEDIUM draw; **`questionCount` set → N random questions from the whole bank (any kind), seeded per student**. The same call backs the exam, the scoring denominator, and the instructor report — always consistent.
+**Question assignment** (`getAssignedQuestions`, single source of truth): MCQ/Linux/mixed → all questions (seeded random order per student when randomization on); coding → seeded 1-EASY + 1-MEDIUM draw; **`questionCount` set → N random questions from the whole bank (any kind), seeded per student**. The same call backs the exam, the scoring denominator, and the instructor report — always consistent. **Question types** (`assessment_questions.question_type`, V033): SINGLE_ANSWER / MULTIPLE_ANSWER (order-insensitive set match) / FILL_BLANK (case-insensitive, `correctAnswer` may be a JSON array of accepted answers) — mixed types coexist in one assessment with type-specific answer UI.
 
-**Scoring** (`scoreLatestSubmissions`, shared by finish + slot-finalize): coding = Judge0 `passed/evaluated` × marks; MCQ = exact match (order-insensitive multi-answer), **wrong = −negativeMarking% of marks**; Linux script = auto-graded verifiers (PASSED/PARTIAL/FAILED) or manual review (PENDING excluded from denominator). Percentage clamped ≥ 0.
+**Scoring** (`scoreLatestSubmissions`, shared by finish + slot-finalize) — the raw-marks model: a question earns `marks` (instructor-configured per-question marks / `marksPerQuestion`), wrong MCQ deducts `negativeMarking%` of marks, PARTIAL coding/Linux earns `partialCredit%` of marks, unanswered = no deduction (percentage clamped ≥ 0). Coding = Judge0 `passed/evaluated` × marks; MCQ = exact match; Linux script = auto-graded verifiers (PASSED/PARTIAL/FAILED) or manual review (PENDING excluded from denominator). **Result breakdown** (`buildExecutionSummary`) mirrors this exactly: Answered is derived (Total − Not Answered, never counted independently), Wrong = Answered − Correct, and the summary reports Correct / Wrong / Answered / Not Answered / Bookmarked / Total Marks / Negative Marks / Final Score.
 
 ### 4.4 AI vs Non-AI proctoring — the decision split
 | Concern | AI | Non-AI |
@@ -115,22 +116,24 @@ Create (instructor, type/category, compilers, duration, pass marks, negative mar
 | `register-face` | Hard gate (profile photo + engine similarity ≥ 0.45) | skipped, `identityVerified` stays false |
 | `analyze-frame` | Engine analysis → identity + violations | short-circuit (no violations), **frame still cached** for monitor |
 | `analyze-audio` | Engine noise analysis | skipped |
-| Webcam stream to monitor | yes (AI frames) | yes (cached frames, best-effort, non-blocking) |
+| Webcam stream to monitor | yes (AI frames) | **yes if `webcamMonitoring` enabled** — frames streamed/cached, never AI-analyzed (non-AI camera is optional, non-blocking) |
 | Identity in monitor | from engine | always false |
 | Thresholds | unified **0.45** (`FACE_MATCH_THRESHOLD` compose/engine, `identity-confidence-threshold` properties) | n/a |
+| Feed readiness | derived from frame flow (webcam 6 s / screen 20 s staleness) | same staleness-derived readiness |
 
-Session lifecycle: `start` → (AI: `PENDING_APPROVAL` → approve/reject) → `start-exam` (token) → heartbeat (watchdog, stale 45 s) → `media-status` (webcam/screen ready) → violations (`/violations/report`, engine ingest, tab-switch, etc.) → instructor actions (warn/flag/terminate/reject/rejoin/override) → end/auto-submit. **Monitor**: instructor polls `/sessions/monitor` + `/latest-frame` (ownership-checked), WS `/topic/proctoring/assessment/*` for live events; connected-only feed rendering (per-stream `webcamReady`/`screenReady`).
+Session lifecycle: `start` → (AI: `PENDING_APPROVAL` → approve/reject) → `start-exam` (token) → heartbeat (watchdog, stale 45 s) → `media-status` (webcam/screen ready) → violations (`/violations/report`, engine ingest, tab-switch, etc.) → instructor actions (warn/flag/terminate/reject/rejoin/override) → end/auto-submit. **Monitor**: instructor polls `/sessions/monitor` + `/latest-frame` (ownership-checked), WS `/topic/proctoring/assessment/*` for live events. Feed rendering is **connected-only and staleness-derived**: `FrameCacheService` timestamps each frame and the session payload sets `webcamReady`/`screenReady` from real frame flow (webcam 6 s / screen 20 s thresholds) — a dead stream hides its feed and the badge flips gray, recovering automatically when frames resume.
 
 ### 4.5 Code execution & Linux tasks
-- **Judge0**: `runCode` (sample cases, hidden masked) / `submitCode` (all cases incl. hidden); `maxTestsPerExecution` default 100; strict compiler allow-list; question-belonging check on run/submit/MCQ/script endpoints (verified).
+- **Judge0**: `runCode` (sample cases, hidden masked) / `submitCode` (all cases incl. hidden); `maxTestsPerExecution` default 100; strict compiler allow-list enforced per assessment type (ADMIN-restricted `allowedCompilers`); question-belonging check on run/submit/MCQ/script endpoints (verified). **Production sandbox fix**: the stock image's isolate `@box_id = submission.id % 2147483647` failed every submission once ids crossed 100 (empty workdir → `No such file or directory - /box/Main.java` → status 13); the custom `judge0-cgv2` image uses `% 100` (+ cg-mem fallback) with cgroup-v2 isolate mode and a sudoers entry — Java/Python submissions are Accepted reliably.
 - **Linux**: one container per (assessment, student); xterm terminal in the exam shell; `Verify Task` runs per-question hidden verifier scripts against the container's live state (command-syntax independent); finish-time marked-sheet auto-grade; container survives navigation, torn down after finish + 30-min stale sweep.
 
 ---
 
 ## 5. Data model highlights
-- `assessments` ←→ `assessment_slots` (per-student slot_date/slot_time, unique per window), `assessment_questions` (+ test cases, options, marks, verification script), `assessment_submissions` (unique per assessment+question+student), `assessment_results` (unique per attempt, `published`, `codeReviewEligible`).
+- `users` (+ `session_epoch` V031 — cross-instance single-session enforcement). User-reference FKs that the app cascade must clear before a user row can be deleted: `coding_profiles`, `lesson_progress`, `practice_submissions`, `instructor_type_assignments` (all `NO ACTION`).
+- `assessments` (incl. `negative_marking`, `question_count`, `marks_per_question`, `partial_credit`, V032) ←→ `assessment_slots` (per-student slot_date/slot_time, unique per window), `assessment_questions` (+ test cases, options, marks, `question_type` V033, verification script), `assessment_submissions` (unique per assessment+question+student; nullable `question_id` + `question_snapshot` V030 so deleting questions preserves historical answers), `assessment_results` (unique per attempt, `published`, `codeReviewEligible`).
 - `proctoring_policies` (1:1, snapshot versioning, `questionRandomizationEnabled`), `proctoring_sessions` (status enum, token hash, evidence), `proctoring_violations` (FK → sessions.id), `proctoring_action_approvals`.
-- Cascades verified FK-safe: user (incl. instructor-type assignments), course, module/lesson/quiz (+ attempts), assessment (violations → sessions → submissions → results → slots).
+- Cascades verified FK-safe: user (incl. instructor-type assignments — bulk `@Modifying` deletes, and app cascade must also cover `coding_profiles` / `lesson_progress` / `practice_submissions`), course, module/lesson/quiz (+ attempts), assessment (violations → sessions → submissions → results → slots).
 
 ---
 
@@ -139,7 +142,7 @@ Session lifecycle: `start` → (AI: `PENDING_APPROVAL` → approve/reject) → `
 - Ownership-first authorization with ADMIN bypass; hidden-answer data (test cases, quiz answers) instructor-only via URL matchers.
 - AI ingest: HMAC `X-AI-Service-Key` + nonce map with TTL eviction.
 - Uploads: avatar owner ACL (`UploadAccessFilter`), evidence encryption, 90-day evidence retention.
-- Session tokens: 48-byte SecureRandom, SHA-256 hash, TTL, ownership-enforced on every student proctoring endpoint.
+- Session tokens: 48-byte SecureRandom, SHA-256 hash, TTL, ownership-enforced on every student proctoring endpoint. Single-session epoch persisted on `users.session_epoch` (V031) so dual backend nodes enforce it consistently (not just process-locally).
 - WS topic ACL (verified correct).
 
 ---
@@ -170,13 +173,20 @@ Session lifecycle: `start` → (AI: `PENDING_APPROVAL` → approve/reject) → `
 | react-query key `['assessment-detail']` vs `['assessment']` | ✅ FIXED (this pass) — shared key |
 | Guidelines question count vs per-attempt draw | ✅ FIXED (this pass) — shows drawn count + note |
 | **C2 sequential module unlock client-side only** | ✅ **FIXED** — `assertModuleUnlocked` (403) + locked-module lesson stripping in `ModuleController` |
+| **ActiveSessionRegistry process-local (dual nodes)** | ✅ **FIXED (aug17)** — epoch persisted on `users.session_epoch` (V031) so both backend nodes agree on token validity |
+| **MCQ question types** | ✅ **aug17** — explicit `question_type` SINGLE_ANSWER/MULTIPLE_ANSWER/FILL_BLANK (V033), case-insensitive fill-blank with JSON-array accepted answers |
+| **Scoring standardization** | ✅ **aug17** — `marksPerQuestion`/`partialCredit` (V032); Answered derived (Total − Not Answered), negative marking on wrong answers only; result breakdown mirrors `scoreLatestSubmissions` |
+| **Bulk upload no-save preview** | ✅ **aug17** — two-step parse→validate→preview (`POST …/questions/upload-csv/preview`)→import |
+| **Non-AI webcam monitoring** | ✅ **aug17** — `webcamMonitoring` configurable for non-AI exams (frames only, never analyzed); camera/mic/audio requirements still force-off |
+| **Live frame readiness** | ✅ **aug17** — `FrameCacheService` timestamps + webcam 6 s / screen 20 s staleness drive `webcamReady`/`screenReady` |
+| **Judge0 sandbox-id collision** | ✅ **FIXED (aug17 deployment)** — custom `judge0-cgv2` image (`isolate_job.rb` box-id `% 100`, cgroup-v2, sudoers); Java/Python Accepted |
 
 ### Known remaining gaps
 1. **C2 — sequential module unlock is UX-only.** ✅ **RESOLVED this pass** — server-enforced via `assertModuleUnlocked` (403 on gated content reads) and locked-module lesson stripping in `ModuleController.getModulesByCourse`. Attempt-history reads (`/attempts`, `/pass-status`) intentionally stay open so the player can render lock state.
-2. **Env-level LOW items** (documented in `SYSTEM_FLOW_AUDIT.md`): CORS allow-list defaults (scoped to private/LAN, env-overridable via `CORS_ALLOWED_ORIGINS`), `SECURITY_COOKIE_SECURE` default, `ActiveSessionRegistry` process-local (dual nodes), evidence-key public default, empty `MAIL_HOST`, `requireDesktop` UA heuristic, AI engine `decode_frame` 500 on malformed base64, engine `violation_reporter` 3 s timeout, slot-schedule timezone (Asia/Kolkata fixed). MySQL is already bound to `127.0.0.1:3307` in compose; engine `YOLO_CONFIDENCE` (0.30, frame-detection) is consistent between config and `.env.example`.
+2. **Env-level LOW items** (documented in `SYSTEM_FLOW_AUDIT.md`): CORS allow-list defaults (scoped to private/LAN, env-overridable via `CORS_ALLOWED_ORIGINS`), `SECURITY_COOKIE_SECURE` default, evidence-key public default, empty `MAIL_HOST`, `requireDesktop` UA heuristic, AI engine `decode_frame` 500 on malformed base64, engine `violation_reporter` 3 s timeout, slot-schedule timezone (Asia/Kolkata fixed). MySQL is bound to `127.0.0.1:3307` in the repo compose (the production `aiproc` compose keeps `0.0.0.0:3307` as the server had it); engine `YOLO_CONFIDENCE` (0.30, frame-detection) is consistent between config and `.env.example`. (The former "ActiveSessionRegistry process-local" gap is **RESOLVED aug17** via `users.session_epoch` V031.)
 3. **Lesson progress was localStorage-only.** ✅ **RESOLVED this pass** — server-persisted (`lesson_progress` V029 + schema guard, `LessonProgressService`/`LessonProgressController`, `GET /courses/{id}/lesson-progress`, `PUT /lessons/{id}/progress`), with localStorage kept as an offline fallback that converges in the background. `CourseEnrollment.completed` remains assessment-finish driven.
 
 ---
 
 ## 8. Verified-good (no change needed)
-- WS authorization; AI ingest HMAC/nonce; delete cascades; slot booking (capacity/conflict/rebook/midnight-wrap/sweeps); result gating (MANUAL unpublished) + masking; attempt-limit consistency across `bookSlot`/`finishAssessment`/`ProctoringService`; connected-only monitor feeds; non-AI identity gating; seeded per-student question consistency between exam/report/scoring; negative-marking + question-count wiring; server-side module unlock; server-persisted lesson progress with localStorage fallback (backend compiles, 26/26 tests incl. `LessonProgressServiceTest`, frontend build).
+- WS authorization; AI ingest HMAC/nonce; delete cascades; slot booking (capacity/conflict/rebook/midnight-wrap/sweeps); result gating (MANUAL unpublished) + masking; attempt-limit consistency across `bookSlot`/`finishAssessment`/`ProctoringService`; connected-only + staleness-derived monitor feeds; non-AI identity gating; seeded per-student question consistency between exam/report/scoring; negative-marking + question-count wiring; server-side module unlock; server-persisted lesson progress with localStorage fallback (backend compiles/tests on JDK 21 — 7 test classes, 40 tests incl. `AssessmentQuestionUploadServiceTest` two-step import + `LessonProgressServiceTest`; frontend build green).

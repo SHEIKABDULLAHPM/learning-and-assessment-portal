@@ -111,7 +111,7 @@ flowchart TB
         direction TB
         PM["Profile Module<br/>{Personal Info · Academic Fields · Coding Profiles<br/>LeetCode · GitHub · LinkedIn · Dashboards · Achievements}"]
         CM["Course Management<br/>{Create/Edit · Modules · Lessons · Quizzes · Bulk Upload · Enrollments}"]
-        AE["Assessment Engine<br/>{Create · Questions · Slots · Booking · Grading · Results · Code Review}"]
+        AE["Assessment Engine<br/>{Create · Mixed Question Types · Two-Step CSV Import<br/>Slots · Booking · Standardized Grading · Results · Code Review}"]
         PE["Proctoring Engine<br/>{Face Verify · Object Det · Head Pose · Audio · Violations · Monitoring<br/>AI/Non-AI Split · Webcam/Screen Toggles · Rejoin}"]
         AP["Admin Panel<br/>{User Mgmt · Course/Assessment CRUD · Assignments · Enrollments}"]
     end
@@ -268,7 +268,7 @@ flowchart TB
 ```mermaid
 flowchart LR
     subgraph CLIENT["Client Browser"]
-        SPA["React SPA (Port 3000 → Nginx :80)"]
+        SPA["React 19 SPA<br/>(port 3000 → Nginx :80)"]
         SP[Student Pages]
         IP[Instructor Pages]
         AP[Admin Pages]
@@ -278,22 +278,30 @@ flowchart LR
         SPA --- AP
         SPA --- AUP
     end
-    subgraph PROXY["Nginx Reverse Proxy"]
+    subgraph PROXY["External Nginx Reverse Proxy (prod: shared reverse-proxy via docker.sock)"]
         R1["/assessment/api/* → backend:8081/api/*"]
         R2["/assessment/ws/* → backend:8081/ws/*"]
         R3["/* → SPA index.html"]
     end
     subgraph DOCKER["Docker Network (lap-network)"]
-        BE[("Backend (Java)<br/>Spring Boot<br/>Port 8081")]
-        AIE["AI Proctoring<br/>Engine (Python)<br/>Port 5000"]
-        DB[("MySQL 8<br/>Database<br/>Port 3307")]
+        FE["frontend (Nginx)<br/>:80 → React SPA"]
+        BE[("Backend (Java 21 · Spring Boot)<br/>:8081 · dual node backend/backend-2")]
+        DB[("MySQL 8<br/>:3307 (host-bound 127.0.0.1)")]
+        AIE["AI Proctoring<br/>Engine (Python)<br/>:5000 (internal)"]
+        LX["Linux exam envs<br/>{per (assessment, student) containers}"]
+        subgraph JC["Judge0 CE (same network)"]
+            JSR["judge0-server<br/>:2358 / :8080"]
+            JDB[("judge0-db")]
+            JR["judge0-redis<br/>{job queue}"]
+            JW["judge0-workers<br/>{isolate sandbox}"]
+        end
     end
     subgraph BC["Backend Components"]
-        RC[REST Controllers<br/>ProfileController · ProctoringController]
-        SV[Services<br/>CodingProfileService · ProctoringService<br/>PracticeSubmissionService]
-        JP[JPA Repositories<br/>CodingProfileRepository · PracticeSubmissionRepository]
-        WS[WebSocket]
-        JT[JWT Auth]
+        RC[REST Controllers<br/>14 controllers]
+        SV[Services<br/>25 classes · Judge0Service · LinuxEnvironmentService<br/>LessonProgressService · FrameCacheService]
+        JP[JPA Repositories<br/>31 entities · 33 tables]
+        WS[WebSocket STOMP]
+        JT[JWT Auth + session_epoch]
         AIF[AI Security<br/>AiIngestFilter · AiIngestSecurityService]
     end
     subgraph AIC["AI Components"]
@@ -303,11 +311,17 @@ flowchart LR
         ND[Noise Detector]
     end
     CLIENT -->|HTTP / STOMP| PROXY
-    PROXY -->|proxy_pass| DOCKER
+    PROXY --> FE
+    FE -->|proxy_pass /api /ws| BE
     BE -->|JPA| DB
     BE <-->|HTTP /api/ai/*| AIE
     AIE -->|Violation callbacks| BE
     BE -->|WebSocket topics| CLIENT
+    BE -->|submitCode / runCode| JSR
+    JSR --> JDB
+    JSR --> JR
+    JR --> JW
+    BE -->|docker.sock| LX
     BE --- RC
     BE --- SV
     BE --- JP
@@ -327,6 +341,9 @@ flowchart LR
     RS -->|STOMP/WS| N2[Nginx] -->|proxy_pass| BB
     BB -->|HTTP /api/ai/*| AE[AI Engine]
     AE -->|HTTP POST /api/proctoring/violations/ingest| BB
+    BB -->|HTTP submitCode / runCode| J0[Judge0 CE server]
+    J0 -->|redis job queue| JW[Judge0 workers]
+    BB -->|docker exec / marked sheet| LX[Linux exam container<br/>{per (assessment, student)}]
     RS -->|WebSocket SocketIO| AE
 ```
 ---
@@ -509,7 +526,7 @@ flowchart TD
     C --> C3[Manage quizzes - CSV upload]
     C --> C4[Edit course details]
     B --> D[My Assessments]
-    D --> D1[Manage questions - CSV upload]
+    D --> D1[Manage questions - two-step CSV upload (parse → preview → import)]
     D --> D2[Manage exam slots / bookings]
     D --> D3[Configure proctoring policy - 30+ settings]
     D --> D3a[Toggle AI/Non-AI Monitoring]
@@ -755,7 +772,7 @@ flowchart TD
 ```mermaid
 flowchart TD
     A[Admin creates Assessment] --> B[Admin assigns to Instructor]
-    B --> C[Instructor adds questions - manual or CSV]
+    B --> C[Instructor adds questions - manual or two-step CSV (parse → validate → preview)]
     C --> D[Instructor adds test cases - public + hidden]
     D --> E[Instructor creates exam slots]
     E --> F[Instructor configures proctoring policy]
@@ -827,6 +844,7 @@ flowchart TD
     C --> C2[Pending approval sessions]
     C --> C3[Violation statistics by type]
     C --> C4[Session list with status, risk score, duration]
+    C --> C5[Live webcam/screen frames - staleness-derived readiness<br/>{webcam 6s · screen 20s · AI and non-AI}]
     C --> D[WebSocket connection established via STOMP]
     D --> E1["Subscribe to /topic/proctoring/assessment/{assessmentId}/alerts"]
     D --> E2["Subscribe to /topic/proctoring/assessment/{assessmentId}/pending"]
@@ -1389,18 +1407,24 @@ learning-and-assessment-portal/
 
 ```mermaid
 flowchart TB
-    subgraph DC["Docker Compose (10 services)"]
+    subgraph PROD["Production (pcdp.bitsathy.ac.in · compose project aiproc)"]
+        RP["shared reverse-proxy<br/>{external network · nginx · docker.sock}"]
+        RP -->|"/assessment/*"| FE2["assessment-frontend<br/>{served via proxy rules}"]
+    end
+    subgraph DC["Docker Compose (9 services + Linux exam envs)"]
         direction TB
         DB[("mysql<br/>:3307 (host-bound 127.0.0.1)")]
         BE["backend<br/>:8081"]
         BE2["backend-2<br/>{dual Spring node}"]
-        AI["ai-proctoring<br/>:5000 (internal)"]
+        AI["ai-proctoring-engine<br/>:5000 (internal)"]
         FE["frontend<br/>:3000 (nginx)"]
         JDB[("judge0-db")]
         JR["judge0-redis"]
-        JS["judge0-server"]
+        JS["judge0-server<br/>{prod image judge0-cgv2:latest}"]
         JW["judge0-workers"]
-        LXE["Linux exam envs<br/>{per (assessment, student) Docker containers}"]
+        LXE["Linux exam envs<br/>{per (assessment, student) Docker containers<br/>provisioned via backend → docker.sock}"]
+        DOCKERD["host docker daemon<br/>{docker.sock → backend}"]
+        DOCKERD -.docker run.-> LXE
 
         DB <--> BE
         DB <--> BE2
@@ -1410,9 +1434,9 @@ flowchart TB
         JS --> JDB
         JS --> JR
         JS --> JW
-        BE --> LXE
+        BE --> DOCKERD
 
-        subgraph OPT["Optional Profiles"]
+        subgraph OPT["Optional Profiles (dev)"]
             CD["caddy<br/>:80/443<br/>{profile: prod}"]
             NX["nginx<br/>:80/443<br/>{profile: https}"]
         end
