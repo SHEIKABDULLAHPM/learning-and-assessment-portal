@@ -278,10 +278,12 @@ flowchart LR
         SPA --- AP
         SPA --- AUP
     end
-    subgraph PROXY["External Nginx Reverse Proxy (prod: shared reverse-proxy via docker.sock)"]
-        R1["/assessment/api/* → backend:8081/api/*"]
-        R2["/assessment/ws/* → backend:8081/ws/*"]
-        R3["/* → SPA index.html"]
+    subgraph PROXY["Nginx Routing — prod: external reverse-proxy forwards /assessment/* → frontend container; the frontend nginx splits the subsections"]
+        R0["external reverse-proxy (prod): pcdp.bitsathy.ac.in /assessment/* → assessment-frontend (via docker.sock)"]
+        R1["frontend nginx: /assessment/api/* → backend_pool/api/*<br/>{backend + warm-standby backend-2}"]
+        R2["frontend nginx: /assessment/ws/* → backend_pool/ws/*<br/>{WebSocket upgrade}"]
+        R3["frontend nginx: /* and /assessment/* → SPA index.html"]
+        R4["frontend nginx: /assessment/uploads/* → backend_pool/uploads/*<br/>{avatars}"]
     end
     subgraph DOCKER["Docker Network (lap-network)"]
         FE["frontend (Nginx)<br/>:80 → React SPA"]
@@ -290,7 +292,7 @@ flowchart LR
         AIE["AI Proctoring<br/>Engine (Python)<br/>:5000 (internal)"]
         LX["Linux exam envs<br/>{per (assessment, student) containers}"]
         subgraph JC["Judge0 CE (same network)"]
-            JSR["judge0-server<br/>:2358 / :8080"]
+            JSR["judge0-server<br/>:2358 (loopback-only host map)"]
             JDB[("judge0-db")]
             JR["judge0-redis<br/>{job queue}"]
             JW["judge0-workers<br/>{isolate sandbox}"]
@@ -311,8 +313,8 @@ flowchart LR
         ND[Noise Detector]
     end
     CLIENT -->|HTTP / STOMP| PROXY
-    PROXY --> FE
-    FE -->|proxy_pass /api /ws| BE
+    PROXY -->|"/assessment/*"| FE
+    FE -->|"proxy_pass backend_pool<br/>{backend + warm-standby backend-2}"| BE
     BE -->|JPA| DB
     BE <-->|HTTP /api/ai/*| AIE
     AIE -->|Violation callbacks| BE
