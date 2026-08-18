@@ -118,7 +118,9 @@ services:
     container_name: lap-backend-2
     restart: unless-stopped
     ports:
-      - "127.0.0.1:8082:8081"
+      # System B: host :8082 is owned by the separate linux-frontend stack; remap
+      # the warm-standby backend to :8083 (frontend proxies only to `backend`).
+      - "127.0.0.1:8083:8081"
     deploy:
       resources:
         limits:
