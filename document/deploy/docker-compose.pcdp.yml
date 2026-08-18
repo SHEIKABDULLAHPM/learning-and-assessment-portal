@@ -21,6 +21,23 @@
 # SECRETS: placeholders marked REPLACE_WITH_... below — paste the exact values
 # from your current docker-compose.yml (they are already inlined there). Better
 # yet: move them into a .env file next to this compose and use ${VAR}.
+#
+# DEPLOYMENT RECORD (2026-08-18, aiserver:/Data/aiproc) — what was ACTUALLY done:
+# The server's own docker-compose.yml was edited IN PLACE (ki minimal diff to the
+# running project "aiproc", preserving secrets/CORS/ports/volumes): backend and
+# frontend images v2.0 -> v2.1, backend gained the /var/run/docker.sock mount
+# (Linux assessment environments). MySQL host port, backend healthcheck disable,
+# CORS defaults, and Judge0 env were intentionally LEFT as the server had them.
+# `judge0/judge0.conf` (env_file) was recreated as an EMPTY file only so that
+# `docker compose config` validates; Judge0's effective env is already 100%
+# inline. The Judge0 Java "Could not reserve enough space" error was NOT a heap
+# issue: the running image had the OLD isolate_job.rb (@box_id = submission.id %
+# 2147483647) so any submission id >= 100 failed at sandbox init. Fix = rebuild
+# judge0-cgv2:latest from /Data/aiproc/judge0-cgv2 (fixed j0cfg uses %100 +
+# cg-mem fallback; added 'root ALL=(ALL) NOPASSWD: ALL' sudoers RUN). Python +
+# Java submissions now Accept. After the frontend recreate, the shared nginx
+# proxy (project "ai", /home/ai) kept a stale upstream IP -> 502 on
+# /assessment/; fixed with `docker exec proxy nginx -s reload` (no restart).
 # ============================================================================
 
 services:
