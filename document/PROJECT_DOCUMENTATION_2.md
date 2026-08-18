@@ -343,7 +343,7 @@ flowchart LR
     AE -->|HTTP POST /api/proctoring/violations/ingest| BB
     BB -->|HTTP submitCode / runCode| J0[Judge0 CE server]
     J0 -->|redis job queue| JW[Judge0 workers]
-    BB -->|docker exec / marked sheet| LX[Linux exam container<br/>{per (assessment, student)}]
+    BB -->|docker exec / marked sheet| LX["Linux exam container<br/>{per (assessment, student)}"]
     RS -->|WebSocket SocketIO| AE
 ```
 ---
@@ -526,7 +526,7 @@ flowchart TD
     C --> C3[Manage quizzes - CSV upload]
     C --> C4[Edit course details]
     B --> D[My Assessments]
-    D --> D1[Manage questions - two-step CSV upload (parse → preview → import)]
+    D --> D1["Manage questions - two-step CSV upload (parse → preview → import)"]
     D --> D2[Manage exam slots / bookings]
     D --> D3[Configure proctoring policy - 30+ settings]
     D --> D3a[Toggle AI/Non-AI Monitoring]
@@ -772,7 +772,7 @@ flowchart TD
 ```mermaid
 flowchart TD
     A[Admin creates Assessment] --> B[Admin assigns to Instructor]
-    B --> C[Instructor adds questions - manual or two-step CSV (parse → validate → preview)]
+    B --> C["Instructor adds questions - manual or two-step CSV (parse → validate → preview)"]
     C --> D[Instructor adds test cases - public + hidden]
     D --> E[Instructor creates exam slots]
     E --> F[Instructor configures proctoring policy]
@@ -802,9 +802,9 @@ flowchart TD
     H --> EXAM
     H4 --> I[Backend evaluates]
     I --> I1[Coding: each test case runs against submitted code on Judge0]
-    I --> I1a[MCQ: exact-match scoring; wrong = -negativeMarking% of marks; FILL_BLANK case-insensitive; unanswered = no deduction]
+    I --> I1a["MCQ: exact-match scoring; wrong = -negativeMarking% of marks; FILL_BLANK case-insensitive; unanswered = no deduction"]
     I --> I1b[Linux: hidden verifier scripts auto-grade live container state]
-    I --> I2[Score = passed / total × 100 (percentage clamped >= 0)]
+    I --> I2["Score = passed / total × 100 (percentage clamped >= 0)"]
     I --> I3[Hidden test cases not shown during exam]
     I --> I4[Result stored with attempt number]
     I2 --> J[Student views result]
@@ -844,7 +844,7 @@ flowchart TD
     C --> C2[Pending approval sessions]
     C --> C3[Violation statistics by type]
     C --> C4[Session list with status, risk score, duration]
-    C --> C5[Live webcam/screen frames - staleness-derived readiness<br/>{webcam 6s · screen 20s · AI and non-AI}]
+    C --> C5["Live webcam/screen frames - staleness-derived readiness<br/>{webcam 6s · screen 20s · AI and non-AI}"]
     C --> D[WebSocket connection established via STOMP]
     D --> E1["Subscribe to /topic/proctoring/assessment/{assessmentId}/alerts"]
     D --> E2["Subscribe to /topic/proctoring/assessment/{assessmentId}/pending"]
