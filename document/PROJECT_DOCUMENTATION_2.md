@@ -73,7 +73,7 @@ The Learning and Assessment Portal provides an all-in-one solution:
 | **Secure Exam Environment** | Fullscreen enforcement, keyboard blocking, tab-switch detection, copy-paste prevention |
 | **Automated Grading** | Coding compiled/executed on self-hosted Judge0 with hidden test cases; MCQ auto-graded with configurable negative marking; Linux tasks graded by hidden verifier scripts |
 | **Role-Based Access** | Admin, Instructor, and Student each have tailored permissions |
-| **File Upload** | Bulk CSV upload for course content, assessment questions, and practice problems |
+| **File Upload** | Bulk CSV upload for course content, assessment questions (two-step parse-then-import with a no-save preview), and practice problems |
 | **Google OAuth Login** | Single sign-on with Google accounts |
 | **WebSocket Notifications** | Real-time violation alerts and proctoring events |
 | **Docker Deployment** | One-command setup with docker-compose |
@@ -87,13 +87,19 @@ The Learning and Assessment Portal provides an all-in-one solution:
 | **Single-Session + Desktop-Only Exam** | In-memory **ActiveSessionRegistry** (userId to epoch) enforces one active session per user; access tokens carry a `sessEpoch` claim; `DesktopOnlyGate` + `useIsDesktop` restrict exam pages to desktop devices |
 | **Threshold Calibration (0.45)** | FaceNet match threshold relaxed 0.70 to 0.45 across engine, backend (`proctoring.identity-confidence-threshold`), and frontend so genuine students are reliably verified; detection recovery ladder keeps identity matching strict |
 | **Randomized Per-Student Questions** | Seeded per-student shuffle of question order for MCQ/Linux/mixed assessments (sections stay grouped); coding uses the seeded 1 EASY + 1 MEDIUM draw; the instructor report only shows the questions each student was actually given |
-| **Assessment Result Settings** | Per-assessment `passMarks`, `negativeMarking` (% of a question's marks deducted per wrong MCQ, 0–100), `questionCount` (per-attempt random draw from the whole bank; blank = present every question / legacy coding draw), `attemptLimit`, `resultVisibility` (IMMEDIATE/MANUAL + publish), `showProctoringInfo`, `showDetailedResult` |
+| **Assessment Result Settings** | Per-assessment `passMarks`, `negativeMarking` (0–100, % of a question's marks deducted per **wrong** MCQ answer — unanswered questions get **no** deduction), `marksPerQuestion` (Total Marks = Questions per Attempt × Marks per Question for MCQ/Linux; coding Total Marks + Questions per Attempt are configurable with auto-derived marks per question), `partialCredit` (fixed marks awarded for a PARTIAL grading outcome), `questionCount` (per-attempt random draw from the whole bank; blank = present every question / legacy coding draw), `attemptLimit`, `resultVisibility` (IMMEDIATE/MANUAL + publish), `showProctoringInfo`, `showDetailedResult` |
 | **Violation Evidence Capture** | Capture-on-violation snapshots the latest webcam + screen frames into `screenshotData` (evidence images shown on the instructor report) |
 | **Server-Persisted Lesson Progress** | `lesson_progress` table (migration V029 + runtime schema guard) + `LessonProgressService`/`Controller`; the course player syncs completion server-side with localStorage as an offline fallback that converges |
 | **Server-Enforced Module Unlock** | Sequential module unlock enforced in the backend (`assertModuleUnlocked` 403 gate + locked-module lesson stripping in `ModuleController`); the player-side lock UI is UX only |
 | **Resizable Linux Workspace** | The Linux exam terminal defaults to ~55% of the pane with a drag handle (25–75%) and auto-re-fit via xterm ResizeObserver |
 | **Deduplicated AI Monitoring** | Consecutive-frame + person-box IoU merging reduce single-frame false-positive violation bursts |
 | **Instructor Assessment Report** | Per-student report with questions + submissions + expected test cases + proctoring violations with evidence |
+| **Mixed Question Types** | Each assessment question carries an explicit `question_type` — **SINGLE_ANSWER**, **MULTIPLE_ANSWER** (order-insensitive set match), or **FILL_BLANK** (case-insensitive; `correctAnswer` may be a JSON array of accepted answers) — so single, multiple, and fill-in-the-blank questions can coexist in one assessment with a type-specific answer UI |
+| **Standardized Scoring Model** | Answered = Total − Not Answered (derived, never counted independently) and Wrong = Answered − Correct; the raw-marks breakdown mirrors `scoreLatestSubmissions` exactly (correct = 100% of marks, wrong MCQ = −`negativeMarking`% of marks, partial coding = `partialCredit`% of marks, unanswered = no deduction); the result summary shows Correct / Wrong / Answered / Not Answered / Bookmarked + a Passed/Failed status |
+| **Two-Step Bulk Upload** | Assessment question CSV import is parse-then-import: row-level validation, duplicate detection (within the file and against the question bank), and a **no-save preview endpoint** (`POST /assessments/{id}/questions/upload-csv/preview`) before anything is written |
+| **Non-AI Webcam Monitoring** | Webcam Monitoring stays configurable when AI proctoring is off — frames are streamed to the instructor's live monitor but never AI-analyzed; only camera-required, microphone-required, and audio monitoring are force-disabled for non-AI exams |
+| **Live Frame Readiness** | `FrameCacheService` records a timestamp with every cached frame; the monitor's Cam/Screen readiness is derived from actual frame flow (webcam 6 s / screen 20 s staleness thresholds) instead of stale creation-time flags — disconnected streams hide their feed and recover automatically |
+| **Judge0 Sandbox Reliability** | Production images use a custom `judge0-cgv2` build: isolate sandbox id is `% 100` (the stock `% 2147483647` broke every submission once ids crossed 100), cgroup-v2 isolate mode, and a root sudoers entry — Java/Python submissions are reliably Accepted |
 
 ---
 
@@ -129,6 +135,9 @@ flowchart TB
 - Code compilation via self-hosted **Judge0 CE** (supports Java, Python, C++, etc.)
 - Visible + hidden test cases for fair evaluation; wrong MCQ answers deduct configurable negative marking (percentage floor at 0)
 - Configurable per-attempt question count (seeded random draw per student) and question randomization for all assessment kinds
+- **Mixed question types**: SINGLE_ANSWER / MULTIPLE_ANSWER / FILL_BLANK can coexist in one assessment, each with a type-specific answer UI and matching rule (set match for multiple, case-insensitive for fill-blank)
+- **Standardized scoring**: instructor-configured marks per question and partial credit (a PARTIAL grading outcome earns `partialCredit` marks); Total Marks = Questions per Attempt × Marks per Question for MCQ/Linux, auto-derived marks for coding
+- **Two-step CSV import**: parse → validate (row-level + duplicate detection) → no-save preview → import
 - Reattempt and code review workflows
 
 ### 7.3 Proctoring Engine Module
@@ -581,11 +590,11 @@ Course content can be uploaded via CSV for bulk module/lesson creation.
 
 ### 13.3 Assessment Module
 Assessments are exams tied to a course, in one of three formats (**CODING**, **MCQ**, **LINUX**). Key components:
-- **Questions**: For coding — problem description, starter code, difficulty (EASY/MEDIUM/HARD), and test cases (visible + hidden); for MCQ — question text, options, correct answer, and marks; for Linux — task description plus a hidden `verification_script` and an optional per-assessment `linuxMarkedSheet` (bundled default if blank)
-- **Per-attempt configuration**: `passMarks`, `negativeMarking` (0–100, % of a question's marks deducted per wrong MCQ, percentage clamped ≥ 0), `questionCount` (random draw of N questions from the whole bank, seeded per student; blank keeps the default: all questions for MCQ/Linux, 1 EASY + 1 MEDIUM for coding), and `questionRandomizationEnabled` (seeded shuffle of question order for MCQ/Linux/mixed with sections kept grouped)
+- **Questions**: For coding — problem description, starter code, difficulty (EASY/MEDIUM/HARD), and test cases (visible + hidden); for MCQ — question text, options, correct answer, marks, and a `question_type` (**SINGLE_ANSWER / MULTIPLE_ANSWER / FILL_BLANK** — fill-blank matching is case-insensitive with optional JSON-array accepted answers); for Linux — task description plus a hidden `verification_script` and an optional per-assessment `linuxMarkedSheet` (bundled default if blank); mixed types may coexist in one assessment
+- **Per-attempt configuration**: `passMarks`, `negativeMarking` (0–100, % of a question's marks deducted per wrong MCQ — unanswered questions are never deducted, percentage clamped ≥ 0), `marksPerQuestion` + `partialCredit` (Total Marks = Questions per Attempt × Marks per Question for MCQ/Linux), `questionCount` (random draw of N questions from the whole bank, seeded per student; blank keeps the default: all questions for MCQ/Linux, 1 EASY + 1 MEDIUM for coding), and `questionRandomizationEnabled` (seeded shuffle of question order for MCQ/Linux/mixed with sections kept grouped)
 - **Slots**: Date/time slots that students can book; slot windows enforce start/end (including midnight-wrapping late slots) with capacity and attempt-limit checks
-- **Submissions**: For coding — code per question with compile/test results; for MCQ — answers per question; for Linux — verifier-script results (PASSED/PARTIAL/FAILED) with manual-review fallback (PENDING excluded from the denominator)
-- **Results**: Aggregated scores, percentages (attempt-numbered), attempt tracking, publish gating
+- **Submissions**: For coding — code per question with compile/test results; for MCQ — answers per question; for Linux — verifier-script results (PASSED/PARTIAL/FAILED) with manual-review fallback (PENDING excluded from the denominator); `assessment_submissions.question_id` is nullable with a JSON `question_snapshot`, so deleting questions preserves historical answers (migration V030)
+- **Results**: Aggregated scores, percentages (attempt-numbered), attempt tracking, publish gating, plus the raw-marks breakdown (Correct / Wrong / Answered / Not Answered / Bookmarked / Total Marks / Negative Marks / Final Score) — Answered is derived as Total − Not Answered so the counts can never disagree
 - **Code Review**: Instructors can review and provide feedback on coding submissions
 
 ### 13.4 Proctoring Module
@@ -760,7 +769,7 @@ flowchart TD
         H3a[Read question spec - collapsible input/output/constraints/examples]
         H3b{Assessment type?}
         H3b -->|Coding| H3c[Write code in Monaco Editor - Run/Submit via Judge0]
-        H3b -->|MCQ| H3d[Select options - saved per question]
+        H3b -->|MCQ| H3d[Answer - Single / Multiple / Fill-blank - saved per question]
         H3b -->|Linux| H3e[Work in resizable Docker terminal - Verify Task]
         H3f[View output and test case results]
         H3g[Submit answer]
@@ -776,7 +785,7 @@ flowchart TD
     H --> EXAM
     H4 --> I[Backend evaluates]
     I --> I1[Coding: each test case runs against submitted code on Judge0]
-    I --> I1a[MCQ: exact match scoring; wrong = -negativeMarking% of marks]
+    I --> I1a[MCQ: exact-match scoring; wrong = -negativeMarking% of marks; FILL_BLANK case-insensitive; unanswered = no deduction]
     I --> I1b[Linux: hidden verifier scripts auto-grade live container state]
     I --> I2[Score = passed / total × 100 (percentage clamped >= 0)]
     I --> I3[Hidden test cases not shown during exam]
@@ -959,7 +968,7 @@ flowchart LR
             WSC["WebSocketConfig.java<br/>{STOMP broker configuration}"]
             WAI["WebSocketAuthInterceptor.java<br/>{WebSocket JWT validation}"]
             WHI["WebSocketHandshakeInterceptor.java<br/>{Cookie extraction for WS}"]
-            SMC["SchemaMigrationConfig.java<br/>{DB schema migration on startup}"]
+            SMC["SchemaMigrationConfig.java<br/>{Idempotent schema guard V001–V033}"]
             DI["DataInitializer.java<br/>{Seed admin/instructor accounts}"]
         end
 
@@ -981,7 +990,7 @@ flowchart LR
             AI["ai/"]
             AIG["AiProctoringGateway.java<br/>{Interface}"]
             HAI["HttpAiProctoringGateway.java<br/>{HTTP implementation, retry/fallback, response parsing}"]
-            SVC_CLASSES["* 26 service classes"]
+            SVC_CLASSES["* 25 service classes"]
             SVC_NEW["CodingProfileService.java<br/>{LeetCode GraphQL · GitHub REST · LinkedIn}"]
             SVC_NEW2["PracticeSubmissionService.java<br/>{Submission lifecycle · scoring}"]
             SVC_NEW3["FrameCacheService.java<br/>{Frame deduplication · caching}"]
@@ -1062,11 +1071,13 @@ flowchart TD
 
 ### Database: MySQL 8.0
 
+Schema evolution is managed by idempotent SQL migrations (`sql/migrations/V001…V033`) applied either manually under `ddl-auto=validate` or automatically at startup by the `SchemaMigrationConfig` guard.
+
 ### Key Tables
 
 | Table | Records Concept | Purpose |
 |---|---|---|
-| `users` | All system users | Authentication, roles, profiles, academic/professional fields |
+| `users` | All system users | Authentication, roles, profiles, academic/professional fields, `session_epoch` (cross-instance single-session enforcement, V031) |
 | `courses` | Learning courses | Course metadata and instructor assignment |
 | `modules` | Course sections | Ordered content sections within courses |
 | `lessons` | Individual lessons | Video/PDF/text content with ordering |
@@ -1075,12 +1086,12 @@ flowchart TD
 | `quizattempts` | Student quiz results | Scores and attempt tracking (table: `quizattempts`) |
 | `course_enrollments` | Student-course links | Enrollment records with completion status |
 | `lesson_progress` | Student lesson completion | Server-persisted per (user, lesson) completion with timestamps — the course player's source of truth (localStorage is the offline fallback) |
-| `assessments` | Exams (CODING / MCQ / LINUX) | Exam metadata, type, scheduling, `passMarks`, `negativeMarking`, `questionCount`, `linuxMarkedSheet`, and instructor assignment |
+| `assessments` | Exams (CODING / MCQ / LINUX) | Exam metadata, type, scheduling, `passMarks`, `negativeMarking`, `questionCount`, `marksPerQuestion`, `partialCredit`, `linuxMarkedSheet`, and instructor assignment |
 | `assessment_categories` / `assessment_types` | Exam taxonomy | Categories (e.g. Programming) and types (CODING, MCQ, LINUX) managed by Admin |
-| `assessment_questions` | Exam questions | Coding problems (description, starter code, difficulty, `verification_script`), MCQ items (options + correct answer + marks), or Linux tasks |
+| `assessment_questions` | Exam questions | Coding problems (description, starter code, difficulty, `verification_script`), MCQ items (options + correct answer + marks + `question_type` SINGLE_ANSWER/MULTIPLE_ANSWER/FILL_BLANK, V033), or Linux tasks |
 | `assessment_test_cases` | Test cases | Input/output pairs for code evaluation |
 | `assessment_slots` | Exam time slots | Bookable date/time slots per assessment |
-| `assessment_submissions` | Student code submissions | Submitted code and test results per question |
+| `assessment_submissions` | Student code submissions | Submitted code and test results per question; nullable `question_id` + JSON `question_snapshot` so deleting questions preserves historical answers (V030) |
 | `assessment_results` | Exam results | Aggregated scores per student per assessment |
 | `proctoring_policies` | Exam security settings | 30+ proctoring configuration flags (AI/Non-AI, webcam/screen toggles, etc.) |
 | `proctoring_sessions` | Active exam sessions | Session lifecycle, status tracking, policy snapshot |
@@ -1200,7 +1211,7 @@ learning-and-assessment-portal/
 │   ├── pom.xml
 │   └── src/main/java/com/miniprojects/learnandassessportal/
 │       ├── controller/             # REST API endpoints (14 controllers: +ProfileController, +LessonProgressController)
-│       ├── service/                # Business logic (26 services: +CodingProfileService, +PracticeSubmissionService, +LessonProgressService, Judge0Service, LinuxEnvironmentService)
+│       ├── service/                # Business logic (25 services: +CodingProfileService, +PracticeSubmissionService, +LessonProgressService, Judge0Service, LinuxEnvironmentService)
 │       ├── model/                  # JPA entities (31 entities: +CodingProfile, +PracticeSubmission, +TestCase, +LessonProgress)
 │       ├── repository/             # Data access (30 repositories)
 │       ├── dto/                    # Request/Response DTOs (40+ files: +ProfileResponse, +ProfileUpdateRequest, +ChangePasswordRequest, +LessonProgressRequest)
@@ -1452,6 +1463,13 @@ docker compose down -v
 - `ultralytics_config` volume for YOLO cache
 - Environment variables managed through `.env` file
 
+### Production Deployment (pcdp.bitsathy.ac.in)
+
+- **Live layout**: the deployed stack is the compose project **`aiproc`** on `aiserver` (`/Data/aiproc/docker-compose.yml`), sharing an external `reverse-proxy` nginx with several other projects; data persists in bind mounts (`/Data/aiproc/mysql`, `/Data/aiproc/uploads`), MySQL is host-bound `0.0.0.0:3307`, `CORS_ALLOWED_ORIGINS=*`, secrets inlined (no `${VAR}` substitution); project references are documented repo-side in `document/deploy/docker-compose.pcdp.yml`
+- **aug17 update was a minimal in-place compose edit**: backend + frontend images bumped `v2.0 → v2.1` (`harry1709/assessment-backend:v2.1`, `harry1709/assessment-frontend:v2.1`), backend gained `/var/run/docker.sock` (per-student Linux assessment containers); rollback copy kept as `/Data/aiproc/docker-compose.yml.pre-aug17`
+- **Judge0 runs a custom on-server image `judge0-cgv2:latest`** (sources in `/Data/aiproc/judge0-cgv2`): `isolate_job.rb` uses `@box_id = submission.id % 100` (+ cg-mem fallback) instead of the stock `% 2147483647` — the stock form failed every submission once ids crossed 100 (empty sandbox → `No such file or directory - /box/Main.java` → status 13); `root` added to sudoers (`root ALL=(ALL) NOPASSWD: ALL`), `ENABLE_PER_PROCESS_AND_THREAD_*_LIMIT=true` for cgroup-v2 isolate mode; Java language id 62 may additionally be pinned to a small heap via `document/deploy/judge0-java-jvm-memory-limit.sql`
+- **Shared-proxy note**: after recreating the frontend container the shared nginx kept a stale upstream IP (502 on `/assessment/`); a reload (`docker exec proxy nginx -s reload`) fixed it without restarting the proxy or touching the other projects
+
 ---
 
 ## 25. Challenges Faced
@@ -1570,6 +1588,15 @@ docker compose down -v
 - Added Windows firewall script for LAN access
 - Configurable `SameSite=None; Secure` cookie settings for cross-origin auth
 
+### 25.13 Judge0 Sandbox "Internal Error" Under Load (Sandbox ID Collision)
+**Challenge**: After ~100 real submissions, Java (and then Python) assessments failed with status 13 Internal Error and `No such file or directory @ rb_sysopen - /box/Main.java`. It looked like a JVM heap problem (`Could not reserve enough space for 256000KB object heap`), but was actually a sandbox-id bug: the running Judge0 image used `isolate_job.rb` with `@box_id = submission.id % 2147483647`, so once the submission id reached 100 the sandbox directory could not be initialized and the compile failed.
+
+**Solution**:
+- Root-caused it as **not** a heap issue — the JVM flags were a red herring; the executor never reached `javac`
+- Rebuilt a custom `judge0-cgv2:latest` image from `/Data/aiproc/judge0-cgv2` with `@box_id = submission.id % 100` plus a cg-mem fallback, a `root ALL=(ALL) NOPASSWD: ALL` sudoers entry, and cgroup-v2 isolate configuration
+- Recreated `judge0-server` + `judge0-workers`; verified Java (`HELLO`, ~53 MB, 0.038 s) and Python now return **Accepted** (status 42)
+- Optional `document/deploy/judge0-java-jvm-memory-limit.sql` still caps the Java heap if needed (a lasting in-image fix is preferred over a SQL tweak that image re-seeding wipes)
+
 
 
 ## 26. Project Novelty
@@ -1640,7 +1667,7 @@ docker compose down -v
 
 2. **Plagiarism Detection**: Integrate MOSS (Measure of Software Similarity) or JPlag to compare code submissions
 
-3. **Additional question types**: Fill-in-the-blank, essay/diagram questions beyond the current CODING / MCQ / LINUX formats (MCQ and Linux assessments themselves are now implemented)
+3. **More question types**: essay/diagram questions beyond the implemented CODING / MCQ / LINUX formats (single-answer, multiple-answer, and fill-in-the-blank are now all implemented)
 
 4. **AI-Based Auto-Scheduling**: Automatically assign assessment slots based on student preferences and availability
 
@@ -1685,8 +1712,13 @@ The Learning and Assessment Portal successfully delivers:
 - ✅ **Server-persisted lesson progress** (V029 + schema guard) with localStorage offline fallback — progress follows the student across devices
 - ✅ **Server-enforced sequential module unlock** — students cannot read/take locked modules' content by URL
 - ✅ **Per-attempt question configuration** — negative marking, question count, and seeded per-student randomization across all assessment kinds
+- ✅ **Mixed question types** — single-answer, multiple-answer (order-insensitive), and fill-in-the-blank (case-insensitive, accepted-answer lists) can coexist in one assessment
+- ✅ **Standardized scoring** — instructor-configured marks per question and partial credit, negative marking applied only to wrong answers, Answered derived from submissions and Never/Not-Answered always Total − Answered
+- ✅ **Two-step bulk import** — parse → validate (row-level + duplicate detection) → **no-save preview** → import for assessment questions
+- ✅ **Non-AI webcam monitoring** — frames stream to the live monitor without AI analysis; monitor Cam/Screen readiness derives from actual frame flow (6 s / 20 s staleness)
+- ✅ **Production Judge0 sandbox** — custom `judge0-cgv2` image fixes the isolate sandbox-id collision (submissions ≥ id 100) so Java/Python are reliably Accepted
 - ✅ **Instructor rejoin feature** allowing selective unblocking of terminated sessions for legitimate reconnections
-- ✅ **Docker deployment** with four containers (frontend, backend, database, AI engine) that start in a single command
+- ✅ **Docker deployment** — 10-service compose topology (frontend, dual backend nodes, AI engine, MySQL, Judge0 ×4, Linux exam envs) that start in a single command, plus a production `aiproc` deployment sharing a reverse proxy on aiserver (pcdp.bitsathy.ac.in)
 - ✅ **Scalable architecture** with independent services communicating via REST and WebSocket
 
 The platform serves as a production-ready solution for educational institutions transitioning to online assessment with academic integrity guarantees.
@@ -1695,4 +1727,4 @@ The platform serves as a production-ready solution for educational institutions 
 
 ---
 
-*Document generated in July 2026 · updated August 2026 (CODING/MCQ/LINUX assessment types, Judge0 code execution, negative marking + per-attempt question draw, resizable Linux workspace, server-persisted lesson progress, server-side module unlock, 10-service Docker topology)*
+*Document generated in July 2026 · updated August 2026 (CODING/MCQ/LINUX assessment types, Judge0 code execution, mixed question types SINGLE/MULTIPLE/FILL_BLANK, standardized scoring with marks-per-question + partial credit + negative-marking-only-on-wrong, negative marking + per-attempt question draw, two-step CSV import with no-save preview, non-AI webcam monitoring with live frame-readiness, migrations V001–V033, resizable Linux workspace, server-persisted lesson progress, server-side module unlock, 10-service Docker topology + production pcdp/judge0-cgv2 deployment)*
