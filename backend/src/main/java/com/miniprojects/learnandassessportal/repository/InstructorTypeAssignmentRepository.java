@@ -13,11 +13,19 @@ import java.util.List;
 public interface InstructorTypeAssignmentRepository extends JpaRepository<InstructorTypeAssignment, Long> {
     List<InstructorTypeAssignment> findByUser_UserId(Integer userId);
 
-    @Modifying
-    void deleteByUser_UserId(Integer userId);
+    // True bulk deletes executed immediately against the DB (flushAutomatically
+    // so no pending removes are left queued in the persistence context). Without
+    // @Query, the derived deleteBy... loads entities and queues EntityManager
+    // remove() calls that are NOT flushed before the next INSERT — so saving new
+    // assignments for the same user (IDENTITY id) hit the still-present old rows
+    // and failed with `Duplicate entry ... uk_user_type`.
+    @Modifying(flushAutomatically = true)
+    @Query("DELETE FROM InstructorTypeAssignment a WHERE a.user.userId = :userId")
+    void deleteByUser_UserId(@Param("userId") Integer userId);
 
-    @Modifying
-    void deleteByType_TypeId(Long typeId);
+    @Modifying(flushAutomatically = true)
+    @Query("DELETE FROM InstructorTypeAssignment a WHERE a.type.typeId = :typeId")
+    void deleteByType_TypeId(@Param("typeId") Long typeId);
 
     boolean existsByUser_UserIdAndType_TypeId(Integer userId, Long typeId);
     boolean existsByUser_UserId(Integer userId);
