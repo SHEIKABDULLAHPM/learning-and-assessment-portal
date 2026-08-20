@@ -11,8 +11,8 @@
 ┌──────────────┐   HTTP(S) :80     ┌──────────────┐   :8081   ┌──────────────┐
 │   Frontend    │ ───────────────▶ │   Backend     │ ────────▶ │    MySQL     │
 │ (Vite/React,  │   /assessment/*  │ (Spring Boot, │           │  :3306/3307  │
-│  nginx serve) │                  │  dual nodes   │           └──────────────┘
-└──────────────┘                  │  backend/2    │
+│  nginx serve) │                  │  single node  │           └──────────────┘
+└──────────────┘                  │  (AI lease-gated │
         ▲                          └──────┬───────┘
         │  WS /topic /queue               │ HTTP + HMAC/X-AI-Service-Key
         └────────────────────┐            ▼
@@ -28,7 +28,7 @@
                                  └─────────────────────┘
 ```
 
-**Services (`docker-compose.yml`)**: `mysql` (3307:3306), `backend` + `backend-2` (dual Spring instances, `TZ=Asia/Kolkata`), `frontend` (nginx, serves the Vite build + proxies `/assessment/*`), `ai-proctoring-engine` (FastAPI), `judge0-db/redis/server/workers`, `lap-network`. The Linux assessment environment is created per-student by the backend via the Docker API. **Production (aiserver:/Data/aiproc, compose project `aiproc`)** shares an external `reverse-proxy` nginx with several other projects; the backend mounts `/var/run/docker.sock` and Judge0 runs a custom on-server `judge0-cgv2:latest` image (documented in `document/deploy/docker-compose.pcdp.yml`).
+**Services (`docker-compose.yml`)**: `mysql` (3307:3306), `backend` (single Spring instance, `TZ=Asia/Kolkata`, DB lease-gated AI capacity `PROCTORING_AI_CAPACITY_LIMIT=20` ≤ engine `MAX_SESSIONS=20`), `frontend` (nginx, serves the Vite build + proxies `/assessment/*`), `ai-proctoring-engine` (FastAPI), `judge0-db/redis/server/workers`, `lap-network`. The Linux assessment environment is created per-student by the backend via the Docker API. **Production (aiserver:/Data/aiproc, compose project `aiproc`)** shares an external `reverse-proxy` nginx with several other projects; the backend mounts `/var/run/docker.sock` and Judge0 runs a custom on-server `judge0-cgv2:latest` image (documented in `document/deploy/docker-compose.pcdp.yml`).
 
 ---
 
@@ -41,7 +41,7 @@
 | AI engine | Python FastAPI — YOLOv8n person/object detection, face recognition (cosine similarity), head-pose tracker, noise (sound) detection, Flask-SocketIO client to backend |
 | Code execution | Judge0 CE (isolated, 512 MB / 1 CPU); production uses the custom `judge0-cgv2` image (isolate box-id `% 100`, cgroup-v2, sudoers) |
 | Linux tasks | Per-student Docker container (`linux-assessment-systemd`), single-command exec API, state-based hidden verifier scripts |
-| Data | MySQL 8, JPA `ddl-auto=validate/update` + runtime `SchemaMigrationConfig` guard + manual `sql/migrations/V001…V033` |
+| Data | MySQL 8, JPA `ddl-auto=validate/update` + runtime `SchemaMigrationConfig` guard + manual `sql/migrations/V001…V034` (incl. `ai_capacity_leases`) |
 
 ---
 
@@ -142,7 +142,8 @@ Session lifecycle: `start` → (AI: `PENDING_APPROVAL` → approve/reject) → `
 - Ownership-first authorization with ADMIN bypass; hidden-answer data (test cases, quiz answers) instructor-only via URL matchers.
 - AI ingest: HMAC `X-AI-Service-Key` + nonce map with TTL eviction.
 - Uploads: avatar owner ACL (`UploadAccessFilter`), evidence encryption, 90-day evidence retention.
-- Session tokens: 48-byte SecureRandom, SHA-256 hash, TTL, ownership-enforced on every student proctoring endpoint. Single-session epoch persisted on `users.session_epoch` (V031) so dual backend nodes enforce it consistently (not just process-locally).
+- Session tokens: 48-byte SecureRandom, SHA-256 hash, TTL, ownership-enforced on every student proctoring endpoint. Single-session epoch persisted on `users.session_epoch` (V031) so the backend enforces it consistently (not just process-locally).
+- AI capacity: DB-enforced `ai_capacity_leases` (V034) admission — atomic `INSERT…SELECT COUNT(*) < 20` — with engine `MAX_SESSIONS=20` as the final 503 backstop; leak-free via engine `stop_proctoring` on every terminal path + 60s reconcile sweep + heartbeat lease refresh. HMAC ingest verified including key rotation.
 - WS topic ACL (verified correct).
 
 ---
@@ -173,7 +174,7 @@ Session lifecycle: `start` → (AI: `PENDING_APPROVAL` → approve/reject) → `
 | react-query key `['assessment-detail']` vs `['assessment']` | ✅ FIXED (this pass) — shared key |
 | Guidelines question count vs per-attempt draw | ✅ FIXED (this pass) — shows drawn count + note |
 | **C2 sequential module unlock client-side only** | ✅ **FIXED** — `assertModuleUnlocked` (403) + locked-module lesson stripping in `ModuleController` |
-| **ActiveSessionRegistry process-local (dual nodes)** | ✅ **FIXED (aug17)** — epoch persisted on `users.session_epoch` (V031) so both backend nodes agree on token validity |
+| **ActiveSessionRegistry process-local** | ✅ **FIXED (aug17)** — epoch persisted on `users.session_epoch` (V031) so token validity is enforced consistently (the platform now runs a single backend node) |
 | **MCQ question types** | ✅ **aug17** — explicit `question_type` SINGLE_ANSWER/MULTIPLE_ANSWER/FILL_BLANK (V033), case-insensitive fill-blank with JSON-array accepted answers |
 | **Scoring standardization** | ✅ **aug17** — `marksPerQuestion`/`partialCredit` (V032); Answered derived (Total − Not Answered), negative marking on wrong answers only; result breakdown mirrors `scoreLatestSubmissions` |
 | **Bulk upload no-save preview** | ✅ **aug17** — two-step parse→validate→preview (`POST …/questions/upload-csv/preview`)→import |

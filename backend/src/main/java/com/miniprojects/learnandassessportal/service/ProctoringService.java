@@ -72,6 +72,7 @@ public class ProctoringService {
     private final AuditLogService auditLogService;
     private final AuthorizationPolicyService authorizationPolicyService;
     private final ProctoringActionApprovalRepository actionApprovalRepository;
+    private final AiCapacityService aiCapacityService;
 
     @Value("${proctoring.heartbeat-timeout-seconds:45}")
     private long heartbeatTimeoutSeconds;
@@ -577,6 +578,29 @@ public class ProctoringService {
         String errorMessage = null;
 
         if (isAiMonitoringEnabled(session)) {
+            // Capacity admission: the student must hold a slot in the AI engine's
+            // MAX_SESSIONS budget before the engine session is created. Enforced
+            // DB-side (ai_capacity_leases) so it is race-free and survives backend
+            // restarts; release happens on every terminal path + a reconcile sweep.
+            if (!aiCapacityService.acquireLease(
+                    session.getStudent().getUserId().longValue(),
+                    session.getSessionId(),
+                    session.getAssessment().getAssessmentId())) {
+                // A denial is usually a full budget. It can also be a stale lease on
+                // an already-terminated prior session (cascade-deleted DB row); clear
+                // any such same-student lease and re-attempt once before giving up.
+                aiCapacityService.releaseStudentLeases(session.getStudent().getUserId().longValue());
+                if (!aiCapacityService.acquireLease(
+                        session.getStudent().getUserId().longValue(),
+                        session.getSessionId(),
+                        session.getAssessment().getAssessmentId())) {
+                    log.warn("AI proctoring capacity reached; rejecting face registration for session {} (student {})",
+                            session.getSessionId(), session.getStudent().getUserId());
+                    throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
+                            "AI proctoring capacity reached. All proctoring slots are currently in use. "
+                                    + "Please try again in a few minutes.");
+                }
+            }
             try {
                 startAiSession(session, request.getFrameBase64());
             } catch (Exception ex) {
@@ -911,6 +935,7 @@ public class ProctoringService {
         session.setSessionTokenIssuedAt(null);
         session = sessionRepository.save(session);
         frameCacheService.removeSession(session.getSessionId());
+        releaseAiSession(session);
 
         publishSessionState(session, "REJECTED");
         return toSessionPayload(session, "REJECTED");
@@ -1331,6 +1356,7 @@ public class ProctoringService {
         session.setSessionTokenExpiresAt(null);
         sessionRepository.save(session);
         frameCacheService.removeSession(session.getSessionId());
+        releaseAiSession(session);
         publishSessionState(session, "ENDED");
 
         return EndProctoringSessionResponse.builder()
@@ -1382,6 +1408,7 @@ public class ProctoringService {
                             session.setSessionTokenExpiresAt(null);
                             sessionRepository.save(session);
                             frameCacheService.removeSession(session.getSessionId());
+                            releaseAiSession(session);
                             publishSessionState(session, "TERMINATED_BY_SLOT_CANCELLATION");
                         }
                         case COMPLETED -> {
@@ -1396,6 +1423,7 @@ public class ProctoringService {
                             session.setSessionTokenExpiresAt(null);
                             sessionRepository.save(session);
                             frameCacheService.removeSession(session.getSessionId());
+                            releaseAiSession(session);
                             publishSessionState(session, wasLive ? "ENDED" : "TERMINATED_BY_SLOT_COMPLETION");
                         }
                         default -> {
@@ -1430,6 +1458,7 @@ public class ProctoringService {
         session.setSessionTokenIssuedAt(null);
         sessionRepository.save(session);
         frameCacheService.removeSession(session.getSessionId());
+        releaseAiSession(session);
         publishSessionState(session, "TERMINATED_BY_INSTRUCTOR");
 
         auditLogService.logEvent(
@@ -1969,6 +1998,7 @@ public class ProctoringService {
             session.setSessionTokenIssuedAt(null);
             sessionRepository.save(session);
             frameCacheService.removeSession(session.getSessionId());
+            releaseAiSession(session);
 
             Map<String, Object> notify = new HashMap<>();
             notify.put("event", "OVERRIDE_UPDATED");
@@ -2170,10 +2200,11 @@ public class ProctoringService {
         session.setEndedAt(LocalDateTime.now());
         session.setSessionTokenHash(null);
         session.setSessionTokenExpiresAt(null);
-        session.setSessionTokenIssuedAt(null);
-        sessionRepository.save(session);
-        frameCacheService.removeSession(session.getSessionId());
-        publishSessionState(session, "INVALIDATED");
+session.setSessionTokenIssuedAt(null);
+            sessionRepository.save(session);
+            frameCacheService.removeSession(session.getSessionId());
+            releaseAiSession(session);
+            publishSessionState(session, "INVALIDATED");
 
         auditLogService.logEvent(
                 facultyEmail,
@@ -2366,6 +2397,15 @@ public class ProctoringService {
         refreshSessionTokenExpiry(session);
         session.setLastHeartbeatAt(now);
         sessionRepository.save(session);
+        // Keep the AI capacity lease fresh so the reconcile sweep (idle timeout)
+        // never mistakes a live exam for an abandoned one.
+        if (isAiMonitoringEnabled(session)) {
+            try {
+                aiCapacityService.touchLease(session.getSessionId());
+            } catch (Exception ex) {
+                log.debug("AI lease touch failed for {}: {}", session.getSessionId(), ex.getMessage());
+            }
+        }
         publishSessionState(session, "HEARTBEAT");
 
         Map<String, Object> payload = new HashMap<>();
@@ -2389,7 +2429,8 @@ public class ProctoringService {
                 .filter(s -> Objects.equals(s.getStudent().getUserId(), studentId))
                 .filter(s -> s.getStatus() == ProctoringSession.SessionStatus.PENDING_APPROVAL
                         || s.getStatus() == ProctoringSession.SessionStatus.APPROVED
-                        || s.getStatus() == ProctoringSession.SessionStatus.IN_PROGRESS)
+                        || s.getStatus() == ProctoringSession.SessionStatus.IN_PROGRESS
+                        || s.getStatus() == ProctoringSession.SessionStatus.RECONNECTED)
                 .toList();
 
         if (existingSessions.isEmpty()) {
@@ -2403,6 +2444,7 @@ public class ProctoringService {
             existing.setRejectionReason("NEW_SESSION_STARTED");
             sessionRepository.save(existing);
             frameCacheService.removeSession(existing.getSessionId());
+            releaseAiSession(existing);
             publishSessionState(existing, "TERMINATED");
         }
     }
@@ -2535,6 +2577,7 @@ public class ProctoringService {
         appendTerminationReasonViolation(session, normalizedReason);
         session = sessionRepository.save(session);
         frameCacheService.removeSession(session.getSessionId());
+        releaseAiSession(session);
         autoSubmitIfConfigured(session, normalizedReason);
 
         Map<String, Object> terminationPayload = new HashMap<>();
@@ -3430,6 +3473,31 @@ public class ProctoringService {
     private boolean isAiMonitoringEnabled(ProctoringSession session) {
         Map<String, Object> policy = resolveSessionPolicy(session);
         return policyFlag(policy, "aiProctoring", true);
+    }
+
+    /**
+     * Releases the AI capacity lease + the engine's in-memory session for a
+     * terminal proctoring session. Called on EVERY terminal path so the 20-slot
+     * budget is freed immediately (the reconcile sweep is the safety net). The
+     * engine stop is best-effort: a failure here must never break finish/terminate.
+     */
+    private void releaseAiSession(ProctoringSession session) {
+        if (session == null || session.getSessionId() == null || session.getSessionId().isBlank()) {
+            return;
+        }
+        if (!isAiMonitoringEnabled(session)) {
+            return;
+        }
+        try {
+            aiProctoringGateway.stopProctoringSession(session.getSessionId());
+        } catch (Exception ex) {
+            log.warn("AI stop_proctoring failed for {}: {}", session.getSessionId(), ex.getMessage());
+        }
+        try {
+            aiCapacityService.releaseSession(session.getSessionId());
+        } catch (Exception ex) {
+            log.warn("AI capacity lease release failed for {}: {}", session.getSessionId(), ex.getMessage());
+        }
     }
 
     private boolean isAudioMonitoringEnabled(ProctoringSession session) {

@@ -153,6 +153,27 @@ public class SchemaMigrationConfig {
                     "CONSTRAINT fk_lesson_progress_user FOREIGN KEY (user_id) REFERENCES users (user_id) ON DELETE CASCADE, " +
                     "CONSTRAINT fk_lesson_progress_lesson FOREIGN KEY (lesson_id) REFERENCES lessons (lesson_id) ON DELETE CASCADE " +
                     ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+
+                // AI proctoring capacity lease (V034). One row per student who holds a
+                // slot in the AI engine's MAX_SESSIONS budget. The DB row is the
+                // authoritative admission record — the engine's in-memory session store
+                // is treated as a soft/evictable cache beneath it. Acquired at exam
+                // start (registerFace), released on every terminal path, reconciled by a
+                // periodic sweep so abandoned/expired leases can never leak capacity.
+                jdbcTemplate.execute("CREATE TABLE IF NOT EXISTS ai_capacity_leases (" +
+                    "id BIGINT NOT NULL AUTO_INCREMENT, " +
+                    "student_id INT NOT NULL, " +
+                    "session_id VARCHAR(64) NOT NULL, " +
+                    "assessment_id BIGINT NOT NULL, " +
+                    "acquired_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, " +
+                    "last_activity_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, " +
+                    "expires_at DATETIME NOT NULL, " +
+                    "PRIMARY KEY (id), " +
+                    "UNIQUE KEY uq_ai_capacity_session (session_id), " +
+                    "UNIQUE KEY uq_ai_capacity_student (student_id), " +
+                    "KEY idx_ai_capacity_assessment (assessment_id), " +
+                    "KEY idx_ai_capacity_expiry (expires_at) " +
+                    ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
                 jdbcTemplate.execute("INSERT INTO system_settings (id, enable_self_registration, enable_google_auth) " +
                     "VALUES (1, 1, 0) ON DUPLICATE KEY UPDATE id = id");
             } catch (Exception ex) {

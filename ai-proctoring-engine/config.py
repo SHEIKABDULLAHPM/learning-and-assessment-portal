@@ -139,7 +139,10 @@ SUSPICIOUS_OBJECTS_JSON = os.getenv("SUSPICIOUS_OBJECTS", "")
 
 # Frame processing
 FRAME_SKIP = int(os.getenv("FRAME_SKIP", "3"))
-MAX_SESSIONS = int(os.getenv("MAX_SESSIONS", "150"))
+# Hard ceiling for concurrent proctored sessions (matches the backend's
+# PROCTORING_AI_CAPACITY_LIMIT=20). The engine returns 503 SESSION_CAPACITY_REACHED
+# when this is exhausted — the final guard behind the backend's DB admission lease.
+MAX_SESSIONS = int(os.getenv("MAX_SESSIONS", "20"))
 MAX_PROCESSING_WIDTH = int(os.getenv("MAX_PROCESSING_WIDTH", "640"))
 FACE_VERIFY_INTERVAL = int(os.getenv("FACE_VERIFY_INTERVAL", "10"))
 HEAD_POSE_INTERVAL = int(os.getenv("HEAD_POSE_INTERVAL", "2"))

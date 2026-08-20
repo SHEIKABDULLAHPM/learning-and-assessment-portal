@@ -273,4 +273,23 @@ public class HttpAiProctoringGateway implements AiProctoringGateway {
     public Map<String, Object> health() {
         return getWithFallback("/health");
     }
+
+    @Override
+    public Map<String, Object> stopProctoringSession(String sessionId) {
+        Map<String, Object> payload = new HashMap<>();
+        payload.put("sessionId", sessionId);
+        try {
+            return postWithFallback("/api/ai/stop_proctoring", payload);
+        } catch (RuntimeException ex) {
+            // Best-effort cleanup on the way out of an exam: a failure here must
+            // never break finish/terminate. The engine's TTL eviction is the
+            // fallback that eventually frees the slot.
+            log.warn("AI stop_proctoring failed for session {}: {}", sessionId, ex.getMessage());
+            Map<String, Object> result = new HashMap<>();
+            result.put("httpStatus", 0);
+            result.put("error", "stop_proctoring_failed");
+            result.put("message", "Engine release failed; TTL eviction will reclaim the slot");
+            return result;
+        }
+    }
 }

@@ -87,6 +87,9 @@ services:
       AI_SERVICE_URL: ${AI_SERVICE_URL:-http://ai-proctoring-engine:5000}
       AI_SERVICE_API_KEY: REPLACE_WITH_AI_SERVICE_API_KEY
       PROCTORING_AI_CALLBACK_SECRET: REPLACE_WITH_AI_CALLBACK_SECRET
+      # Max concurrent AI-proctored sessions, enforced DB-side (admission lease).
+      # Must stay <= the AI engine's MAX_SESSIONS (the engine is the hard backstop).
+      PROCTORING_AI_CAPACITY_LIMIT: ${PROCTORING_AI_CAPACITY_LIMIT:-20}
       JWT_SECRET: REPLACE_WITH_JWT_SECRET
       JWT_ACCESS_MINUTES: ${JWT_ACCESS_MINUTES:-15}
       JWT_REFRESH_DAYS: ${JWT_REFRESH_DAYS:-14}
@@ -182,7 +185,11 @@ services:
       # Repo-tuned default is 0.45; keep 0.6 here ONLY if your live face
       # matching has been validated at 0.6 on this host.
       FACE_MATCH_THRESHOLD: ${FACE_MATCH_THRESHOLD:-0.6}
-      MAX_SESSIONS: ${MAX_SESSIONS:-50}
+      # Hard backstop for AI proctoring capacity. The backend enforces the same
+      # 20-slot ceiling via a DB admission lease (PROCTORING_AI_CAPACITY_LIMIT);
+      # this engine cap is the final guard that rejects session 21 with 503
+      # SESSION_CAPACITY_REACHED even if a backend lease is ever released wrongly.
+      MAX_SESSIONS: ${MAX_SESSIONS:-20}
       DEEPFACE_HOME: /app/models
       GPU_DIAGNOSTICS: "true"
       TF_FORCE_GPU_ALLOW_GROWTH: "true"

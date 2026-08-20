@@ -100,6 +100,7 @@ The Learning and Assessment Portal provides an all-in-one solution:
 | **Non-AI Webcam Monitoring** | Webcam Monitoring stays configurable when AI proctoring is off — frames are streamed to the instructor's live monitor but never AI-analyzed; only camera-required, microphone-required, and audio monitoring are force-disabled for non-AI exams |
 | **Live Frame Readiness** | `FrameCacheService` records a timestamp with every cached frame; the monitor's Cam/Screen readiness is derived from actual frame flow (webcam 6 s / screen 20 s staleness thresholds) instead of stale creation-time flags — disconnected streams hide their feed and recover automatically |
 | **Judge0 Sandbox Reliability** | Production images use a custom `judge0-cgv2` build: isolate sandbox id is `% 100` (the stock `% 2147483647` broke every submission once ids crossed 100), cgroup-v2 isolate mode, and a root sudoers entry — Java/Python submissions are reliably Accepted |
+| **AI Capacity Admission (20 concurrent)** | Single-backend production hardening: DB-enforced `ai_capacity_leases` (migration V034) admits at most **20 concurrent AI-proctored students** via an atomic `INSERT…SELECT (SELECT COUNT(*)) < 20`; overflow returns 503; leases are refreshed by heartbeat, released on every terminal path (engine `stop_proctoring` + lease delete), and swept by a 60 s reconcile job; timezone standardized to Asia/Kolkata |
 
 ---
 
@@ -280,14 +281,14 @@ flowchart LR
     end
     subgraph PROXY["Nginx Routing — prod: external reverse-proxy forwards /assessment/* → frontend container; the frontend nginx splits the subsections"]
         R0["external reverse-proxy (prod): pcdp.bitsathy.ac.in /assessment/* → assessment-frontend (via docker.sock)"]
-        R1["frontend nginx: /assessment/api/* → backend_pool/api/*<br/>{backend + warm-standby backend-2}"]
+        R1["frontend nginx: /assessment/api/* → backend_pool/api/*<br/>{single backend node}"]
         R2["frontend nginx: /assessment/ws/* → backend_pool/ws/*<br/>{WebSocket upgrade}"]
         R3["frontend nginx: /* and /assessment/* → SPA index.html"]
         R4["frontend nginx: /assessment/uploads/* → backend_pool/uploads/*<br/>{avatars}"]
     end
     subgraph DOCKER["Docker Network (lap-network)"]
         FE["frontend (Nginx)<br/>:80 → React SPA"]
-        BE[("Backend (Java 21 · Spring Boot)<br/>:8081 · dual node backend/backend-2")]
+        BE[("Backend (Java 21 · Spring Boot)<br/>:8081 · single node<br/>{DB lease gate for AI capacity}")]
         DB[("MySQL 8<br/>:3307 (host-bound 127.0.0.1)")]
         AIE["AI Proctoring<br/>Engine (Python)<br/>:5000 (internal)"]
         LX["Linux exam envs<br/>{per (assessment, student) containers}"]
@@ -300,8 +301,8 @@ flowchart LR
     end
     subgraph BC["Backend Components"]
         RC[REST Controllers<br/>14 controllers]
-        SV[Services<br/>25 classes · Judge0Service · LinuxEnvironmentService<br/>LessonProgressService · FrameCacheService]
-        JP[JPA Repositories<br/>31 entities · 33 tables]
+        SV[Services<br/>26 classes · Judge0Service · LinuxEnvironmentService<br/>LessonProgressService · FrameCacheService · AiCapacityService]
+        JP[JPA Repositories<br/>31 entities · 34 tables]
         WS[WebSocket STOMP]
         JT[JWT Auth + session_epoch]
         AIF[AI Security<br/>AiIngestFilter · AiIngestSecurityService]
@@ -314,7 +315,7 @@ flowchart LR
     end
     CLIENT -->|HTTP / STOMP| PROXY
     PROXY -->|"/assessment/*"| FE
-    FE -->|"proxy_pass backend_pool<br/>{backend + warm-standby backend-2}"| BE
+    FE -->|"proxy_pass backend_pool<br/>{single backend node}"| BE
     BE -->|JPA| DB
     BE <-->|HTTP /api/ai/*| AIE
     AIE -->|Violation callbacks| BE
@@ -676,7 +677,10 @@ flowchart TD
     C2g -->|No face| C2h[422 PROFILE_FACE_NOT_DETECTED - retry]
     C2h --> C2
     C2g -->|Face detected| C2i[Both embeddings stored - similarity >= 0.45]
-    C2i --> C2j{Continuous identity enabled?}
+    C2i --> CAP{"DB capacity lease acquired?<br/>acquireLease() on ai_capacity_leases<br/>(atomic INSERT…SELECT COUNT(*) < 20)"}
+    CAP -->|No — 20 already admitted| CAPR[503 SERVICE_UNAVAILABLE<br/>"AI proctoring capacity reached…"<br/>release stale same-student lease + single retry]
+    CAPR --> CAP
+    CAP -->|Yes| C2j{Continuous identity enabled?}
     C2j -->|Yes - continuous profile match| C2k[Every Nth frame matched against registration + profile embeddings]
     C2j -->|No| C2l[Registered once - no continuous re-check]
     C2k --> C2m[IDENTITY_MISMATCH debounced across 3 consecutive frames]
@@ -743,8 +747,12 @@ flowchart TD
     M -->|Yes| O[Student submits exam]
     N --> P[Session marked TERMINATED]
     O --> Q[Session marked COMPLETED]
-    P --> R[Violations summary saved]
+    P --> REL[releaseAiSession<br/>engine stop_proctoring + DB lease delete]
+    Q --> REL
+    REL --> R[Violations summary saved]
+    P --> R
     Q --> R
+    REL -.60s reconcile sweep: hard-expired / deactivated leases.-> REL
 
     subgraph REJOIN["Rejoin Flow"]
         R1[Student reconnects to terminated session]
@@ -766,6 +774,19 @@ flowchart TD
 | **MediaPipe FaceMesh** | Head pose + eye tracking | Webcam frame (RGB) | 468 facial landmarks, head rotation (yaw/pitch), eye aspect ratio |
 | **DeepFace (Facenet)** | Face verification | Cropped face region | 128-dim embedding, similarity score |
 | **Noise Detector** (custom) | Audio analysis | 16kHz PCM audio | RMS energy, voice band ratio, spectral entropy |
+
+### AI Session Capacity & Lifecycle (production hardening, 20 concurrent students)
+
+The platform is hardened for a fixed ceiling of **20 concurrent AI-proctored students** on a **single backend instance** (no Redis/Kafka/RabbitMQ clustering, no MySQL clustering). Admission and lifecycle are enforced in the database so the ceiling is race-free even under 20 simultaneous registrations:
+
+- **Capacity gate (DB authoritative)**: `AiCapacityService.acquireLease(studentId, sessionId, assessmentId)` runs an atomic `INSERT … SELECT WHERE (SELECT COUNT(*)) < 20` against the new **`ai_capacity_leases`** table (`student_id` UNIQUE, `session_id` UNIQUE, `acquired_at`, `last_activity_at`, `expires_at`). The 21st concurrent registration is denied with **503 `SERVICE_UNAVAILABLE`** ("AI proctoring capacity reached"), after first releasing any stale same-student lease and retrying once (self-healing). A same-session re-registration idempotently refreshes the existing lease.
+- **Engine backstop**: the Python engine's in-memory store is capped at **`MAX_SESSIONS=20`**; its 21st `POST /api/ai/start_proctoring` returns **503 `SESSION_CAPACITY_REACHED`**. The DB lease is the source of truth; the engine cap is the final backstop.
+- **Heartbeat touch**: every 10s proctoring `heartbeat` calls `touchLease()` so a lease whose `last_activity_at` exceeds the 20-minute idle timeout is treated as stale.
+- **Lifecycle release**: every terminal path — student `end`, instructor `terminate`/`reject`/`mark-invalid`, slot cancellation/completion — calls `releaseAiSession()` = engine `POST /api/ai/stop_proctoring` (best-effort, non-throwing) + lease delete, so capacity slots are returned and never leak.
+- **Reconcile sweep**: a 60s `@Scheduled` job (`reconcileLeases()`) removes hard-expired leases and leases whose `proctoring_sessions.status` left the active set (`PENDING_APPROVAL`/`APPROVED`/`IN_PROGRESS`/`RECONNECTED`), and stops the engine session best-effort per removed lease.
+- **Resilience**: backend restart keeps all DB leases; engine restart clears its in-memory store while DB leases survive (re-seeded on demand via `reseedAiSession`); an engine-down `end` still returns 200 and releases the lease (release path is non-throwing).
+- **Timezone standardization**: all slot windows/fixtures run on **Asia/Kolkata** (backend container `TZ`, JDBC `serverTimezone=Asia/Kolkata`, MySQL `TZ`), keeping `AssessmentSlotTimeUtil` gating consistent with wall-clock IST.
+- **HMAC ingest (untouched, verified)**: violation callbacks sign `base64(HMAC-SHA256(timestamp.nonce.body))`; replay/expired/bad-sign all → 403; key rotation proven (restart with a new `AI_CALLBACK_SECRET` → old key 403, new key accepted).
 
 ---
 
@@ -988,7 +1009,7 @@ flowchart LR
             WSC["WebSocketConfig.java<br/>{STOMP broker configuration}"]
             WAI["WebSocketAuthInterceptor.java<br/>{WebSocket JWT validation}"]
             WHI["WebSocketHandshakeInterceptor.java<br/>{Cookie extraction for WS}"]
-            SMC["SchemaMigrationConfig.java<br/>{Idempotent schema guard V001–V033}"]
+            SMC["SchemaMigrationConfig.java<br/>{Idempotent schema guard V001–V034}"]
             DI["DataInitializer.java<br/>{Seed admin/instructor accounts}"]
         end
 
@@ -1091,7 +1112,7 @@ flowchart TD
 
 ### Database: MySQL 8.0
 
-Schema evolution is managed by idempotent SQL migrations (`sql/migrations/V001…V033`) applied either manually under `ddl-auto=validate` or automatically at startup by the `SchemaMigrationConfig` guard.
+Schema evolution is managed by idempotent SQL migrations (`sql/migrations/V001…V034`) applied either manually under `ddl-auto=validate` or automatically at startup by the `SchemaMigrationConfig` guard.
 
 ### Key Tables
 
@@ -1124,6 +1145,7 @@ Schema evolution is managed by idempotent SQL migrations (`sql/migrations/V001�
 | `refresh_tokens` | Auth tokens | JWT refresh token storage and rotation |
 | `audit_events` | Audit log | Before/after snapshots for sensitive operations |
 | `code_executions` | Code compilation history | Judge0 execution results, stdout, stderr |
+| `ai_capacity_leases` | AI proctoring capacity gate (V034) | One row per admitted AI student (`student_id`/`session_id` UNIQUE), with `acquired_at`, heartbeat-refreshed `last_activity_at`, and `expires_at` — atomic `INSERT…SELECT` enforces the 20-session ceiling (see §14 AI Session Capacity) |
 
 ### Key Relationships
 
@@ -1143,6 +1165,7 @@ Schema evolution is managed by idempotent SQL migrations (`sql/migrations/V001�
 - Unique constraints on `users(email)` and `users(authId)`
 - Unique constraint on `lesson_progress(user_id, lesson_id)` — idempotent toggles
 - Unique constraints on `assessment_results(assessment_id, student_id, attempt_number)` and `assessment_submissions(assessment_id, question_id, student_id)` (cross-instance safety nets)
+- Unique constraints on `ai_capacity_leases(student_id)` and `ai_capacity_leases(session_id)` — one admitted AI session per student, one lease per live engine session; indexed on `expires_at` (reconcile sweep) and `assessment_id`
 - Foreign key indexes on all join columns
 
 ---
@@ -1413,13 +1436,12 @@ flowchart TB
         RP["shared reverse-proxy<br/>{external network · nginx · docker.sock}"]
         RP -->|"/assessment/*"| FE2["assessment-frontend<br/>{served via proxy rules}"]
     end
-    subgraph DC["Docker Compose (9 services + Linux exam envs)"]
+    subgraph DC["Docker Compose (8 services + Linux exam envs)"]
         direction TB
         DB[("mysql<br/>:3307 (host-bound 127.0.0.1)")]
-        BE["backend<br/>:8081"]
-        BE2["backend-2<br/>{dual Spring node}"]
-        AI["ai-proctoring-engine<br/>:5000 (internal)"]
-        FE["frontend<br/>:3000 (nginx)"]
+        BE["backend<br/>:8081 · single node<br/>{TZ=Asia/Kolkata, JDBC serverTimezone=Asia/Kolkata}]"
+        AI["ai-proctoring-engine<br/>:5000 (internal)<br/>{MAX_SESSIONS=20}"]
+        FE["frontend<br/>:3000 (nginx)<br/>{single-upstream backend_pool}"]
         JDB[("judge0-db")]
         JR["judge0-redis"]
         JS["judge0-server<br/>{prod image judge0-cgv2:latest}"]
@@ -1429,7 +1451,6 @@ flowchart TB
         DOCKERD -.docker run.-> LXE
 
         DB <--> BE
-        DB <--> BE2
         BE <--> AI
         BE --> FE
         BE --> JS
@@ -1473,7 +1494,6 @@ docker compose down -v
 |---|---|---|---|---|
 | `mysql` | Official image | `mysql:8.0` | mysqladmin ping | 127.0.0.1:3307:3306 |
 | `backend` | Custom | `eclipse-temurin:21-jdk-alpine` | netcat TCP check | 8081:8081 |
-| `backend-2` | Custom | `eclipse-temurin:21-jdk-alpine` | netcat TCP check | 8082/8083 (internal) |
 | `frontend` | Custom | `nginx:stable-alpine` | wget to localhost | 3000:80 |
 | `ai-proctoring-engine` | Custom | `nvidia/cuda:12.1.1-cudnn8-devel-ubuntu22.04` | curl health endpoint | (internal only) |
 | `judge0-db` / `judge0-redis` / `judge0-server` / `judge0-workers` | Judge0 CE | official Judge0 images | TCP checks | (internal only) |
@@ -1488,11 +1508,13 @@ docker compose down -v
 - `uploads_data` volume for file storage
 - `ultralytics_config` volume for YOLO cache
 - Environment variables managed through `.env` file
+- **Capacity & timezone envs**: backend `PROCTORING_AI_CAPACITY_LIMIT: 20` (DB admission lease, `ai_capacity_leases`) ≤ engine `MAX_SESSIONS: 20` (hard backstop); `TZ=Asia/Kolkata` on backend/mysql/frontend + JDBC `serverTimezone=Asia/Kolkata` so slot windows and heartbeat sweeps agree on IST wall-clock
 
 ### Production Deployment (pcdp.bitsathy.ac.in)
 
 - **Live layout**: the deployed stack is the compose project **`aiproc`** on `aiserver` (`/Data/aiproc/docker-compose.yml`), sharing an external `reverse-proxy` nginx with several other projects; data persists in bind mounts (`/Data/aiproc/mysql`, `/Data/aiproc/uploads`), MySQL is host-bound `0.0.0.0:3307`, `CORS_ALLOWED_ORIGINS=*`, secrets inlined (no `${VAR}` substitution); project references are documented repo-side in `document/deploy/docker-compose.pcdp.yml`
 - **aug17 update was a minimal in-place compose edit**: backend + frontend images bumped `v2.0 → v2.1` (`harry1709/assessment-backend:v2.1`, `harry1709/assessment-frontend:v2.1`), backend gained `/var/run/docker.sock` (per-student Linux assessment containers); rollback copy kept as `/Data/aiproc/docker-compose.yml.pre-aug17`
+- **Capacity hardening (current)**: single backend node (warm-standby `backend-2` removed — in-process proctoring state, frame cache, WS relays, and AI callbacks made a second node a liability at the 20-student ceiling); AI admission is DB-enforced (`ai_capacity_leases`, migration **V034**, `PROCTORING_AI_CAPACITY_LIMIT=20`) with the engine's `MAX_SESSIONS=20` as the final 503 backstop; timezone standardized to **Asia/Kolkata**; both root compose and `document/deploy/docker-compose.pcdp.yml` carry the capacity + `TZ` envs
 - **Judge0 runs a custom on-server image `judge0-cgv2:latest`** (sources in `/Data/aiproc/judge0-cgv2`): `isolate_job.rb` uses `@box_id = submission.id % 100` (+ cg-mem fallback) instead of the stock `% 2147483647` — the stock form failed every submission once ids crossed 100 (empty sandbox → `No such file or directory - /box/Main.java` → status 13); `root` added to sudoers (`root ALL=(ALL) NOPASSWD: ALL`), `ENABLE_PER_PROCESS_AND_THREAD_*_LIMIT=true` for cgroup-v2 isolate mode; Java language id 62 may additionally be pinned to a small heap via `document/deploy/judge0-java-jvm-memory-limit.sql`
 - **Shared-proxy note**: after recreating the frontend container the shared nginx kept a stale upstream IP (502 on `/assessment/`); a reload (`docker exec proxy nginx -s reload`) fixed it without restarting the proxy or touching the other projects
 
@@ -1675,8 +1697,11 @@ docker compose down -v
 | Limitation | Description | Potential Fix |
 |---|---|---|
 | **CPU-bound AI** | Without GPU, frame processing is slow (2-3 FPS) | Cloud inference or GPU-equipped server |
-| **No screen content analysis** | Screen feed is shown to the monitor but its content is not analyzed (no OCR) | Add OCR/screen analysis module |
 | **Single AI engine instance** | Not horizontally scalable for large exams | Add load balancer + multiple AI workers |
+| **20-student AI ceiling (single node)** | The production target is **20 concurrent AI-proctored students** (DB lease gate + engine `MAX_SESSIONS`). One MySQL + one GPU is the hard ceiling; `FrameCacheService` is in-memory per instance | Scale out with clustering (Redis/Kafka + sharded MySQL) when the workload exceeds 20 |
+| **Engine restart clears in-memory sessions** | AI engine restart drops its in-memory session store; DB leases survive (authoritative) and sessions are re-seeded on demand (`reseedAiSession`) | Event-sourced engine store / persistence layer |
+| **Judge0 sandbox runs unprivileged** | cgroup/ulimit resource limits on the Judge0 workers are documented but not hard-enforced | Harden with stricter sandbox policy / resource quotas |
+| **No screen content analysis** | Screen feed is shown to the monitor but its content is not analyzed (no OCR) | Add OCR/screen analysis module |
 | **No plagiarism detection** | Code submissions not compared against peers | Integrate MOSS or similar tool |
 | **No true real-time video** | Monitor shows cached webcam/screen frames (connected-only, best-effort), not a live WebRTC stream | Add WebRTC/LiveKit streaming (`infra/media/` present) |
 | **Basic notification system** | Only toast notifications, no email/SMS | Add email notification service |
@@ -1744,7 +1769,9 @@ The Learning and Assessment Portal successfully delivers:
 - ✅ **Non-AI webcam monitoring** — frames stream to the live monitor without AI analysis; monitor Cam/Screen readiness derives from actual frame flow (6 s / 20 s staleness)
 - ✅ **Production Judge0 sandbox** — custom `judge0-cgv2` image fixes the isolate sandbox-id collision (submissions ≥ id 100) so Java/Python are reliably Accepted
 - ✅ **Instructor rejoin feature** allowing selective unblocking of terminated sessions for legitimate reconnections
-- ✅ **Docker deployment** — 10-service compose topology (frontend, dual backend nodes, AI engine, MySQL, Judge0 ×4, Linux exam envs) that start in a single command, plus a production `aiproc` deployment sharing a reverse proxy on aiserver (pcdp.bitsathy.ac.in)
+- ✅ **Docker deployment** — 8-service compose topology (frontend, single backend node, AI engine, MySQL, Judge0 ×4, Linux exam envs) that start in a single command, plus a production `aiproc` deployment sharing a reverse proxy on aiserver (pcdp.bitsathy.ac.in)
+- ✅ **Production capacity hardening** — **20 concurrent AI-proctored students** on a single backend with DB-enforced AI admission (`ai_capacity_leases` V034, atomic `INSERT…SELECT`, 503 on overflow), engine `stop_proctoring` on every terminal path, 60s lease-reconcile sweep, and heartbeat-driven lease refresh; timezone standardized to **Asia/Kolkata**
+- ✅ **Verified resilience** — 40/40 backend tests (temurin-21), engine + backend capacity rejected the 21st session with 503, backend restart preserved leases, engine-down `end` still released capacity, HMAC ingest (Base64 HMAC-SHA256) + key rotation, Judge0 C/C++/Java/Python/JS regression, SockJS through the single upstream, and a full live student exam flow (start → approve → start-exam → register-face → heartbeat → analyze-frame → terminate)
 - ✅ **Scalable architecture** with independent services communicating via REST and WebSocket
 
 The platform serves as a production-ready solution for educational institutions transitioning to online assessment with academic integrity guarantees.
@@ -1753,4 +1780,4 @@ The platform serves as a production-ready solution for educational institutions 
 
 ---
 
-*Document generated in July 2026 · updated August 2026 (CODING/MCQ/LINUX assessment types, Judge0 code execution, mixed question types SINGLE/MULTIPLE/FILL_BLANK, standardized scoring with marks-per-question + partial credit + negative-marking-only-on-wrong, negative marking + per-attempt question draw, two-step CSV import with no-save preview, non-AI webcam monitoring with live frame-readiness, migrations V001–V033, resizable Linux workspace, server-persisted lesson progress, server-side module unlock, 10-service Docker topology + production pcdp/judge0-cgv2 deployment)*
+*Document generated in July 2026 · updated August 2026 (CODING/MCQ/LINUX assessment types, Judge0 code execution, mixed question types SINGLE/MULTIPLE/FILL_BLANK, standardized scoring with marks-per-question + partial credit + negative-marking-only-on-wrong, negative marking + per-attempt question draw, two-step CSV import with no-save preview, non-AI webcam monitoring with live frame-readiness, migrations V001–V034, resizable Linux workspace, server-persisted lesson progress, server-side module unlock, production capacity hardening — single backend, DB lease-gated AI admission for 20 concurrent proctored students, Asia/Kolkata timezone, HMAC-verified ingest — and an updated 8-service Docker topology + production pcdp/judge0-cgv2 deployment)*

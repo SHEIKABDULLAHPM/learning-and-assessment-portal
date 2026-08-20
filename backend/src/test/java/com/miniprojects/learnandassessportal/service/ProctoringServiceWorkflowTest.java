@@ -19,6 +19,7 @@ import com.miniprojects.learnandassessportal.repository.ProctoringViolationRepos
 import com.miniprojects.learnandassessportal.repository.UserRepository;
 import com.miniprojects.learnandassessportal.security.AuthorizationPolicyService;
 import com.miniprojects.learnandassessportal.service.ai.AiProctoringGateway;
+import com.miniprojects.learnandassessportal.util.AssessmentSlotTimeUtil;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -88,6 +89,8 @@ class ProctoringServiceWorkflowTest {
     private AuthorizationPolicyService authorizationPolicyService;
     @Mock
     private ProctoringActionApprovalRepository actionApprovalRepository;
+    @Mock
+    private AiCapacityService aiCapacityService;
 
     @InjectMocks
     private ProctoringService proctoringService;
@@ -113,8 +116,11 @@ class ProctoringServiceWorkflowTest {
         blocked.setRejectionReason("CLIENT_VIOLATION_REPORTED");
 
         AssessmentSlot todaySlot = new AssessmentSlot();
-        todaySlot.setSlotDate(LocalDate.now());
-        todaySlot.setSlotTime(LocalTime.now().minusMinutes(10));
+        todaySlot.setSlotDate(AssessmentSlotTimeUtil.today());
+        // Slot window must be computed in the business timezone (Asia/Kolkata):
+        // startSession validates the window against AssessmentSlotTimeUtil.now(),
+        // so a UTC-derived LocalTime here makes the test flaky by the TZ offset.
+        todaySlot.setSlotTime(AssessmentSlotTimeUtil.now().minusMinutes(10));
         todaySlot.setSlotIndex(1);
         todaySlot.setStatus(AssessmentSlot.SlotStatus.BOOKED);
         todaySlot.setAssessment(assessment);
