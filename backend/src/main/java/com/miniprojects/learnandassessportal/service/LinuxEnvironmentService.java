@@ -363,6 +363,7 @@ public class LinuxEnvironmentService {
         List<AssessmentSlot.SlotStatus> activeStatuses = List.of(
                 AssessmentSlot.SlotStatus.BOOKED,
                 AssessmentSlot.SlotStatus.CONFIRMED,
+                AssessmentSlot.SlotStatus.CHECKED_IN,
                 AssessmentSlot.SlotStatus.IN_PROGRESS);
         AssessmentSlot slot = slotRepository
                 .findTopByAssessment_AssessmentIdAndStudent_UserIdAndSlotDateAndStatusIn(

@@ -580,6 +580,58 @@ public class AssessmentController {
         return ResponseEntity.ok(result);
     }
 
+    // ─── Time Extension (Instructor/Admin) ────────────────────────
+
+    @PostMapping("/{assessmentId}/time-extension")
+    public ResponseEntity<TimeExtensionResponse> grantTimeExtension(
+            @PathVariable Long assessmentId,
+            @RequestBody TimeExtensionRequest request,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        if (userDetails == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        }
+        Integer resolvedUserId = request.getUserId() != null ? request.getUserId() : resolveStudentId(userDetails, null);
+        TimeExtension extension = assessmentService.grantTimeExtension(
+                assessmentId, resolvedUserId, request.getExtensionMinutes(), request.getReason(), userDetails.getUsername());
+        TimeExtensionResponse response = new TimeExtensionResponse(
+                extension.getExtensionId(),
+                extension.getAttempt().getAttemptId(),
+                extension.getOriginalDeadline(),
+                extension.getExtensionMinutes(),
+                extension.getNewDeadline(),
+                extension.getReason(),
+                extension.getGrantedBy(),
+                extension.getGrantedAt(),
+                extension.getIsLatest());
+        return ResponseEntity.ok(response);
+    }
+
+    @GetMapping("/{assessmentId}/time-extensions")
+    public ResponseEntity<java.util.List<TimeExtensionResponse>> getTimeExtensions(
+            @PathVariable Long assessmentId,
+            @RequestParam Integer userId,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        if (userDetails == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        }
+        // Instructor/admin can view any student's extensions; students can only view their own
+        User caller = userRepository.findByEmail(userDetails.getUsername()).orElseThrow();
+        Integer resolvedUserId = (caller.getRole() == User.Role.INSTRUCTOR || caller.getRole() == User.Role.ADMIN)
+                ? userId
+                : resolveStudentId(userDetails, userId);
+        var extensions = assessmentService.getTimeExtensions(assessmentId, resolvedUserId);
+        return ResponseEntity.ok(extensions.stream().map(e -> new TimeExtensionResponse(
+                e.getExtensionId(),
+                e.getAttempt().getAttemptId(),
+                e.getOriginalDeadline(),
+                e.getExtensionMinutes(),
+                e.getNewDeadline(),
+                e.getReason(),
+                e.getGrantedBy(),
+                e.getGrantedAt(),
+                e.getIsLatest())).toList());
+    }
+
     // ─── Results ──────────────────────────────────────────────────
 
     @GetMapping("/{assessmentId}/result")

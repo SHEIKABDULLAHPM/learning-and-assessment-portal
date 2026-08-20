@@ -53,6 +53,16 @@ public class AssessmentSubmission {
     @JsonIgnoreProperties({"passwordHash", "accountStatus", "createdAt"})
     private User student;
 
+    /**
+     * The attempt this answer belongs to. Nullable for historical rows created
+     * before V035; all new answers are scoped to exactly one attempt so a
+     * reattempt can never mix prior-try data into scoring.
+     */
+    @ManyToOne
+    @JoinColumn(name = "attempt_id")
+    @JsonIgnoreProperties({"assessment", "student", "slot", "parentAttempt", "result", "questionSetJson"})
+    private AssessmentAttempt attempt;
+
     @Column(columnDefinition = "LONGTEXT", nullable = false)
     private String sourceCode;
 

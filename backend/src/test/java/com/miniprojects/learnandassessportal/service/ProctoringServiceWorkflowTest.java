@@ -9,6 +9,7 @@ import com.miniprojects.learnandassessportal.model.AssessmentSlot;
 import com.miniprojects.learnandassessportal.model.ProctoringSession;
 import com.miniprojects.learnandassessportal.model.ProctoringViolation;
 import com.miniprojects.learnandassessportal.model.User;
+import com.miniprojects.learnandassessportal.repository.AssessmentAttemptRepository;
 import com.miniprojects.learnandassessportal.repository.AssessmentRepository;
 import com.miniprojects.learnandassessportal.repository.AssessmentResultRepository;
 import com.miniprojects.learnandassessportal.repository.AssessmentSlotRepository;
@@ -63,6 +64,8 @@ class ProctoringServiceWorkflowTest {
     private ProctoringSessionRepository sessionRepository;
     @Mock
     private ProctoringViolationRepository violationRepository;
+    @Mock
+    private AssessmentAttemptRepository attemptRepository;
     @Mock
     private AssessmentRepository assessmentRepository;
     @Mock

@@ -4,10 +4,14 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.miniprojects.learnandassessportal.dto.*;
 import com.miniprojects.learnandassessportal.model.Assessment;
+import com.miniprojects.learnandassessportal.model.AssessmentAttempt;
 import com.miniprojects.learnandassessportal.model.AssessmentSlot;
 import com.miniprojects.learnandassessportal.model.ProctoringSession;
 import com.miniprojects.learnandassessportal.model.ProctoringViolation;
 import com.miniprojects.learnandassessportal.model.User;
+import com.miniprojects.learnandassessportal.model.ViolationSeverity;
+import com.miniprojects.learnandassessportal.model.ViolationTypes;
+import com.miniprojects.learnandassessportal.repository.AssessmentAttemptRepository;
 import com.miniprojects.learnandassessportal.repository.AssessmentRepository;
 import com.miniprojects.learnandassessportal.repository.AssessmentResultRepository;
 import com.miniprojects.learnandassessportal.repository.AssessmentSubmissionRepository;
@@ -73,6 +77,7 @@ public class ProctoringService {
     private final AuthorizationPolicyService authorizationPolicyService;
     private final ProctoringActionApprovalRepository actionApprovalRepository;
     private final AiCapacityService aiCapacityService;
+    private final AssessmentAttemptRepository attemptRepository;
 
     @Value("${proctoring.heartbeat-timeout-seconds:45}")
     private long heartbeatTimeoutSeconds;
@@ -414,7 +419,8 @@ public class ProctoringService {
 
         List<AssessmentSlot.SlotStatus> activeSlotStatuses = List.of(
                 AssessmentSlot.SlotStatus.BOOKED,
-                AssessmentSlot.SlotStatus.CONFIRMED);
+                AssessmentSlot.SlotStatus.CONFIRMED,
+                AssessmentSlot.SlotStatus.CHECKED_IN);
         AssessmentSlot bookedSlot = slotRepository
                 .findTopByAssessment_AssessmentIdAndStudent_UserIdAndSlotDateAndStatusIn(
                         assessment.getAssessmentId(), student.getUserId(), AssessmentSlotTimeUtil.today(), activeSlotStatuses)
@@ -445,6 +451,22 @@ public class ProctoringService {
                 slotMinutes,
                 Math.max(1, (int) remainingSlotMinutes));
 
+        // If the student has an active attempt with an effective deadline
+        // (including time extensions), use the remaining time from that deadline
+        // instead of the raw slot-based cap.
+        AssessmentAttempt existingAttempt = attemptRepository
+                .findTopByAssessment_AssessmentIdAndStudent_UserIdOrderByAttemptNumberDesc(
+                        assessment.getAssessmentId(), student.getUserId())
+                .orElse(null);
+        if (existingAttempt != null && existingAttempt.getEffectiveDeadlineAt() != null) {
+            long remainingFromExtension = Duration.between(
+                    LocalDateTime.now(), existingAttempt.getEffectiveDeadlineAt()).toMinutes();
+            if (remainingFromExtension > 0) {
+                cappedDuration = Math.max(cappedDuration, Math.min(
+                        slotMinutes + (existingAttempt.getTotalExtensionMinutes() != null ? existingAttempt.getTotalExtensionMinutes() : 0),
+                        Math.max(1, (int) remainingFromExtension)));
+            }
+        }
         Map<String, Object> assessmentPolicy = resolveAssessmentPolicy(assessment);
         boolean aiEnabled = policyFlag(assessmentPolicy, "aiProctoring", true);
         boolean singleDeviceLogin = policyFlag(assessmentPolicy, "singleDeviceLogin", true);
@@ -461,9 +483,36 @@ public class ProctoringService {
         synchronized (sessionStartLock(assessment.getAssessmentId(), student.getUserId())) {
             enforceNoRejoinAfterViolationTermination(assessment.getAssessmentId(), student.getUserId());
 
+            // Single-device lock (attempt-scoped): if a session for this
+            // (assessment, student) is already active, the new request must NOT
+            // silently kill the first session (the old terminateAnyActiveStudentSession
+            // behavior let a second device hijack an in-flight exam). Reject the
+            // second start instead; the student continues on the original
+            // device/tab via the getMyActiveSession resume path.
             if (singleDeviceLogin) {
-                terminateAnyActiveStudentSession(assessment.getAssessmentId(), student.getUserId());
+                List<ProctoringSession.SessionStatus> activeStatuses = List.of(
+                        ProctoringSession.SessionStatus.PENDING_APPROVAL,
+                        ProctoringSession.SessionStatus.APPROVED,
+                        ProctoringSession.SessionStatus.IN_PROGRESS,
+                        ProctoringSession.SessionStatus.RECONNECTED);
+                boolean alreadyActive = !sessionRepository
+                        .findByAssessment_AssessmentIdAndStudent_UserIdAndStatusInOrderByStartedAtDesc(
+                                assessment.getAssessmentId(), student.getUserId(), activeStatuses)
+                        .isEmpty();
+                if (alreadyActive) {
+                    throw new ResponseStatusException(HttpStatus.CONFLICT,
+                            "ACTIVE_ASSESSMENT_SESSION_EXISTS");
+                }
             }
+
+            // Bind the startable attempt (created at booking, V035) to this exam
+            // start: ELIGIBLE + the captured device hash. The attempt is the
+            // immutable lifecycle record; the proctoring session below references it
+            // so scoring, results and the single-device lock stay attempt-scoped.
+            AssessmentAttempt attempt = assessmentService.bindAttemptAtStart(
+                    assessment.getAssessmentId(), student.getUserId(),
+                    bookedSlot != null ? bookedSlot.getSlotId() : null,
+                    safeTrim(request.getDeviceHash(), 128));
 
             ProctoringSession.ApprovalStatus approvalStatus = aiEnabled
                     ? ProctoringSession.ApprovalStatus.PENDING
@@ -476,6 +525,7 @@ public class ProctoringService {
                     .sessionId(UUID.randomUUID().toString())
                     .assessment(assessment)
                     .student(student)
+                    .attempt(attempt)
                     .referenceEmbedding(request.getReferenceEmbedding())
                     .webcamReady(Boolean.TRUE.equals(request.getWebcamReady()))
                     .screenReady(Boolean.TRUE.equals(request.getScreenReady()))
@@ -497,6 +547,17 @@ public class ProctoringService {
             }
 
             session = sessionRepository.save(session);
+
+            // Lifecycle: the student has arrived & started the proctoring setup —
+            // advance the booking to CHECKED_IN (still ACTIVE, still consumes
+            // capacity). IN_PROGRESS is set when the approved session actually runs.
+            if (bookedSlot != null
+                    && (bookedSlot.getStatus() == AssessmentSlot.SlotStatus.BOOKED
+                        || bookedSlot.getStatus() == AssessmentSlot.SlotStatus.CONFIRMED)) {
+                bookedSlot.setStatus(AssessmentSlot.SlotStatus.CHECKED_IN);
+                slotRepository.save(bookedSlot);
+            }
+
             try {
                 // Session persistence should not fail if broker delivery is temporarily
                 // unavailable.
@@ -834,12 +895,18 @@ public class ProctoringService {
         session.setSessionTokenIssuedAt(LocalDateTime.now());
         session.setSessionTokenExpiresAt(LocalDateTime.now().plusMinutes(sessionTokenTtlMinutes));
         session.setLastHeartbeatAt(LocalDateTime.now());
+        // Mirror the minted token onto the attempt so the single-device lock stays
+        // attempt-scoped and the attempt is irreversibly STARTED once the exam runs.
+        if (session.getAttempt() != null && session.getAttempt().getAttemptId() != null) {
+            assessmentService.bindAttemptSessionToken(session.getAttempt().getAttemptId(), hashToken(sessionToken));
+        }
         session = sessionRepository.save(session);
         publishSessionState(session, "STARTED");
 
         List<AssessmentSlot.SlotStatus> activeSlotStatuses = List.of(
                 AssessmentSlot.SlotStatus.BOOKED,
-                AssessmentSlot.SlotStatus.CONFIRMED);
+                AssessmentSlot.SlotStatus.CONFIRMED,
+                AssessmentSlot.SlotStatus.CHECKED_IN);
         Assessment assessment = session.getAssessment();
         int cappedDuration = assessment.getDurationMinutes() != null ? assessment.getDurationMinutes() : 60;
         try {
@@ -854,9 +921,34 @@ public class ProctoringService {
                 LocalTime slotEnd = bookedSlot.getSlotTime().plusMinutes(slotMinutes);
                 long remainingSlotMinutes = Duration.between(AssessmentSlotTimeUtil.now(), slotEnd).toMinutes();
                 cappedDuration = Math.min(cappedDuration, Math.max(1, (int) remainingSlotMinutes));
+                // Lifecycle: the approved exam is now live — the booking advances to
+                // IN_PROGRESS (still ACTIVE / consumes capacity).
+                if (bookedSlot.getStatus() != AssessmentSlot.SlotStatus.IN_PROGRESS) {
+                    bookedSlot.setStatus(AssessmentSlot.SlotStatus.IN_PROGRESS);
+                    slotRepository.save(bookedSlot);
+                }
             }
         } catch (Exception e) {
             log.warn("Could not calculate remaining slot minutes for session {}: {}", sessionId, e.getMessage());
+        }
+
+        // If the attempt has a time extension, use remaining time from the
+        // effective deadline so the student sees the extended timer immediately.
+        AssessmentAttempt approveAttempt = session.getAttempt();
+        if (approveAttempt == null && session.getStudent() != null) {
+            try {
+                approveAttempt = attemptRepository
+                        .findTopByAssessment_AssessmentIdAndStudent_UserIdOrderByAttemptNumberDesc(
+                                assessment.getAssessmentId(), session.getStudent().getUserId())
+                        .orElse(null);
+            } catch (Exception e) {
+                log.warn("Could not resolve attempt for approval: {}", e.getMessage());
+            }
+        }
+        if (approveAttempt != null && approveAttempt.getEffectiveDeadlineAt() != null) {
+            long remainingFromExtension = Duration.between(
+                    LocalDateTime.now(), approveAttempt.getEffectiveDeadlineAt()).toMinutes();
+            cappedDuration = Math.max(cappedDuration, Math.max(1, (int) remainingFromExtension));
         }
 
         return StartApprovedSessionResponse.builder()
@@ -1089,7 +1181,8 @@ public class ProctoringService {
             if (!shouldTrackViolation(session, violationType)) {
                 continue;
             }
-            String severity = String.valueOf(item.getOrDefault("severity", "MEDIUM")).toUpperCase(Locale.ROOT);
+            String severity = ViolationSeverity.from(
+                    String.valueOf(item.getOrDefault("severity", "MEDIUM"))).name();
             Double confidence = toDouble(item.get("confidence"));
             if (confidence != null) {
                 confidence = Math.max(0.0, Math.min(1.0, confidence));
@@ -1127,7 +1220,7 @@ public class ProctoringService {
 
         // Continuous identity verification: check if the AI response indicates
         // the current frame does not match the registered face.
-        if (!violationDtos.stream().anyMatch(v -> "IDENTITY_MISMATCH".equals(v.getViolationType()))) {
+        if (!violationDtos.stream().anyMatch(v -> ViolationTypes.IDENTITY_MISMATCH.equals(v.getViolationType()))) {
             Map<String, Object> policy = resolveSessionPolicy(session);
             boolean continuousIdentityVerification = policyFlag(policy, "continuousIdentityVerification", false);
             if (continuousIdentityVerification) {
@@ -1148,8 +1241,8 @@ public class ProctoringService {
                         }
                         ProctoringViolation mismatchViolation = ProctoringViolation.builder()
                                 .session(session)
-                                .violationType("IDENTITY_MISMATCH")
-                                .severity("MEDIUM")
+                                .violationType(ViolationTypes.IDENTITY_MISMATCH)
+                                .severity(ViolationSeverity.MEDIUM.name())
                                 .confidence(mismatchConfidence)
                                 .details(mismatchDetails)
                                 .frameId(request.getFrameId())
@@ -1168,7 +1261,7 @@ public class ProctoringService {
                                         : mismatchViolation.getDetectedAt())
                                 .build();
                         violationDtos.add(mismatchDto);
-                        applyRiskAndCounters(session, "IDENTITY_MISMATCH", "MEDIUM");
+                        applyRiskAndCounters(session, ViolationTypes.IDENTITY_MISMATCH, ViolationSeverity.MEDIUM.name());
                     }
                 }
             }
@@ -1270,7 +1363,8 @@ public class ProctoringService {
                 continue;
             }
 
-            String severity = String.valueOf(item.getOrDefault("severity", "MEDIUM")).toUpperCase(Locale.ROOT);
+            String severity = ViolationSeverity.from(
+                    String.valueOf(item.getOrDefault("severity", "MEDIUM"))).name();
             Double confidence = toDouble(item.get("confidence"));
             if (confidence != null) {
                 confidence = Math.max(0.0, Math.min(1.0, confidence));
@@ -1762,7 +1856,7 @@ public class ProctoringService {
         if (!shouldTrackViolation(session, request.getViolationType())) {
             return ProctoringViolationDto.builder()
                     .violationType(request.getViolationType())
-                    .severity(request.getSeverity() == null ? "MEDIUM" : request.getSeverity())
+                    .severity(ViolationSeverity.from(request.getSeverity()).name())
                     .confidence(request.getConfidence())
                     .details("Ignored by active proctoring policy")
                     .frameId(request.getFrameId())
@@ -1775,7 +1869,7 @@ public class ProctoringService {
         ProctoringViolation violation = ProctoringViolation.builder()
                 .session(session)
                 .violationType(request.getViolationType())
-                .severity(request.getSeverity() == null ? "MEDIUM" : request.getSeverity())
+                .severity(ViolationSeverity.from(request.getSeverity()).name())
                 .confidence(request.getConfidence())
                 .details(request.getDetails())
                 .frameId(request.getFrameId())
@@ -1832,7 +1926,7 @@ public class ProctoringService {
         if (!shouldTrackViolation(session, request.getViolationType())) {
             return ProctoringViolationDto.builder()
                     .violationType(request.getViolationType())
-                    .severity(request.getSeverity() == null ? "MEDIUM" : request.getSeverity())
+                    .severity(ViolationSeverity.from(request.getSeverity()).name())
                     .confidence(request.getConfidence())
                     .details("Ignored by active proctoring policy")
                     .frameId(request.getFrameId())
@@ -1845,7 +1939,7 @@ public class ProctoringService {
         ProctoringViolation violation = ProctoringViolation.builder()
                 .session(session)
                 .violationType(request.getViolationType())
-                .severity(request.getSeverity() == null ? "MEDIUM" : request.getSeverity())
+                .severity(ViolationSeverity.from(request.getSeverity()).name())
                 .confidence(request.getConfidence())
                 .details(request.getDetails())
                 .frameId(request.getFrameId())
@@ -1929,26 +2023,30 @@ public class ProctoringService {
                 sessionRepository.save(blocked);
             }
 
-            // Reset slot and delete result to allow a fresh attempt
+            // Mark the prior attempt as disclaimed WITHOUT deleting anything: its
+            // result, submissions, violations, and booking history remain for the
+            // audit trail (the old behavior deleted the result + submissions). The
+            // next start/booking creates a FRESH attempt (new number, new frozen
+            // question draw) linked via parentAttempt. Setting the slot back to
+            // BOOKED lets the student start again while the window is open.
             Long assessId = session.getAssessment().getAssessmentId();
             Integer stuId = session.getStudent().getUserId();
+            assessmentService.allowReattemptInvalidation(assessId, stuId);
             slotRepository
                     .findTopByAssessment_AssessmentIdAndStudent_UserIdOrderByBookedAtDesc(assessId, stuId)
                     .ifPresent(slot -> {
                         slot.setStatus(AssessmentSlot.SlotStatus.BOOKED);
                         slotRepository.save(slot);
                     });
-            assessmentResultRepository.deleteByAssessment_AssessmentIdAndStudent_UserId(assessId, stuId);
-            assessmentSubmissionRepository.deleteByAssessment_AssessmentIdAndStudent_UserId(assessId, stuId);
 
-            ProctoringViolation audit = ProctoringViolation.builder()
-                    .session(session)
-                    .violationType("REATTEMPT_ALLOWED")
-                    .severity("LOW")
-                    .confidence(1.0)
-                    .details(reason == null || reason.isBlank() ? "Faculty allowed reattempt" : reason)
-                    .screenshotData(captureViolationScreenshot(session))
-                    .build();
+ProctoringViolation audit = ProctoringViolation.builder()
+                .session(session)
+                .violationType(ViolationTypes.REATTEMPT_ALLOWED)
+                .severity(ViolationSeverity.LOW.name())
+                .confidence(1.0)
+                .details(reason == null || reason.isBlank() ? "Faculty allowed reattempt" : reason)
+                .screenshotData(captureViolationScreenshot(session))
+                .build();
             violationRepository.save(audit);
 
             Map<String, Object> notify = new HashMap<>();
@@ -1999,6 +2097,11 @@ public class ProctoringService {
             sessionRepository.save(session);
             frameCacheService.removeSession(session.getSessionId());
             releaseAiSession(session);
+            // Mirror the invalidation onto the attempt row so this attempt stops
+            // counting against the attempt limit and a fresh attempt can be created
+            // (history is preserved, never deleted).
+            assessmentService.markAttemptInvalid(assessmentService.resolveStartableAttempt(
+                    session.getAssessment().getAssessmentId(), session.getStudent().getUserId(), null));
 
             Map<String, Object> notify = new HashMap<>();
             notify.put("event", "OVERRIDE_UPDATED");
@@ -2030,8 +2133,8 @@ public class ProctoringService {
 
         ProctoringViolation audit = ProctoringViolation.builder()
                 .session(session)
-                .violationType("KEEP_BLOCKED")
-                .severity("MEDIUM")
+                .violationType(ViolationTypes.KEEP_BLOCKED)
+                .severity(ViolationSeverity.MEDIUM.name())
                 .confidence(1.0)
                 .details(reason == null || reason.isBlank() ? "Instructor retained block" : reason)
                 .screenshotData(captureViolationScreenshot(session))
@@ -2094,8 +2197,8 @@ public class ProctoringService {
 
         ProctoringViolation warning = ProctoringViolation.builder()
                 .session(session)
-                .violationType("WARNING_INSTRUCTOR_MESSAGE")
-                .severity("LOW")
+                .violationType(ViolationTypes.WARNING_INSTRUCTOR_MESSAGE)
+                .severity(ViolationSeverity.LOW.name())
                 .confidence(1.0)
                 .details(message)
                 .screenshotData(captureViolationScreenshot(session))
@@ -2285,14 +2388,14 @@ session.setSessionTokenIssuedAt(null);
         ProctoringViolation violation = ProctoringViolation.builder()
                 .session(session)
                 .violationType(violationType)
-                .severity("MEDIUM")
+                .severity(ViolationSeverity.MEDIUM.name())
                 .confidence(1.0)
                 .details(details)
                 .screenshotData(captureViolationScreenshot(session))
                 .build();
         violation = violationRepository.save(violation);
         ProctoringViolationDto dto = toDto(violation);
-        applyRiskAndCounters(session, violationType, "MEDIUM");
+        applyRiskAndCounters(session, violationType, ViolationSeverity.MEDIUM.name());
         enforceImmediateTerminationOnDetectedViolations(session, List.of(dto), "CLIENT_VIOLATION_REPORTED");
         return sessionRepository.save(session);
     }
@@ -2696,14 +2799,14 @@ session.setSessionTokenIssuedAt(null);
         ProctoringViolation violation = ProctoringViolation.builder()
                 .session(session)
                 .violationType(normalizedReason)
-                .severity("HIGH")
+                .severity(ViolationSeverity.HIGH.name())
                 .confidence(1.0)
                 .details("Session terminated due to violation: " + normalizedReason)
                 .screenshotData(captureViolationScreenshot(session))
                 .build();
 
         violationRepository.save(violation);
-        applyRiskAndCounters(session, normalizedReason, "HIGH");
+        applyRiskAndCounters(session, normalizedReason, ViolationSeverity.HIGH.name());
     }
 
     private User findFacultyByEmail(String instructorEmail) {
@@ -2869,6 +2972,35 @@ session.setSessionTokenIssuedAt(null);
             return 0;
         }
         Assessment assessment = session.getAssessment();
+
+        // Prefer the attempt's effective deadline (includes any time extensions)
+        // over the raw assessment duration. The effective deadline is the
+        // server-authoritative deadline that the student sees on their timer.
+        AssessmentAttempt attempt = session.getAttempt();
+        if (attempt == null && session.getStudent() != null) {
+            try {
+                attempt = attemptRepository
+                        .findTopByAssessment_AssessmentIdAndStudent_UserIdOrderByAttemptNumberDesc(
+                                assessment.getAssessmentId(), session.getStudent().getUserId())
+                        .orElse(null);
+            } catch (Exception e) {
+                log.warn("Could not resolve attempt for session {}: {}", session.getSessionId(), e.getMessage());
+            }
+        }
+
+        LocalDateTime effectiveDeadline = (attempt != null && attempt.getEffectiveDeadlineAt() != null)
+                ? attempt.getEffectiveDeadlineAt()
+                : null;
+
+        if (effectiveDeadline != null) {
+            // Server-authoritative: remaining time is effectiveDeadline - now.
+            // This respects any granted extensions and caps at the slot window
+            // (below) for determinism.
+            long remainingFromDeadline = Duration.between(LocalDateTime.now(), effectiveDeadline).toMinutes();
+            return Math.max(0, remainingFromDeadline);
+        }
+
+        // Fallback: compute from assessment duration + slot window
         int durationMinutes = assessment.getDurationMinutes() != null && assessment.getDurationMinutes() > 0
                 ? assessment.getDurationMinutes() : 60;
         long remaining = durationMinutes;
@@ -3974,8 +4106,8 @@ session.setSessionTokenIssuedAt(null);
 
             ProctoringViolation violation = ProctoringViolation.builder()
                     .session(session)
-                    .violationType("CONCURRENT_LOGIN_ATTEMPT")
-                    .severity("HIGH")
+                    .violationType(ViolationTypes.CONCURRENT_LOGIN_ATTEMPT)
+                    .severity(ViolationSeverity.HIGH.name())
                     .confidence(1.0)
                     .details(details)
                     .screenshotData(captureViolationScreenshot(session))

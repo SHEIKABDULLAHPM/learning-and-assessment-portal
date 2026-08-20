@@ -22,6 +22,7 @@ public class CreateAssessmentRequest {
     private Integer durationMinutes;
     private String venue;
     private Integer totalSlots;
+    private Integer capacityPerSlot;
     private LocalDate slotStartDate;
     private LocalDate slotEndDate;
     private Integer slotStartHour;

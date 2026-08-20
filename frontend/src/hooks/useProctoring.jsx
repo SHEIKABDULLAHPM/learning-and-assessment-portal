@@ -718,7 +718,21 @@ track.addEventListener('unmute', () => {
       || event === 'REATTEMPT_ALLOWED'
       || (event === 'OVERRIDE_UPDATED'
         && (data?.rejoinAllowed === true || data?.decision === 'ALLOW_REATTEMPT'));
-    if (event === 'WARNING' || event === 'SESSION_WARNING') {
+    // Always extract remainingMinutes from session status updates — this keeps
+    // the student's countdown timer in sync with the server-authoritative deadline
+    // (including any time extensions granted mid-exam).
+    if (data?.remainingMinutes != null && typeof data.remainingMinutes === 'number') {
+      setRemainingMinutes(data.remainingMinutes);
+    }
+    if (event === 'TIME_EXTENSION_GRANTED') {
+      // Surface a non-blocking notification so the student knows their time was
+      // extended. The remainingMinutes update above already recalibrates the timer.
+      onWarning?.({
+        ...data,
+        message: data?.message || 'Your exam time has been extended by ' + (data?.extensionMinutes ?? '') + ' minutes.',
+        warningType: 'TIME_EXTENSION',
+      });
+    } else if (event === 'WARNING' || event === 'SESSION_WARNING') {
       onWarning?.(data);
     } else if (event === 'FLAGGED') {
       onWarning?.({ ...data, warningType: 'INSTRUCTOR_FLAG' });
@@ -800,12 +814,18 @@ track.addEventListener('unmute', () => {
       await new Promise((r) => setTimeout(r, FACE_CAPTURE_STABILIZE_DELAY_MS));
       return true;
     } catch (err) {
+      const rawMessage = err?.response?.data?.message || err?.message || '';
+      // Single-device lock: the backend rejects a second start while an attempt is
+      // already bound to another device/tab. Surface a clear message (the resume
+      // path, /sessions/status with the running sessionId, transparently reopens
+      // the in-flight exam on THIS device once it is identified).
       setSetupError(
-        err?.response?.data?.message ||
-          err?.message ||
-          'Setup failed. Please check the details and retry.',
+        rawMessage.includes('ACTIVE_ASSESSMENT_SESSION_EXISTS')
+          ? 'An assessment is already in progress on another device or tab. ' +
+            'Continue there, or close that window and restart after it ends.'
+          : rawMessage || 'Setup failed. Please check the details and retry.',
       );
-      setStatus('ERROR');
+      setStatus(rawMessage.includes('ACTIVE_ASSESSMENT_SESSION_EXISTS') ? 'ALREADY_ACTIVE' : 'ERROR');
       return false;
     }
   }, [assessmentId, studentId, aiProctoringEnabled, policy, initWebcam, initScreenShare, buildDeviceContext]);

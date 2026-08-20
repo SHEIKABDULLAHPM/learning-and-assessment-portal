@@ -1,5 +1,6 @@
 package com.miniprojects.learnandassessportal.model;
 
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import jakarta.persistence.*;
 import lombok.*;
 import com.miniprojects.learnandassessportal.security.EncryptedStringConverter;
@@ -32,6 +33,16 @@ public class ProctoringSession {
     @ManyToOne
     @JoinColumn(name = "student_id", nullable = false)
     private User student;
+
+    /**
+     * The attempt this monitoring session governs (set at exam start after V035).
+     * The attempt's device/session binding is mirrored here so the single-device
+     * lock and the monitor stay attempt-scoped.
+     */
+    @ManyToOne
+    @JoinColumn(name = "attempt_id")
+    @JsonIgnoreProperties({"assessment", "student", "slot", "parentAttempt", "result", "questionSetJson"})
+    private AssessmentAttempt attempt;
 
     @Column(columnDefinition = "LONGTEXT")
     @Convert(converter = EncryptedStringConverter.class)

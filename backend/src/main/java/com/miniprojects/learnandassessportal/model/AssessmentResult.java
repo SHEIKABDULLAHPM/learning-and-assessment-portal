@@ -28,6 +28,15 @@ public class AssessmentResult {
     @JsonIgnoreProperties({"passwordHash", "accountStatus", "createdAt"})
     private User student;
 
+    /**
+     * The finished attempt this result belongs to (set at finish time after V035).
+     * The attempt itself also points back via {@link AssessmentAttempt#getResult()}.
+     */
+    @ManyToOne
+    @JoinColumn(name = "attempt_id")
+    @JsonIgnoreProperties({"assessment", "student", "slot", "parentAttempt", "result", "questionSetJson"})
+    private AssessmentAttempt attempt;
+
     @Column(nullable = false)
     @Builder.Default
     private Double totalScore = 0.0;

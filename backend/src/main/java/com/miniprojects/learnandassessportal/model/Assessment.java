@@ -2,6 +2,8 @@ package com.miniprojects.learnandassessportal.model;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import jakarta.persistence.*;
+import org.hibernate.annotations.NotFound;
+import org.hibernate.annotations.NotFoundAction;
 import lombok.*;
 import java.util.Arrays;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
@@ -32,6 +34,7 @@ public class Assessment {
     @ManyToOne
     @JoinColumn(name = "course_id", nullable = false)
     @JsonIgnoreProperties({"instructor"})
+    @NotFound(action = NotFoundAction.IGNORE)
     private Course course;
 
     @ManyToOne
@@ -86,6 +89,15 @@ public class Assessment {
     @Column(nullable = false)
     @Builder.Default
     private Integer bookedSlots = 0;
+
+    /**
+     * Per-window booking capacity (nullable). When NULL, each booking window uses
+     * the legacy global {@link #totalSlots} as its capacity. When set (> 0), every
+     * individual time window is capped at this value — e.g. 30 seats at 10:00 and
+     * 30 at 11:00 independently.
+     */
+    @Column(name = "capacity_per_slot")
+    private Integer capacityPerSlot;
 
     @Enumerated(EnumType.STRING)
     @Column(nullable = false)
@@ -191,8 +203,37 @@ public class Assessment {
                 .toList();
     }
 
+    /**
+     * Production lifecycle. TRANSIENT states: DRAFT (incomplete) and VALIDATED
+     * (configured but not yet announced). ACTIVE states: PUBLISHED (announced),
+     * SCHEDULED (bookable/startable — the legacy gate kept for compatibility) and
+     * OPEN (exam window currently live). TERMINAL: CLOSED (windows all ended) and
+     * ARCHIVED (finished, retained for history). IN_PROGRESS and COMPLETED/CANCELLED
+     * are legacy values kept so historical rows still parse; they are treated as an
+     * active/terminal state respectively by {@link #isOpenForBooking()}.
+     */
     public enum AssessmentStatus {
-        DRAFT, SCHEDULED, IN_PROGRESS, COMPLETED, CANCELLED
+        DRAFT, VALIDATED, PUBLISHED, SCHEDULED, OPEN, CLOSED, ARCHIVED,
+        IN_PROGRESS, COMPLETED, CANCELLED
+    }
+
+    /**
+     * True when students may still book/start the assessment. SCHEDULED is the
+     * legacy "live" value every existing gate checks; OPEN and PUBLISHED are the
+     * newer production equivalents; legacy IN_PROGRESS stays bookable so historical
+     * live rows keep working until the sweep closes them.
+     */
+    public boolean isOpenForBooking() {
+        if (status == null) return false;
+        switch (status) {
+            case PUBLISHED:
+            case SCHEDULED:
+            case OPEN:
+            case IN_PROGRESS:
+                return true;
+            default:
+                return false;
+        }
     }
 
     public enum ResultVisibility {

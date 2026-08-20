@@ -1,6 +1,7 @@
 package com.miniprojects.learnandassessportal.util;
 
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.ZoneId;
 
@@ -26,5 +27,9 @@ public final class AssessmentSlotTimeUtil {
 
     public static LocalDate today() {
         return LocalDate.now(SLOT_ZONE);
+    }
+
+    public static LocalDateTime nowDateTime() {
+        return LocalDateTime.now(SLOT_ZONE);
     }
 }

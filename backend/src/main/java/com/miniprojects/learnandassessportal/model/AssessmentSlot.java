@@ -53,7 +53,15 @@ public class AssessmentSlot {
     @Transient
     private Long attemptCount;
 
+    /**
+     * Booking lifecycle. ACTIVE (consumes capacity): BOOKED/CONFIRMED (= HELD +
+     * CONFIRMED collapsed for backward compat), CHECKED_IN (student arrived &
+     * started), IN_PROGRESS (exam live). TERMINAL: COMPLETED (= CONSUMED), EXPIRED
+     * (= NO_SHOW), CANCELLED, REJECTED. Legacy names COMPLETED/EXPIRED are kept so
+     * every existing sweep/frontend match works unchanged; the spec names CONSUMED
+     * and NO_SHOW map onto them.
+     */
     public enum SlotStatus {
-        BOOKED, CONFIRMED, IN_PROGRESS, COMPLETED, EXPIRED, CANCELLED
+        BOOKED, CONFIRMED, CHECKED_IN, IN_PROGRESS, COMPLETED, EXPIRED, CANCELLED, REJECTED
     }
 }
