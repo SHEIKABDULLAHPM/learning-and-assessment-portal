@@ -101,6 +101,9 @@ The Learning and Assessment Portal provides an all-in-one solution:
 | **Live Frame Readiness** | `FrameCacheService` records a timestamp with every cached frame; the monitor's Cam/Screen readiness is derived from actual frame flow (webcam 6 s / screen 20 s staleness thresholds) instead of stale creation-time flags — disconnected streams hide their feed and recover automatically |
 | **Judge0 Sandbox Reliability** | Production images use a custom `judge0-cgv2` build: isolate sandbox id is `% 100` (the stock `% 2147483647` broke every submission once ids crossed 100), cgroup-v2 isolate mode, and a root sudoers entry — Java/Python submissions are reliably Accepted |
 | **AI Capacity Admission (20 concurrent)** | Single-backend production hardening: DB-enforced `ai_capacity_leases` (migration V034) admits at most **20 concurrent AI-proctored students** via an atomic `INSERT…SELECT (SELECT COUNT(*)) < 20`; overflow returns 503; leases are refreshed by heartbeat, released on every terminal path (engine `stop_proctoring` + lease delete), and swept by a 60 s reconcile job; timezone standardized to Asia/Kolkata |
+| **Attempt Lifecycle Records** | Every exam attempt is a first-class `assessment_attempts` row (migration V035): attempt number, booking ref, full lifecycle timestamps (`CREATED → ELIGIBLE → STARTED → IN_PROGRESS → SUBMITTED → EVALUATING → COMPLETED`, terminal branches ABANDONED/TERMINATED/INVALIDATED/EXPIRED), a **frozen per-attempt question set** (`question_set_json` persisted at exam open so refresh/reconnect/report all see identical questions), device/session-token binding for the single-device lock, and a `parent_attempt_id` chain — reattempts **preserve** prior attempts instead of deleting results/submissions |
+| **Instructor Time Extensions** | Instructors grant per-student or **slot-wide** (all active attempts in a time window) deadline extensions from Student Allocations or Live Monitoring; each grant is an immutable `time_extensions` audit row (original deadline, minutes, reason, granter, scope INDIVIDUAL/SLOT), the attempt's `effective_deadline_at` drives auto-submit/expiry, and extension history is viewable per student or per slot |
+| **Centralized Execution Architecture** | All code/task executions flow through an `execution_jobs` queue (migration V036) managed by `ExecutionSchedulerService`: jobs are routed by assessment kind to **6 isolated pools** (PROGRAMMING/LINUX/WEB_STATIC/WEB_DYNAMIC/ML/NETWORKING) with per-pool semaphore concurrency limits, SHA-256 idempotency keys (no duplicate executions), lifecycle validation before execution AND before result persistence, student-vs-infrastructure error classification with bounded retries, stuck-job recovery sweeps, WebSocket status topics, and job cancellation on finish/terminate/expiry to free pool capacity |
 
 ---
 
@@ -112,7 +115,7 @@ flowchart TB
         direction TB
         PM["Profile Module<br/>{Personal Info · Academic Fields · Coding Profiles<br/>LeetCode · GitHub · LinkedIn · Dashboards · Achievements}"]
         CM["Course Management<br/>{Create/Edit · Modules · Lessons · Quizzes · Bulk Upload · Enrollments}"]
-        AE["Assessment Engine<br/>{Create · Mixed Question Types · Two-Step CSV Import<br/>Slots · Booking · Standardized Grading · Results · Code Review}"]
+        AE["Assessment Engine<br/>{Create · Mixed Question Types · Two-Step CSV Import<br/>Slots · Booking · Attempt Lifecycle · Time Extensions<br/>Standardized Grading · Execution Jobs · Results · Code Review}"]
         PE["Proctoring Engine<br/>{Face Verify · Object Det · Head Pose · Audio · Violations · Monitoring<br/>AI/Non-AI Split · Webcam/Screen Toggles · Rejoin}"]
         AP["Admin Panel<br/>{User Mgmt · Course/Assessment CRUD · Assignments · Enrollments}"]
     end
@@ -139,6 +142,9 @@ flowchart TB
 - **Mixed question types**: SINGLE_ANSWER / MULTIPLE_ANSWER / FILL_BLANK can coexist in one assessment, each with a type-specific answer UI and matching rule (set match for multiple, case-insensitive for fill-blank)
 - **Standardized scoring**: instructor-configured marks per question and partial credit (a PARTIAL grading outcome earns `partialCredit` marks); Total Marks = Questions per Attempt × Marks per Question for MCQ/Linux, auto-derived marks for coding
 - **Two-step CSV import**: parse → validate (row-level + duplicate detection) → no-save preview → import
+- **Attempt lifecycle**: each booking + exam run is tracked as an `assessment_attempts` row with a frozen question set, device binding, and lifecycle timestamps; reattempts chain via `parent_attempt_id` and never destroy prior attempt data
+- **Time extensions**: instructors extend deadlines per student or for a whole slot window; the effective deadline gates auto-submit, execution, and expiry paths
+- **Execution jobs**: coding submissions are tracked as `execution_jobs` routed to isolated pools (programming via Judge0; Linux/Web/ML/Networking pools scaffolded) with idempotency, backpressure, retries, and real-time status
 - Reattempt and code review workflows
 
 ### 7.3 Proctoring Engine Module
@@ -301,8 +307,8 @@ flowchart LR
     end
     subgraph BC["Backend Components"]
         RC[REST Controllers<br/>14 controllers]
-        SV[Services<br/>26 classes · Judge0Service · LinuxEnvironmentService<br/>LessonProgressService · FrameCacheService · AiCapacityService]
-        JP[JPA Repositories<br/>31 entities · 34 tables]
+        SV[Services<br/>37 classes · Judge0Service · LinuxEnvironmentService<br/>LessonProgressService · FrameCacheService · AiCapacityService<br/>ExecutionSchedulerService + 6 pool executors]
+        JP[JPA Repositories<br/>34 entities · 35 tables]
         WS[WebSocket STOMP]
         JT[JWT Auth + session_epoch]
         AIF[AI Security<br/>AiIngestFilter · AiIngestSecurityService]
@@ -537,6 +543,7 @@ flowchart TD
     D --> D4[View student allocations]
     D --> D5[View results and submissions]
     D --> D6[Code review - provide feedback]
+    D --> D7["Grant time extensions<br/>{per student or slot-wide, with audit history}"]
     B --> E[Live Monitoring]
     E --> E1[See violations in real-time via WebSocket]
     E --> E2[Approve / Reject session requests]
@@ -544,6 +551,7 @@ flowchart TD
     E --> E4[Terminate sessions]
     E --> E5[Override proctoring decisions]
     E --> E6["Allow Rejoin - unblock terminated sessions"]
+    E --> E7["Extend time mid-exam<br/>{deadline + auto-submit shift for that attempt}"]
     B --> F[Practice Problems]
     F --> F1[Manage coding practice questions]
     B --> G["Profile<br/>(Personal Info · Coding Profiles · Password)"]
@@ -612,7 +620,9 @@ Course content can be uploaded via CSV for bulk module/lesson creation.
 Assessments are exams tied to a course, in one of three formats (**CODING**, **MCQ**, **LINUX**). Key components:
 - **Questions**: For coding — problem description, starter code, difficulty (EASY/MEDIUM/HARD), and test cases (visible + hidden); for MCQ — question text, options, correct answer, marks, and a `question_type` (**SINGLE_ANSWER / MULTIPLE_ANSWER / FILL_BLANK** — fill-blank matching is case-insensitive with optional JSON-array accepted answers); for Linux — task description plus a hidden `verification_script` and an optional per-assessment `linuxMarkedSheet` (bundled default if blank); mixed types may coexist in one assessment
 - **Per-attempt configuration**: `passMarks`, `negativeMarking` (0–100, % of a question's marks deducted per wrong MCQ — unanswered questions are never deducted, percentage clamped ≥ 0), `marksPerQuestion` + `partialCredit` (Total Marks = Questions per Attempt × Marks per Question for MCQ/Linux), `questionCount` (random draw of N questions from the whole bank, seeded per student; blank keeps the default: all questions for MCQ/Linux, 1 EASY + 1 MEDIUM for coding), and `questionRandomizationEnabled` (seeded shuffle of question order for MCQ/Linux/mixed with sections kept grouped)
-- **Slots**: Date/time slots that students can book; slot windows enforce start/end (including midnight-wrapping late slots) with capacity and attempt-limit checks
+- **Slots**: Date/time slots that students can book; slot windows enforce start/end (including midnight-wrapping late slots) with capacity and attempt-limit checks; `capacity_per_slot` (V035) can override the legacy global `total_slots` cap per time window
+- **Attempts**: every attempt is an `assessment_attempts` row (V035) — attempt number, slot ref, lifecycle status (`CREATED → ELIGIBLE → STARTED → IN_PROGRESS → SUBMITTED → EVALUATING → COMPLETED`, terminal ABANDONED/TERMINATED/INVALIDATED/EXPIRED), the frozen per-attempt question set (`question_set_json`), device/session-token hash binding, and a `parent_attempt_id` reattempt chain; submissions/results/sessions carry `attempt_id` so a reattempt never mixes data from prior tries and old attempts are never deleted
+- **Time Extensions**: instructors grant extra minutes per student or slot-wide (all active attempts in the window); each grant is an immutable `time_extensions` audit row and the attempt's `effective_deadline_at` drives auto-submit/expiry/execution gating
 - **Submissions**: For coding — code per question with compile/test results; for MCQ — answers per question; for Linux — verifier-script results (PASSED/PARTIAL/FAILED) with manual-review fallback (PENDING excluded from the denominator); `assessment_submissions.question_id` is nullable with a JSON `question_snapshot`, so deleting questions preserves historical answers (migration V030)
 - **Results**: Aggregated scores, percentages (attempt-numbered), attempt tracking, publish gating, plus the raw-marks breakdown (Correct / Wrong / Answered / Not Answered / Bookmarked / Total Marks / Negative Marks / Final Score) — Answered is derived as Total − Not Answered so the counts can never disagree
 - **Code Review**: Instructors can review and provide feedback on coding submissions
@@ -855,6 +865,37 @@ sequenceDiagram
     F-->>S: Display output and test results
 ```
 
+### Execution Job Flow (Centralized Async Architecture)
+
+Every student code/task submission is also tracked as an **`execution_jobs`** row (migration V036) managed by `ExecutionSchedulerService`, giving the platform pool-isolated concurrency, idempotency, and observability across all assessment kinds:
+
+```mermaid
+flowchart TD
+    A["Submission / task trigger"] --> B["ExecutionJob created<br/>{idempotency key = assessmentId:attemptId:questionId + SHA-256 of code, first 16 hex}"]
+    B --> C{Duplicate key?}
+    C -->|Yes| C1[Return existing job - no re-execution]
+    C -->|No| D["Lifecycle validation<br/>{attempt active? belongs to student? deadline not passed? code present?}"]
+    D --> E["Route by assessment kind → pool<br/>PROGRAMMING · LINUX · WEB_STATIC · WEB_DYNAMIC · ML · NETWORKING"]
+    E --> F{Pool capacity available?<br/>per-pool semaphore + DB count}
+    F -->|No| G[Job stays QUEUED - 2s scheduler sweep assigns when a slot frees]
+    F -->|Yes| H[ASSIGNED → dispatched to PoolExecutor @Async]
+    H --> I["RUNNING via Judge0Service.executeJobAsync<br/>{submit + poll, 45s budget, permit held for the run}"]
+    I --> J{Outcome}
+    J -->|"COMPILE_ERROR / RUNTIME_ERROR /<br/>WRONG_ANSWER / TIMEOUT / MEMORY_LIMIT"| K["STUDENT_ERROR - no retry,<br/>result persisted to the submission"]
+    J -->|SUCCESS| L[COMPLETED - result persisted to the submission]
+    J -->|"WORKER_UNAVAILABLE / EXECUTION_SERVICE_ERROR /<br/>SYSTEM_ERROR …"| M["INFRASTRUCTURE_ERROR -<br/>re-queued up to maxRetries=2"]
+    K & L & M --> N["WebSocket status topics<br/>/topic/execution/{assessmentId}/status<br/>/topic/execution/student/{userId}/status"]
+    O["Recovery sweeps"] -.->|"stuck ASSIGNED/RUNNING > 120s → retry or fail"| H
+    P["Finish / terminate / attempt expiry"] -.->|"cancelJobsForAttempt / cancelJobsForStudentOnAssessment"| Q[CANCELLED - pool capacity freed]
+```
+
+Key properties:
+- **Pool isolation**: each pool has its own concurrency limit (`EXEC_POOL_PROGRAMMING=20`, `LINUX=10`, `WEB_STATIC=15`, `WEB_DYNAMIC=10`, `ML=5`, `NETWORKING=8`) enforced by `ExecutionPoolManager` semaphores plus a DB active-count check — one heavy category can never starve another.
+- **Error taxonomy**: `ResultStatus` normalizes outcomes across executors; `ErrorCategory` separates student errors (never retried) from infrastructure errors (bounded retry), and `canRetry()` gates re-queueing.
+- **Lifecycle safety**: jobs are validated before dispatch AND before result persistence (`canAcceptResult`) — results from expired/terminated attempts or cancelled/archived assessments are rejected.
+- **Executors**: `ProgrammingPoolExecutor` runs real async Judge0 executions; `LinuxPoolExecutor` records tracking outcomes (the live Linux flow remains the interactive terminal + finish-time verifier evaluation); Web/WebDynamic/ML/Networking executors are registered placeholders pending their dedicated runtime infrastructure.
+- **Monitoring endpoints**: `GET /assessments/pools/status` (instructor/admin), `GET /assessments/execution/system-status` (instructor/admin — utilization, queue depth, error rates, stuck jobs), `GET /assessments/execution/worker-health` (admin), and per-question/per-attempt job status for students (`GET /assessments/{id}/execution-status`, `/execution-jobs` — students see only their own jobs).
+
 ---
 
 ## 16. Monitoring Workflow
@@ -975,12 +1016,13 @@ flowchart TD
 ### State Management
 
 | State Type | Mechanism | Used For |
-|---|---|---|---|
+|---|---|---|
 | Server state | TanStack React Query | Courses, assessments, users, results, profile, coding profiles, dashboards, achievements |
 | Auth state | React Context (useAuth) | Current user, role, login/logout |
 | Proctoring state | Custom hook (useProctoring) | Camera stream, face capture/quality analysis, violations |
 | Exam security | Custom hook (useSecureExam) | Fullscreen, keyboard blocking, tab switch |
 | Real-time | STOMP WebSocket (useWebSocket) | Proctoring events, violation alerts |
+| Execution status | Custom hook (useExecutionStatus) | Live execution-job status via `/topic/execution/*` WebSocket topics with an HTTP polling fallback (`getExecutionStatus`) when WS is unavailable |
 
 ### Routing
 
@@ -1009,7 +1051,7 @@ flowchart LR
             WSC["WebSocketConfig.java<br/>{STOMP broker configuration}"]
             WAI["WebSocketAuthInterceptor.java<br/>{WebSocket JWT validation}"]
             WHI["WebSocketHandshakeInterceptor.java<br/>{Cookie extraction for WS}"]
-            SMC["SchemaMigrationConfig.java<br/>{Idempotent schema guard V001–V034}"]
+            SMC["SchemaMigrationConfig.java<br/>{Idempotent schema guard V001–V035}"]
             DI["DataInitializer.java<br/>{Seed admin/instructor accounts}"]
         end
 
@@ -1031,12 +1073,13 @@ flowchart LR
             AI["ai/"]
             AIG["AiProctoringGateway.java<br/>{Interface}"]
             HAI["HttpAiProctoringGateway.java<br/>{HTTP implementation, retry/fallback, response parsing}"]
-            SVC_CLASSES["* 25 service classes"]
+            SVC_CLASSES["* 37 service classes & interfaces"]
             SVC_NEW["CodingProfileService.java<br/>{LeetCode GraphQL · GitHub REST · LinkedIn}"]
             SVC_NEW2["PracticeSubmissionService.java<br/>{Submission lifecycle · scoring}"]
             SVC_NEW3["FrameCacheService.java<br/>{Frame deduplication · caching}"]
             SVC_NEW4["LessonProgressService.java<br/>{Server-persisted lesson completion}"]
             SVC_NEW5["Judge0Service.java · LinuxEnvironmentService.java<br/>{Code execution · per-student Linux containers}"]
+            SVC_EXEC["ExecutionSchedulerService.java<br/>{Job queue · pool routing · idempotency · retries}<br/>ExecutionPoolManager.java + PoolExecutor interface<br/>+ 6 pool executors {Programming · Linux · Web ×2 · ML · Networking}"]
             UTILS["utils/"]
             JWTU["JwtUtils.java<br/>{JWT generation/validation}"]
             AI --> AIG
@@ -1074,7 +1117,8 @@ flowchart LR
 | **Factory** | `create_app()` in Python AI Engine |
 | **Singleton** | `ProctoringAnalyzer` instance per app |
 | **Observer** | WebSocket STOMP pub/sub for proctoring events |
-| **Strategy** | `AiProctoringGateway` interface with HTTP implementation |
+| **Strategy** | `AiProctoringGateway` interface with HTTP implementation; `PoolExecutor` strategy interface with one executor per execution pool |
+| **Producer/Consumer (Job Queue)** | `ExecutionSchedulerService` persists `execution_jobs` and a 2 s sweep assigns queued jobs to pool executors as semaphore permits free up |
 | **Interceptor** | `JwtAuthenticationFilter` for request auth |
 | **DTO** | Separate request/response objects for API layer |
 | **Builder** | Lombok @Builder on entity classes |
@@ -1112,7 +1156,7 @@ flowchart TD
 
 ### Database: MySQL 8.0
 
-Schema evolution is managed by idempotent SQL migrations (`sql/migrations/V001…V034`) applied either manually under `ddl-auto=validate` or automatically at startup by the `SchemaMigrationConfig` guard.
+Schema evolution is managed by idempotent SQL migrations (`sql/migrations/V001…V036`). V001–V035 are also applied automatically at startup by the `SchemaMigrationConfig` guard; **V036 (`execution_jobs`) must be applied manually** under `ddl-auto=validate` (or run once with `SPRING_JPA_HIBERNATE_DDL_AUTO=update`).
 
 ### Key Tables
 
@@ -1127,15 +1171,17 @@ Schema evolution is managed by idempotent SQL migrations (`sql/migrations/V001�
 | `quizattempts` | Student quiz results | Scores and attempt tracking (table: `quizattempts`) |
 | `course_enrollments` | Student-course links | Enrollment records with completion status |
 | `lesson_progress` | Student lesson completion | Server-persisted per (user, lesson) completion with timestamps — the course player's source of truth (localStorage is the offline fallback) |
-| `assessments` | Exams (CODING / MCQ / LINUX) | Exam metadata, type, scheduling, `passMarks`, `negativeMarking`, `questionCount`, `marksPerQuestion`, `partialCredit`, `linuxMarkedSheet`, and instructor assignment |
+| `assessments` | Exams (CODING / MCQ / LINUX) | Exam metadata, type, scheduling, `passMarks`, `negativeMarking`, `questionCount`, `marksPerQuestion`, `partialCredit`, `linuxMarkedSheet`, `capacity_per_slot` (per-window booking cap, V035), and instructor assignment |
 | `assessment_categories` / `assessment_types` | Exam taxonomy | Categories (e.g. Programming) and types (CODING, MCQ, LINUX) managed by Admin |
 | `assessment_questions` | Exam questions | Coding problems (description, starter code, difficulty, `verification_script`), MCQ items (options + correct answer + marks + `question_type` SINGLE_ANSWER/MULTIPLE_ANSWER/FILL_BLANK, V033), or Linux tasks |
 | `assessment_test_cases` | Test cases | Input/output pairs for code evaluation |
 | `assessment_slots` | Exam time slots | Bookable date/time slots per assessment |
-| `assessment_submissions` | Student code submissions | Submitted code and test results per question; nullable `question_id` + JSON `question_snapshot` so deleting questions preserves historical answers (V030) |
-| `assessment_results` | Exam results | Aggregated scores per student per assessment |
+| `assessment_attempts` | Per-attempt lifecycle (V035) | One immutable row per (assessment, student, attempt): status machine, slot ref, `parent_attempt_id` reattempt chain, frozen `question_set_json`, device/session-token hashes, lifecycle timestamps, `effective_deadline_at` + `total_extension_minutes` |
+| `time_extensions` | Deadline extension audit | Immutable grant log per attempt: original deadline, minutes, new deadline, reason, granter, scope (`INDIVIDUAL`/`SLOT`), optional slot ref for slot-wide grants |
+| `assessment_submissions` | Student code submissions | Submitted code and test results per question **scoped by `attempt_id`**; nullable `question_id` + JSON `question_snapshot` so deleting questions preserves historical answers (V030); unique index is attempt-scoped `(assessment_id, question_id, student_id, attempt_id)` so a reattempt can save the same question again |
+| `assessment_results` | Exam results | Aggregated scores per student per assessment, linked to its attempt via `attempt_id` |
 | `proctoring_policies` | Exam security settings | 30+ proctoring configuration flags (AI/Non-AI, webcam/screen toggles, etc.) |
-| `proctoring_sessions` | Active exam sessions | Session lifecycle, status tracking, policy snapshot |
+| `proctoring_sessions` | Active exam sessions | Session lifecycle, status tracking, policy snapshot, `attempt_id` link (V035) |
 | `proctoring_violations` | Detected violations | Type, severity, timestamp, confidence, risk score |
 | `proctoring_action_approvals` | Instructor actions | Approve/reject/warn/terminate/flag/mark-invalid/allow-rejoin logs |
 | `practice_problems` | Coding practice | Practice problem definitions |
@@ -1146,6 +1192,7 @@ Schema evolution is managed by idempotent SQL migrations (`sql/migrations/V001�
 | `audit_events` | Audit log | Before/after snapshots for sensitive operations |
 | `code_executions` | Code compilation history | Judge0 execution results, stdout, stderr |
 | `ai_capacity_leases` | AI proctoring capacity gate (V034) | One row per admitted AI student (`student_id`/`session_id` UNIQUE), with `acquired_at`, heartbeat-refreshed `last_activity_at`, and `expires_at` — atomic `INSERT…SELECT` enforces the 20-session ceiling (see §14 AI Session Capacity) |
+| `execution_jobs` | Centralized execution queue (V036) | One row per code/task execution: idempotency key (UNIQUE), assessment/attempt/submission/question/student refs, `assessment_kind` + `language_runtime` + `execution_pool`, status machine (`QUEUED → ASSIGNED → RUNNING → COMPLETED/FAILED/TIMEOUT/CANCELLED`), normalized `result_status`, student-vs-infrastructure `error_category`, output/error/cpu/memory, worker id, retry counters |
 
 ### Key Relationships
 
@@ -1157,6 +1204,10 @@ Schema evolution is managed by idempotent SQL migrations (`sql/migrations/V001�
 - **Users → Lessons → LessonProgress**: One row per (user, lesson), cascade-deleted with the user or lesson
 - **Assessments → ProctoringPolicy**: One-to-one
 - **Assessments → ProctoringSessions**: One assessment has many sessions
+- **Assessments → AssessmentAttempts**: One assessment has many attempts per student (unique per attempt number); each attempt links its slot, parent attempt (reattempt chain), and finished result
+- **AssessmentAttempts → Submissions/Results/Sessions**: `attempt_id` on each artifact so every row is scoped to exactly one attempt
+- **AssessmentAttempts → TimeExtensions**: One attempt has many extension grants (cascade-deleted with the attempt)
+- **ExecutionJobs → Assessment/Attempt/Submission/Question/Student**: FK-scoped job records; deleting the assessment cascades, other refs are SET NULL for audit survival
 - **ProctoringSessions → ProctoringViolations**: One session has many violations
 
 ### Indexing
@@ -1164,8 +1215,10 @@ Schema evolution is managed by idempotent SQL migrations (`sql/migrations/V001�
 - Unique constraints on `course_enrollments(course_id, student_id)`
 - Unique constraints on `users(email)` and `users(authId)`
 - Unique constraint on `lesson_progress(user_id, lesson_id)` — idempotent toggles
-- Unique constraints on `assessment_results(assessment_id, student_id, attempt_number)` and `assessment_submissions(assessment_id, question_id, student_id)` (cross-instance safety nets)
+- Unique constraints on `assessment_results(assessment_id, student_id, attempt_number)` and `assessment_submissions(assessment_id, question_id, student_id, attempt_id)` (attempt-scoped cross-instance safety nets — a reattempt can legitimately save the same question again)
+- Unique constraint on `assessment_attempts(assessment_id, student_id, attempt_number)` — one lifecycle row per attempt
 - Unique constraints on `ai_capacity_leases(student_id)` and `ai_capacity_leases(session_id)` — one admitted AI session per student, one lease per live engine session; indexed on `expires_at` (reconcile sweep) and `assessment_id`
+- Unique index on `execution_jobs(idempotency_key)` — duplicate executions collapse to the existing job; composite indexes on `(status, execution_pool)` drive the scheduler sweeps
 - Foreign key indexes on all join columns
 
 ---
@@ -1254,10 +1307,10 @@ learning-and-assessment-portal/
 │   ├── pom.xml
 │   └── src/main/java/com/miniprojects/learnandassessportal/
 │       ├── controller/             # REST API endpoints (14 controllers: +ProfileController, +LessonProgressController)
-│       ├── service/                # Business logic (25 services: +CodingProfileService, +PracticeSubmissionService, +LessonProgressService, Judge0Service, LinuxEnvironmentService)
-│       ├── model/                  # JPA entities (31 entities: +CodingProfile, +PracticeSubmission, +TestCase, +LessonProgress)
-│       ├── repository/             # Data access (30 repositories)
-│       ├── dto/                    # Request/Response DTOs (40+ files: +ProfileResponse, +ProfileUpdateRequest, +ChangePasswordRequest, +LessonProgressRequest)
+│       ├── service/                # Business logic (37 classes & interfaces: +CodingProfileService, +PracticeSubmissionService, +LessonProgressService, Judge0Service, LinuxEnvironmentService, AiCapacityService, ExecutionSchedulerService, ExecutionPoolManager, PoolExecutor + 6 pool executors)
+│       ├── model/                  # JPA entities (34 @Entity classes in 36 files — +CodingProfile, +PracticeSubmission, +TestCase, +LessonProgress, +AssessmentAttempt, +TimeExtension, +ExecutionJob; ViolationSeverity/ViolationTypes are enum holders)
+│       ├── repository/             # Data access (33 repositories: +AssessmentAttemptRepository, +TimeExtensionRepository, +ExecutionJobRepository)
+│       ├── dto/                    # Request/Response DTOs (50+ files: +ProfileResponse, +ProfileUpdateRequest, +ChangePasswordRequest, +LessonProgressRequest, +TimeExtensionRequest/Response)
 │       ├── config/                 # Security, WebSocket, CORS config
 │       ├── security/               # Permissions, auth policies (+AiIngestFilter, +CachedBodyHttpServletRequest)
 │       └── exception/              # Global error handling
@@ -1509,6 +1562,7 @@ docker compose down -v
 - `ultralytics_config` volume for YOLO cache
 - Environment variables managed through `.env` file
 - **Capacity & timezone envs**: backend `PROCTORING_AI_CAPACITY_LIMIT: 20` (DB admission lease, `ai_capacity_leases`) ≤ engine `MAX_SESSIONS: 20` (hard backstop); `TZ=Asia/Kolkata` on backend/mysql/frontend + JDBC `serverTimezone=Asia/Kolkata` so slot windows and heartbeat sweeps agree on IST wall-clock
+- **Execution pool envs**: `EXEC_POOL_PROGRAMMING=20`, `EXEC_POOL_LINUX=10`, `EXEC_POOL_WEB_STATIC=15`, `EXEC_POOL_WEB_DYNAMIC=10`, `EXEC_POOL_ML=5`, `EXEC_POOL_NETWORKING=8` (per-pool concurrency caps) + `EXEC_STUCK_JOB_TIMEOUT=120` (seconds before a stuck ASSIGNED/RUNNING job is retried or failed); scheduler intervals via `EXEC_SCHEDULER_PROCESS_MS` / `EXEC_SCHEDULER_RECOVERY_MS` / `EXEC_SCHEDULER_RETRY_MS`
 
 ### Production Deployment (pcdp.bitsathy.ac.in)
 
@@ -1707,6 +1761,7 @@ docker compose down -v
 | **Basic notification system** | Only toast notifications, no email/SMS | Add email notification service |
 | **No offline support** | Requires continuous internet connection | PWA offline capabilities |
 | **Judge0 language set bounded** | Judge0 CE ships a fixed compiler allow-list | Extend the Judge0 language allow-list |
+| **Non-programming execution pools are placeholders** | The Linux/Web/WebDynamic/ML/Networking pool executors are registered and tracked in `execution_jobs`, but only Programming runs real async executions — Linux grading still uses the interactive terminal + finish-time verifiers, and Web/ML/Networking record tracking outcomes pending dedicated runtime infrastructure | Deploy per-pool container fleets (pre-warmed Ubuntu/Node/ML images, network namespaces) behind the existing `PoolExecutor` interface |
 | **Linux env depends on Docker daemon** | Per-student Linux containers need Docker API access; stale-container name conflicts can block startup | Auto-clean stale containers on assignment |
 | **Basic learning analytics** | Student dashboards show summary stats but lack visual charts | Add charts/graphs for progress trends |
 
@@ -1718,7 +1773,7 @@ docker compose down -v
 
 2. **Plagiarism Detection**: Integrate MOSS (Measure of Software Similarity) or JPlag to compare code submissions
 
-3. **More question types**: essay/diagram questions beyond the implemented CODING / MCQ / LINUX formats (single-answer, multiple-answer, and fill-in-the-blank are now all implemented)
+3. **Web / ML / Networking assessment kinds**: the execution architecture already scaffolds them — `execution_jobs` routing, dedicated pools (WEB_STATIC/WEB_DYNAMIC/ML/NETWORKING) with registered executors, and kind detection from category/type names; deploying each pool's runtime infrastructure (Node.js containers, ML images, network namespaces) turns on real Web/ML/Networking exams, with essay/diagram question types beyond that
 
 4. **AI-Based Auto-Scheduling**: Automatically assign assessment slots based on student preferences and availability
 
@@ -1771,6 +1826,9 @@ The Learning and Assessment Portal successfully delivers:
 - ✅ **Instructor rejoin feature** allowing selective unblocking of terminated sessions for legitimate reconnections
 - ✅ **Docker deployment** — 8-service compose topology (frontend, single backend node, AI engine, MySQL, Judge0 ×4, Linux exam envs) that start in a single command, plus a production `aiproc` deployment sharing a reverse proxy on aiserver (pcdp.bitsathy.ac.in)
 - ✅ **Production capacity hardening** — **20 concurrent AI-proctored students** on a single backend with DB-enforced AI admission (`ai_capacity_leases` V034, atomic `INSERT…SELECT`, 503 on overflow), engine `stop_proctoring` on every terminal path, 60s lease-reconcile sweep, and heartbeat-driven lease refresh; timezone standardized to **Asia/Kolkata**
+- ✅ **First-class attempt lifecycle** — `assessment_attempts` (V035) with frozen per-attempt question sets, device/session binding, and non-destructive reattempts (parent chain; submissions/results/sessions scoped by `attempt_id`)
+- ✅ **Instructor time extensions** — per-student or slot-wide deadline grants with an immutable `time_extensions` audit trail, surfaced in Student Allocations and Live Monitoring, enforced via `effective_deadline_at`
+- ✅ **Centralized execution architecture** — `execution_jobs` (V036) + scheduler with 6 isolated pools (per-pool concurrency caps), idempotent execution keys, student-vs-infrastructure error classification with bounded retries, stuck-job recovery, WebSocket status topics, and job cancellation on finish/terminate/expiry
 - ✅ **Verified resilience** — 40/40 backend tests (temurin-21), engine + backend capacity rejected the 21st session with 503, backend restart preserved leases, engine-down `end` still released capacity, HMAC ingest (Base64 HMAC-SHA256) + key rotation, Judge0 C/C++/Java/Python/JS regression, SockJS through the single upstream, and a full live student exam flow (start → approve → start-exam → register-face → heartbeat → analyze-frame → terminate)
 - ✅ **Scalable architecture** with independent services communicating via REST and WebSocket
 
@@ -1780,4 +1838,4 @@ The platform serves as a production-ready solution for educational institutions 
 
 ---
 
-*Document generated in July 2026 · updated August 2026 (CODING/MCQ/LINUX assessment types, Judge0 code execution, mixed question types SINGLE/MULTIPLE/FILL_BLANK, standardized scoring with marks-per-question + partial credit + negative-marking-only-on-wrong, negative marking + per-attempt question draw, two-step CSV import with no-save preview, non-AI webcam monitoring with live frame-readiness, migrations V001–V034, resizable Linux workspace, server-persisted lesson progress, server-side module unlock, production capacity hardening — single backend, DB lease-gated AI admission for 20 concurrent proctored students, Asia/Kolkata timezone, HMAC-verified ingest — and an updated 8-service Docker topology + production pcdp/judge0-cgv2 deployment)*
+*Document generated in July 2026 · updated August 2026 (CODING/MCQ/LINUX assessment types, Judge0 code execution, mixed question types SINGLE/MULTIPLE/FILL_BLANK, standardized scoring with marks-per-question + partial credit + negative-marking-only-on-wrong, negative marking + per-attempt question draw, two-step CSV import with no-save preview, non-AI webcam monitoring with live frame-readiness, resizable Linux workspace, server-persisted lesson progress, server-side module unlock, production capacity hardening — single backend, DB lease-gated AI admission for 20 concurrent proctored students, Asia/Kolkata timezone, HMAC-verified ingest — attempt lifecycle records with non-destructive reattempts (V035), instructor time extensions (individual + slot-wide), centralized execution architecture with 6 isolated pools (V036), and an updated 8-service Docker topology + production pcdp/judge0-cgv2 deployment)*
