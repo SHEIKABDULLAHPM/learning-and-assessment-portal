@@ -98,11 +98,11 @@ export default function AssessmentSettingsPage() {
     description: '',
     scheduledAt: '',
     durationMinutes: 60,
-    totalSlots: 30,
     slotStartDate: '',
     slotEndDate: '',
     slotStartHour: 9,
-   slotEndHour: 18,
+    slotEndHour: 18,
+    capacityPerSlot: '',
   });
 
   useEffect(() => {
@@ -115,11 +115,11 @@ export default function AssessmentSettingsPage() {
             ? new Date(assessment.scheduledAt).toISOString().slice(0, 16)
             : '',
           durationMinutes: assessment.durationMinutes || 60,
-          totalSlots: assessment.totalSlots || 30,
           slotStartDate: assessment.slotStartDate || '',
           slotEndDate: assessment.slotEndDate || '',
           slotStartHour: assessment.slotStartHour ?? 9,
           slotEndHour: assessment.slotEndHour ?? 18,
+          capacityPerSlot: assessment.capacityPerSlot ?? '',
         });
       }, 0);
       return () => window.clearTimeout(timer);
@@ -194,9 +194,9 @@ export default function AssessmentSettingsPage() {
     saveMutation.mutate({
       ...form,
       durationMinutes: Number(form.durationMinutes),
-      totalSlots: Number(form.totalSlots),
       slotStartHour: Number(form.slotStartHour),
       slotEndHour: Number(form.slotEndHour),
+      capacityPerSlot: form.capacityPerSlot === '' || form.capacityPerSlot == null ? null : Number(form.capacityPerSlot),
     });
   };
 
@@ -284,19 +284,22 @@ export default function AssessmentSettingsPage() {
                 max="300"
               />
             </div>
+
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1">
                 <Users className="h-3.5 w-3.5 inline mr-1" />
-                Total Slots
+                Capacity Per Slot
               </label>
               <input
                 type="number"
-                value={form.totalSlots}
-                onChange={(e) => setForm({ ...form, totalSlots: e.target.value })}
+                value={form.capacityPerSlot}
+                onChange={(e) => setForm({ ...form, capacityPerSlot: e.target.value })}
                 className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
                 min="1"
                 max="500"
+                placeholder="Leave empty for global capacity"
               />
+              <p className="text-xs text-gray-500 mt-1">Per time-window capacity. When set, each hourly slot allows this many bookings independently.</p>
             </div>
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1">Slot Start Date</label>

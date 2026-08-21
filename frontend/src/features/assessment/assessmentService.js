@@ -320,6 +320,20 @@ export const submitAssessmentCode = async (data) => {
 
 // ─── Finish Assessment ────────────────────────────────────────
 
+// ─── Time Extension ───────────────────────────────────────────
+
+export const grantTimeExtension = async (assessmentId, data) => {
+  const response = await api.post(`/assessments/${assessmentId}/time-extension`, data);
+  return response.data;
+};
+
+export const getTimeExtensions = async (assessmentId, params = {}) => {
+  const response = await api.get(`/assessments/${assessmentId}/time-extensions`, {
+    params,
+  });
+  return response.data;
+};
+
 // ─── MCQ Answer Save ─────────────────────────────────────────
 
 export const saveMcqAnswer = async (assessmentId, questionId, selectedOption) => {
@@ -440,10 +454,13 @@ export const ASSESSMENT_STATUS = {
 export const SLOT_STATUS = {
   BOOKED: { label: 'Booked', color: 'text-blue-600', bg: 'bg-blue-100' },
   CONFIRMED: { label: 'Confirmed', color: 'text-green-600', bg: 'bg-green-100' },
+  CHECKED_IN: { label: 'Checked In', color: 'text-cyan-600', bg: 'bg-cyan-100' },
   IN_PROGRESS: { label: 'In Progress', color: 'text-yellow-600', bg: 'bg-yellow-100' },
   COMPLETED: { label: 'Completed', color: 'text-gray-600', bg: 'bg-gray-100' },
   EXPIRED: { label: 'Expired', color: 'text-orange-600', bg: 'bg-orange-100' },
   CANCELLED: { label: 'Cancelled', color: 'text-red-600', bg: 'bg-red-100' },
+  NO_SHOW: { label: 'No Show', color: 'text-red-700', bg: 'bg-red-50' },
+  REJECTED: { label: 'Rejected', color: 'text-red-700', bg: 'bg-red-50' },
 };
 
 export const DIFFICULTY_BADGE = {

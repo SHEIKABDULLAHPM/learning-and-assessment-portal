@@ -56,6 +56,7 @@ import {
   getMyAssessments,
   getAssessmentProctoringPolicy,
   updateAssessmentProctoringPolicy,
+  grantTimeExtension,
 } from "../../features/assessment/assessmentService";
 import useWebSocket from "../../hooks/useWebSocket";
 import LoadingSpinner from "../../components/common/LoadingSpinner";
@@ -247,6 +248,8 @@ export default function InstructorMonitorDashboard() {
   const [timelineSession, setTimelineSession] = useState(null);
   const [confirmDialog, setConfirmDialog] = useState(null);
   const [overrideDialog, setOverrideDialog] = useState(null);
+  const [extendTimeDialog, setExtendTimeDialog] = useState(null);
+  const [extendTimeForm, setExtendTimeForm] = useState({ minutes: 15, reason: '' });
   const [refreshing, setRefreshing] = useState(false);
 
   // ── Fetch this instructor's assessments for dropdown ────────
@@ -699,6 +702,22 @@ export default function InstructorMonitorDashboard() {
       ),
   });
 
+  const extendTimeMut = useMutation({
+    mutationFn: ({ userId, minutes, reason }) =>
+      grantTimeExtension(selectedAssessmentId, {
+        userId,
+        extensionMinutes: minutes,
+        reason: reason || 'Instructor extension during monitoring',
+      }),
+    onSuccess: () => {
+      toast.success('Time extension granted');
+      setExtendTimeDialog(null);
+      setExtendTimeForm({ minutes: 15, reason: '' });
+      invalidateAll();
+    },
+    onError: (e) => toast.error(e.response?.data?.message || 'Failed to grant extension'),
+  });
+
   const handleSendWarn = useCallback(() => {
     if (!warnModalSession || !warnMessage.trim()) return;
     warnMut.mutate({
@@ -1126,6 +1145,9 @@ export default function InstructorMonitorDashboard() {
                 }
                 terminating={terminateMut.isPending}
                 rejoining={allowRejoinMut.isPending}
+                onExtendTime={(session) =>
+                  setExtendTimeDialog(session)
+                }
               />
             </>
           )}
@@ -1341,6 +1363,65 @@ export default function InstructorMonitorDashboard() {
           inputPlaceholder="Enter reason..."
         />
       )}
+
+      {/* Time Extension Dialog */}
+      {extendTimeDialog && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
+          <div className="w-full max-w-md rounded-xl bg-white p-6 shadow-xl">
+            <h3 className="text-lg font-semibold mb-1">Extend Exam Time</h3>
+            <p className="text-sm text-gray-500 mb-4">
+              Grant extra time for <span className="font-medium text-gray-700">{extendTimeDialog.studentName || 'this student'}</span>
+              {' '}(ID: {extendTimeDialog.studentId})
+            </p>
+            <div className="mb-4">
+              <label className="block text-sm font-medium text-gray-700 mb-1">Extension (minutes) *</label>
+              <input
+                type="number"
+                min="1"
+                max="480"
+                value={extendTimeForm.minutes}
+                onChange={(e) => setExtendTimeForm(prev => ({ ...prev, minutes: Number(e.target.value) }))}
+                className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm"
+              />
+            </div>
+            <div className="mb-4">
+              <label className="block text-sm font-medium text-gray-700 mb-1">Reason</label>
+              <textarea
+                rows={2}
+                value={extendTimeForm.reason}
+                onChange={(e) => setExtendTimeForm(prev => ({ ...prev, reason: e.target.value }))}
+                className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm"
+                placeholder="e.g. Technical issue, connectivity..."
+              />
+            </div>
+            <div className="flex justify-end gap-3">
+              <button
+                onClick={() => { setExtendTimeDialog(null); setExtendTimeForm({ minutes: 15, reason: '' }); }}
+                className="rounded-lg px-4 py-2 text-sm text-gray-600 hover:bg-gray-100"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={() => {
+                  if (!extendTimeForm.minutes || extendTimeForm.minutes <= 0) {
+                    toast.error('Extension minutes must be a positive number');
+                    return;
+                  }
+                  extendTimeMut.mutate({
+                    userId: extendTimeDialog.studentId,
+                    minutes: extendTimeForm.minutes,
+                    reason: extendTimeForm.reason,
+                  });
+                }}
+                disabled={extendTimeMut.isPending}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50"
+              >
+                <Clock className="h-4 w-4" /> {extendTimeMut.isPending ? 'Extending...' : 'Extend Time'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -1359,6 +1440,7 @@ function LiveMonitorTab({
   onAllowRejoin,
   terminating,
   rejoining,
+  onExtendTime,
 }) {
   if (loading) return <LoadingSpinner />;
   if (!sessions.length)
@@ -1397,6 +1479,7 @@ function LiveMonitorTab({
             onAllowRejoin={onAllowRejoin}
             terminating={terminating}
             rejoining={rejoining}
+            onExtendTime={onExtendTime}
           />
         ))}
       </div>
@@ -1417,6 +1500,7 @@ function StudentMonitorPanel({
   onAllowRejoin,
   terminating,
   rejoining,
+  onExtendTime,
 }) {
   const s = session;
   const isActive = s.status === "IN_PROGRESS";
@@ -1741,6 +1825,14 @@ function StudentMonitorPanel({
         >
           <Ban className="h-3 w-3" />{" "}
           {s.status === "INVALIDATED" ? "Invalid" : "Invalidate"}
+        </button>
+        <button
+          onClick={() => onExtendTime && onExtendTime(s)}
+          disabled={!onExtendTime || !isActive}
+          className="inline-flex items-center justify-center gap-1 rounded-lg bg-blue-600 px-2 py-1.5 text-[11px] font-medium text-white hover:bg-blue-700 disabled:opacity-40 transition-colors"
+          title={isActive ? "Extend this student's exam time" : "Only for active sessions"}
+        >
+          <Clock className="h-3 w-3" /> Extend
         </button>
         <button
           onClick={() => onAllowRejoin(s.sessionId)}

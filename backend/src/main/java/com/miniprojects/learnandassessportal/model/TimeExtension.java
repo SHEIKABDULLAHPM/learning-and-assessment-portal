@@ -57,4 +57,20 @@ public class TimeExtension {
     @Column(name = "is_latest", nullable = false)
     @Builder.Default
     private Boolean isLatest = true;
+
+    /** Scope of the extension: INDIVIDUAL (single student) or SLOT (all students in a time slot). */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "extension_scope", nullable = false)
+    @Builder.Default
+    private ExtensionScope extensionScope = ExtensionScope.INDIVIDUAL;
+
+    /** When scope=SLOT, the slot this extension applies to (null for INDIVIDUAL). */
+    @ManyToOne
+    @JoinColumn(name = "slot_id")
+    @JsonIgnoreProperties({"assessment", "student"})
+    private AssessmentSlot slot;
+
+    public enum ExtensionScope {
+        INDIVIDUAL, SLOT
+    }
 }

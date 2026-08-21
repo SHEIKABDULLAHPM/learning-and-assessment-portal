@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { Users, Calendar, MapPin, Clock, UserCheck, UserX, Trash2, Save, Plus, FileText, ExternalLink } from 'lucide-react';
+import { Users, Calendar, MapPin, Clock, UserCheck, UserX, Trash2, Save, Plus, FileText, ExternalLink, Timer, History } from 'lucide-react';
 import {
   getAssessmentSlots,
   updateAssessmentSlot,
@@ -9,6 +9,8 @@ import {
   deleteAllAssessmentSlots,
   createAssessmentSlot,
   getAssessmentResults,
+  grantTimeExtension,
+  getTimeExtensions,
   SLOT_STATUS,
 } from '../../features/assessment/assessmentService';
 import api from '../../lib/axios';
@@ -31,6 +33,9 @@ export default function StudentAllocationsPage() {
     slotDate: '',
     slotIndex: '',
   });
+  const [extensionDialog, setExtensionDialog] = useState(null);
+  const [extensionForm, setExtensionForm] = useState({ minutes: 30, reason: '' });
+  const [showExtensionHistory, setShowExtensionHistory] = useState(null);
 
   const { data: assessment } = useQuery({
     queryKey: ['assessment-detail', assessmentId],
@@ -107,6 +112,72 @@ export default function StudentAllocationsPage() {
     onError: (err) => toast.error(err.response?.data?.message || 'Failed to create booking'),
   });
 
+  // ── Time Extension Mutation ──
+  const extensionMutation = useMutation({
+    mutationFn: (data) => grantTimeExtension(assessmentId, data),
+    onSuccess: () => {
+      toast.success('Time extension granted');
+      setExtensionDialog(null);
+      setExtensionForm({ minutes: 30, reason: '' });
+      queryClient.invalidateQueries({ queryKey: ['assessment-slots', assessmentId] });
+      queryClient.invalidateQueries({ queryKey: ['time-extensions', assessmentId] });
+    },
+    onError: (err) => toast.error(err.response?.data?.message || 'Failed to grant extension'),
+  });
+
+  // Extension history query
+  const { data: extensionHistory = [], isLoading: loadingExtensions } = useQuery({
+    queryKey: ['time-extensions', assessmentId, showExtensionHistory],
+    queryFn: () => {
+      if (showExtensionHistory?.type === 'slot') {
+        return getTimeExtensions(assessmentId, { slotId: showExtensionHistory.slotId });
+      }
+      if (showExtensionHistory?.type === 'student') {
+        return getTimeExtensions(assessmentId, { userId: showExtensionHistory.userId });
+      }
+      return [];
+    },
+    enabled: !!showExtensionHistory,
+  });
+
+  const handleGrantExtension = async () => {
+    if (!extensionForm.minutes || extensionForm.minutes <= 0) {
+      toast.error('Extension minutes must be a positive number');
+      return;
+    }
+    const commonPayload = {
+      extensionMinutes: Number(extensionForm.minutes),
+      reason: extensionForm.reason || 'Instructor extension',
+    };
+    if (extensionDialog.type === 'student') {
+      extensionMutation.mutate({ ...commonPayload, userId: extensionDialog.userId });
+    } else if (extensionDialog.type === 'slot') {
+      // Slot-level: extend all active students in the selected time window
+      const targetWindow = extensionDialog.slotWindow;
+      const activeSlotsInWindow = slots.filter(
+        (s) => s.slotTime === targetWindow && ['BOOKED', 'CONFIRMED', 'IN_PROGRESS'].includes(s.status)
+      );
+      if (activeSlotsInWindow.length === 0) {
+        toast.error('No active students found in this time window');
+        return;
+      }
+      setExtensionDialog(prev => ({ ...prev, processing: true }));
+      let successCount = 0;
+      for (const slot of activeSlotsInWindow) {
+        if (slot.student?.userId) {
+          try {
+            await grantTimeExtension(assessmentId, { ...commonPayload, userId: slot.student.userId });
+            successCount++;
+          } catch { /* continue */ }
+        }
+      }
+      setExtensionDialog(null);
+      setExtensionForm({ minutes: 30, reason: '' });
+      toast.success(`Extended ${successCount} of ${activeSlotsInWindow.length} students`);
+      queryClient.invalidateQueries({ queryKey: ['assessment-slots', assessmentId] });
+    }
+  };
+
   const dailySlots = useMemo(() => {
     const startHour = assessment?.slotStartHour ?? 9;
     return Array.from({ length: 12 }).map((_, idx) => {
@@ -169,18 +240,47 @@ export default function StudentAllocationsPage() {
               </span>
             )}
             {slots.length > 0 && (
-              <button
-                onClick={() => setConfirmDeleteAll(true)}
-                disabled={deleteAllMutation.isPending}
-                className="ml-auto inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-red-600 border border-red-200 rounded-lg hover:bg-red-50 disabled:opacity-50"
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-                {deleteAllMutation.isPending ? 'Deleting...' : 'Delete All Bookings'}
-              </button>
+              <div className="ml-auto flex items-center gap-2">
+                <button
+                  onClick={() => setShowExtensionHistory({ type: 'slot', slotId: null, assessmentId })}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-indigo-600 border border-indigo-200 rounded-lg hover:bg-indigo-50"
+                >
+                  <History className="h-3.5 w-3.5" /> Extension History
+                </button>
+                <button
+                  onClick={() => setConfirmDeleteAll(true)}
+                  disabled={deleteAllMutation.isPending}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-red-600 border border-red-200 rounded-lg hover:bg-red-50 disabled:opacity-50"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  {deleteAllMutation.isPending ? 'Deleting...' : 'Delete All Bookings'}
+                </button>
+              </div>
             )}
           </div>
         )}
       </PageHeader>
+
+      {/* Slot-level Time Extension */}
+      {slots.length > 0 && (
+        <div className="bg-gradient-to-r from-indigo-50 to-violet-50 rounded-xl border border-indigo-200 p-4 flex items-center justify-between">
+          <div className="flex items-center gap-3">
+            <div className="h-10 w-10 rounded-xl bg-indigo-100 flex items-center justify-center">
+              <Timer className="h-5 w-5 text-indigo-600" />
+            </div>
+            <div>
+              <p className="text-sm font-semibold text-gray-800">Time Extension</p>
+              <p className="text-xs text-gray-500">Extend time for all active students in a specific slot</p>
+            </div>
+          </div>
+          <button
+            onClick={() => setExtensionDialog({ type: 'slot', slotId: null, studentName: 'All students in selected slot' })}
+            className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg transition-colors"
+          >
+            <Timer className="h-4 w-4" /> Extend Slot Time
+          </button>
+        </div>
+      )}
 
       {/* Summary cards */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
@@ -372,12 +472,27 @@ export default function StudentAllocationsPage() {
                     {slot.bookedAt ? new Date(slot.bookedAt).toLocaleString() : '—'}
                   </td>
                    <td className="px-5 py-3 text-right">
-                     <button
-                       onClick={() => setConfirmDeleteSlotId(slot.slotId)}
-                       className="inline-flex items-center gap-1 px-2 py-1 text-xs text-red-600 hover:bg-red-50 rounded"
-                     >
-                       <Trash2 className="h-3.5 w-3.5" /> Delete
-                     </button>
+                     <div className="flex items-center justify-end gap-1">
+                       {(slot.status === 'BOOKED' || slot.status === 'CONFIRMED' || slot.status === 'IN_PROGRESS') && slot.student?.userId && (
+                         <button
+                           onClick={() => setExtensionDialog({
+                             type: 'student',
+                             userId: slot.student.userId,
+                             studentName: slot.student.fullName || slot.student.email,
+                           })}
+                           className="inline-flex items-center gap-1 px-2 py-1 text-xs text-indigo-600 hover:bg-indigo-50 rounded"
+                           title="Grant time extension to this student"
+                         >
+                           <Timer className="h-3.5 w-3.5" /> Extend
+                         </button>
+                       )}
+                       <button
+                         onClick={() => setConfirmDeleteSlotId(slot.slotId)}
+                         className="inline-flex items-center gap-1 px-2 py-1 text-xs text-red-600 hover:bg-red-50 rounded"
+                       >
+                         <Trash2 className="h-3.5 w-3.5" /> Delete
+                       </button>
+                     </div>
                    </td>
                    <td className="px-5 py-3 text-center">
                      {slot.student?.userId != null && resultByUserId.has(Number(slot.student.userId)) ? (
@@ -396,6 +511,133 @@ export default function StudentAllocationsPage() {
               ))}
             </tbody>
           </table>
+        </div>
+      )}
+
+      {/* Time Extension Dialog */}
+      {extensionDialog && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
+          <div className="w-full max-w-md rounded-xl bg-white p-6 shadow-xl">
+            <h3 className="text-lg font-semibold mb-1">Grant Time Extension</h3>
+            <p className="text-sm text-gray-500 mb-4">
+              {extensionDialog.type === 'student'
+                ? `Extend time for ${extensionDialog.studentName}`
+                : 'Extend time for all active students in a slot'}
+            </p>
+
+            {extensionDialog.type === 'slot' && (
+              <div className="mb-4">
+                <label className="block text-sm font-medium text-gray-700 mb-1">Select Time Window</label>
+                <select
+                  value={extensionDialog.slotWindow || ''}
+                  onChange={(e) => setExtensionDialog(prev => ({ ...prev, slotWindow: e.target.value || null }))}
+                  className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm"
+                >
+                  <option value="">Choose a time window to extend...</option>
+                  {Array.from(new Set(slots.map(s => s.slotTime).filter(Boolean))).map((timeWindow) => {
+                    const count = slots.filter(s => s.slotTime === timeWindow && ['BOOKED', 'CONFIRMED', 'IN_PROGRESS'].includes(s.status)).length;
+                    return (
+                      <option key={timeWindow} value={timeWindow}>
+                        {timeWindow} ({count} active student{count !== 1 ? 's' : ''})
+                      </option>
+                    );
+                  })}
+                </select>
+                {extensionDialog.slotWindow && (
+                  <p className="text-xs text-gray-500 mt-1">
+                    This will extend all active students booked in this time window.
+                  </p>
+                )}
+              </div>
+            )}
+
+            <div className="mb-4">
+              <label className="block text-sm font-medium text-gray-700 mb-1">Extension (minutes) *</label>
+              <input
+                type="number"
+                min="1"
+                max="480"
+                value={extensionForm.minutes}
+                onChange={(e) => setExtensionForm(prev => ({ ...prev, minutes: e.target.value }))}
+                className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm"
+              />
+            </div>
+            <div className="mb-4">
+              <label className="block text-sm font-medium text-gray-700 mb-1">Reason</label>
+              <textarea
+                rows={2}
+                value={extensionForm.reason}
+                onChange={(e) => setExtensionForm(prev => ({ ...prev, reason: e.target.value }))}
+                className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm"
+                placeholder="e.g. Technical issues, power outage..."
+              />
+            </div>
+            <div className="flex justify-end gap-3">
+              <button
+                onClick={() => { setExtensionDialog(null); setExtensionForm({ minutes: 30, reason: '' }); }}
+                className="rounded-lg px-4 py-2 text-sm text-gray-600 hover:bg-gray-100"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={handleGrantExtension}
+                disabled={extensionMutation.isPending || (extensionDialog.type === 'slot' && !extensionDialog.slotId)}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
+              >
+                <Timer className="h-4 w-4" /> {extensionMutation.isPending ? 'Granting...' : 'Grant Extension'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Extension History Panel */}
+      {showExtensionHistory && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
+          <div className="w-full max-w-2xl max-h-[80vh] rounded-xl bg-white shadow-xl overflow-hidden flex flex-col">
+            <div className="flex items-center justify-between px-6 py-4 border-b border-gray-200">
+              <div className="flex items-center gap-2">
+                <History className="h-5 w-5 text-indigo-600" />
+                <h3 className="text-lg font-semibold">Time Extension History</h3>
+              </div>
+              <button
+                onClick={() => setShowExtensionHistory(null)}
+                className="text-gray-400 hover:text-gray-600"
+              >
+                ×
+              </button>
+            </div>
+            <div className="overflow-y-auto p-6">
+              {loadingExtensions ? (
+                <p className="text-sm text-gray-500 text-center py-8">Loading extensions...</p>
+              ) : extensionHistory.length === 0 ? (
+                <p className="text-sm text-gray-500 text-center py-8">No time extensions granted yet.</p>
+              ) : (
+                <div className="space-y-3">
+                  {extensionHistory.map((ext) => (
+                    <div key={ext.extensionId} className="border border-gray-200 rounded-lg p-4">
+                      <div className="flex items-center justify-between mb-2">
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 text-xs font-semibold rounded-full bg-indigo-50 text-indigo-700">
+                          <Timer className="h-3 w-3" /> +{ext.extensionMinutes} min
+                        </span>
+                        <span className={`inline-flex items-center px-2 py-0.5 text-xs font-semibold rounded-full ${ext.isLatest ? 'bg-green-50 text-green-700' : 'bg-gray-100 text-gray-500'}`}>
+                          {ext.isLatest ? 'Active' : 'Superseded'}
+                        </span>
+                      </div>
+                      <div className="text-xs text-gray-600 space-y-1">
+                        <p><span className="font-medium">Scope:</span> {ext.extensionScope || 'INDIVIDUAL'}</p>
+                        {ext.originalDeadline && <p><span className="font-medium">Original:</span> {new Date(ext.originalDeadline).toLocaleString()}</p>}
+                        {ext.newDeadline && <p><span className="font-medium">New deadline:</span> {new Date(ext.newDeadline).toLocaleString()}</p>}
+                        {ext.reason && <p><span className="font-medium">Reason:</span> {ext.reason}</p>}
+                        {ext.grantedBy && <p><span className="font-medium">Granted by:</span> {ext.grantedBy}</p>}
+                        {ext.grantedAt && <p><span className="font-medium">At:</span> {new Date(ext.grantedAt).toLocaleString()}</p>}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
         </div>
       )}
 

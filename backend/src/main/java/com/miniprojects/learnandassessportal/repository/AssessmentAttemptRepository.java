@@ -40,4 +40,10 @@ public interface AssessmentAttemptRepository extends JpaRepository<AssessmentAtt
 
     long countByAssessment_AssessmentIdAndStudent_UserIdAndStatusIn(
             Long assessmentId, Integer userId, Collection<AssessmentAttempt.AttemptStatus> statuses);
+
+    /** All active (non-terminal) attempts for a specific slot — used by slot-level time extension. */
+    List<AssessmentAttempt> findBySlot_SlotIdAndStatusIn(Long slotId, Collection<AssessmentAttempt.AttemptStatus> statuses);
+
+    /** All attempts for a specific slot (any status) — used for listing and audit. */
+    List<AssessmentAttempt> findBySlot_SlotIdOrderByAttemptNumberDesc(Long slotId);
 }

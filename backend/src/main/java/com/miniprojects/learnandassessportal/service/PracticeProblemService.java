@@ -2,6 +2,7 @@ package com.miniprojects.learnandassessportal.service;
 
 import com.miniprojects.learnandassessportal.model.PracticeProblem;
 import com.miniprojects.learnandassessportal.repository.PracticeProblemRepository;
+import com.miniprojects.learnandassessportal.repository.PracticeSubmissionRepository;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -15,9 +16,12 @@ import java.util.Set;
 @Service
 public class PracticeProblemService {
     private final PracticeProblemRepository practiceProblemRepository;
+    private final PracticeSubmissionRepository practiceSubmissionRepository;
 
-    public PracticeProblemService(PracticeProblemRepository practiceProblemRepository) {
+    public PracticeProblemService(PracticeProblemRepository practiceProblemRepository,
+                                  PracticeSubmissionRepository practiceSubmissionRepository) {
         this.practiceProblemRepository = practiceProblemRepository;
+        this.practiceSubmissionRepository = practiceSubmissionRepository;
     }
 
     // ── Standalone (global) endpoints ────────────────────────────────────────
@@ -65,10 +69,12 @@ public class PracticeProblemService {
         return practiceProblemRepository.save(existing);
     }
 
+    @Transactional
     public void deleteProblem(Long problemId) {
         if (!practiceProblemRepository.existsById(problemId)) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Problem not found");
         }
+        practiceSubmissionRepository.deleteByProblem_ProblemId(problemId);
         practiceProblemRepository.deleteById(problemId);
     }
 
@@ -84,6 +90,7 @@ public class PracticeProblemService {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "No matching problems found");
         }
 
+        practiceSubmissionRepository.deleteByProblem_ProblemIdIn(uniqueIds);
         practiceProblemRepository.deleteAllByProblemIdIn(uniqueIds);
         return (int) foundCount;
     }

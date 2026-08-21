@@ -583,44 +583,56 @@ public class AssessmentController {
     // ─── Time Extension (Instructor/Admin) ────────────────────────
 
     @PostMapping("/{assessmentId}/time-extension")
-    public ResponseEntity<TimeExtensionResponse> grantTimeExtension(
+    public ResponseEntity<?> grantTimeExtension(
             @PathVariable Long assessmentId,
             @RequestBody TimeExtensionRequest request,
             @AuthenticationPrincipal UserDetails userDetails) {
         if (userDetails == null) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
         }
+        // Slot-level extension: extend all active attempts in the given slot
+        if (request.getSlotId() != null) {
+            var extensions = assessmentService.grantSlotTimeExtension(
+                    assessmentId, request.getSlotId(), request.getExtensionMinutes(), request.getReason(), userDetails.getUsername());
+            return ResponseEntity.ok(extensions.stream().map(this::toExtensionResponse).toList());
+        }
+        // Individual extension
         Integer resolvedUserId = request.getUserId() != null ? request.getUserId() : resolveStudentId(userDetails, null);
         TimeExtension extension = assessmentService.grantTimeExtension(
                 assessmentId, resolvedUserId, request.getExtensionMinutes(), request.getReason(), userDetails.getUsername());
-        TimeExtensionResponse response = new TimeExtensionResponse(
-                extension.getExtensionId(),
-                extension.getAttempt().getAttemptId(),
-                extension.getOriginalDeadline(),
-                extension.getExtensionMinutes(),
-                extension.getNewDeadline(),
-                extension.getReason(),
-                extension.getGrantedBy(),
-                extension.getGrantedAt(),
-                extension.getIsLatest());
-        return ResponseEntity.ok(response);
+        return ResponseEntity.ok(toExtensionResponse(extension));
     }
 
     @GetMapping("/{assessmentId}/time-extensions")
     public ResponseEntity<java.util.List<TimeExtensionResponse>> getTimeExtensions(
             @PathVariable Long assessmentId,
-            @RequestParam Integer userId,
+            @RequestParam(required = false) Integer userId,
+            @RequestParam(required = false) Long slotId,
             @AuthenticationPrincipal UserDetails userDetails) {
         if (userDetails == null) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
         }
+        // Slot-level extension history
+        if (slotId != null) {
+            User caller = userRepository.findByEmail(userDetails.getUsername()).orElseThrow();
+            if (caller.getRole() != User.Role.INSTRUCTOR && caller.getRole() != User.Role.ADMIN) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Only instructors/admins can view slot extension history");
+            }
+            var extensions = assessmentService.getSlotTimeExtensions(slotId);
+            return ResponseEntity.ok(extensions.stream().map(this::toExtensionResponse).toList());
+        }
+        // Individual extension history
         // Instructor/admin can view any student's extensions; students can only view their own
         User caller = userRepository.findByEmail(userDetails.getUsername()).orElseThrow();
         Integer resolvedUserId = (caller.getRole() == User.Role.INSTRUCTOR || caller.getRole() == User.Role.ADMIN)
                 ? userId
                 : resolveStudentId(userDetails, userId);
         var extensions = assessmentService.getTimeExtensions(assessmentId, resolvedUserId);
-        return ResponseEntity.ok(extensions.stream().map(e -> new TimeExtensionResponse(
+        return ResponseEntity.ok(extensions.stream().map(this::toExtensionResponse).toList());
+    }
+
+    private TimeExtensionResponse toExtensionResponse(TimeExtension e) {
+        return new TimeExtensionResponse(
                 e.getExtensionId(),
                 e.getAttempt().getAttemptId(),
                 e.getOriginalDeadline(),
@@ -629,7 +641,9 @@ public class AssessmentController {
                 e.getReason(),
                 e.getGrantedBy(),
                 e.getGrantedAt(),
-                e.getIsLatest())).toList());
+                e.getIsLatest(),
+                e.getExtensionScope() != null ? e.getExtensionScope().name() : "INDIVIDUAL",
+                e.getSlot() != null ? e.getSlot().getSlotId() : null);
     }
 
     // ─── Results ──────────────────────────────────────────────────

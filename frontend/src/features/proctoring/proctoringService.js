@@ -168,7 +168,7 @@ export const warnStudent = async (sessionId, message) => {
     `/proctoring/sessions/${sessionId}/warn`,
     null,
     {
-      params: { message },
+      params: { message: message || 'Warning from faculty' },
     },
   );
   return response.data;

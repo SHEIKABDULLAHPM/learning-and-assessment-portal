@@ -40,6 +40,8 @@ public class AdminController {
     private final AssessmentCategoryRepository categoryRepository;
     private final AssessmentTypeRepository typeRepository;
     private final InstructorTypeAssignmentRepository instructorTypeAssignmentRepository;
+    private final PracticeSubmissionRepository practiceSubmissionRepository;
+    private final LessonProgressRepository lessonProgressRepository;
     private final PasswordEncoder passwordEncoder;
 
 
@@ -130,6 +132,8 @@ public class AdminController {
         }
         refreshTokenRepository.deleteByUser_UserId(userId);
         quizAttemptRepository.deleteByStudent_UserId(userId);
+        lessonProgressRepository.deleteByStudent_UserId(userId);
+        practiceSubmissionRepository.deleteByUser_UserId(userId);
         courseEnrollmentRepository.deleteByStudent_UserId(userId);
         assessmentSubmissionRepository.deleteByStudent_UserId(userId);
         assessmentResultRepository.deleteByStudent_UserId(userId);

@@ -19,4 +19,6 @@ public class TimeExtensionResponse {
     private String grantedBy;
     private LocalDateTime grantedAt;
     private Boolean isLatest;
+    private String extensionScope;
+    private Long slotId;
 }

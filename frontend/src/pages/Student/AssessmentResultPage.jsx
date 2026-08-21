@@ -9,7 +9,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../../hooks/useAuth';
 import {
-  getAssessment, getAssessmentResult, requestCodeReview, DIFFICULTY_BADGE
+  getAssessment, getAssessmentResult, requestCodeReview, getTimeExtensions, DIFFICULTY_BADGE
 } from '../../features/assessment/assessmentService';
 import { releaseAllMediaStreams } from '../../features/proctoring/mediaSessionManager';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
@@ -46,6 +46,13 @@ export default function AssessmentResultPage() {
   const { user } = useAuth();
   const queryClient = useQueryClient();
   const [comment, setComment] = useState('');
+
+  // Time extension history for this student
+  const { data: timeExtensions = [] } = useQuery({
+    queryKey: ['time-extensions', assessmentId, user?.userId],
+    queryFn: () => getTimeExtensions(assessmentId, { userId: user?.userId }),
+    enabled: !!assessmentId && !!user?.userId,
+  });
 
   const { data: result, isLoading, isError, error } = useQuery({
     queryKey: ['assessment-result', assessmentId, user?.userId],
@@ -157,6 +164,11 @@ export default function AssessmentResultPage() {
       label: 'Pass Marks',
       value: result.passMarks != null ? `${result.passMarks}%` : '—',
     },
+    ...(timeExtensions.length > 0 ? [{
+      icon: Timer,
+      label: 'Time Extension',
+      value: `+${timeExtensions.reduce((sum, e) => sum + (e.extensionMinutes || 0), 0)} min`,
+    }] : []),
   ];
 
   return (

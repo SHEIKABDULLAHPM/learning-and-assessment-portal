@@ -20,4 +20,7 @@ public class TimeExtensionRequest {
 
     // Optional: specify the student if granting on behalf of another (admin/instructor)
     private Integer userId;
+
+    // Optional: for slot-level extension, the slot ID to extend all active attempts in
+    private Long slotId;
 }

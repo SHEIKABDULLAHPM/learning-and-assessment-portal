@@ -402,6 +402,8 @@ public class AssessmentService {
     public void deleteAssessment(Long assessmentId, String instructorEmail) {
         this.authorizationPolicyService.assertAssessmentOwner(assessmentId, instructorEmail);
         Assessment assessment = this.getAssessmentById(assessmentId);
+        this.timeExtensionRepository.deleteBySlot_Assessment_AssessmentId(assessmentId);
+        this.timeExtensionRepository.deleteByAttempt_Assessment_AssessmentId(assessmentId);
         this.proctoringViolationRepository.deleteBySession_Assessment_AssessmentId(assessmentId);
         this.proctoringSessionRepository.deleteByAssessment_AssessmentId(assessmentId);
         this.submissionRepository.deleteByAssessment_AssessmentId(assessmentId);
@@ -1742,6 +1744,169 @@ public class AssessmentService {
     }
 
     /**
+     * Grants a time extension to ALL eligible active attempts within a specific
+     * time slot. Each affected student's effective deadline is extended and a
+     * per-attempt audit record is created. The original assessment duration and
+     * slot configuration are NOT modified.
+     *
+     * @param assessmentId the assessment ID
+     * @param slotId the slot to extend (all active attempts in this slot)
+     * @param extensionMinutes the number of minutes to extend (must be > 0)
+     * @param reason the instructor/admin reason for the extension
+     * @param grantedBy the email of the instructor/admin granting the extension
+     * @return list of created TimeExtension records (one per affected attempt)
+     */
+    @Transactional
+    public List<TimeExtension> grantSlotTimeExtension(Long assessmentId, Long slotId,
+                                                      Integer extensionMinutes, String reason, String grantedBy) {
+        // Validate inputs
+        if (extensionMinutes == null || extensionMinutes <= 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Extension minutes must be greater than 0");
+        }
+        if (reason == null || reason.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Reason is required for time extension");
+        }
+        if (grantedBy == null || grantedBy.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Granted by (instructor/admin email) is required");
+        }
+
+        // Verify the grantor is an instructor or admin
+        User grantor = this.authorizationPolicyService.requireUser(grantedBy);
+        this.authorizationPolicyService.assertInstructorOrAdmin(grantor);
+
+        // Verify the grantor has access to this assessment
+        this.authorizationPolicyService.assertAssessmentOwner(assessmentId, grantedBy);
+
+        // Verify the slot exists and belongs to this assessment
+        AssessmentSlot slot = this.slotRepository.findById(slotId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Slot not found"));
+        if (!slot.getAssessment().getAssessmentId().equals(assessmentId)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Slot does not belong to this assessment");
+        }
+
+        // Find all active (non-terminal) attempts in this slot
+        List<AssessmentAttempt.AttemptStatus> activeAttemptStatuses = List.of(
+                AssessmentAttempt.AttemptStatus.CREATED,
+                AssessmentAttempt.AttemptStatus.ELIGIBLE,
+                AssessmentAttempt.AttemptStatus.STARTED,
+                AssessmentAttempt.AttemptStatus.IN_PROGRESS);
+        List<AssessmentAttempt> activeAttempts = this.attemptRepository
+                .findBySlot_SlotIdAndStatusIn(slotId, activeAttemptStatuses);
+
+        if (activeAttempts.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "No active attempts found in this slot to extend");
+        }
+
+        List<TimeExtension> createdExtensions = new ArrayList<>();
+
+        for (AssessmentAttempt attempt : activeAttempts) {
+            // Determine the current effective deadline
+            LocalDateTime currentDeadline = attempt.getEffectiveDeadlineAt() != null
+                    ? attempt.getEffectiveDeadlineAt()
+                    : attempt.getDeadlineAt();
+            if (currentDeadline == null) {
+                continue; // Skip attempts with no deadline set
+            }
+
+            // Calculate new deadline
+            LocalDateTime newDeadline = currentDeadline.plusMinutes(extensionMinutes);
+
+            // Mark previous latest extension as no longer latest
+            List<TimeExtension> existingExtensions = this.timeExtensionRepository
+                    .findByAttempt_AttemptIdOrderByGrantedAtDesc(attempt.getAttemptId());
+            if (!existingExtensions.isEmpty()) {
+                TimeExtension latest = existingExtensions.get(0);
+                if (latest.getIsLatest() != null && latest.getIsLatest()) {
+                    latest.setIsLatest(false);
+                    this.timeExtensionRepository.save(latest);
+                }
+            }
+
+            // Create the extension record with SLOT scope
+            TimeExtension extension = TimeExtension.builder()
+                    .attempt(attempt)
+                    .originalDeadline(currentDeadline)
+                    .extensionMinutes(extensionMinutes)
+                    .newDeadline(newDeadline)
+                    .reason(reason)
+                    .grantedBy(grantedBy)
+                    .grantedAt(LocalDateTime.now())
+                    .isLatest(true)
+                    .extensionScope(TimeExtension.ExtensionScope.SLOT)
+                    .slot(slot)
+                    .build();
+            extension = this.timeExtensionRepository.save(extension);
+            createdExtensions.add(extension);
+
+            // Update attempt with new effective deadline
+            int previousTotal = attempt.getTotalExtensionMinutes() != null ? attempt.getTotalExtensionMinutes() : 0;
+            int totalExt = previousTotal + extensionMinutes;
+            attempt.setEffectiveDeadlineAt(newDeadline);
+            attempt.setTotalExtensionMinutes(totalExt);
+            this.attemptRepository.save(attempt);
+
+            // Push real-time update to the student's active proctoring session
+            try {
+                List<ProctoringSession.SessionStatus> activeSessionStatuses = List.of(
+                        ProctoringSession.SessionStatus.PENDING_APPROVAL,
+                        ProctoringSession.SessionStatus.APPROVED,
+                        ProctoringSession.SessionStatus.IN_PROGRESS,
+                        ProctoringSession.SessionStatus.RECONNECTED);
+                this.proctoringSessionRepository
+                        .findByAssessment_AssessmentIdAndStudent_UserIdAndStatusIn(
+                                assessmentId, attempt.getStudent().getUserId(), activeSessionStatuses)
+                        .ifPresent(session -> {
+                            long remainingMinutes = java.time.Duration.between(
+                                    LocalDateTime.now(), newDeadline).toMinutes();
+                            Map<String, Object> payload = new java.util.HashMap<>();
+                            payload.put("event", "TIME_EXTENSION_GRANTED");
+                            payload.put("eventType", "TIME_EXTENSION_GRANTED");
+                            payload.put("sessionId", session.getSessionId());
+                            payload.put("assessmentId", assessmentId);
+                            payload.put("remainingMinutes", Math.max(0, remainingMinutes));
+                            payload.put("extensionMinutes", extensionMinutes);
+                            payload.put("newDeadline", newDeadline.toString());
+                            payload.put("totalExtensionMinutes", totalExt);
+                            payload.put("scope", "SLOT");
+                            this.messagingTemplate.convertAndSend(
+                                    "/topic/proctoring/session/" + session.getSessionId() + "/status",
+                                    payload);
+                        });
+            } catch (Exception ex) {
+                log.warn("Failed to push slot extension to student session {}: {}",
+                        attempt.getStudent().getUserId(), ex.getMessage());
+            }
+        }
+
+        // Audit log for the slot-level extension
+        this.auditLogService.logEvent(
+                grantedBy,
+                grantor.getRole().name(),
+                "TIME_EXTENSION",
+                String.valueOf(slotId),
+                "SLOT_TIME_EXTENSION_GRANTED",
+                Map.of("scope", "SLOT", "slotId", slotId, "affectedAttempts", createdExtensions.size()),
+                Map.of("extensionMinutes", extensionMinutes, "newDeadline", "varies per student"),
+                null,
+                null,
+                "Slot-level time extension granted: " + reason);
+
+        return createdExtensions;
+    }
+
+    /**
+     * Retrieves all time extensions for a specific time slot.
+     *
+     * @param slotId the slot ID
+     * @return list of time extensions ordered by grant date (newest first)
+     */
+    @Transactional(readOnly = true)
+    public List<TimeExtension> getSlotTimeExtensions(Long slotId) {
+        return this.timeExtensionRepository.findBySlot_SlotIdOrderByGrantedAtDesc(slotId);
+    }
+
+    /**
      * Auto-expires this student's bookings whose exam window has ended without a
      * finished attempt (no-show). The booking is closed as EXPIRED (locked) — or
      * COMPLETED when a result already exists — so it can never be started and is
@@ -1951,8 +2116,15 @@ public class AssessmentService {
         Integer studentId = slot.getStudent().getUserId();
         AssessmentSlot.SlotStatus statusBeforeDelete = slot.getStatus();
         if (ACTIVE_SLOT_STATUSES.contains((Object)statusBeforeDelete)) {
-            this.proctoringService.syncActiveSessionToSlotStatus(assessmentId, studentId, AssessmentSlot.SlotStatus.CANCELLED);
+            try {
+                this.proctoringService.syncActiveSessionToSlotStatus(assessmentId, studentId, AssessmentSlot.SlotStatus.CANCELLED);
+            } catch (Exception ex) {
+                // Best-effort proctoring teardown — never block slot deletion
+                org.slf4j.LoggerFactory.getLogger(AssessmentService.class)
+                    .warn("Failed to sync proctoring session for slot {} deletion: {}", slotId, ex.getMessage());
+            }
         }
+        this.timeExtensionRepository.deleteBySlot_SlotId(slotId);
         this.proctoringViolationRepository.deleteBySession_Assessment_AssessmentIdAndSession_Student_UserId(assessmentId, studentId);
         this.proctoringSessionRepository.deleteByAssessment_AssessmentIdAndStudent_UserId(assessmentId, studentId);
         this.submissionRepository.deleteByAssessment_AssessmentIdAndStudent_UserId(assessmentId, studentId);
@@ -1989,13 +2161,21 @@ public class AssessmentService {
         }
         for (Map.Entry<Integer, AssessmentSlot.SlotStatus> entry : studentStatusBefore.entrySet()) {
             if (ACTIVE_SLOT_STATUSES.contains((Object)entry.getValue())) {
-                this.proctoringService.syncActiveSessionToSlotStatus(assessmentId, entry.getKey(), AssessmentSlot.SlotStatus.CANCELLED);
+                try {
+                    this.proctoringService.syncActiveSessionToSlotStatus(assessmentId, entry.getKey(), AssessmentSlot.SlotStatus.CANCELLED);
+                } catch (Exception ex) {
+                    org.slf4j.LoggerFactory.getLogger(AssessmentService.class)
+                        .warn("Failed to sync proctoring session for student {} during slot cleanup: {}", entry.getKey(), ex.getMessage());
+                }
             }
+            this.timeExtensionRepository.deleteByAttempt_Assessment_AssessmentIdAndAttempt_Student_UserId(assessmentId, entry.getKey());
             this.proctoringViolationRepository.deleteBySession_Assessment_AssessmentIdAndSession_Student_UserId(assessmentId, entry.getKey());
             this.proctoringSessionRepository.deleteByAssessment_AssessmentIdAndStudent_UserId(assessmentId, entry.getKey());
             this.submissionRepository.deleteByAssessment_AssessmentIdAndStudent_UserId(assessmentId, entry.getKey());
             this.resultRepository.deleteByAssessment_AssessmentIdAndStudent_UserId(assessmentId, entry.getKey());
         }
+        this.timeExtensionRepository.deleteBySlot_Assessment_AssessmentId(assessmentId);
+        this.timeExtensionRepository.deleteByAttempt_Assessment_AssessmentId(assessmentId);
         this.slotRepository.deleteAll(slots);
         Assessment assessment = this.getAssessmentById(assessmentId);
         assessment.setBookedSlots(0);

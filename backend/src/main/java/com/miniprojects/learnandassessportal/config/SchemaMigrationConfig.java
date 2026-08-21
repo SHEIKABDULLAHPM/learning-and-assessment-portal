@@ -229,11 +229,19 @@ public class SchemaMigrationConfig {
                     "granted_by VARCHAR(255) NOT NULL, " +
                     "granted_at DATETIME NOT NULL, " +
                     "is_latest TINYINT(1) NOT NULL DEFAULT 1, " +
+                    "extension_scope VARCHAR(20) NOT NULL DEFAULT 'INDIVIDUAL', " +
+                    "slot_id BIGINT NULL, " +
                     "PRIMARY KEY (extension_id), " +
                     "KEY idx_time_ext_attempt (attempt_id), " +
+                    "KEY idx_time_ext_slot (slot_id), " +
                     "CONSTRAINT fk_time_ext_attempt FOREIGN KEY (attempt_id) " +
-                    "  REFERENCES assessment_attempts (attempt_id) ON DELETE CASCADE" +
+                    "  REFERENCES assessment_attempts (attempt_id) ON DELETE CASCADE, " +
+                    "CONSTRAINT fk_time_ext_slot FOREIGN KEY (slot_id) " +
+                    "  REFERENCES assessment_slots (slot_id) ON DELETE SET NULL" +
                     ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+                // Ensure extension_scope column exists on pre-existing time_extensions tables
+                ensureColumn(jdbcTemplate, "time_extensions", "extension_scope", "VARCHAR(20) NOT NULL DEFAULT 'INDIVIDUAL'");
+                ensureColumn(jdbcTemplate, "time_extensions", "slot_id", "BIGINT NULL");
 
                 // Attempt-scoped artifacts so a reattempt never mixes data from prior tries.
                 ensureColumn(jdbcTemplate, "assessment_submissions", "attempt_id", "BIGINT NULL");
