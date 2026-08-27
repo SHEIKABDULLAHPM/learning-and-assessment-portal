@@ -67,7 +67,7 @@ The Learning and Assessment Portal provides an all-in-one solution:
 | Feature | Description |
 |---|---|
 | **Course Management** | Admin creates courses; Instructors manage content (modules, lessons, quizzes) |
-| **Assessments (Coding / MCQ / Linux)** | Admin creates assessments; Instructors manage questions (coding problems, MCQs, Linux tasks), slots, grading, and proctoring policy |
+| **Assessments (Coding / MCQ / Linux)** | Admin or Instructors create assessments; Instructors manage questions (coding problems, MCQs, Linux tasks), slots, grading, and proctoring policy for their assigned assessments |
 | **AI Proctoring** | Real-time face verification, object detection, head pose tracking, audio analysis |
 | **Live Monitoring** | Instructor dashboard shows active sessions, violations, and student actions |
 | **Secure Exam Environment** | Fullscreen enforcement, keyboard blocking, tab-switch detection, copy-paste prevention |
@@ -194,7 +194,7 @@ flowchart TB
 - Manage assessment settings, questions, slots, and proctoring policy **only for assessments assigned to them**
 - View student results and review code submissions
 - Monitor live proctoring sessions and take actions (warn, terminate, override, allow rejoin)
-- **Cannot** create new courses or assessments — this is Admin-only
+- **Cannot** create new courses — this is Admin-only; **can** create assessments for their assigned courses
 - Manage coding profiles (LeetCode, GitHub, LinkedIn) and personal profile settings
 
 ### Student
@@ -380,7 +380,7 @@ flowchart TB
         I2 --> I3["Add Modules & Lessons<br/>(Video/PDF/Text)"]
         I3 --> I4[Create Quizzes with MCQs]
         I4 --> I5[View Assigned Assessments]
-        I5 --> I6[Add Coding Questions & Test Cases]
+        I5 --> I6[Add Questions - coding, MCQ, or Linux tasks]
         I6 --> I7[Create Exam Slots]
         I7 --> I8[Configure Proctoring Policy]
         I8 --> I9[Live Monitor Exam Sessions]
@@ -458,7 +458,7 @@ flowchart TD
 
     Phase1 --> Phase2[Phase 2: Content Creation]
     Phase2 --> P2A[Instructor: Adds Modules/Lessons/Quizzes]
-    P2A --> P2B[Instructor: Adds Coding Questions & Test Cases]
+    P2A --> P2B[Instructor: Adds Questions - coding, MCQ, or Linux tasks]
     P2B --> P2C[Instructor: Creates Exam Slots & Sets Proctoring Policy]
 
     Phase2 --> Phase3[Phase 3: Student Learning]
@@ -1022,7 +1022,7 @@ flowchart TD
 | Proctoring state | Custom hook (useProctoring) | Camera stream, face capture/quality analysis, violations |
 | Exam security | Custom hook (useSecureExam) | Fullscreen, keyboard blocking, tab switch |
 | Real-time | STOMP WebSocket (useWebSocket) | Proctoring events, violation alerts |
-| Execution status | Custom hook (useExecutionStatus) | Live execution-job status via `/topic/execution/*` WebSocket topics with an HTTP polling fallback (`getExecutionStatus`) when WS is unavailable |
+| Execution status | Custom hook (useExecutionStatus) | Live execution-job status via `/topic/execution/*` WebSocket topics with an HTTP polling fallback (`getExecutionStatus`) when WS is unavailable — **infrastructure only**; not yet consumed by any page or component |
 
 ### Routing
 
@@ -1637,7 +1637,6 @@ docker compose down -v
 
 **Solution**:
 - Model warmup in `ProctoringAnalyzer.warmup()` called at application startup with a dummy frame
-- Model warmup in `ProctoringAnalyzer.warmup()` called at application startup with a dummy frame
 - Pre-downloaded weights included in the Docker image at `/app/models/.deepface/weights/facenet_weights.h5`
 - `DEEPFACE_HOME` environment variable points to `/app/models` to use pre-downloaded weights
 - Minimum weight file size check (`DEEPFACE_MIN_WEIGHT_BYTES`) to validate weight file integrity
@@ -1723,7 +1722,7 @@ docker compose down -v
 
 10. **Instructor Rejoin Feature**: Instructors can selectively unblock terminated sessions for rejoin, with intelligent blocking for critical violations (tab switches, fullscreen exits, AI violations) vs. permissive rejoin for soft terminations.
 
-11. **Docker-first Deployment**: All four services (frontend, backend, database, AI engine) run in containers with health checks, dependency ordering, and zero-configuration networking.
+11. **Docker-first Deployment**: All eight services (frontend, backend, MySQL, AI engine, Judge0 server, Judge0 workers, Judge0 DB, Judge0 Redis) plus per-student Linux exam environments run in containers with health checks, dependency ordering, and zero-configuration networking.
 
 ---
 
