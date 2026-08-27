@@ -5,8 +5,11 @@ import com.miniprojects.learnandassessportal.model.*;
 import com.miniprojects.learnandassessportal.repository.UserRepository;
 import com.miniprojects.learnandassessportal.repository.AssessmentCategoryRepository;
 import com.miniprojects.learnandassessportal.repository.AssessmentTypeRepository;
+import com.miniprojects.learnandassessportal.repository.ExecutionJobRepository;
 import com.miniprojects.learnandassessportal.service.AssessmentService;
 import com.miniprojects.learnandassessportal.service.AssessmentQuestionUploadService;
+import com.miniprojects.learnandassessportal.service.ExecutionSchedulerService;
+import com.miniprojects.learnandassessportal.service.ExecutionPoolManager;
 import com.miniprojects.learnandassessportal.service.LinuxEnvironmentService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpHeaders;
@@ -47,6 +50,15 @@ public class AssessmentController {
 
     @Autowired
     private com.miniprojects.learnandassessportal.repository.InstructorTypeAssignmentRepository instructorTypeAssignmentRepository;
+
+    @Autowired
+    private ExecutionSchedulerService executionSchedulerService;
+
+    @Autowired
+    private ExecutionPoolManager executionPoolManager;
+
+    @Autowired
+    private ExecutionJobRepository executionJobRepository;
 
     // ─── Assessment Category & Type (Instructor-accessible reads) ───
 
@@ -484,6 +496,134 @@ public class AssessmentController {
             @AuthenticationPrincipal UserDetails userDetails) {
         request.setUserId(resolveStudentId(userDetails, request.getUserId()));
         return ResponseEntity.ok(assessmentService.submitCode(request));
+    }
+
+    // ─── Execution Job Status (Student/Instructor) ────────────────
+
+    /**
+     * Get the execution job status for a specific question in the current attempt.
+     * Returns the latest execution job with real-time status updates.
+     */
+    @GetMapping("/{assessmentId}/execution-status")
+    public ResponseEntity<Map<String, Object>> getExecutionStatus(
+            @PathVariable Long assessmentId,
+            @RequestParam(required = false) Long jobId,
+            @RequestParam(required = false) Long attemptId,
+            @RequestParam(required = false) Long questionId,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        if (userDetails == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        }
+        User user = userRepository.findByEmail(userDetails.getUsername())
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "User not found"));
+
+        ExecutionJob job = null;
+        if (jobId != null) {
+            job = executionJobRepository.findById(jobId).orElse(null);
+        } else if (attemptId != null && questionId != null) {
+            job = executionJobRepository
+                    .findTopByAttempt_AttemptIdAndQuestion_QuestionIdAndIsFinalSubmissionTrueOrderByCreatedAtDesc(
+                            attemptId, questionId)
+                    .orElse(null);
+        }
+
+        if (job == null) {
+            return ResponseEntity.ok(Map.of("status", "NO_JOB", "jobId", null));
+        }
+
+        // Security: students can only see their own jobs
+        if (user.getRole() == User.Role.STUDENT && !job.getStudent().getUserId().equals(user.getUserId())) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Cannot view another student's execution jobs");
+        }
+
+        java.util.LinkedHashMap<String, Object> result = new java.util.LinkedHashMap<>();
+        result.put("jobId", job.getJobId());
+        result.put("status", job.getStatus().name());
+        result.put("resultStatus", job.getResultStatus() != null ? job.getResultStatus().name() : null);
+        result.put("errorCategory", job.getErrorCategory() != null ? job.getErrorCategory().name() : null);
+        result.put("pool", job.getExecutionPool() != null ? job.getExecutionPool().name() : null);
+        result.put("output", job.getOutput());
+        result.put("error", job.getError());
+        result.put("cpuTime", job.getCpuTime());
+        result.put("memory", job.getMemory());
+        result.put("retryCount", job.getRetryCount());
+        result.put("createdAt", job.getCreatedAt());
+        result.put("startedAt", job.getStartedAt());
+        result.put("completedAt", job.getCompletedAt());
+        return ResponseEntity.ok(result);
+    }
+
+    /**
+     * Get all execution jobs for a specific assessment and attempt.
+     */
+    @GetMapping("/{assessmentId}/execution-jobs")
+    public ResponseEntity<List<ExecutionJob>> getExecutionJobs(
+            @PathVariable Long assessmentId,
+            @RequestParam(required = false) Long attemptId,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        if (userDetails == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        }
+        User user = userRepository.findByEmail(userDetails.getUsername())
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "User not found"));
+        if (attemptId != null) {
+            List<ExecutionJob> jobs = executionJobRepository.findByAttempt_AttemptIdOrderByCreatedAtDesc(attemptId);
+            // Students can only see their own execution jobs
+            if (user.getRole() == User.Role.STUDENT) {
+                jobs = jobs.stream()
+                        .filter(j -> j.getStudent() != null && j.getStudent().getUserId().equals(user.getUserId()))
+                        .toList();
+            }
+            return ResponseEntity.ok(jobs);
+        }
+        return ResponseEntity.ok(List.of());
+    }
+
+    /**
+     * Get execution pool status (for instructors/admins monitoring capacity).
+     */
+    @GetMapping("/pools/status")
+    public ResponseEntity<Map<String, Object>> getPoolStatus(
+            @AuthenticationPrincipal UserDetails userDetails) {
+        if (userDetails == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        }
+        return ResponseEntity.ok(executionPoolManager.getPoolStatus());
+    }
+
+    /**
+     * Comprehensive execution system status for admin monitoring.
+     * Shows pool utilization, queue depth, error rates, and worker health.
+     */
+    @GetMapping("/execution/system-status")
+    public ResponseEntity<Map<String, Object>> getExecutionSystemStatus(
+            @AuthenticationPrincipal UserDetails userDetails) {
+        if (userDetails == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        }
+        User user = userRepository.findByEmail(userDetails.getUsername())
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "User not found"));
+        if (user.getRole() != User.Role.ADMIN && user.getRole() != User.Role.INSTRUCTOR) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Admin or instructor role required");
+        }
+        return ResponseEntity.ok(executionSchedulerService.getExecutionSystemStatus());
+    }
+
+    /**
+     * Worker health check: verifies each pool executor is responsive.
+     */
+    @GetMapping("/execution/worker-health")
+    public ResponseEntity<Map<String, Object>> getWorkerHealth(
+            @AuthenticationPrincipal UserDetails userDetails) {
+        if (userDetails == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        }
+        User user = userRepository.findByEmail(userDetails.getUsername())
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "User not found"));
+        if (user.getRole() != User.Role.ADMIN) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Admin role required");
+        }
+        return ResponseEntity.ok(executionSchedulerService.getWorkerHealth());
     }
 
     /**

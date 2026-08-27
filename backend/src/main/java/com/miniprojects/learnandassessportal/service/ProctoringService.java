@@ -78,6 +78,7 @@ public class ProctoringService {
     private final ProctoringActionApprovalRepository actionApprovalRepository;
     private final AiCapacityService aiCapacityService;
     private final AssessmentAttemptRepository attemptRepository;
+    private final ExecutionSchedulerService executionSchedulerService;
 
     @Value("${proctoring.heartbeat-timeout-seconds:45}")
     private long heartbeatTimeoutSeconds;
@@ -2596,7 +2597,12 @@ session.setSessionTokenIssuedAt(null);
             return;
         }
 
-        if (currentViolations < maxViolationLimit) {
+        // CRITICAL violations terminate immediately regardless of count.
+        // HIGH violations require reaching the configured maxViolationLimit.
+        boolean hasCriticalSeverity = detectedViolations.stream()
+                .anyMatch(v -> "CRITICAL".equals(
+                        String.valueOf(v.getSeverity()).toUpperCase(Locale.ROOT)));
+        if (!hasCriticalSeverity && currentViolations < maxViolationLimit) {
             return;
         }
 
@@ -2681,7 +2687,43 @@ session.setSessionTokenIssuedAt(null);
         session = sessionRepository.save(session);
         frameCacheService.removeSession(session.getSessionId());
         releaseAiSession(session);
+
+        // Mark the associated attempt as TERMINATED so the student cannot restart
+        // it and the attempt is properly locked in the lifecycle. Only non-terminal
+        // attempts are updated — COMPLETED/INVALIDATED/ABANDONED/EXPIRED/TERMINATED
+        // attempts are immutable.
+        try {
+            AssessmentAttempt termAttempt = attemptRepository
+                    .findTopByAssessment_AssessmentIdAndStudent_UserIdOrderByAttemptNumberDesc(
+                            session.getAssessment().getAssessmentId(), session.getStudent().getUserId())
+                    .orElse(null);
+            if (termAttempt != null
+                    && termAttempt.getStatus() != AssessmentAttempt.AttemptStatus.TERMINATED
+                    && termAttempt.getStatus() != AssessmentAttempt.AttemptStatus.COMPLETED
+                    && termAttempt.getStatus() != AssessmentAttempt.AttemptStatus.INVALIDATED
+                    && termAttempt.getStatus() != AssessmentAttempt.AttemptStatus.ABANDONED
+                    && termAttempt.getStatus() != AssessmentAttempt.AttemptStatus.EXPIRED) {
+                termAttempt.setStatus(AssessmentAttempt.AttemptStatus.TERMINATED);
+                attemptRepository.save(termAttempt);
+            }
+        } catch (Exception ex) {
+            log.warn("Failed to mark attempt as TERMINATED for session {}: {}",
+                    session.getSessionId(), ex.getMessage());
+        }
+
         autoSubmitIfConfigured(session, normalizedReason);
+
+        // Cancel any active execution jobs for this student on this assessment
+        // to free up pool resources immediately (Section 15/19: Proctoring + Failure Recovery)
+        try {
+            Long assessmentId = session.getAssessment() != null ? session.getAssessment().getAssessmentId() : null;
+            Integer studentId = session.getStudent() != null ? session.getStudent().getUserId() : null;
+            if (assessmentId != null && studentId != null) {
+                executionSchedulerService.cancelJobsForStudentOnAssessment(assessmentId, studentId);
+            }
+        } catch (Exception ex) {
+            log.debug("Failed to cancel execution jobs on session termination: {}", ex.getMessage());
+        }
 
         Map<String, Object> terminationPayload = new HashMap<>();
         terminationPayload.put("event", "SESSION_TERMINATED");

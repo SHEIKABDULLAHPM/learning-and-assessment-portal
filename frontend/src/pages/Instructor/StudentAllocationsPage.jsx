@@ -1,13 +1,12 @@
 import { useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { Users, Calendar, MapPin, Clock, UserCheck, UserX, Trash2, Save, Plus, FileText, ExternalLink, Timer, History } from 'lucide-react';
+import { Users, Calendar, MapPin, Clock, Trash2, FileText, Timer, History } from 'lucide-react';
 import {
   getAssessmentSlots,
   updateAssessmentSlot,
   deleteAssessmentSlot,
   deleteAllAssessmentSlots,
-  createAssessmentSlot,
   getAssessmentResults,
   grantTimeExtension,
   getTimeExtensions,
@@ -28,11 +27,6 @@ export default function StudentAllocationsPage() {
   const [dateFilter, setDateFilter] = useState('');
   const [confirmDeleteSlotId, setConfirmDeleteSlotId] = useState(null);
   const [confirmDeleteAll, setConfirmDeleteAll] = useState(false);
-  const [newBooking, setNewBooking] = useState({
-    studentEmail: '',
-    slotDate: '',
-    slotIndex: '',
-  });
   const [extensionDialog, setExtensionDialog] = useState(null);
   const [extensionForm, setExtensionForm] = useState({ minutes: 30, reason: '' });
   const [showExtensionHistory, setShowExtensionHistory] = useState(null);
@@ -102,16 +96,6 @@ export default function StudentAllocationsPage() {
     onError: (err) => toast.error(err.response?.data?.message || 'Failed to delete all bookings'),
   });
 
-  const createMutation = useMutation({
-    mutationFn: (data) => createAssessmentSlot(assessmentId, data),
-    onSuccess: () => {
-      toast.success('Booking created');
-      setNewBooking({ studentEmail: '', slotDate: '', slotIndex: '' });
-      queryClient.invalidateQueries({ queryKey: ['assessment-slots', assessmentId] });
-    },
-    onError: (err) => toast.error(err.response?.data?.message || 'Failed to create booking'),
-  });
-
   // ── Time Extension Mutation ──
   const extensionMutation = useMutation({
     mutationFn: (data) => grantTimeExtension(assessmentId, data),
@@ -176,28 +160,6 @@ export default function StudentAllocationsPage() {
       toast.success(`Extended ${successCount} of ${activeSlotsInWindow.length} students`);
       queryClient.invalidateQueries({ queryKey: ['assessment-slots', assessmentId] });
     }
-  };
-
-  const dailySlots = useMemo(() => {
-    const startHour = assessment?.slotStartHour ?? 9;
-    return Array.from({ length: 12 }).map((_, idx) => {
-      const hour = startHour + idx;
-      const from = `${String(hour).padStart(2, '0')}:00`;
-      const to = `${String(hour + 1).padStart(2, '0')}:00`;
-      return { slotIndex: idx + 1, label: `${from} - ${to}` };
-    });
-  }, [assessment]);
-
-  const handleCreateBooking = () => {
-    if (!newBooking.studentEmail || !newBooking.slotDate || !newBooking.slotIndex) {
-      toast.error('Email, date and slot are required');
-      return;
-    }
-    createMutation.mutate({
-      studentEmail: newBooking.studentEmail,
-      slotDate: newBooking.slotDate,
-      slotIndex: Number(newBooking.slotIndex),
-    });
   };
 
   const slotStatusColors = {
@@ -299,42 +261,6 @@ export default function StudentAllocationsPage() {
         <div className="bg-white rounded-lg border border-gray-200 p-4 text-center">
           <p className="text-2xl font-bold text-gray-600">{slots.filter((s) => s.status === 'COMPLETED').length}</p>
           <p className="text-xs text-gray-500">Completed</p>
-        </div>
-      </div>
-
-      <div className="bg-white rounded-xl border border-gray-200 p-4 space-y-4">
-        <h3 className="text-sm font-semibold text-gray-800">Create Booking</h3>
-        <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
-          <input
-            type="email"
-            value={newBooking.studentEmail}
-            onChange={(e) => setNewBooking((prev) => ({ ...prev, studentEmail: e.target.value }))}
-            placeholder="Student email"
-            className="border border-gray-300 rounded-lg px-3 py-2 text-sm"
-          />
-          <input
-            type="date"
-            value={newBooking.slotDate}
-            onChange={(e) => setNewBooking((prev) => ({ ...prev, slotDate: e.target.value }))}
-            className="border border-gray-300 rounded-lg px-3 py-2 text-sm"
-          />
-          <select
-            value={newBooking.slotIndex}
-            onChange={(e) => setNewBooking((prev) => ({ ...prev, slotIndex: e.target.value }))}
-            className="border border-gray-300 rounded-lg px-3 py-2 text-sm"
-          >
-            <option value="">Select slot</option>
-            {dailySlots.map((slot) => (
-              <option key={slot.slotIndex} value={slot.slotIndex}>{slot.label}</option>
-            ))}
-          </select>
-          <button
-            onClick={handleCreateBooking}
-            disabled={createMutation.isPending}
-            className="inline-flex items-center justify-center gap-1.5 px-3 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 disabled:opacity-50 text-sm"
-          >
-            <Plus className="h-4 w-4" /> Create
-          </button>
         </div>
       </div>
 

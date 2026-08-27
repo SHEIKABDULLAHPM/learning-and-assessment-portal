@@ -65,6 +65,15 @@ services:
       APP_FILE_STORAGE_DIR: ${APP_FILE_STORAGE_DIR:-/app/uploads/}
       JUDGE0_API_URL: ${JUDGE0_API_URL:-http://judge0-server:2358}
       JUDGE0_AUTH_TOKEN: ${JUDGE0_AUTH_TOKEN:-}
+      # Execution Pool Configuration — independent concurrency per assessment type.
+      # Total across pools should not exceed host CPU/RAM capacity.
+      EXEC_POOL_PROGRAMMING: ${EXEC_POOL_PROGRAMMING:-20}
+      EXEC_POOL_LINUX: ${EXEC_POOL_LINUX:-10}
+      EXEC_POOL_WEB_STATIC: ${EXEC_POOL_WEB_STATIC:-15}
+      EXEC_POOL_WEB_DYNAMIC: ${EXEC_POOL_WEB_DYNAMIC:-10}
+      EXEC_POOL_ML: ${EXEC_POOL_ML:-5}
+      EXEC_POOL_NETWORKING: ${EXEC_POOL_NETWORKING:-8}
+      EXEC_STUCK_JOB_TIMEOUT: ${EXEC_STUCK_JOB_TIMEOUT:-120}
       CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:?CORS_ALLOWED_ORIGINS is required}
       AI_SERVICE_URL: ${AI_SERVICE_URL:-http://ai-proctoring-engine:5000}
       AI_SERVICE_API_KEY: ${AI_SERVICE_API_KEY:?AI_SERVICE_API_KEY is required}

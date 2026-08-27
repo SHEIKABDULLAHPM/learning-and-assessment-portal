@@ -28,6 +28,7 @@ const AssessmentSlotsPage = lazy(() => import('../pages/Student/AssessmentSlotsP
 const AssessmentGuidelinesPage = lazy(() => import('../pages/Student/AssessmentGuidelinesPage'));
 const SecureAssessmentPage = lazy(() => import('../pages/Student/SecureAssessmentPage'));
 const AssessmentResultPage = lazy(() => import('../pages/Student/AssessmentResultPage'));
+const MyResultsPage = lazy(() => import('../pages/Student/MyResultsPage'));
 
 // Assessment pages - Instructor
 const ManageAssessmentsPage = lazy(() => import('../pages/Instructor/ManageAssessmentsPage'));
@@ -94,6 +95,7 @@ export default function AppRoutes() {
             <Route path="dashboard" element={<StudentDashboard />} />
             <Route path="courses" element={<CourseListPage />} />
             <Route path="assessments" element={<AssessmentSlotsPage />} />
+            <Route path="my-results" element={<MyResultsPage />} />
             <Route path="assessment/:assessmentId/result" element={<AssessmentResultPage />} />
             <Route path="profile" element={<ProfilePage />} />
           </Route>

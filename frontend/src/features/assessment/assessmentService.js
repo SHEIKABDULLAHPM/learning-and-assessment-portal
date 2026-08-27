@@ -318,6 +318,85 @@ export const submitAssessmentCode = async (data) => {
   return response.data;
 };
 
+// ─── Execution Job Status (Async Execution) ───────────────────
+
+/**
+ * Get the execution job status for a specific question.
+ * Polls the backend for real-time execution status.
+ */
+export const getExecutionStatus = async (assessmentId, { jobId, attemptId, questionId } = {}) => {
+  const params = {};
+  if (jobId) params.jobId = jobId;
+  if (attemptId) params.attemptId = attemptId;
+  if (questionId) params.questionId = questionId;
+  const response = await api.get(`/assessments/${assessmentId}/execution-status`, { params });
+  return response.data;
+};
+
+/**
+ * Get all execution jobs for an assessment attempt.
+ */
+export const getExecutionJobs = async (assessmentId, attemptId) => {
+  const response = await api.get(`/assessments/${assessmentId}/execution-jobs`, {
+    params: { attemptId },
+  });
+  return response.data;
+};
+
+/**
+ * Get execution pool status (for instructors/admins monitoring capacity).
+ */
+export const getPoolStatus = async () => {
+  const response = await api.get('/assessments/pools/status');
+  return response.data;
+};
+
+/**
+ * Get comprehensive execution system status (admin/instructor).
+ * Shows pool utilization, queue depth, error rates, and worker health.
+ */
+export const getExecutionSystemStatus = async () => {
+  const response = await api.get('/assessments/execution/system-status');
+  return response.data;
+};
+
+/**
+ * Get worker health status (admin only).
+ */
+export const getWorkerHealth = async () => {
+  const response = await api.get('/assessments/execution/worker-health');
+  return response.data;
+};
+
+/**
+ * Execution status constants for UI display.
+ */
+export const EXECUTION_STATUS = {
+  QUEUED: { label: 'Queued', color: 'text-blue-600', bg: 'bg-blue-100', icon: 'clock' },
+  ASSIGNED: { label: 'Assigned', color: 'text-indigo-600', bg: 'bg-indigo-100', icon: 'loader' },
+  RUNNING: { label: 'Running', color: 'text-yellow-600', bg: 'bg-yellow-100', icon: 'play' },
+  COMPLETED: { label: 'Completed', color: 'text-green-600', bg: 'bg-green-100', icon: 'check-circle' },
+  FAILED: { label: 'Failed', color: 'text-red-600', bg: 'bg-red-100', icon: 'x-circle' },
+  TIMEOUT: { label: 'Timed Out', color: 'text-orange-600', bg: 'bg-orange-100', icon: 'alert-triangle' },
+  CANCELLED: { label: 'Cancelled', color: 'text-gray-600', bg: 'bg-gray-100', icon: 'x' },
+};
+
+export const EXECUTION_RESULT_STATUS = {
+  SUCCESS: { label: 'Success', color: 'text-green-600', bg: 'bg-green-100' },
+  COMPILE_ERROR: { label: 'Compile Error', color: 'text-red-600', bg: 'bg-red-100' },
+  RUNTIME_ERROR: { label: 'Runtime Error', color: 'text-red-600', bg: 'bg-red-100' },
+  WRONG_ANSWER: { label: 'Wrong Answer', color: 'text-red-600', bg: 'bg-red-100' },
+  TEST_FAILURE: { label: 'Test Failed', color: 'text-red-600', bg: 'bg-red-100' },
+  TIMEOUT: { label: 'Time Limit Exceeded', color: 'text-orange-600', bg: 'bg-orange-100' },
+  MEMORY_LIMIT: { label: 'Memory Limit Exceeded', color: 'text-orange-600', bg: 'bg-orange-100' },
+  WORKER_UNAVAILABLE: { label: 'System Busy', color: 'text-gray-600', bg: 'bg-gray-100' },
+  SANDBOX_START_FAILED: { label: 'System Error', color: 'text-gray-600', bg: 'bg-gray-100' },
+  SCHEDULER_ERROR: { label: 'System Error', color: 'text-gray-600', bg: 'bg-gray-100' },
+  EXECUTION_SERVICE_ERROR: { label: 'System Error', color: 'text-gray-600', bg: 'bg-gray-100' },
+  QUEUE_ERROR: { label: 'System Error', color: 'text-gray-600', bg: 'bg-gray-100' },
+  SYSTEM_ERROR: { label: 'System Error', color: 'text-gray-600', bg: 'bg-gray-100' },
+};
+
 // ─── Finish Assessment ────────────────────────────────────────
 
 // ─── Time Extension ───────────────────────────────────────────
@@ -445,9 +524,14 @@ export const getReviewableSubmissions = async () => {
 
 export const ASSESSMENT_STATUS = {
   DRAFT: { label: 'Draft', color: 'text-gray-500', bg: 'bg-gray-100' },
+  VALIDATED: { label: 'Validated', color: 'text-gray-600', bg: 'bg-gray-100' },
+  PUBLISHED: { label: 'Published', color: 'text-indigo-600', bg: 'bg-indigo-100' },
   SCHEDULED: { label: 'Scheduled', color: 'text-blue-600', bg: 'bg-blue-100' },
+  OPEN: { label: 'Open', color: 'text-cyan-600', bg: 'bg-cyan-100' },
   IN_PROGRESS: { label: 'In Progress', color: 'text-yellow-600', bg: 'bg-yellow-100' },
+  CLOSED: { label: 'Closed', color: 'text-orange-600', bg: 'bg-orange-100' },
   COMPLETED: { label: 'Completed', color: 'text-green-600', bg: 'bg-green-100' },
+  ARCHIVED: { label: 'Archived', color: 'text-gray-400', bg: 'bg-gray-50' },
   CANCELLED: { label: 'Cancelled', color: 'text-red-600', bg: 'bg-red-100' },
 };
 

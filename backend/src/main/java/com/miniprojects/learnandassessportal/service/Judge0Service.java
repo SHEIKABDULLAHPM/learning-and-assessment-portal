@@ -3,11 +3,13 @@ package com.miniprojects.learnandassessportal.service;
 import com.miniprojects.learnandassessportal.dto.CodeExecutionRequest;
 import com.miniprojects.learnandassessportal.dto.CodeExecutionResponse;
 import com.miniprojects.learnandassessportal.model.CodeExecution;
+import com.miniprojects.learnandassessportal.model.ExecutionJob;
 import com.miniprojects.learnandassessportal.repository.CodeExecutionRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
+import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -30,6 +32,12 @@ import java.util.concurrent.ConcurrentHashMap;
 /**
  * Executes user code against a self-hosted Judge0 instance.
  * Languages supported: C (50), C++17 (54), Java (62), Python3 (71), JavaScript (63).
+ *
+ * <p>Integrates with {@link ExecutionSchedulerService} for async execution tracking,
+ * pool-based concurrency, idempotency, and error classification. The synchronous
+ * {@link #executeCode} path is preserved for backward compatibility; the async path
+ * ({@link #executeJobAsync}) is used by the scheduler for non-blocking assessment
+ * submissions.</p>
  */
 @Service
 public class Judge0Service {
@@ -56,15 +64,159 @@ public class Judge0Service {
     );
 
     private final CodeExecutionRepository codeExecutionRepository;
+    private final ExecutionSchedulerService executionSchedulerService;
+    private final ExecutionPoolManager executionPoolManager;
     private final HttpClient httpClient;
     private final ObjectMapper objectMapper;
 
-    public Judge0Service(CodeExecutionRepository codeExecutionRepository) {
+    public Judge0Service(CodeExecutionRepository codeExecutionRepository,
+                        ExecutionSchedulerService executionSchedulerService,
+                        ExecutionPoolManager executionPoolManager) {
         this.codeExecutionRepository = codeExecutionRepository;
+        this.executionSchedulerService = executionSchedulerService;
+        this.executionPoolManager = executionPoolManager;
         this.objectMapper = new ObjectMapper();
         this.httpClient = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofSeconds(10))
                 .build();
+    }
+
+    // ─── Async Execution (used by the scheduler for assessment submissions) ──
+
+    /**
+     * Asynchronously executes an execution job via Judge0. Called by the scheduler
+     * when a job is assigned to the PROGRAMMING pool. Updates the job status through
+     * the scheduler as the execution progresses.
+     */
+    @Async
+    public void executeJobAsync(ExecutionJob job) {
+        if (job == null || job.getJobId() == null) return;
+
+        Long jobId = job.getJobId();
+        String langKey = job.getLanguageRuntime();
+        Integer languageId = LANGUAGE_MAP.get(langKey);
+        if (languageId == null) {
+            executionSchedulerService.markFailed(jobId,
+                    ExecutionJob.ResultStatus.COMPILE_ERROR,
+                    "Unsupported language: " + langKey);
+            return;
+        }
+
+        // Acquire pool permit (backpressure)
+        if (!executionPoolManager.acquirePermit(job.getExecutionPool())) {
+            executionSchedulerService.markFailed(jobId,
+                    ExecutionJob.ResultStatus.WORKER_UNAVAILABLE,
+                    "No workers available in programming pool");
+            return;
+        }
+
+        try {
+            executionSchedulerService.markRunning(jobId, "judge0-worker");
+
+            Map<String, Object> body = new HashMap<>();
+            body.put("source_code", Base64.getEncoder().encodeToString(
+                    job.getSourceCode() != null ? job.getSourceCode().getBytes() : new byte[0]));
+            body.put("language_id", languageId);
+            if (job.getStdin() != null && !job.getStdin().isEmpty()) {
+                body.put("stdin", Base64.getEncoder().encodeToString(job.getStdin().getBytes()));
+            }
+            body.put("enable_per_process_and_thread_time_limit", true);
+            body.put("enable_per_process_and_thread_memory_limit", true);
+
+            String submitUrl = apiBaseUrl + "/submissions?base64_encoded=true";
+            String jsonBody = objectMapper.writeValueAsString(body);
+            HttpRequest submitReq = HttpRequest.newBuilder()
+                    .uri(URI.create(submitUrl))
+                    .timeout(Duration.ofSeconds(45))
+                    .header("Content-Type", "application/json")
+                    .header("Accept", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString(jsonBody))
+                    .build();
+            HttpResponse<String> submitResponse = httpClient.send(submitReq, HttpResponse.BodyHandlers.ofString());
+            if (submitResponse.statusCode() < 200 || submitResponse.statusCode() >= 300) {
+                executionSchedulerService.markFailed(jobId,
+                        ExecutionJob.ResultStatus.EXECUTION_SERVICE_ERROR,
+                        "Judge0 HTTP " + submitResponse.statusCode());
+                return;
+            }
+
+            Map<String, Object> created = objectMapper.readValue(submitResponse.body(),
+                    new com.fasterxml.jackson.core.type.TypeReference<Map<String, Object>>() {});
+            String token = created != null ? strOf(created.get("token")) : null;
+            if (token == null || token.isBlank()) {
+                executionSchedulerService.markFailed(jobId,
+                        ExecutionJob.ResultStatus.SCHEDULER_ERROR,
+                        "Judge0 did not return a submission token");
+                return;
+            }
+
+            // Poll for result
+            long deadline = System.currentTimeMillis() + 45000L;
+            Map<String, Object> result = null;
+            while (System.currentTimeMillis() < deadline) {
+                HttpRequest resultReq = HttpRequest.newBuilder()
+                        .uri(URI.create(apiBaseUrl + "/submissions/" + token + "?base64_encoded=true"))
+                        .timeout(Duration.ofSeconds(20))
+                        .header("Accept", "application/json")
+                        .GET()
+                        .build();
+                HttpResponse<String> resultResponse = httpClient.send(resultReq, HttpResponse.BodyHandlers.ofString());
+                if (resultResponse.statusCode() >= 200 && resultResponse.statusCode() < 300) {
+                    result = objectMapper.readValue(resultResponse.body(),
+                            new com.fasterxml.jackson.core.type.TypeReference<Map<String, Object>>() {});
+                    Map<String, Object> pollStatus = result != null ? mapOf(result.get("status")) : null;
+                    Integer pollStatusId = pollStatus != null ? intOf(pollStatus.get("id")) : null;
+                    if (pollStatusId == null || (pollStatusId != 1 && pollStatusId != 2)) {
+                        break;
+                    }
+                }
+                Thread.sleep(500L);
+            }
+
+            if (result == null) {
+                executionSchedulerService.markTimeout(jobId);
+                return;
+            }
+
+            Map<String, Object> status = mapOf(result.get("status"));
+            Integer statusId = status != null ? intOf(status.get("id")) : null;
+            String statusDescription = strOf(status.get("description"));
+            String stdout = decodeBase64(strOf(result.get("stdout")));
+            String stderr = decodeBase64(strOf(result.get("stderr")));
+            String compileOutput = decodeBase64(strOf(result.get("compile_output")));
+            String message = decodeBase64(strOf(result.get("message")));
+            String time = strOf(result.get("time"));
+            String memory = result.get("memory") != null ? strOf(result.get("memory")) : null;
+
+            // Classify the result
+            ExecutionJob.ResultStatus resultStatus;
+            if (statusId != null && statusId == 3) {
+                resultStatus = ExecutionJob.ResultStatus.SUCCESS;
+            } else if (statusId != null && statusId == 6) {
+                resultStatus = ExecutionJob.ResultStatus.COMPILE_ERROR;
+            } else if (statusId != null && statusId == 11) {
+                resultStatus = ExecutionJob.ResultStatus.RUNTIME_ERROR;
+            } else if (statusId != null && statusId == 5) {
+                resultStatus = ExecutionJob.ResultStatus.TIMEOUT;
+            } else if (statusId != null && statusId == 12) {
+                resultStatus = ExecutionJob.ResultStatus.MEMORY_LIMIT;
+            } else {
+                resultStatus = ExecutionJob.ResultStatus.WRONG_ANSWER;
+            }
+
+            String output = firstNonBlank(stdout, null);
+            String error = firstNonBlank(compileOutput, message, stderr, statusDescription);
+
+            executionSchedulerService.markCompleted(jobId, resultStatus, output, error, time, memory);
+
+        } catch (Exception e) {
+            log.error("Async Judge0 execution failed for job {}: {}", jobId, e.getMessage(), e);
+            executionSchedulerService.markFailed(jobId,
+                    ExecutionJob.ResultStatus.EXECUTION_SERVICE_ERROR,
+                    "Execution failed: " + e.getMessage());
+        } finally {
+            executionPoolManager.releasePermit(job.getExecutionPool());
+        }
     }
 
     /**

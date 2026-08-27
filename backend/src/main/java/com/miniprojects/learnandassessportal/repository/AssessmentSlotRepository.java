@@ -36,4 +36,11 @@ public interface AssessmentSlotRepository extends JpaRepository<AssessmentSlot, 
     void deleteByAssessment_Course_CourseId(Integer courseId);
     void deleteByAssessment_AssessmentId(Long assessmentId);
     void deleteByStudent_UserId(Integer userId);
+
+    /**
+     * All active slots for a student on a given date, across ALL assessments.
+     * Used by the cross-assessment time-overlap validator in bookSlot().
+     */
+    List<AssessmentSlot> findByStudent_UserIdAndSlotDateAndStatusIn(
+            Integer userId, LocalDate slotDate, Collection<AssessmentSlot.SlotStatus> statuses);
 }

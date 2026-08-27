@@ -107,7 +107,7 @@ class AssessmentAttemptLifecycleTest {
     }
 
     @Test
-    void reattemptOverrideLeavesAnAlreadyTerminalAttemptUntouched() {
+    void reattemptOverrideConvertsTerminatedAttemptToInvalidated() {
         AssessmentAttempt terminated = attempt(13, AssessmentAttempt.AttemptStatus.TERMINATED);
         when(attemptRepository.findTopByAssessment_AssessmentIdAndStudent_UserIdOrderByAttemptNumberDesc(
                 terminated.getAssessment().getAssessmentId(), terminated.getStudent().getUserId()))
@@ -117,7 +117,9 @@ class AssessmentAttemptLifecycleTest {
         AssessmentAttempt result = assessmentService.allowReattemptInvalidation(
                 terminated.getAssessment().getAssessmentId(), terminated.getStudent().getUserId());
 
-        assertEquals(AssessmentAttempt.AttemptStatus.TERMINATED, result.getStatus());
+        // TERMINATED attempts are now converted to INVALIDATED so the student
+        // can rebook — the instructor-approved reattempt reopens the booking gate.
+        assertEquals(AssessmentAttempt.AttemptStatus.INVALIDATED, result.getStatus());
     }
 
     // ─── markAttemptInvalid ───────────────────────────────────────

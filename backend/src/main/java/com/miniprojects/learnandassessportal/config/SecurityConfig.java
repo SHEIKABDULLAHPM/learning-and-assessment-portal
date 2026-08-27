@@ -62,6 +62,11 @@ public class SecurityConfig {
                         response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
                         response.getWriter().write("{\"message\":\"Authentication required\"}");
                     })
+                    .accessDeniedHandler((request, response, accessDeniedException) -> {
+                        response.setContentType("application/json");
+                        response.setStatus(HttpServletResponse.SC_FORBIDDEN);
+                        response.getWriter().write("{\"message\":\"You do not have permission to access this resource\"}");
+                    })
                 )
                 .authorizeHttpRequests(auth -> auth
                     .requestMatchers(
@@ -117,6 +122,11 @@ public class SecurityConfig {
                             "/api/assessments/review/feedback"
                         ).hasAnyRole("INSTRUCTOR", "ADMIN")
                     .requestMatchers(HttpMethod.POST, "/api/assessments/*/book", "/api/assessments/run", "/api/assessments/submit", "/api/assessments/*/finish", "/api/assessments/review/request", "/api/assessments/*/questions/*/mcq-answer", "/api/assessments/*/questions/*/script-answer", "/api/assessments/*/linux-progress/evaluate").hasRole("STUDENT")
+                    // Execution architecture: student sees own jobs; instructor/admin sees all; pool status is instructor/admin only
+                    .requestMatchers(HttpMethod.GET, "/api/assessments/pools/status").hasAnyRole("INSTRUCTOR", "ADMIN")
+                    .requestMatchers(HttpMethod.GET, "/api/assessments/execution/system-status").hasAnyRole("INSTRUCTOR", "ADMIN")
+                    .requestMatchers(HttpMethod.GET, "/api/assessments/execution/worker-health").hasRole("ADMIN")
+                    .requestMatchers(HttpMethod.GET, "/api/assessments/*/execution-status", "/api/assessments/*/execution-jobs").authenticated()
                     .requestMatchers(HttpMethod.POST, "/api/linux-env/*/start", "/api/linux-env/*/exec", "/api/linux-env/*/stop").hasRole("STUDENT")
                     .requestMatchers(HttpMethod.GET, "/api/linux-env/*/status").hasRole("STUDENT")
                     .requestMatchers(HttpMethod.POST, "/api/assessments/*/proctoring-policy/reset").hasAnyRole("INSTRUCTOR", "ADMIN")

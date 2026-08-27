@@ -201,6 +201,7 @@ public class AssessmentService {
     private final QuizAttemptRepository quizAttemptRepository;
     private final ModuleRepository moduleRepository;
     private final LinuxEnvironmentService linuxEnvironmentService;
+    private final ExecutionSchedulerService executionSchedulerService;
     @Autowired
     @Lazy
     private ProctoringService proctoringService;
@@ -967,10 +968,40 @@ public class AssessmentService {
      * resume reuses the SAME binding; a terminal attempt returns null (caller's
      * attempt-limit/eligibility rules decide).
      */
+    /**
+     * Returns the attempt eligible for NEW submissions (MCQ save, code submit,
+     * script save). Only pre-finalization states are accepted: a SUBMITTED or
+     * EVALUATING attempt must not receive additional work because it is already
+     * being scored/finalized. Terminal states (COMPLETED/TERMINATED/etc.) are
+     * also excluded — the student cannot modify a closed attempt.
+     */
     public AssessmentAttempt resolveStartableAttempt(Long assessmentId, Integer userId, Long slotId) {
         AssessmentAttempt attempt = slotId != null
                 ? this.attemptRepository.findTopBySlot_SlotIdOrderByAttemptNumberDesc(slotId).orElse(null)
                 : this.attemptRepository.findTopByAssessment_AssessmentIdAndStudent_UserIdOrderByAttemptNumberDesc(
+                        assessmentId, userId).orElse(null);
+        if (attempt == null) {
+            return null;
+        }
+        AssessmentAttempt.AttemptStatus st = attempt.getStatus();
+        if (st == AssessmentAttempt.AttemptStatus.CREATED
+                || st == AssessmentAttempt.AttemptStatus.ELIGIBLE
+                || st == AssessmentAttempt.AttemptStatus.STARTED
+                || st == AssessmentAttempt.AttemptStatus.IN_PROGRESS) {
+            return attempt;
+        }
+        return null;
+    }
+
+    /**
+     * Returns the latest attempt regardless of whether it has already been
+     * submitted. Used by finishAssessment, time-extension, and result-query
+     * paths where the attempt may already be in SUBMITTED/EVALUATING state.
+     * Does NOT return terminal states (COMPLETED/TERMINATED/etc.).
+     */
+    public AssessmentAttempt resolveCurrentAttempt(Long assessmentId, Integer userId) {
+        AssessmentAttempt attempt = this.attemptRepository
+                .findTopByAssessment_AssessmentIdAndStudent_UserIdOrderByAttemptNumberDesc(
                         assessmentId, userId).orElse(null);
         if (attempt == null) {
             return null;
@@ -1400,6 +1431,13 @@ public class AssessmentService {
         if (this.slotRepository.existsByAssessment_AssessmentIdAndStudent_UserIdAndStatusIn(assessmentId, userId, ACTIVE_SLOT_STATUSES)) {
             throw new ResponseStatusException((HttpStatusCode)HttpStatus.CONFLICT, "You already have an active booking for this assessment");
         }
+        // ── Cross-assessment time-overlap validation ──────────────────────────────
+        // Prevent conflicting bookings across DIFFERENT assessments/courses when the
+        // actual exam windows overlap. Two bookings conflict when:
+        //   existingStart < newEnd AND existingEnd > newStart
+        // Same-assessment active-booking check above already blocks duplicate bookings
+        // for the same assessment; this catches conflicts across different assessments.
+        this.validateNoTimeOverlap(assessment, userId, slotDate, slotTime);
         this.validateSlotSelection(assessment, slotDate, slotIndex);
         int windowCapacity = this.effectiveWindowCapacity(assessment);
         long windowActiveCount = this.slotRepository.countByAssessment_AssessmentIdAndSlotDateAndSlotIndexAndStatusIn(assessmentId, slotDate, slotIndex, ACTIVE_SLOT_STATUSES);
@@ -1543,13 +1581,26 @@ public class AssessmentService {
             return null;
         }
         AssessmentAttempt.AttemptStatus current = attempt.getStatus();
-        if (current == AssessmentAttempt.AttemptStatus.COMPLETED) {
+        if (current == AssessmentAttempt.AttemptStatus.COMPLETED
+                || current == AssessmentAttempt.AttemptStatus.TERMINATED) {
             attempt.setStatus(AssessmentAttempt.AttemptStatus.INVALIDATED);
         } else if (current != AssessmentAttempt.AttemptStatus.ABANDONED
                 && current != AssessmentAttempt.AttemptStatus.INVALIDATED
-                && current != AssessmentAttempt.AttemptStatus.TERMINATED
                 && current != AssessmentAttempt.AttemptStatus.EXPIRED) {
             attempt.setStatus(AssessmentAttempt.AttemptStatus.ABANDONED);
+        }
+        // Reset the slot so the student can rebook for a fresh attempt.
+        // Without this, the old active slot blocks rebooking in bookSlot().
+        AssessmentSlot slot = attempt.getSlot();
+        if (slot != null && slot.getStatus() != AssessmentSlot.SlotStatus.CANCELLED) {
+            slot.setStatus(AssessmentSlot.SlotStatus.CANCELLED);
+            this.slotRepository.save(slot);
+            Assessment assessment = this.assessmentRepository.findById(assessmentId).orElse(null);
+            if (assessment != null) {
+                assessment.setBookedSlots((int) this.slotRepository.countByAssessment_AssessmentIdAndStatusIn(
+                        assessmentId, ACTIVE_SLOT_STATUSES));
+                this.assessmentRepository.save(assessment);
+            }
         }
         return this.attemptRepository.save(attempt);
     }
@@ -1958,6 +2009,34 @@ public class AssessmentService {
             boolean hasResult = this.resultRepository.findTopByAssessment_AssessmentIdAndStudent_UserIdOrderByAttemptNumberDesc(assessment.getAssessmentId(), userId).isPresent();
             slot.setStatus(hasResult ? AssessmentSlot.SlotStatus.COMPLETED : AssessmentSlot.SlotStatus.EXPIRED);
             this.slotRepository.save(slot);
+            // Keep the slot-bound attempt in sync with the slot status so
+            // resolveStartableAttempt does not return a stale attempt for an
+            // expired booking. Without this, a student who rebooks after expiry
+            // could still start the old attempt (the slot is EXPIRED but the
+            // attempt was still IN_PROGRESS). The hourly cleanupExpiredSlotBookings
+            // sweep catches these too, but this early sync prevents the gap.
+            AssessmentAttempt slotAttempt = this.attemptRepository
+                    .findTopBySlot_SlotIdOrderByAttemptNumberDesc(slot.getSlotId())
+                    .orElse(null);
+            if (slotAttempt != null
+                    && slotAttempt.getStatus() != AssessmentAttempt.AttemptStatus.COMPLETED
+                    && slotAttempt.getStatus() != AssessmentAttempt.AttemptStatus.EXPIRED
+                    && slotAttempt.getStatus() != AssessmentAttempt.AttemptStatus.TERMINATED
+                    && slotAttempt.getStatus() != AssessmentAttempt.AttemptStatus.INVALIDATED
+                    && slotAttempt.getStatus() != AssessmentAttempt.AttemptStatus.ABANDONED) {
+                if (hasResult) {
+                    slotAttempt.setStatus(AssessmentAttempt.AttemptStatus.COMPLETED);
+                } else {
+                    slotAttempt.setStatus(AssessmentAttempt.AttemptStatus.EXPIRED);
+                }
+                this.attemptRepository.save(slotAttempt);
+                // Cancel any active execution jobs for the expired attempt
+                try {
+                    this.executionSchedulerService.cancelJobsForAttempt(slotAttempt.getAttemptId());
+                } catch (Exception ex) {
+                    log.debug("Failed to cancel execution jobs for expired attempt {}: {}", slotAttempt.getAttemptId(), ex.getMessage());
+                }
+            }
         }
     }
 
@@ -2196,7 +2275,7 @@ public class AssessmentService {
             if (this.resultRepository.findTopByAssessment_AssessmentIdAndStudent_UserIdOrderByAttemptNumberDesc(assessmentId, userId).isPresent()) {
                 return;
             }
-            AssessmentAttempt attempt = this.resolveStartableAttempt(assessmentId, userId, null);
+            AssessmentAttempt attempt = this.resolveCurrentAttempt(assessmentId, userId);
             Long attemptId = attempt != null ? attempt.getAttemptId() : null;
             List<AssessmentSubmission> submissions = this.submissionsForAttempt(assessmentId, userId, attemptId);
             LinkedHashMap<Long, AssessmentSubmission> latestPerQuestion = new LinkedHashMap<Long, AssessmentSubmission>();
@@ -2736,6 +2815,13 @@ public class AssessmentService {
             if (attempt != null) {
                 attempt.setStatus(AssessmentAttempt.AttemptStatus.EXPIRED);
                 this.attemptRepository.save(attempt);
+                // Cancel any active execution jobs for this expired attempt
+                // to free pool resources (Section 19: Failure Recovery)
+                try {
+                    this.executionSchedulerService.cancelJobsForAttempt(attempt.getAttemptId());
+                } catch (Exception ex) {
+                    log.debug("Failed to cancel execution jobs for expired attempt {}: {}", attempt.getAttemptId(), ex.getMessage());
+                }
             }
         }
         List<AssessmentSlot> staleCancelled = this.slotRepository.findByStatusInAndSlotDateBefore(List.of(AssessmentSlot.SlotStatus.CANCELLED), today);
@@ -2828,6 +2914,18 @@ public class AssessmentService {
             throw new ResponseStatusException((HttpStatusCode)HttpStatus.FORBIDDEN, "Not enrolled in this course");
         }
         this.enforceSlotTimeOrProctoring(assessment, student.getUserId());
+        // Explicitly reject submissions to already-submitted/evaluating attempts.
+        // resolveStartableAttempt returns null for these, but a clear error message
+        // is better than silently dropping the save.
+        AssessmentAttempt latestAttempt = this.attemptRepository
+                .findTopByAssessment_AssessmentIdAndStudent_UserIdOrderByAttemptNumberDesc(assessmentId, userId)
+                .orElse(null);
+        if (latestAttempt != null
+                && (latestAttempt.getStatus() == AssessmentAttempt.AttemptStatus.SUBMITTED
+                    || latestAttempt.getStatus() == AssessmentAttempt.AttemptStatus.EVALUATING)) {
+            throw new ResponseStatusException((HttpStatusCode)HttpStatus.CONFLICT,
+                "Your attempt has already been submitted and is being evaluated. No further changes are allowed.");
+        }
         AssessmentAttempt attempt = this.resolveStartableAttempt(assessmentId, userId, null);
         if (selectedOption == null || selectedOption.isBlank()) {
             if (attempt != null && attempt.getAttemptId() != null) {
@@ -2903,6 +3001,16 @@ public class AssessmentService {
             throw new ResponseStatusException((HttpStatusCode)HttpStatus.FORBIDDEN, "Not enrolled in this course");
         }
         this.enforceSlotTimeOrProctoring(assessment, student.getUserId());
+        // Explicitly reject submissions to already-submitted/evaluating attempts.
+        AssessmentAttempt latestScriptAttempt = this.attemptRepository
+                .findTopByAssessment_AssessmentIdAndStudent_UserIdOrderByAttemptNumberDesc(assessmentId, userId)
+                .orElse(null);
+        if (latestScriptAttempt != null
+                && (latestScriptAttempt.getStatus() == AssessmentAttempt.AttemptStatus.SUBMITTED
+                    || latestScriptAttempt.getStatus() == AssessmentAttempt.AttemptStatus.EVALUATING)) {
+            throw new ResponseStatusException((HttpStatusCode)HttpStatus.CONFLICT,
+                "Your attempt has already been submitted and is being evaluated. No further changes are allowed.");
+        }
         AssessmentAttempt attempt = this.resolveStartableAttempt(assessmentId, userId, null);
         if (script == null || script.isBlank()) {
             if (attempt != null && attempt.getAttemptId() != null) {
@@ -2989,7 +3097,7 @@ public class AssessmentService {
     public Map<String, Object> evaluateLinuxProgress(Long assessmentId, Integer userId) {
         Assessment assessment = this.requireLinuxAssessment(assessmentId, userId);
         Long aid = assessment.getAssessmentId();
-        AssessmentAttempt attempt = this.resolveStartableAttempt(aid, userId, null);
+        AssessmentAttempt attempt = this.resolveCurrentAttempt(aid, userId);
         LinkedHashMap<Long, AssessmentSubmission> latestPerQuestion = new LinkedHashMap<Long, AssessmentSubmission>();
         for (AssessmentSubmission sub : this.submissionsForAttempt(aid, userId, attempt != null ? attempt.getAttemptId() : null)) {
             if (sub.getQuestion() == null) continue; // detached historical answer — not part of this attempt's progress
@@ -3029,7 +3137,7 @@ public class AssessmentService {
     private Map<String, Object> buildLinuxProgress(Assessment assessment, Integer userId) {
         Long aid = assessment.getAssessmentId();
         List<AssessmentQuestion> questions = this.orderBySection(this.questionRepository.findByAssessment_AssessmentIdOrderByDifficultyAsc(aid));
-        AssessmentAttempt attempt = this.resolveStartableAttempt(aid, userId, null);
+        AssessmentAttempt attempt = this.resolveCurrentAttempt(aid, userId);
         List<AssessmentSubmission> submissions = this.submissionsForAttempt(aid, userId, attempt != null ? attempt.getAttemptId() : null);
         LinkedHashMap<Long, AssessmentSubmission> latestPerQuestion = new LinkedHashMap<Long, AssessmentSubmission>();
         for (AssessmentSubmission sub : submissions) {
@@ -3134,6 +3242,17 @@ public class AssessmentService {
                 throw new ResponseStatusException((HttpStatusCode)HttpStatus.FORBIDDEN, "Not enrolled in this course");
             }
             this.enforceSlotTimeOrProctoring(assessment, student.getUserId());
+            // Explicitly reject submissions to already-submitted/evaluating attempts.
+            AssessmentAttempt latestAttemptForCheck = this.attemptRepository
+                    .findTopByAssessment_AssessmentIdAndStudent_UserIdOrderByAttemptNumberDesc(
+                            assessment.getAssessmentId(), student.getUserId())
+                    .orElse(null);
+            if (latestAttemptForCheck != null
+                    && (latestAttemptForCheck.getStatus() == AssessmentAttempt.AttemptStatus.SUBMITTED
+                        || latestAttemptForCheck.getStatus() == AssessmentAttempt.AttemptStatus.EVALUATING)) {
+                throw new ResponseStatusException((HttpStatusCode)HttpStatus.CONFLICT,
+                    "Your attempt has already been submitted and is being evaluated. No further submissions are allowed.");
+            }
             String submitKind = this.determineAssessmentKind(assessment);
             if (!"coding".equals(submitKind)) {
                 throw new ResponseStatusException((HttpStatusCode)HttpStatus.FORBIDDEN, "This assessment does not use a code editor — code submission is not available");
@@ -3234,6 +3353,21 @@ public class AssessmentService {
             if (alreadyFinished) {
                 return this.buildResultResponse(existingResult, assessment, this.buildQuestionDetails(assessmentId, userId, existingResult.getAttempt() != null ? existingResult.getAttempt().getAttemptId() : null));
             }
+            // A TERMINATED or INVALIDATED attempt is locked — no result should be
+            // created. The session was ended by the proctoring system (violation /
+            // instructor action) and the attempt record is immutable from this point.
+            // The instructor may later grant an ALLOW_REATTEMPT override which
+            // invalidates this attempt and reopens the booking gate for a fresh try.
+            AssessmentAttempt lockedAttempt = this.attemptRepository
+                    .findTopByAssessment_AssessmentIdAndStudent_UserIdOrderByAttemptNumberDesc(
+                            assessmentId, userId)
+                    .orElse(null);
+            if (lockedAttempt != null
+                    && (lockedAttempt.getStatus() == AssessmentAttempt.AttemptStatus.TERMINATED
+                        || lockedAttempt.getStatus() == AssessmentAttempt.AttemptStatus.INVALIDATED)) {
+                return null;
+            }
+
             // The timer-based auto-submit lands a moment AFTER the slot window
             // closes (the countdown hit zero exactly at the window end). Rejecting
             // it with a 403 left the student stuck on the exam screen while the
@@ -3245,7 +3379,7 @@ public class AssessmentService {
             // It was created at booking and bound at exam start (device + token).
             // Legacy pre-V035 data (no attempt row) falls back to the old
             // (assessment, student) accounting so nothing regresses.
-            AssessmentAttempt attempt = this.resolveStartableAttempt(assessmentId, userId, null);
+            AssessmentAttempt attempt = this.resolveCurrentAttempt(assessmentId, userId);
             Long attemptId = attempt != null ? attempt.getAttemptId() : null;
             if (attempt != null && attempt.getStatus() == AssessmentAttempt.AttemptStatus.CREATED) {
                 // Exam ran without an explicit start binding (defensive): pick the
@@ -3261,7 +3395,8 @@ public class AssessmentService {
                 if (sub.getQuestion() == null) continue;
                 latestPerQuestion.putIfAbsent(sub.getQuestion().getQuestionId(), sub);
             }
-            if (attempt != null) {
+            if (attempt != null && attempt.getStatus() != AssessmentAttempt.AttemptStatus.SUBMITTED
+                    && attempt.getStatus() != AssessmentAttempt.AttemptStatus.EVALUATING) {
                 attempt.setStatus(AssessmentAttempt.AttemptStatus.SUBMITTED);
                 attempt.setSubmittedAt(LocalDateTime.now());
                 this.attemptRepository.save(attempt);
@@ -3295,7 +3430,7 @@ public class AssessmentService {
                 this.attemptRepository.save(attempt);
             }
             // Phase B — atomic commit.
-            return this.transactionTemplate.execute(status -> {
+            AssessmentResultResponse finishResult = this.transactionTemplate.execute(status -> {
                 if (attemptLimit != null && this.resultRepository.countByAssessment_AssessmentIdAndStudent_UserId(assessmentId, userId) >= (long)attemptLimit.intValue()) {
                     throw new ResponseStatusException((HttpStatusCode)HttpStatus.FORBIDDEN, "Attempt limit reached. You have used all " + attemptLimit + " allowed attempt(s).");
                 }
@@ -3304,16 +3439,7 @@ public class AssessmentService {
                     this.slotRepository.save(slot);
                     assessment.setBookedSlots((int)this.slotRepository.countByAssessment_AssessmentIdAndStatusIn(assessmentId, ACTIVE_SLOT_STATUSES));
                 });
-                // Close the student's proctoring session cleanly in the SAME transaction.
-                // Previously the session stayed IN_PROGRESS until the client's follow-up
-                // /sessions/{id}/end call, so a slow finish/navigation race let the
-                // heartbeat watchdog terminate it as INACTIVITY_TIMEOUT — recording a
-                // bogus HIGH violation for a legitimate finish. syncActiveSessionToSlotStatus
-                // completes/terminates the session WITHOUT creating a violation.
                 this.proctoringService.syncActiveSessionToSlotStatus(assessmentId, userId, AssessmentSlot.SlotStatus.COMPLETED);
-                // Terminal transition on the attempt row happens in the SAME atomic
-                // transaction as the result INSERT — a crash before commit leaves the
-                // attempt EVALUATING (retry re-runs the idempotent finish).
                 AssessmentAttempt finalAttempt = attemptId != null
                         ? this.attemptRepository.findById(attemptId).orElse(null)
                         : null;
@@ -3326,9 +3452,6 @@ public class AssessmentService {
                 try {
                     this.resultRepository.saveAndFlush(result);
                 } catch (DataIntegrityViolationException e) {
-                    // Cross-instance double-finish race: a result for this attempt
-                    // already exists (unique (assessment, student, attempt_number)).
-                    // Reuse the persisted row instead of surfacing a raw 500.
                     result = (AssessmentResult)this.resultRepository.findTopByAssessment_AssessmentIdAndStudent_UserIdOrderByAttemptNumberDesc(assessmentId, userId).orElseThrow(() -> e);
                 } finally {
                     if (finalAttempt != null) {
@@ -3350,6 +3473,14 @@ public class AssessmentService {
                 }
                 return this.buildResultResponse(result, assessment, details);
             });
+            // Cancel any remaining active execution jobs for this student
+            // to free pool resources (Section 19: Failure Recovery)
+            try {
+                this.executionSchedulerService.cancelJobsForStudentOnAssessment(assessmentId, userId);
+            } catch (Exception ex) {
+                log.debug("Failed to cancel execution jobs after finish: {}", ex.getMessage());
+            }
+            return finishResult;
         }
     }
 
@@ -4474,6 +4605,56 @@ public class AssessmentService {
         }
         if (slotDate.equals(today) && slotEnd.isBefore(AssessmentSlotTimeUtil.now())) {
             throw new ResponseStatusException((HttpStatusCode)HttpStatus.BAD_REQUEST, "Selected slot time has already passed");
+        }
+    }
+
+    /**
+     * Server-side cross-assessment time-overlap validation for the same student.
+     * Prevents a new booking whose exam window overlaps an existing active booking
+     * for a DIFFERENT assessment on the same date.
+     *
+     * Overlap rule: existingStart < newEnd AND existingEnd > newStart
+     *
+     * Different assessments with non-overlapping times (e.g. 10:00–11:00 vs
+     * 11:00–12:00) remain bookable. Only true time conflicts are rejected.
+     * Same-assessment duplicate bookings are already blocked by the caller.
+     */
+    private void validateNoTimeOverlap(Assessment newAssessment, Integer studentId,
+                                       LocalDate slotDate, LocalTime newSlotTime) {
+        int newDuration = this.effectiveSlotMinutes(newAssessment);
+        LocalTime newStart = newSlotTime;
+        LocalTime newEnd = newSlotTime.plusMinutes(newDuration);
+        // Midnight-wrapping slots (e.g. 23:00 + 60 = 00:00): skip overlap check
+        // because the wrap guard in the caller already blocks these.
+        if (newEnd.isBefore(newStart) || newEnd.equals(newStart)) {
+            return;
+        }
+        // Fetch ALL active slots for this student on the requested date.
+        List<AssessmentSlot> existingSlots = this.slotRepository
+                .findByStudent_UserIdAndSlotDateAndStatusIn(studentId, slotDate, ACTIVE_SLOT_STATUSES);
+        for (AssessmentSlot existing : existingSlots) {
+            // Skip same-assessment slots — already blocked by the active-booking check above.
+            if (existing.getAssessment().getAssessmentId().equals(newAssessment.getAssessmentId())) {
+                continue;
+            }
+            Assessment existingAssessment = existing.getAssessment();
+            int existingDuration = this.effectiveSlotMinutes(existingAssessment);
+            LocalTime existingStart = existing.getSlotTime();
+            if (existingStart == null) continue;
+            LocalTime existingEnd = existingStart.plusMinutes(existingDuration);
+            // Midnight-wrapping existing slots: cannot overlap a non-wrapping new slot
+            // because the existing window starts in one day and ends in the next.
+            if (existingEnd.isBefore(existingStart) || existingEnd.equals(existingStart)) {
+                continue;
+            }
+            // Standard interval overlap: existingStart < newEnd AND existingEnd > newStart
+            if (existingStart.isBefore(newEnd) && existingEnd.isAfter(newStart)) {
+                throw new ResponseStatusException((HttpStatusCode)HttpStatus.CONFLICT,
+                    "You already have another assessment scheduled during this time ("
+                        + existingStart + " - " + existingEnd + " on "
+                        + (existingAssessment.getTitle() != null ? existingAssessment.getTitle() : "another assessment")
+                        + "). Please choose a non-overlapping slot.");
+            }
         }
     }
 
