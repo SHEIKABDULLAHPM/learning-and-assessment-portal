@@ -100,10 +100,10 @@ export default function AssessmentResultPage() {
             result shortly. Please check back later.
           </p>
           <Link
-            to="/student/assessments"
+            to="/student/my-courses"
             className="inline-flex items-center gap-1.5 text-indigo-600 hover:text-indigo-800 font-medium"
           >
-            <ArrowLeft className="h-4 w-4" /> Back to Assessments
+            <ArrowLeft className="h-4 w-4" /> Back to My Courses
           </Link>
         </div>
       </div>
@@ -118,10 +118,10 @@ export default function AssessmentResultPage() {
           <h2 className="text-xl font-bold text-gray-900 mb-2">Result Not Found</h2>
           <p className="text-gray-500 mb-6">You may not have completed this assessment yet.</p>
           <Link
-            to="/student/assessments"
+            to="/student/my-courses"
             className="text-indigo-600 hover:text-indigo-800 font-medium inline-flex items-center gap-1.5"
           >
-            <ArrowLeft className="h-4 w-4" /> Back to Assessments
+            <ArrowLeft className="h-4 w-4" /> Back to My Courses
           </Link>
         </div>
       </div>
@@ -177,10 +177,10 @@ export default function AssessmentResultPage() {
       <div className="bg-white border-b border-gray-200">
         <div className="max-w-4xl mx-auto px-4 py-6">
           <Link
-            to="/student/assessments"
+            to="/student/my-courses"
             className="inline-flex items-center text-sm font-medium text-gray-500 hover:text-indigo-600 mb-4 transition-colors"
           >
-            <ArrowLeft className="h-4 w-4 mr-1.5" /> Back to Assessments
+            <ArrowLeft className="h-4 w-4 mr-1.5" /> Back to My Courses
           </Link>
           <h1 className="text-2xl font-bold text-gray-900 tracking-tight">{result.assessmentTitle}</h1>
           <div className="flex items-center gap-2 mt-1">

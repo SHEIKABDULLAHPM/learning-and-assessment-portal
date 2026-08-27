@@ -14,9 +14,20 @@ const StudentLayout = lazy(() => import('../features/student/StudentLayout'));
 const StudentDashboard = lazy(() => import('../pages/Student/StudentDashboard'));
 const CourseListPage = lazy(() => import('../pages/Student/CourseListPage'));
 const CoursePlayerPage = lazy(() => import('../pages/Student/CoursePlayerPage'));
+const StudentMyCoursesPage = lazy(() => import('../pages/Student/StudentMyCoursesPage'));
+const CourseOverviewPage = lazy(() => import('../pages/Student/CourseOverviewPage'));
+const LevelDashboardPage = lazy(() => import('../pages/Student/LevelDashboardPage'));
+const LevelLearningPage = lazy(() => import('../pages/Student/LevelLearningPage'));
+const LevelQuizPage = lazy(() => import('../pages/Student/LevelQuizPage'));
+const LevelAssessmentPage = lazy(() => import('../pages/Student/LevelAssessmentPage'));
 const InstructorLayout = lazy(() => import('../features/instructor/InstructorLayout'));
 const InstructorDashboard = lazy(() => import('../pages/Instructor/InstructorDashboard'));
 const MyCoursesPage = lazy(() => import('../pages/Instructor/MyCoursesPage'));
+const InstructorCourseDetailPage = lazy(() => import('../pages/Instructor/InstructorCourseDetailPage'));
+const InstructorLevelDetailPage = lazy(() => import('../pages/Instructor/InstructorLevelDetailPage'));
+const InstructorLevelLearningPage = lazy(() => import('../pages/Instructor/InstructorLevelLearningPage'));
+const InstructorLevelQuizPage = lazy(() => import('../pages/Instructor/InstructorLevelQuizPage'));
+const InstructorLevelAssessmentPage = lazy(() => import('../pages/Instructor/InstructorLevelAssessmentPage'));
 const CourseManagerPage = lazy(() => import('../pages/Instructor/CourseManagerPage'));
 const EditCoursePage = lazy(() => import('../pages/Instructor/EditCoursePage'));
 const StudentQuizPage = lazy(() => import('../pages/Student/StudentQuizPage'));
@@ -50,7 +61,12 @@ const InstructorMonitorDashboard = lazy(() => import('../pages/Instructor/Instru
 const AdminLayout = lazy(() => import('../features/admin/AdminLayout'));
 const AdminDashboard = lazy(() => import('../pages/Admin/AdminDashboard'));
 const UserManagementPage = lazy(() => import('../pages/Admin/UserManagementPage'));
-const CourseAndAssessmentPage = lazy(() => import('../pages/Admin/CourseAndAssessmentPage'));
+const AdminCourseListPage = lazy(() => import('../pages/Admin/AdminCourseListPage'));
+const AdminCourseDetailPage = lazy(() => import('../pages/Admin/AdminCourseDetailPage'));
+const AdminLevelDetailPage = lazy(() => import('../pages/Admin/AdminLevelDetailPage'));
+const AdminLevelLearningPage = lazy(() => import('../pages/Admin/AdminLevelLearningPage'));
+const AdminLevelQuizPage = lazy(() => import('../pages/Admin/AdminLevelQuizPage'));
+const AdminLevelAssessmentPage = lazy(() => import('../pages/Admin/AdminLevelAssessmentPage'));
 const EnrollmentManagementPage = lazy(() => import('../pages/Admin/EnrollmentManagementPage'));
 const SystemSettingsPage = lazy(() => import('../pages/Admin/SystemSettingsPage'));
 const AssessmentCategoriesPage = lazy(() => import('../pages/Admin/AssessmentCategoriesPage'));
@@ -80,11 +96,18 @@ export default function AppRoutes() {
             <Route index element={<Navigate to="dashboard" replace />} />
             <Route path="dashboard" element={<AdminDashboard />} />
             <Route path="users" element={<UserManagementPage />} />
-            <Route path="courses-assessments" element={<CourseAndAssessmentPage />} />
+            <Route path="courses" element={<AdminCourseListPage />} />
+            <Route path="courses/:courseId" element={<AdminCourseDetailPage />} />
+            <Route path="courses/:courseId/levels/:levelId" element={<AdminLevelDetailPage />} />
+            <Route path="courses/:courseId/levels/:levelId/learning" element={<AdminLevelLearningPage />} />
+            <Route path="courses/:courseId/levels/:levelId/quiz" element={<AdminLevelQuizPage />} />
+            <Route path="courses/:courseId/levels/:levelId/assessment" element={<AdminLevelAssessmentPage />} />
             <Route path="assessment-categories" element={<AssessmentCategoriesPage />} />
             <Route path="enrollments" element={<EnrollmentManagementPage />} />
             <Route path="settings" element={<SystemSettingsPage />} />
             <Route path="profile" element={<ProfilePage />} />
+            {/* Legacy route redirect */}
+            <Route path="courses-assessments" element={<Navigate to="/admin/courses" replace />} />
           </Route>
         </Route>
 
@@ -94,11 +117,18 @@ export default function AppRoutes() {
             <Route index element={<Navigate to="dashboard" replace />} />
             <Route path="dashboard" element={<StudentDashboard />} />
             <Route path="courses" element={<CourseListPage />} />
+            <Route path="my-courses" element={<StudentMyCoursesPage />} />
             <Route path="assessments" element={<AssessmentSlotsPage />} />
             <Route path="my-results" element={<MyResultsPage />} />
             <Route path="assessment/:assessmentId/result" element={<AssessmentResultPage />} />
             <Route path="profile" element={<ProfilePage />} />
           </Route>
+          {/* Level-wise routes */}
+          <Route path="/student/courses/:courseId" element={<CourseOverviewPage />} />
+          <Route path="/student/courses/:courseId/levels/:levelId" element={<LevelDashboardPage />} />
+          <Route path="/student/courses/:courseId/levels/:levelId/learning" element={<LevelLearningPage />} />
+          <Route path="/student/courses/:courseId/levels/:levelId/quiz" element={<LevelQuizPage />} />
+          <Route path="/student/courses/:courseId/levels/:levelId/assessment" element={<LevelAssessmentPage />} />
           {/* CoursePlayerPage uses its own full-screen layout */}
           <Route path="/student/courses/:courseId/learn" element={<CoursePlayerPage />} />
           {/* Student Quiz Page – full-screen quiz experience */}
@@ -119,7 +149,12 @@ export default function AppRoutes() {
             <Route index element={<Navigate to="dashboard" replace />} />
             <Route path="dashboard" element={<InstructorDashboard />} />
             <Route path="courses" element={<MyCoursesPage />} />
-            <Route path="courses/:courseId" element={<CourseManagerPage />} />
+            <Route path="courses/:courseId" element={<InstructorCourseDetailPage />} />
+            <Route path="courses/:courseId/manage" element={<CourseManagerPage />} />
+            <Route path="courses/:courseId/levels/:levelId" element={<InstructorLevelDetailPage />} />
+            <Route path="courses/:courseId/levels/:levelId/learning" element={<InstructorLevelLearningPage />} />
+            <Route path="courses/:courseId/levels/:levelId/quiz" element={<InstructorLevelQuizPage />} />
+            <Route path="courses/:courseId/levels/:levelId/assessment" element={<InstructorLevelAssessmentPage />} />
             <Route path="edit-course/:courseId" element={<EditCoursePage />} />
             <Route path="practice" element={<PracticeProblemsPage />} />
             <Route path="assessments" element={<ManageAssessmentsPage />} />

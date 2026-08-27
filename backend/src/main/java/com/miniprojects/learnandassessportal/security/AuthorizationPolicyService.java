@@ -92,6 +92,11 @@ public class AuthorizationPolicyService {
         if (module.getCourse() != null) {
             assertCourseAccess(module.getCourse().getCourseId(), email);
         }
+        // If the module is linked to a level, skip the old sequential module unlock check —
+        // level progression is managed by LevelProgress (server-side) instead.
+        if (module.getLevel() != null) {
+            return;
+        }
         // Enforce sequential unlock for students: module N is only reachable after
         // module N-1's quiz has been passed (client-side gating is not sufficient).
         assertModuleUnlocked(moduleId, email);
@@ -141,7 +146,7 @@ public class AuthorizationPolicyService {
 
     /**
      * Non-throwing lock check for students (used to strip locked-module content from
-     * list responses). Always false for instructors/admins.
+     * list responses). Always false for instructors/admins and for level-linked modules.
      */
     public boolean isStudentModuleLocked(Integer moduleId, String email) {
         User user = requireUser(email);
@@ -150,6 +155,10 @@ public class AuthorizationPolicyService {
         }
         Module module = moduleRepository.findById(moduleId).orElse(null);
         if (module == null || module.getCourse() == null) {
+            return false;
+        }
+        // Level-linked modules are managed by LevelProgress, not module ordering
+        if (module.getLevel() != null) {
             return false;
         }
         int index = moduleIndexInCourse(module.getCourse().getCourseId(), moduleId);

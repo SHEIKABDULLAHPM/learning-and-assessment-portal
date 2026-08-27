@@ -43,6 +43,8 @@ public class AdminController {
     private final PracticeSubmissionRepository practiceSubmissionRepository;
     private final LessonProgressRepository lessonProgressRepository;
     private final PasswordEncoder passwordEncoder;
+    private final CourseLevelRepository courseLevelRepository;
+    private final com.miniprojects.learnandassessportal.service.LevelProgressionService levelProgressionService;
 
 
     // ─── Dashboard ──────────────────────────────────────────────
@@ -550,6 +552,48 @@ public class AdminController {
         }
 
         return ResponseEntity.ok(Map.of("message", "Instructor assigned types updated successfully"));
+    }
+
+    // ─── Course Level Management (Admin) ────────────────────────────
+
+    @GetMapping("/courses/{courseId}/levels")
+    public List<CourseLevel> getCourseLevels(@PathVariable Integer courseId) {
+        return courseLevelRepository.findByCourse_CourseIdOrderByLevelNumberAsc(courseId);
+    }
+
+    @PostMapping("/courses/{courseId}/levels")
+    public ResponseEntity<CourseLevel> createLevel(
+            @PathVariable Integer courseId,
+            @RequestBody CourseLevel level) {
+        CourseLevel created = levelProgressionService.createLevel(courseId, level);
+        return ResponseEntity.status(HttpStatus.CREATED).body(created);
+    }
+
+    @PutMapping("/levels/{levelId}")
+    public ResponseEntity<CourseLevel> updateLevel(
+            @PathVariable Long levelId,
+            @RequestBody CourseLevel updatedData) {
+        return ResponseEntity.ok(levelProgressionService.updateLevel(levelId, updatedData));
+    }
+
+    @PutMapping("/levels/{levelId}/status")
+    public ResponseEntity<CourseLevel> updateLevelStatus(
+            @PathVariable Long levelId,
+            @RequestBody Map<String, String> body) {
+        String statusStr = body.get("status");
+        CourseLevel.LevelStatus status;
+        try {
+            status = CourseLevel.LevelStatus.valueOf(statusStr.toUpperCase());
+        } catch (IllegalArgumentException e) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid status: " + statusStr);
+        }
+        return ResponseEntity.ok(levelProgressionService.updateLevelStatus(levelId, status));
+    }
+
+    @DeleteMapping("/levels/{levelId}")
+    public ResponseEntity<?> deleteLevel(@PathVariable Long levelId) {
+        levelProgressionService.deleteLevel(levelId);
+        return ResponseEntity.ok(Map.of("message", "Level deleted successfully"));
     }
 }
 

@@ -4,9 +4,11 @@ import com.miniprojects.learnandassessportal.model.Course;
 import com.miniprojects.learnandassessportal.model.CourseEnrollment;
 import com.miniprojects.learnandassessportal.model.User;
 import com.miniprojects.learnandassessportal.repository.CourseEnrollmentRepository;
+import com.miniprojects.learnandassessportal.repository.CourseLevelRepository;
 import com.miniprojects.learnandassessportal.repository.UserRepository;
 import com.miniprojects.learnandassessportal.service.BulkUploadService;
 import com.miniprojects.learnandassessportal.service.CourseService;
+import com.miniprojects.learnandassessportal.service.LevelProgressionService;
 import com.miniprojects.learnandassessportal.security.AuthorizationPolicyService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
@@ -33,6 +35,10 @@ public class CourseController {
     private CourseEnrollmentRepository courseEnrollmentRepository;
     @Autowired
     private UserRepository userRepository;
+    @Autowired
+    private CourseLevelRepository courseLevelRepository;
+    @Autowired
+    private LevelProgressionService levelProgressionService;
 
     @PostMapping("/{courseId}/bulk-upload")
     public ResponseEntity<?> bulkUploadContent(
@@ -123,7 +129,14 @@ public class CourseController {
                 .course(course)
                 .student(student)
                 .build();
-        return ResponseEntity.status(HttpStatus.CREATED).body(courseEnrollmentRepository.save(enrollment));
+        CourseEnrollment saved = courseEnrollmentRepository.save(enrollment);
+
+        // Initialize level progression if course has levels defined
+        if (courseLevelRepository.countByCourse_CourseId(courseId) > 0) {
+            levelProgressionService.initializeCourseProgress(courseId, student.getUserId());
+        }
+
+        return ResponseEntity.status(HttpStatus.CREATED).body(saved);
     }
 
     @DeleteMapping("/{courseId}/enroll")

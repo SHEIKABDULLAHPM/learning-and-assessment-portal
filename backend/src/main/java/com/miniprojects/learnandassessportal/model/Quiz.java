@@ -25,6 +25,11 @@ public class Quiz {
     @JsonIgnore
     private Module module;
 
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "level_id")
+    @JsonIgnoreProperties({"course"})
+    private CourseLevel level;
+
     @OneToMany(mappedBy = "quiz", cascade = CascadeType.ALL, orphanRemoval = true)
     private List<Question> questions;
 

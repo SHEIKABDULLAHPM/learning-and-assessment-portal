@@ -169,7 +169,7 @@ export default function AssessmentGuidelinesPage() {
           <div className="px-5 py-3 border-t border-gray-200 flex items-center justify-between bg-slate-50/60">
             <Button
               variant="ghost"
-              onClick={() => navigate('/student/assessments')}
+              onClick={() => navigate('/student/my-courses')}
             >
               <ArrowLeft className="h-4 w-4" />
               Back

@@ -80,14 +80,15 @@ public class SecurityConfig {
                             "/api/auth/refresh",
                             "/api/auth/me",
                             "/api/auth/sessions",
-                            "/api/auth/logout",
-                            "/error").permitAll()
+                            "/api/auth/logout").permitAll()
                     .requestMatchers("/ws/**").permitAll()
                      .requestMatchers(HttpMethod.GET, "/uploads/**").authenticated()
                     // Student enrollment — must come before generic /api/courses/** rules
                     .requestMatchers(HttpMethod.POST, "/api/courses/*/enroll").hasRole("STUDENT")
                     .requestMatchers(HttpMethod.DELETE, "/api/courses/*/enroll").hasRole("STUDENT")
                     .requestMatchers(HttpMethod.GET, "/api/courses/my-enrollments").hasRole("STUDENT")
+                    // Level-wise student learning & progression APIs — STUDENT only
+                    .requestMatchers("/api/student/**").hasRole("STUDENT")
                     .requestMatchers(HttpMethod.POST, "/api/courses").hasRole("ADMIN")
                     .requestMatchers(HttpMethod.POST, "/api/courses/**").hasAnyRole("INSTRUCTOR", "ADMIN")
                     .requestMatchers(HttpMethod.PUT, "/api/courses/**").hasAnyRole("INSTRUCTOR", "ADMIN")
@@ -174,6 +175,9 @@ public class SecurityConfig {
                         .hasAnyRole("INSTRUCTOR", "ADMIN")
                     .requestMatchers("/api/admin/**").hasRole("ADMIN")
                     .requestMatchers(HttpMethod.GET, "/api/instructor/**").hasAnyRole("INSTRUCTOR", "ADMIN")
+                    .requestMatchers(HttpMethod.POST, "/api/instructor/**").hasAnyRole("INSTRUCTOR", "ADMIN")
+                    .requestMatchers(HttpMethod.PUT, "/api/instructor/**").hasAnyRole("INSTRUCTOR", "ADMIN")
+                    .requestMatchers(HttpMethod.DELETE, "/api/instructor/**").hasAnyRole("INSTRUCTOR", "ADMIN")
                     .requestMatchers("/api/profile/**").authenticated()
                     .requestMatchers("/actuator/health").permitAll()
                     .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()

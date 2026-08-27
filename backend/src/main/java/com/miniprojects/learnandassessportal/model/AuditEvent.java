@@ -1,5 +1,6 @@
 package com.miniprojects.learnandassessportal.model;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import jakarta.persistence.*;
 import lombok.*;
 
@@ -30,9 +31,11 @@ public class AuditEvent {
     private String action;
 
     @Column(columnDefinition = "TEXT")
+    @JsonIgnore
     private String beforeState;
 
     @Column(columnDefinition = "TEXT")
+    @JsonIgnore
     private String afterState;
 
     @Column(nullable = false)

@@ -45,8 +45,11 @@ public class ModuleController {
         authorizationPolicyService.assertCourseAccess(courseId, userDetails.getUsername());
         List<Module> modules = moduleService.getModulesByCourseId(courseId);
         // Hide lesson content of locked modules from students (server-side unlock).
+        // However, if the module is linked to a level (level-wise flow), bypass the old
+        // module-level sequential lock — level progression is managed by LevelProgress.
         for (Module module : modules) {
-            if (authorizationPolicyService.isStudentModuleLocked(module.getModuleId(), userDetails.getUsername())) {
+            if (module.getLevel() == null
+                    && authorizationPolicyService.isStudentModuleLocked(module.getModuleId(), userDetails.getUsername())) {
                 module.setLessons(new ArrayList<>());
             }
         }

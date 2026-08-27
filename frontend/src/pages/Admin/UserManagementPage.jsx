@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import axios from '../../lib/axios';
 import { toast } from 'react-hot-toast';
 import { Users, Mail, RefreshCw, Plus, Eye, Pencil, Trash2, ToggleRight, ToggleLeft, UserPlus } from 'lucide-react';
+import PageHeader from '../../components/common/PageHeader';
 import ConfirmDialog from '../../components/common/ConfirmDialog';
 import Modal from '../../components/ui/Modal';
 import Button from '../../components/ui/Button';
@@ -96,20 +97,23 @@ export default function UserManagementPage() {
 
   return (
     <div>
-      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 mb-6">
-        <div>
-          <h1 className="text-2xl font-bold text-gray-900">User Management</h1>
-          <p className="text-gray-500 mt-1">Create, view, update, and manage all users</p>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          <Button variant="secondary" size="md" onClick={fetchUsers}>
-            <RefreshCw className="h-4 w-4" /> Refresh
-          </Button>
-          <Button onClick={() => setModal({ mode: 'create' })}>
-            <Plus className="h-4 w-4" /> New User
-          </Button>
-        </div>
-      </div>
+      <PageHeader
+        title="Users"
+        subtitle="Create, view, update, and manage all user accounts"
+        variant="hero"
+        eyebrow="User Management"
+        icon={Users}
+        actions={
+          <>
+            <Button variant="secondary" size="md" onClick={fetchUsers}>
+              <RefreshCw className="h-4 w-4" /> Refresh
+            </Button>
+            <Button onClick={() => setModal({ mode: 'create' })}>
+              <Plus className="h-4 w-4" /> New User
+            </Button>
+          </>
+        }
+      />
 
       <div className="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden">
         <div className="overflow-x-auto">

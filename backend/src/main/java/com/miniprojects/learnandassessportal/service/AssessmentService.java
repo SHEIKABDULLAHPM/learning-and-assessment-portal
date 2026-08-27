@@ -205,6 +205,9 @@ public class AssessmentService {
     @Autowired
     @Lazy
     private ProctoringService proctoringService;
+    @Autowired
+    @Lazy
+    private LevelProgressionService levelProgressionService;
     /**
      * Bounded manual transaction used by the finish path: the 120s docker
      * marked-sheet evaluation must never hold a pooled connection, so only the
@@ -1338,8 +1341,11 @@ public class AssessmentService {
 
     public Map<String, Object> checkAssessmentUnlock(Long assessmentId, Integer userId) {
         Assessment assessment = this.getAssessmentById(assessmentId);
-        if (assessment.getStatus() != Assessment.AssessmentStatus.SCHEDULED) {
-            return Map.of("unlocked", false, "reason", "Assessment is not currently scheduled");
+        if (assessment.getStatus() != Assessment.AssessmentStatus.SCHEDULED
+                && assessment.getStatus() != Assessment.AssessmentStatus.OPEN
+                && assessment.getStatus() != Assessment.AssessmentStatus.PUBLISHED
+                && assessment.getStatus() != Assessment.AssessmentStatus.IN_PROGRESS) {
+            return Map.of("unlocked", false, "reason", "Assessment is not currently available");
         }
         Course course = assessment.getCourse();
         if (course == null) {
@@ -1349,6 +1355,15 @@ public class AssessmentService {
         if (!enrolled) {
             return Map.of("unlocked", false, "reason", "You must enroll in the course first");
         }
+        // CRITICAL: If assessment is linked to a level, check level-wise progression
+        if (assessment.getLevel() != null && this.levelProgressionService != null) {
+            Long levelId = assessment.getLevel().getLevelId();
+            if (!this.levelProgressionService.isAssessmentEligible(userId, levelId)) {
+                return Map.of("unlocked", false, "reason", "Complete the level prerequisites (learning and quiz) before booking this assessment.");
+            }
+            return Map.of("unlocked", true, "reason", "All prerequisites met");
+        }
+        // Legacy non-level flow: check module-level sequential unlock
         List<Module> modules = this.moduleRepository.findByCourse_CourseIdOrderByModuleOrderAsc(course.getCourseId());
         if (!modules.isEmpty()) {
             for (Module module : modules) {
@@ -3365,6 +3380,20 @@ public class AssessmentService {
             if (lockedAttempt != null
                     && (lockedAttempt.getStatus() == AssessmentAttempt.AttemptStatus.TERMINATED
                         || lockedAttempt.getStatus() == AssessmentAttempt.AttemptStatus.INVALIDATED)) {
+                // CRITICAL: Update level progression for terminated/invalidated attempts
+                // so the student's level status reflects the termination and the reattempt
+                // policy is evaluated. Without this, the level stays stuck at BOOKED/IN_PROGRESS.
+                if (assessment.getLevel() != null && this.levelProgressionService != null) {
+                    try {
+                        this.levelProgressionService.evaluateLevelAssessment(
+                                userId, assessment.getLevel().getLevelId(), false);
+                        log.info("Level progression updated for terminated attempt: levelId={}, student={}",
+                                assessment.getLevel().getLevelId(), userId);
+                    } catch (Exception ex) {
+                        log.warn("Failed to update level progression for terminated attempt on level {} student {}: {}",
+                                assessment.getLevel().getLevelId(), userId, ex.toString());
+                    }
+                }
                 return null;
             }
 
@@ -3470,6 +3499,18 @@ public class AssessmentService {
                             this.courseEnrollmentRepository.save(enrollment);
                         }
                     });
+                }
+                // CRITICAL: Update level progression when assessment is linked to a level
+                if (assessment.getLevel() != null && this.levelProgressionService != null) {
+                    try {
+                        this.levelProgressionService.evaluateLevelAssessment(
+                                userId, assessment.getLevel().getLevelId(), passed);
+                        log.info("Level progression updated: levelId={}, student={}, passed={}",
+                                assessment.getLevel().getLevelId(), userId, passed);
+                    } catch (Exception ex) {
+                        log.warn("Failed to update level progression for level {} student {}: {}",
+                                assessment.getLevel().getLevelId(), userId, ex.toString());
+                    }
                 }
                 return this.buildResultResponse(result, assessment, details);
             });
@@ -4516,7 +4557,7 @@ public class AssessmentService {
         for (AssessmentTestCase tc : testCases) {
             if (executed >= maxTests) {
                 ++skipped;
-                AssessmentCodeRunResponse.TestCaseResult skippedRes = AssessmentCodeRunResponse.TestCaseResult.builder().testCaseId(tc.getTestCaseId()).testCaseOrder(tc.getTestCaseOrder()).isHidden(tc.getIsHidden()).passed(false).skipped(true).expectedOutput(tc.getIsHidden() != false && !includeHidden ? "Hidden" : tc.getExpectedOutput()).actualOutput("").build();
+                AssessmentCodeRunResponse.TestCaseResult skippedRes = AssessmentCodeRunResponse.TestCaseResult.builder().testCaseId(tc.getTestCaseId()).testCaseOrder(tc.getTestCaseOrder()).isHidden(tc.getIsHidden()).passed(false).skipped(true).expectedOutput(Boolean.TRUE.equals(tc.getIsHidden()) ? "Hidden" : tc.getExpectedOutput()).actualOutput("").build();
                 results.add(skippedRes);
                 continue;
             }
@@ -4538,7 +4579,7 @@ public class AssessmentService {
             }
             maxCpuTime = this.pickMaxNumeric(maxCpuTime, execResp.getCpuTime());
             maxMemory = this.pickMaxNumeric(maxMemory, execResp.getMemory());
-            AssessmentCodeRunResponse.TestCaseResult tcResult = AssessmentCodeRunResponse.TestCaseResult.builder().testCaseId(tc.getTestCaseId()).testCaseOrder(tc.getTestCaseOrder()).isHidden(tc.getIsHidden()).passed(testPassed).skipped(false).expectedOutput(tc.getIsHidden() != false && !includeHidden ? "Hidden" : expectedOutput).actualOutput(actualOutput).cpuTime(execResp.getCpuTime()).memory(execResp.getMemory()).build();
+            AssessmentCodeRunResponse.TestCaseResult tcResult = AssessmentCodeRunResponse.TestCaseResult.builder().testCaseId(tc.getTestCaseId()).testCaseOrder(tc.getTestCaseOrder()).isHidden(tc.getIsHidden()).passed(testPassed).skipped(false).expectedOutput(Boolean.TRUE.equals(tc.getIsHidden()) ? "Hidden" : expectedOutput).actualOutput(actualOutput).cpuTime(execResp.getCpuTime()).memory(execResp.getMemory()).build();
             results.add(tcResult);
         }
         int evaluated = executed;

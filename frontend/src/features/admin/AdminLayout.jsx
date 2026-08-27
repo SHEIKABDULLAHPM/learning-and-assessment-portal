@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-  LayoutDashboard, Users, BookOpen, ShieldCheck, Settings, GraduationCap, Layers,
+  LayoutDashboard, Users, BookOpen, Settings, GraduationCap, Layers,
 } from 'lucide-react';
 import { useAuth } from '../../hooks/useAuth';
 import AppLayout from '../../components/layout/AppLayout';
@@ -10,11 +10,11 @@ import { toast } from 'react-hot-toast';
 
 const navItems = [
   { icon: LayoutDashboard, label: 'Dashboard', path: '/admin/dashboard' },
-  { icon: Users, label: 'User Management', path: '/admin/users' },
-  { icon: BookOpen, label: 'Assign Courses & Assessments', path: '/admin/courses-assessments' },
+  { icon: Users, label: 'Users', path: '/admin/users' },
+  { icon: BookOpen, label: 'Courses', path: '/admin/courses' },
   { icon: Layers, label: 'Assessment Categories', path: '/admin/assessment-categories' },
   { icon: GraduationCap, label: 'Enrollments', path: '/admin/enrollments' },
-  { icon: Settings, label: 'System Settings', path: '/admin/settings' },
+  { icon: Settings, label: 'Settings', path: '/admin/settings' },
 ];
 
 export default function AdminLayout() {

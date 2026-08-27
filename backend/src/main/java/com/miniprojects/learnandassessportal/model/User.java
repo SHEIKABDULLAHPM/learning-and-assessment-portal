@@ -34,6 +34,7 @@ public class User {
     // token minted on one instance look "stale" on the other, randomly logging
     // students out under load balancing / failover).
     @Column
+    @JsonIgnore
     private Long sessionEpoch;
 
     @Column(nullable = false)

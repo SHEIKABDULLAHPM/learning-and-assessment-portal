@@ -1,5 +1,6 @@
 package com.miniprojects.learnandassessportal.model;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import jakarta.persistence.*;
 import lombok.*;
@@ -46,6 +47,7 @@ public class ProctoringSession {
 
     @Column(columnDefinition = "LONGTEXT")
     @Convert(converter = EncryptedStringConverter.class)
+    @JsonIgnore
     private String referenceEmbedding;
 
     @Builder.Default
@@ -91,6 +93,7 @@ public class ProctoringSession {
     private Double riskScore = 0.0;
 
     @Column(columnDefinition = "LONGTEXT")
+    @JsonIgnore
     private String policySnapshotJson;
 
     private Integer policyVersion;
@@ -120,6 +123,7 @@ public class ProctoringSession {
     private LocalDateTime reconnectedAt;
 
     @Column(length = 128)
+    @JsonIgnore
     private String sessionTokenHash;
 
     private LocalDateTime sessionTokenIssuedAt;

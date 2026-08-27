@@ -1,5 +1,6 @@
 package com.miniprojects.learnandassessportal.model;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import jakarta.persistence.*;
 import lombok.*;
 
@@ -22,9 +23,11 @@ public class RefreshToken {
     private User user;
 
     @Column(name = "token", nullable = false, unique = true, length = 128)
+    @JsonIgnore
     private String tokenHash;
 
     @Column(name = "token_hash", length = 128)
+    @JsonIgnore
     private String legacyTokenHash;
 
     @Column(nullable = false)

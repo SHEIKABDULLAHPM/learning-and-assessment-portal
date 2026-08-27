@@ -311,7 +311,7 @@ export default function ProctoringSetupPage() {
         toast.error("Session was rejected by instructor.");
       } else if (data.status === "TERMINATED") {
         toast.error("Session was terminated.");
-        navigate("/student/assessments");
+        navigate("/student/my-courses");
       }
     },
     [assessmentId, navigate, aiProctoringEnabled],
@@ -1513,10 +1513,10 @@ export default function ProctoringSetupPage() {
               )}
               {status === "REJECTED" && (
                 <button
-                  onClick={() => navigate("/student/assessments")}
+                  onClick={() => navigate("/student/my-courses")}
                   className="inline-flex items-center gap-2 rounded-xl bg-gray-600 px-6 py-3 text-sm font-semibold text-white shadow-sm hover:bg-gray-700 transition"
                 >
-                  Back to Assessments
+                  Back to My Courses
                 </button>
               )}
             </div>

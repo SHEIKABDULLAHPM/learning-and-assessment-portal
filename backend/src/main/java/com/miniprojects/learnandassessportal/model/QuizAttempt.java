@@ -25,6 +25,16 @@ public class QuizAttempt {
     @JsonIgnoreProperties({"passwordHash", "accountStatus", "createdAt"})
     private User student;
 
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "level_id")
+    @JsonIgnoreProperties({"course"})
+    private CourseLevel level;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "course_id")
+    @JsonIgnoreProperties({"instructor"})
+    private Course course;
+
     @Column(nullable = false)
     private Integer score;
 

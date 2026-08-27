@@ -475,7 +475,7 @@ export default function SecureAssessmentPage() {
       navigate(
         autoSubmit || finishedNormally
           ? `/student/assessment/${assessmentId}/result`
-          : "/student/assessments",
+          : "/student/my-courses",
         { replace: true },
       );
     },

@@ -1,72 +1,106 @@
-import { useState, useEffect } from 'react';
+import { useEffect } from 'react';
 import { Link } from 'react-router-dom';
-import { Users, BookOpen, ShieldCheck, Settings, TrendingUp, GraduationCap } from 'lucide-react';
+import { useQuery } from '@tanstack/react-query';
+import { Users, BookOpen, ShieldCheck, GraduationCap, ArrowRight, LayoutDashboard, Layers } from 'lucide-react';
 import StatCard from '../../components/common/StatCard';
-import api from '../../lib/axios';
-import { toast } from 'react-hot-toast';
+import PageHeader from '../../components/common/PageHeader';
+import LoadingSpinner from '../../components/common/LoadingSpinner';
+import { getDashboardStats } from '../../features/admin/adminService';
 
 export default function AdminDashboard() {
-  const [stats, setStats] = useState([
-    { label: 'Total Users', value: '—', icon: Users, color: 'bg-purple-500' },
-    { label: 'Total Courses', value: '—', icon: BookOpen, color: 'bg-blue-500' },
-    { label: 'Total Assessments', value: '—', icon: ShieldCheck, color: 'bg-green-500' },
-    { label: 'Total Enrollments', value: '—', icon: GraduationCap, color: 'bg-orange-500' },
-  ]);
+  const { data: stats, isLoading } = useQuery({
+    queryKey: ['admin-dashboard-stats'],
+    queryFn: getDashboardStats,
+  });
 
-  useEffect(() => {
-    api.get('/admin/dashboard/stats')
-      .then(res => {
-        const d = res.data;
-        if (d) {
-          setStats([
-            { label: 'Total Users', value: String(d.totalUsers ?? '—'), icon: Users, color: 'bg-purple-500' },
-            { label: 'Total Courses', value: String(d.totalCourses ?? '—'), icon: BookOpen, color: 'bg-blue-500' },
-            { label: 'Total Assessments', value: String(d.totalAssessments ?? '—'), icon: ShieldCheck, color: 'bg-green-500' },
-            { label: 'Total Enrollments', value: String(d.totalEnrollments ?? '—'), icon: GraduationCap, color: 'bg-orange-500' },
-          ]);
-        }
-      })
-      .catch(() => toast.error('Failed to load dashboard stats'));
-  }, []);
+  if (isLoading) return <LoadingSpinner message="Loading dashboard..." className="h-64" />;
+
+  const statCards = [
+    { label: 'Total Users', value: stats?.totalUsers ?? '—', icon: Users, color: 'bg-indigo-500' },
+    { label: 'Total Courses', value: stats?.totalCourses ?? '—', icon: BookOpen, color: 'bg-violet-500' },
+    { label: 'Total Assessments', value: stats?.totalAssessments ?? '—', icon: ShieldCheck, color: 'bg-emerald-500' },
+    { label: 'Total Enrollments', value: stats?.totalEnrollments ?? '—', icon: GraduationCap, color: 'bg-amber-500' },
+  ];
 
   return (
     <div>
-      <div className="mb-8">
-        <h1 className="text-3xl font-bold text-gray-900">Admin Dashboard</h1>
-        <p className="mt-1 text-gray-500">Complete control over the entire system</p>
-      </div>
+      <PageHeader
+        title="Admin Dashboard"
+        subtitle="Institutional overview and quick navigation"
+        variant="hero"
+        eyebrow="Administrator"
+        icon={LayoutDashboard}
+      />
 
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
-        {stats.map((stat, index) => (
+      {/* Stats */}
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-5 mb-8">
+        {statCards.map((stat, index) => (
           <StatCard key={index} label={stat.label} value={stat.value} icon={stat.icon} color={stat.color} />
         ))}
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-        <div className="bg-white rounded-xl shadow-sm border border-gray-200">
-          <div className="px-6 py-4 border-b border-gray-100">
-            <h2 className="text-lg font-semibold text-gray-900">Quick Actions</h2>
-          </div>
-          <div className="p-6 space-y-3">
-            <Link to="/admin/courses-assessments" className="flex items-center px-4 py-3 bg-blue-50 text-blue-700 rounded-lg hover:bg-blue-100 transition-colors">
-              <BookOpen className="h-5 w-5 mr-3" />
-              <span className="font-medium">Assign Courses &amp; Assessments</span>
-            </Link>
-            <Link to="/admin/users" className="flex items-center px-4 py-3 bg-purple-50 text-purple-700 rounded-lg hover:bg-purple-100 transition-colors">
-              <Users className="h-5 w-5 mr-3" />
-              <span className="font-medium">User Management</span>
-            </Link>
-            <Link to="/admin/enrollments" className="flex items-center px-4 py-3 bg-orange-50 text-orange-700 rounded-lg hover:bg-orange-100 transition-colors">
-              <GraduationCap className="h-5 w-5 mr-3" />
-              <span className="font-medium">Manage Enrollments</span>
-            </Link>
-            <Link to="/admin/settings" className="flex items-center px-4 py-3 bg-gray-50 text-gray-700 rounded-lg hover:bg-gray-100 transition-colors">
-              <Settings className="h-5 w-5 mr-3" />
-              <span className="font-medium">System Settings</span>
-            </Link>
-          </div>
+      {/* Quick Navigation */}
+      <div className="bg-white rounded-2xl border border-gray-200 shadow-sm p-6">
+        <h2 className="text-lg font-semibold text-gray-900 mb-4">Quick Navigation</h2>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <Link
+            to="/admin/courses"
+            className="group flex items-center gap-3 p-4 rounded-xl border border-gray-100 hover:border-indigo-200 hover:bg-indigo-50/30 transition-all"
+          >
+            <div className="h-10 w-10 rounded-xl bg-indigo-50 flex items-center justify-center shrink-0 group-hover:bg-indigo-100 transition-colors">
+              <BookOpen className="h-5 w-5 text-indigo-600" />
+            </div>
+            <div className="flex-1 min-w-0">
+              <p className="text-sm font-semibold text-gray-900">Course Management</p>
+              <p className="text-xs text-gray-500 mt-0.5">Manage courses, levels, and structure</p>
+            </div>
+            <ArrowRight className="h-4 w-4 text-gray-400 group-hover:text-indigo-600 transition-colors shrink-0" />
+          </Link>
+
+          <Link
+            to="/admin/users"
+            className="group flex items-center gap-3 p-4 rounded-xl border border-gray-100 hover:border-indigo-200 hover:bg-indigo-50/30 transition-all"
+          >
+            <div className="h-10 w-10 rounded-xl bg-violet-50 flex items-center justify-center shrink-0 group-hover:bg-violet-100 transition-colors">
+              <Users className="h-5 w-5 text-violet-600" />
+            </div>
+            <div className="flex-1 min-w-0">
+              <p className="text-sm font-semibold text-gray-900">User Management</p>
+              <p className="text-xs text-gray-500 mt-0.5">Create and manage user accounts</p>
+            </div>
+            <ArrowRight className="h-4 w-4 text-gray-400 group-hover:text-violet-600 transition-colors shrink-0" />
+          </Link>
+
+          <Link
+            to="/admin/enrollments"
+            className="group flex items-center gap-3 p-4 rounded-xl border border-gray-100 hover:border-indigo-200 hover:bg-indigo-50/30 transition-all"
+          >
+            <div className="h-10 w-10 rounded-xl bg-amber-50 flex items-center justify-center shrink-0 group-hover:bg-amber-100 transition-colors">
+              <GraduationCap className="h-5 w-5 text-amber-600" />
+            </div>
+            <div className="flex-1 min-w-0">
+              <p className="text-sm font-semibold text-gray-900">Enrollments</p>
+              <p className="text-xs text-gray-500 mt-0.5">Manage student enrollments</p>
+            </div>
+            <ArrowRight className="h-4 w-4 text-gray-400 group-hover:text-amber-600 transition-colors shrink-0" />
+          </Link>
+
+          <Link
+            to="/admin/assessment-categories"
+            className="group flex items-center gap-3 p-4 rounded-xl border border-gray-100 hover:border-indigo-200 hover:bg-indigo-50/30 transition-all"
+          >
+            <div className="h-10 w-10 rounded-xl bg-emerald-50 flex items-center justify-center shrink-0 group-hover:bg-emerald-100 transition-colors">
+              <Layers className="h-5 w-5 text-emerald-600" />
+            </div>
+            <div className="flex-1 min-w-0">
+              <p className="text-sm font-semibold text-gray-900">Assessment Categories</p>
+              <p className="text-xs text-gray-500 mt-0.5">Configure assessment types and categories</p>
+            </div>
+            <ArrowRight className="h-4 w-4 text-gray-400 group-hover:text-emerald-600 transition-colors shrink-0" />
+          </Link>
         </div>
       </div>
     </div>
   );
 }
+

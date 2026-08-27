@@ -17,6 +17,7 @@ public interface AssessmentRepository extends JpaRepository<Assessment, Long> {
     List<Assessment> findAllByOrderByScheduledAtDesc();
     java.util.Optional<Assessment> findFirstByCourse_CourseIdOrderByCreatedAtDesc(Integer courseId);
     void deleteByCourse_CourseId(Integer courseId);
+    java.util.Optional<Assessment> findByLevel_LevelId(Long levelId);
     List<Assessment> findByCategory_CategoryId(Long categoryId);
     List<Assessment> findByType_TypeId(Long typeId);
 

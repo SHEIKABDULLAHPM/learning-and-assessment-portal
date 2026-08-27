@@ -17,26 +17,33 @@ export default function CourseListPage() {
   const queryClient = useQueryClient();
 
   const { data: courses, isLoading, isError } = useQuery({
-    queryKey: ['all-courses'],
-    queryFn: async () => { const res = await api.get('/courses'); return res.data; },
+    queryKey: ['available-courses'],
+    queryFn: async () => { const res = await api.get('/student/available-courses'); return res.data; },
   });
 
-  const { data: enrollments } = useQuery({
-    queryKey: ['my-enrollments'],
-    queryFn: async () => { const res = await api.get('/courses/my-enrollments'); return res.data; },
-  });
+  const enrollments = courses?.filter(c => c.enrolled) || [];
 
-  const enrolledIds = new Set((enrollments || []).map(e => e.course?.courseId));
+  const enrolledIds = new Set((enrollments || []).map(e => e.courseId || e.course?.courseId));
 
   const enrollMutation = useMutation({
     mutationFn: (courseId) => api.post(`/courses/${courseId}/enroll`),
-    onSuccess: () => { queryClient.invalidateQueries({ queryKey: ['my-enrollments'] }); toast.success('Enrolled successfully!'); },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['available-courses'] });
+      queryClient.invalidateQueries({ queryKey: ['my-courses'] });
+      queryClient.invalidateQueries({ queryKey: ['my-enrollments'] });
+      toast.success('Enrolled successfully!');
+    },
     onError: (err) => toast.error(err.response?.data?.message || 'Failed to enroll'),
   });
 
   const unenrollMutation = useMutation({
     mutationFn: (courseId) => api.delete(`/courses/${courseId}/enroll`),
-    onSuccess: () => { queryClient.invalidateQueries({ queryKey: ['my-enrollments'] }); toast.success('Unenrolled'); },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['available-courses'] });
+      queryClient.invalidateQueries({ queryKey: ['my-courses'] });
+      queryClient.invalidateQueries({ queryKey: ['my-enrollments'] });
+      toast.success('Unenrolled');
+    },
     onError: (err) => toast.error(err.response?.data?.message || 'Failed to unenroll'),
   });
 
@@ -51,10 +58,21 @@ export default function CourseListPage() {
   return (
     <div className="animate-fadeIn">
       <PageHeader
-        title="Explore Courses"
-        subtitle="Enroll in a course to start learning."
+        variant="hero"
+        eyebrow="Discover"
+        icon={BookOpen}
+        title="Available Courses"
+        subtitle="Enroll in a course to start your learning journey."
         backTo="/student/dashboard"
         backLabel="Dashboard"
+        actions={
+          <Link
+            to="/student/my-courses"
+            className="inline-flex items-center gap-2 text-sm font-semibold text-white bg-white/15 hover:bg-white/25 px-4 py-2.5 rounded-xl backdrop-blur-sm ring-1 ring-white/20 transition-all"
+          >
+            My Courses <ChevronRight className="h-4 w-4" />
+          </Link>
+        }
       />
 
       {courseList.length === 0 ? (
@@ -70,7 +88,10 @@ export default function CourseListPage() {
                 meta={
                   <div className="flex items-center gap-2 text-xs text-gray-400">
                     <Users className="h-3.5 w-3.5 text-gray-300" />
-                    <span className="font-medium text-gray-500">By {course.instructor?.fullName || 'Instructor'}</span>
+                    <span className="font-medium text-gray-500">By {course.instructorName || 'Instructor'}</span>
+                    {course.totalLevels > 0 && (
+                      <span className="text-gray-500">• {course.totalLevels} levels</span>
+                    )}
                     {isEnrolled && (
                       <span className="flex items-center text-emerald-600 ml-auto font-medium">
                         <CheckCircle2 className="h-3.5 w-3.5 mr-1" /> Enrolled
@@ -83,11 +104,11 @@ export default function CourseListPage() {
                     {isEnrolled ? (
                       <>
                         <Link
-                          to={`/student/courses/${course.courseId}/learn`}
+                          to={`/student/courses/${course.courseId}`}
                           className={cn(buttonVariants({ size: 'md' }), 'flex-1')}
                         >
                           <PlayCircle className="h-4 w-4" />
-                          Start Learning
+                          Continue
                         </Link>
                         <Button
                           variant="secondary"

@@ -2,6 +2,7 @@ import { useState, useMemo } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'react-hot-toast';
 import { Plus, Pencil, Trash2, Loader2, Layers, Tag, ChevronDown, ChevronRight, UserCheck, Shield, Check, X } from 'lucide-react';
+import PageHeader from '../../components/common/PageHeader';
 import ConfirmDialog from '../../components/common/ConfirmDialog';
 import Button from '../../components/ui/Button';
 import Modal from '../../components/ui/Modal';
@@ -144,20 +145,23 @@ export default function AssessmentCategoriesPage() {
 
   return (
     <div>
-      <div className="mb-6 flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-bold text-gray-900">Assessment Categories & Types</h1>
-          <p className="text-gray-500 mt-1">Define assessment categories and the types instructors can select per assessment.</p>
-        </div>
-        <div className="flex items-center space-x-3">
-          <Button variant="secondary" onClick={() => setAssignModalOpen(true)}>
-            <UserCheck className="h-4 w-4 mr-2 text-indigo-600" /> Assign to Instructors
-          </Button>
-          <Button onClick={() => setCatModal({ name: '', description: '', enabled: true, displayOrder: 0 })}>
-            <Plus className="h-4 w-4 mr-2" /> New Category
-          </Button>
-        </div>
-      </div>
+      <PageHeader
+        title="Assessment Categories"
+        subtitle="Define assessment categories and the types instructors can select per assessment"
+        variant="hero"
+        eyebrow="Assessment Configuration"
+        icon={Layers}
+        actions={
+          <>
+            <Button variant="secondary" onClick={() => setAssignModalOpen(true)}>
+              <UserCheck className="h-4 w-4" /> Assign to Instructors
+            </Button>
+            <Button onClick={() => setCatModal({ name: '', description: '', enabled: true, displayOrder: 0 })}>
+              <Plus className="h-4 w-4" /> New Category
+            </Button>
+          </>
+        }
+      />
 
 
       <div className="space-y-4">

@@ -51,6 +51,7 @@ public class AssessmentQuestion {
     private String optionsJson;
 
     @Column
+    @JsonIgnore
     private String correctAnswer;
 
     /** Name of the section this question belongs to (e.g. "Section 1", "MCQ Part A"). */
@@ -80,6 +81,7 @@ public class AssessmentQuestion {
      * to the bundled default verifier (or the assessment's marked sheet).
      */
     @Column(name = "verification_script", columnDefinition = "LONGTEXT")
+    @JsonIgnore
     private String verificationScript;
 
 

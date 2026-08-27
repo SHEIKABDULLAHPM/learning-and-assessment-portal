@@ -1,5 +1,6 @@
 package com.miniprojects.learnandassessportal.model;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import jakarta.persistence.*;
 import lombok.*;
@@ -35,6 +36,7 @@ public class ExecutionJob {
 
     /** Unique idempotency key (assessmentId|attemptId|questionId|submissionHash) preventing duplicate executions. */
     @Column(name = "idempotency_key", length = 512, unique = true)
+    @JsonIgnore
     private String idempotencyKey;
 
     @ManyToOne(fetch = FetchType.LAZY)
@@ -54,7 +56,7 @@ public class ExecutionJob {
 
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "question_id")
-    @JsonIgnoreProperties({"assessment", "testCases"})
+    @JsonIgnoreProperties({"assessment", "testCases", "correctAnswer", "verificationScript"})
     private AssessmentQuestion question;
 
     @ManyToOne(fetch = FetchType.LAZY)
@@ -121,10 +123,12 @@ public class ExecutionJob {
 
     /** Resource limits as JSON */
     @Column(name = "resource_limits", columnDefinition = "TEXT")
+    @JsonIgnore
     private String resourceLimitsJson;
 
     /** Worker/container ID that executed this job (for traceability) */
     @Column(name = "worker_id", length = 128)
+    @JsonIgnore
     private String workerId;
 
     /** Infrastructure retry count (0 = first attempt) */

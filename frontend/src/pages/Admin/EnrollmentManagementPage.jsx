@@ -1,95 +1,92 @@
 import { useState, useEffect } from 'react';
-import axios from '../../lib/axios';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'react-hot-toast';
-import { GraduationCap, UserPlus, RefreshCw, Trash2 } from 'lucide-react';
+import { GraduationCap, UserPlus, RefreshCw, Trash2, Search } from 'lucide-react';
+import PageHeader from '../../components/common/PageHeader';
+import LoadingSpinner from '../../components/common/LoadingSpinner';
+import ConfirmDialog from '../../components/common/ConfirmDialog';
+import Button from '../../components/ui/Button';
+import Badge from '../../components/ui/Badge';
+import {
+  getAdminCourses,
+  getAllUsers,
+  getCourseEnrollments,
+  enrollStudent,
+  unenrollStudent,
+} from '../../features/admin/adminService';
 
 export default function EnrollmentManagementPage() {
-  const [courses, setCourses] = useState([]);
-  const [students, setStudents] = useState([]);
-  const [enrollments, setEnrollments] = useState({});
+  const queryClient = useQueryClient();
   const [selectedCourse, setSelectedCourse] = useState('');
   const [selectedStudent, setSelectedStudent] = useState('');
-  const [loading, setLoading] = useState(true);
+  const [confirmDialog, setConfirmDialog] = useState(null);
 
-  useEffect(() => { fetchData(); }, []);
+  const { data: courses = [], isLoading: loadingCourses } = useQuery({
+    queryKey: ['admin-courses'],
+    queryFn: getAdminCourses,
+  });
 
-  const fetchData = async () => {
-    try {
-      setLoading(true);
-      const [coursesRes, usersRes] = await Promise.all([
-        axios.get('/courses'),
-        axios.get('/admin/users'),
-      ]);
-      setCourses(coursesRes.data);
-      setStudents((usersRes.data.content || usersRes.data).filter(u => u.role === 'STUDENT'));
-    } catch {
-      toast.error('Failed to load data');
-    } finally {
-      setLoading(false);
-    }
-  };
+  const { data: usersData, isLoading: loadingUsers } = useQuery({
+    queryKey: ['admin-users-for-enrollment'],
+    queryFn: () => getAllUsers({ size: 1000 }),
+  });
 
-  const fetchEnrollments = async (courseId) => {
-    try {
-      const res = await axios.get(`/admin/courses/${courseId}/enrollments`);
-      setEnrollments(prev => ({ ...prev, [courseId]: res.data }));
-    } catch {
-      toast.error('Failed to load enrollments');
-    }
-  };
+  const students = (usersData?.content || usersData || []).filter((u) => u.role === 'STUDENT');
 
-  useEffect(() => {
-    if (selectedCourse) fetchEnrollments(selectedCourse);
-  }, [selectedCourse]);
+  const { data: enrollments = [], isLoading: loadingEnrollments, refetch: refetchEnrollments } = useQuery({
+    queryKey: ['admin-enrollments', selectedCourse],
+    queryFn: () => getCourseEnrollments(selectedCourse),
+    enabled: !!selectedCourse,
+  });
 
-  const handleEnroll = async () => {
-    if (!selectedCourse || !selectedStudent) {
-      toast.error('Select both a course and a student');
-      return;
-    }
-    try {
-      await axios.post(`/admin/courses/${selectedCourse}/enroll/${selectedStudent}`);
-      toast.success('Student enrolled successfully');
-      fetchEnrollments(selectedCourse);
+  const enrollMutation = useMutation({
+    mutationFn: () => enrollStudent(selectedCourse, selectedStudent),
+    onSuccess: () => {
+      toast.success('Student enrolled');
       setSelectedStudent('');
-    } catch (err) {
-      toast.error(err.response?.data?.message || 'Failed to enroll');
-    }
-  };
+      refetchEnrollments();
+    },
+    onError: (err) => toast.error(err.response?.data?.message || 'Failed to enroll'),
+  });
 
-  const handleUnenroll = async (courseId, studentId) => {
-    try {
-      await axios.delete(`/admin/courses/${courseId}/enroll/${studentId}`);
+  const unenrollMutation = useMutation({
+    mutationFn: ({ courseId, studentId }) => unenrollStudent(courseId, studentId),
+    onSuccess: () => {
       toast.success('Student unenrolled');
-      fetchEnrollments(courseId);
-    } catch {
-      toast.error('Failed to unenroll');
-    }
-  };
+      refetchEnrollments();
+    },
+    onError: (err) => toast.error(err.response?.data?.message || 'Failed to unenroll'),
+  });
 
-  if (loading) return <div className="text-center py-12 text-gray-500">Loading...</div>;
+  if (loadingCourses || loadingUsers) return <LoadingSpinner message="Loading enrollments..." className="h-64" />;
+
+  const selectedCourseName = courses.find((c) => c.courseId === Number(selectedCourse))?.title;
 
   return (
     <div>
-      <div className="flex items-center justify-between mb-6">
-        <div>
-          <h1 className="text-2xl font-bold text-gray-900">Enrollment Management</h1>
-          <p className="text-gray-500 mt-1">Enroll students in courses</p>
-        </div>
-        <button onClick={fetchData} className="flex items-center px-3 py-2 text-sm bg-gray-100 rounded-lg hover:bg-gray-200">
-          <RefreshCw className="h-4 w-4 mr-2" /> Refresh
-        </button>
-      </div>
+      <PageHeader
+        title="Enrollments"
+        subtitle="Manage student enrollments in courses"
+        variant="hero"
+        eyebrow="Enrollment Management"
+        icon={GraduationCap}
+        actions={
+          <Button variant="secondary" onClick={() => queryClient.invalidateQueries({ queryKey: ['admin-courses'] })}>
+            <RefreshCw className="h-4 w-4" /> Refresh
+          </Button>
+        }
+      />
 
-      <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-6 mb-6">
-        <h2 className="text-lg font-semibold text-gray-900 mb-4">Enroll Student</h2>
-        <div className="flex gap-4 items-end">
-          <div className="flex-1">
-            <label className="block text-sm font-medium text-gray-700 mb-1">Course</label>
+      {/* Enroll Student Form */}
+      <div className="bg-white rounded-2xl border border-gray-200 shadow-sm p-6 mb-6">
+        <h2 className="text-base font-semibold text-gray-900 mb-4">Enroll Student</h2>
+        <div className="flex flex-col sm:flex-row gap-3 items-end">
+          <div className="flex-1 w-full">
+            <label className="block text-sm font-medium text-gray-700 mb-1.5">Course</label>
             <select
               value={selectedCourse}
               onChange={(e) => setSelectedCourse(e.target.value)}
-              className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm"
+              className="w-full border border-gray-200 rounded-xl px-4 py-2.5 text-sm focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-400 outline-none transition-all"
             >
               <option value="">Select course...</option>
               {courses.map((c) => (
@@ -97,12 +94,12 @@ export default function EnrollmentManagementPage() {
               ))}
             </select>
           </div>
-          <div className="flex-1">
-            <label className="block text-sm font-medium text-gray-700 mb-1">Student</label>
+          <div className="flex-1 w-full">
+            <label className="block text-sm font-medium text-gray-700 mb-1.5">Student</label>
             <select
               value={selectedStudent}
               onChange={(e) => setSelectedStudent(e.target.value)}
-              className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm"
+              className="w-full border border-gray-200 rounded-xl px-4 py-2.5 text-sm focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-400 outline-none transition-all"
             >
               <option value="">Select student...</option>
               {students.map((s) => (
@@ -110,58 +107,107 @@ export default function EnrollmentManagementPage() {
               ))}
             </select>
           </div>
-          <button
-            onClick={handleEnroll}
-            className="px-4 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 flex items-center"
+          <Button
+            onClick={() => enrollMutation.mutate()}
+            disabled={!selectedCourse || !selectedStudent}
+            loading={enrollMutation.isPending}
           >
-            <UserPlus className="h-4 w-4 mr-2" /> Enroll
-          </button>
+            <UserPlus className="h-4 w-4" /> Enroll
+          </Button>
         </div>
       </div>
 
+      {/* Enrolled Students List */}
       {selectedCourse && (
-        <div className="bg-white rounded-xl shadow-sm border border-gray-200 overflow-x-auto">
+        <div className="bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden">
           <div className="px-6 py-4 border-b border-gray-100">
-            <h2 className="text-lg font-semibold text-gray-900">
-              Enrolled Students — {courses.find(c => c.courseId === Number(selectedCourse))?.title}
+            <h2 className="text-base font-semibold text-gray-900">
+              Enrolled Students — {selectedCourseName}
             </h2>
+            <p className="text-xs text-gray-500 mt-0.5">
+              {enrollments.length} student{enrollments.length !== 1 ? 's' : ''} enrolled
+            </p>
           </div>
-          <table className="w-full min-w-[640px]">
-            <thead className="bg-gray-50 border-b">
-              <tr>
-                <th className="text-left px-6 py-3 text-xs font-medium text-gray-500 uppercase">Name</th>
-                <th className="text-left px-6 py-3 text-xs font-medium text-gray-500 uppercase">Email</th>
-                <th className="text-left px-6 py-3 text-xs font-medium text-gray-500 uppercase">Enrolled At</th>
-                <th className="text-right px-6 py-3 text-xs font-medium text-gray-500 uppercase">Actions</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-gray-100">
-              {(enrollments[selectedCourse] || []).map((enrollment) => (
-                <tr key={enrollment.enrollmentId} className="hover:bg-gray-50">
-                  <td className="px-6 py-4">
-                    <span className="text-sm font-medium text-gray-900">{enrollment.student?.fullName}</span>
-                  </td>
-                  <td className="px-6 py-4 text-sm text-gray-600">{enrollment.student?.email}</td>
-                  <td className="px-6 py-4 text-sm text-gray-600">
-                    {new Date(enrollment.enrolledAt).toLocaleDateString()}
-                  </td>
-                  <td className="px-6 py-4 text-right">
-                    <button
-                      onClick={() => handleUnenroll(selectedCourse, enrollment.student?.userId)}
-                      className="text-red-500 hover:text-red-700 p-2"
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </button>
-                  </td>
-                </tr>
-              ))}
-              {(enrollments[selectedCourse] || []).length === 0 && (
-                <tr><td colSpan={4} className="text-center py-8 text-gray-500">No enrollments</td></tr>
-              )}
-            </tbody>
-          </table>
+          {loadingEnrollments ? (
+            <div className="p-8"><LoadingSpinner message="Loading enrollments..." size="sm" /></div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full">
+                <thead className="bg-gray-50 border-b border-gray-100">
+                  <tr>
+                    <th className="text-left px-6 py-3 text-xs font-semibold text-gray-500 uppercase tracking-wider">Student</th>
+                    <th className="text-left px-6 py-3 text-xs font-semibold text-gray-500 uppercase tracking-wider">Email</th>
+                    <th className="text-left px-6 py-3 text-xs font-semibold text-gray-500 uppercase tracking-wider">Enrolled At</th>
+                    <th className="text-right px-6 py-3 text-xs font-semibold text-gray-500 uppercase tracking-wider">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-gray-50">
+                  {enrollments.map((enrollment) => (
+                    <tr key={enrollment.enrollmentId} className="hover:bg-gray-50/50 transition-colors">
+                      <td className="px-6 py-3.5">
+                        <div className="flex items-center gap-2.5">
+                          <div className="h-8 w-8 rounded-full bg-indigo-100 flex items-center justify-center text-indigo-700 text-xs font-semibold shrink-0">
+                            {enrollment.student?.fullName?.charAt(0).toUpperCase()}
+                          </div>
+                          <span className="text-sm font-medium text-gray-900">{enrollment.student?.fullName}</span>
+                        </div>
+                      </td>
+                      <td className="px-6 py-3.5 text-sm text-gray-600">{enrollment.student?.email}</td>
+                      <td className="px-6 py-3.5 text-sm text-gray-600">
+                        {enrollment.enrolledAt ? new Date(enrollment.enrolledAt).toLocaleDateString() : '—'}
+                      </td>
+                      <td className="px-6 py-3.5 text-right">
+                        <button
+                          onClick={() => setConfirmDialog({
+                            title: `Unenroll ${enrollment.student?.fullName}?`,
+                            message: `This will remove the student from this course. Their progress data will be preserved.`,
+                            courseId: selectedCourse,
+                            studentId: enrollment.student?.userId,
+                          })}
+                          className="p-1.5 rounded-lg text-gray-400 hover:text-red-600 hover:bg-red-50 transition-colors"
+                          title="Unenroll"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                  {enrollments.length === 0 && (
+                    <tr>
+                      <td colSpan={4} className="px-6 py-12 text-center">
+                        <GraduationCap className="h-10 w-10 mx-auto text-gray-300 mb-3" />
+                        <p className="text-sm font-medium text-gray-500">No students enrolled in this course.</p>
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          )}
         </div>
       )}
+
+      {!selectedCourse && (
+        <div className="bg-white rounded-2xl border border-gray-200 p-12 text-center">
+          <GraduationCap className="h-12 w-12 mx-auto text-gray-300 mb-3" />
+          <h3 className="text-base font-semibold text-gray-700">Select a course</h3>
+          <p className="text-sm text-gray-500 mt-1">Choose a course above to view and manage enrollments.</p>
+        </div>
+      )}
+
+      <ConfirmDialog
+        isOpen={!!confirmDialog}
+        onClose={() => setConfirmDialog(null)}
+        onConfirm={async () => {
+          const cd = confirmDialog;
+          setConfirmDialog(null);
+          await unenrollMutation.mutateAsync({ courseId: cd.courseId, studentId: cd.studentId });
+        }}
+        title={confirmDialog?.title}
+        message={confirmDialog?.message}
+        confirmLabel="Unenroll"
+        variant="danger"
+      />
     </div>
   );
 }

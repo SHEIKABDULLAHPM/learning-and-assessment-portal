@@ -1,12 +1,12 @@
 package com.miniprojects.learnandassessportal.model;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import jakarta.persistence.*;
 import org.hibernate.annotations.NotFound;
 import org.hibernate.annotations.NotFoundAction;
 import lombok.*;
 import java.util.Arrays;
-import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -36,6 +36,11 @@ public class Assessment {
     @JsonIgnoreProperties({"instructor"})
     @NotFound(action = NotFoundAction.IGNORE)
     private Course course;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "level_id")
+    @JsonIgnoreProperties({"course"})
+    private CourseLevel level;
 
     @ManyToOne
     @JoinColumn(name = "instructor_id", nullable = false)
@@ -173,6 +178,7 @@ public class Assessment {
      * is used. Stored per-assessment so each Linux assessment can carry its own checks.
      */
     @Column(columnDefinition = "TEXT")
+    @JsonIgnore
     private String linuxMarkedSheet;
 
     /**

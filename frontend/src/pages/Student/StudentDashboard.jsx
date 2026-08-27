@@ -70,6 +70,12 @@ export default function StudentDashboard() {
     return map;
   }, [enrollmentList, user?.userId]);
 
+  const { data: myCourses } = useQuery({
+    queryKey: ['my-courses'],
+    queryFn: () => api.get('/student/my-courses').then(r => r.data),
+    enabled: enrolledCourseIds.length > 0,
+  });
+
   const stats = [
     { label: 'Enrolled Courses', value: String(enrolledCourseIds.length), icon: BookOpen, colorSoft: 'bg-indigo-50 text-indigo-600', accent: 'from-indigo-500 to-violet-600' },
     { label: 'Assessments Completed', value: String(completedAssessments), icon: GraduationCap, colorSoft: 'bg-emerald-50 text-emerald-600', accent: 'from-emerald-500 to-teal-500' },
@@ -110,10 +116,10 @@ export default function StudentDashboard() {
               Continue Learning
             </h2>
             <Link
-              to="/student/courses"
+              to="/student/my-courses"
               className="text-sm font-medium text-indigo-600 hover:text-indigo-800 inline-flex items-center gap-1 transition-colors"
             >
-              All Courses <ChevronRight className="h-4 w-4" />
+              My Courses <ChevronRight className="h-4 w-4" />
             </Link>
           </div>
           <div className="p-6">
@@ -127,14 +133,14 @@ export default function StudentDashboard() {
               </div>
             ) : (
               <ul className="divide-y divide-gray-100">
-                {enrollmentList.slice(0, 4).map(enr => {
-                  const id = enr.course?.courseId || enr.courseId;
-                  const doneSet = courseProgress[id] || new Set();
-                  const total = lessonCountByCourse[id] || enr.course?.lessonCount;
-                  const pct = total ? Math.round((doneSet.size / total) * 100) : null;
-                  const title = enr.course?.title || `Course #${id}`;
+                {(myCourses || enrollmentList.slice(0, 4)).map(enr => {
+                  const id = enr.courseId || enr.course?.courseId;
+                  const title = enr.title || enr.course?.title || `Course #${id}`;
+                  const pct = enr.progressPercent != null ? enr.progressPercent : null;
+                  const completedLevels = enr.completedLevels || 0;
+                  const totalLevels = enr.totalLevels || 0;
                   return (
-                    <li key={enr.enrollmentId || id} className="py-3.5 flex items-center gap-4">
+                    <li key={enr.courseId || enr.enrollmentId || id} className="py-3.5 flex items-center gap-4">
                       <div className="h-11 w-11 rounded-xl bg-gradient-to-br from-indigo-50 to-violet-100 flex items-center justify-center shrink-0">
                         <BookOpen className="h-5 w-5 text-indigo-600" />
                       </div>
@@ -151,12 +157,17 @@ export default function StudentDashboard() {
                             {pct != null ? `${pct}%` : 'Enrolled'}
                           </span>
                         </div>
+                        {totalLevels > 0 && (
+                          <div className="flex items-center gap-1 mt-1 text-xs text-gray-500">
+                            <span className="font-medium">{completedLevels}/{totalLevels} levels</span>
+                          </div>
+                        )}
                       </div>
                       <Link
-                        to={`/student/courses/${id}/learn`}
+                        to={`/student/courses/${id}`}
                         className="inline-flex items-center gap-1.5 text-sm font-medium text-indigo-600 hover:text-indigo-800 shrink-0 transition-colors"
                       >
-                        Continue <ArrowRight className="h-4 w-4" />
+                        {enr.nextAction ? 'Continue' : 'View'} <ArrowRight className="h-4 w-4" />
                       </Link>
                     </li>
                   );
@@ -199,8 +210,8 @@ export default function StudentDashboard() {
               <div className="text-center py-10">
                 <Clock className="h-10 w-10 mx-auto text-gray-300 mb-3" />
                 <p className="text-sm text-gray-500">No upcoming assessments.</p>
-                <Link to="/student/assessments" className="inline-flex items-center gap-1 mt-4 text-sm font-medium text-indigo-600 hover:text-indigo-800">
-                  View assessments <ArrowRight className="h-3.5 w-3.5" />
+                <Link to="/student/my-courses" className="inline-flex items-center gap-1 mt-4 text-sm font-medium text-indigo-600 hover:text-indigo-800">
+                  View My Courses <ArrowRight className="h-3.5 w-3.5" />
                 </Link>
               </div>
             )}

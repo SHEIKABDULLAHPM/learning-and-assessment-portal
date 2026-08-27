@@ -51,10 +51,10 @@ export default function MyResultsPage() {
             Complete an assessment to see your results here.
           </p>
           <Link
-            to="/student/assessments"
+            to="/student/my-courses"
             className="inline-flex items-center gap-1.5 text-indigo-600 hover:text-indigo-800 font-medium mt-4"
           >
-            Browse Assessments <ArrowRight className="h-4 w-4" />
+            Go to My Courses <ArrowRight className="h-4 w-4" />
           </Link>
         </div>
       </div>

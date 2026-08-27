@@ -1,7 +1,10 @@
 import { useState, useEffect } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { toast } from 'react-hot-toast';
-import { Save, Settings, Loader2 } from 'lucide-react';
+import { Settings, Save, Loader2 } from 'lucide-react';
+import PageHeader from '../../components/common/PageHeader';
+import LoadingSpinner from '../../components/common/LoadingSpinner';
+import Button from '../../components/ui/Button';
 import api from '../../lib/axios';
 
 export default function SystemSettingsPage() {
@@ -12,7 +15,7 @@ export default function SystemSettingsPage() {
 
   const { data, isLoading } = useQuery({
     queryKey: ['system-settings'],
-    queryFn: () => api.get('/admin/settings').then(r => r.data),
+    queryFn: () => api.get('/admin/settings').then((r) => r.data),
   });
 
   useEffect(() => {
@@ -26,71 +29,62 @@ export default function SystemSettingsPage() {
 
   const saveMutation = useMutation({
     mutationFn: (data) => api.put('/admin/settings', data),
-    onSuccess: () => {
-      toast.success('Settings saved');
-    },
+    onSuccess: () => toast.success('Settings saved'),
     onError: (err) => toast.error(err.response?.data?.message || 'Failed to save settings'),
   });
 
-  const handleSave = () => {
-    saveMutation.mutate(settings);
-  };
+  const handleSave = () => saveMutation.mutate(settings);
 
-  if (isLoading) {
-    return (
-      <div className="flex items-center justify-center py-20">
-        <Loader2 className="h-8 w-8 animate-spin text-gray-400" />
-      </div>
-    );
-  }
+  if (isLoading) return <LoadingSpinner message="Loading settings..." className="h-64" />;
 
   return (
     <div>
-      <div className="mb-6">
-        <h1 className="text-2xl font-bold text-gray-900">System Settings</h1>
-        <p className="text-gray-500 mt-1">Manage global system configuration</p>
-      </div>
+      <PageHeader
+        title="Settings"
+        subtitle="Manage global system configuration"
+        variant="hero"
+        eyebrow="System Settings"
+        icon={Settings}
+      />
 
-      <div className="bg-white rounded-xl shadow-sm border border-gray-200">
-        <div className="px-6 py-4 border-b border-gray-100 flex items-center">
-          <Settings className="h-5 w-5 text-gray-500 mr-2" />
-          <h2 className="text-lg font-semibold text-gray-900">Feature Toggles</h2>
+      <div className="bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden">
+        <div className="px-6 py-4 border-b border-gray-100">
+          <h2 className="text-base font-semibold text-gray-900">Feature Toggles</h2>
+          <p className="text-xs text-gray-500 mt-0.5">Control system-wide features and capabilities</p>
         </div>
-        <div className="p-6 space-y-6">
-          <div className="space-y-4">
-            <label className="flex items-center">
-              <input
-                type="checkbox"
-                checked={settings.enableSelfRegistration}
-                onChange={(e) => setSettings(s => ({ ...s, enableSelfRegistration: e.target.checked }))}
-                className="h-4 w-4 text-indigo-600 rounded border-gray-300"
-              />
-              <span className="ml-3 text-sm text-gray-700">Enable Self Registration</span>
-            </label>
-            <label className="flex items-center">
-              <input
-                type="checkbox"
-                checked={settings.enableGoogleAuth}
-                onChange={(e) => setSettings(s => ({ ...s, enableGoogleAuth: e.target.checked }))}
-                className="h-4 w-4 text-indigo-600 rounded border-gray-300"
-              />
-              <span className="ml-3 text-sm text-gray-700">Enable Google Authentication</span>
-            </label>
-          </div>
+        <div className="p-6 space-y-5">
+          <label className="flex items-center gap-3 p-3 rounded-xl hover:bg-gray-50 transition-colors cursor-pointer">
+            <input
+              type="checkbox"
+              checked={settings.enableSelfRegistration}
+              onChange={(e) => setSettings((s) => ({ ...s, enableSelfRegistration: e.target.checked }))}
+              className="h-4 w-4 text-indigo-600 rounded border-gray-300 focus:ring-indigo-500"
+            />
+            <div>
+              <span className="text-sm font-medium text-gray-900">Enable Self Registration</span>
+              <p className="text-xs text-gray-500 mt-0.5">Allow students to create their own accounts</p>
+            </div>
+          </label>
+          <label className="flex items-center gap-3 p-3 rounded-xl hover:bg-gray-50 transition-colors cursor-pointer">
+            <input
+              type="checkbox"
+              checked={settings.enableGoogleAuth}
+              onChange={(e) => setSettings((s) => ({ ...s, enableGoogleAuth: e.target.checked }))}
+              className="h-4 w-4 text-indigo-600 rounded border-gray-300 focus:ring-indigo-500"
+            />
+            <div>
+              <span className="text-sm font-medium text-gray-900">Enable Google Authentication</span>
+              <p className="text-xs text-gray-500 mt-0.5">Allow users to sign in with their Google account</p>
+            </div>
+          </label>
 
-          <div className="border-t pt-6">
-            <button
+          <div className="border-t border-gray-100 pt-5">
+            <Button
               onClick={handleSave}
-              disabled={saveMutation.isPending}
-              className="px-6 py-2.5 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 flex items-center disabled:opacity-50"
+              loading={saveMutation.isPending}
             >
-              {saveMutation.isPending ? (
-                <Loader2 className="h-4 w-4 mr-2 animate-spin" />
-              ) : (
-                <Save className="h-4 w-4 mr-2" />
-              )}
-              Save Settings
-            </button>
+              <Save className="h-4 w-4" /> Save Settings
+            </Button>
           </div>
         </div>
       </div>
