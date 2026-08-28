@@ -8,11 +8,16 @@ import com.miniprojects.learnandassessportal.repository.AssessmentSlotRepository
 import com.miniprojects.learnandassessportal.repository.AssessmentSubmissionRepository;
 import com.miniprojects.learnandassessportal.repository.CourseRepository;
 import com.miniprojects.learnandassessportal.repository.CourseEnrollmentRepository;
+import com.miniprojects.learnandassessportal.repository.ExecutionJobRepository;
+import com.miniprojects.learnandassessportal.repository.LessonProgressRepository;
+import com.miniprojects.learnandassessportal.repository.LessonRepository;
 import com.miniprojects.learnandassessportal.repository.ModuleRepository;
 import com.miniprojects.learnandassessportal.repository.ProctoringSessionRepository;
 import com.miniprojects.learnandassessportal.repository.ProctoringViolationRepository;
+import com.miniprojects.learnandassessportal.repository.QuestionRepository;
 import com.miniprojects.learnandassessportal.repository.QuizAttemptRepository;
 import com.miniprojects.learnandassessportal.repository.QuizRepository;
+import com.miniprojects.learnandassessportal.repository.TimeExtensionRepository;
 import com.miniprojects.learnandassessportal.repository.UserRepository;
 import com.miniprojects.learnandassessportal.security.AuthorizationPolicyService;
 import lombok.RequiredArgsConstructor;
@@ -35,6 +40,11 @@ public class CourseService {
     private final CourseEnrollmentRepository courseEnrollmentRepository;
     private final QuizRepository quizRepository;
     private final QuizAttemptRepository quizAttemptRepository;
+    private final QuestionRepository questionRepository;
+    private final LessonRepository lessonRepository;
+    private final LessonProgressRepository lessonProgressRepository;
+    private final TimeExtensionRepository timeExtensionRepository;
+    private final ExecutionJobRepository executionJobRepository;
     private final AssessmentRepository assessmentRepository;
     private final AssessmentSlotRepository assessmentSlotRepository;
     private final AssessmentSubmissionRepository assessmentSubmissionRepository;
@@ -45,6 +55,12 @@ public class CourseService {
 
     @PreAuthorize("hasAuthority('COURSE_CREATE')")
     public Course createCourse(Course course, String instructorEmail) {
+        if (course == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Course data is required");
+        }
+        if (course.getTitle() == null || course.getTitle().isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Course title is required");
+        }
         User instructor = authorizationPolicyService.requireUser(instructorEmail);
         authorizationPolicyService.assertInstructorOrAdmin(instructor);
         User refreshedInstructor = userRepository.findByEmail(instructorEmail)
@@ -84,6 +100,13 @@ public class CourseService {
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, COURSE_NOT_FOUND));
 
         // Remove dependent entities in FK-safe order before deleting the course.
+        // Every table whose FK points back into this course's subtree with a
+        // NO ACTION rule MUST be emptied before its parent bulk-delete runs,
+        // otherwise the derived bulk deletes below (which bypass JPA cascade)
+        // would raise an FK constraint error — and no other course's data may
+        // be touched, so all scoping is courseId-based.
+        timeExtensionRepository.deleteByAttempt_Assessment_Course_CourseId(courseId);
+        executionJobRepository.deleteByAssessment_Course_CourseId(courseId);
         proctoringViolationRepository.deleteBySession_Assessment_Course_CourseId(courseId);
         proctoringSessionRepository.deleteByAssessment_Course_CourseId(courseId);
         assessmentSubmissionRepository.deleteByAssessment_Course_CourseId(courseId);
@@ -92,7 +115,11 @@ public class CourseService {
         assessmentRepository.deleteByCourse_CourseId(courseId);
 
         quizAttemptRepository.deleteByQuiz_Module_Course_CourseId(courseId);
+        questionRepository.deleteByQuiz_Module_Course_CourseId(courseId);
         quizRepository.deleteByModule_Course_CourseId(courseId);
+
+        lessonProgressRepository.deleteByLesson_Module_Course_CourseId(courseId);
+        lessonRepository.deleteByModule_Course_CourseId(courseId);
         moduleRepository.deleteByCourse_CourseId(courseId);
 
         courseEnrollmentRepository.deleteByCourse_CourseId(courseId);

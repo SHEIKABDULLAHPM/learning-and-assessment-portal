@@ -1,7 +1,9 @@
 package com.miniprojects.learnandassessportal.controller;
 
 import com.miniprojects.learnandassessportal.model.Lesson;
+import com.miniprojects.learnandassessportal.model.User;
 import com.miniprojects.learnandassessportal.service.LessonService;
+import com.miniprojects.learnandassessportal.service.LevelProgressionService;
 import com.miniprojects.learnandassessportal.security.AuthorizationPolicyService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
@@ -21,6 +23,8 @@ public class LessonController {
     private LessonService lessonService;
     @Autowired
     private AuthorizationPolicyService authorizationPolicyService;
+    @Autowired
+    private LevelProgressionService levelProgressionService;
 
     @PostMapping
     public ResponseEntity<Lesson> addLesson(
@@ -49,6 +53,14 @@ public class LessonController {
         Integer courseId = first != null && first.getModule() != null && first.getModule().getCourse() != null
                 ? first.getModule().getCourse().getCourseId()
                 : null;
+        // Level-linked modules are gated by level progression; only students are
+        // restricted. Instructors/admins may always read lesson content.
+        if (first != null && first.getModule() != null && first.getModule().getLevel() != null
+                && authorizationPolicyService.requireUser(userDetails.getUsername()).getRole() == User.Role.STUDENT) {
+            levelProgressionService.assertLevelContentAccessible(
+                    authorizationPolicyService.requireUser(userDetails.getUsername()).getUserId(),
+                    first.getModule().getLevel().getLevelId());
+        }
         if (courseId == null) {
             authorizationPolicyService.assertModuleAccess(moduleId, userDetails.getUsername());
         } else {

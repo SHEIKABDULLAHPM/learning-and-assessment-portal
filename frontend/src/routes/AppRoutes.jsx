@@ -1,5 +1,5 @@
-import { Suspense, lazy } from 'react';
-import { Routes, Route, Navigate } from 'react-router-dom';
+import React, { Suspense, lazy } from 'react';
+import { Routes, Route, Navigate, useParams } from 'react-router-dom';
 import ProtectedRoute from '../components/common/ProtectedRoute';
 import LoadingSpinner from '../components/common/LoadingSpinner';
 
@@ -25,9 +25,6 @@ const InstructorDashboard = lazy(() => import('../pages/Instructor/InstructorDas
 const MyCoursesPage = lazy(() => import('../pages/Instructor/MyCoursesPage'));
 const InstructorCourseDetailPage = lazy(() => import('../pages/Instructor/InstructorCourseDetailPage'));
 const InstructorLevelDetailPage = lazy(() => import('../pages/Instructor/InstructorLevelDetailPage'));
-const InstructorLevelLearningPage = lazy(() => import('../pages/Instructor/InstructorLevelLearningPage'));
-const InstructorLevelQuizPage = lazy(() => import('../pages/Instructor/InstructorLevelQuizPage'));
-const InstructorLevelAssessmentPage = lazy(() => import('../pages/Instructor/InstructorLevelAssessmentPage'));
 const CourseManagerPage = lazy(() => import('../pages/Instructor/CourseManagerPage'));
 const EditCoursePage = lazy(() => import('../pages/Instructor/EditCoursePage'));
 const StudentQuizPage = lazy(() => import('../pages/Student/StudentQuizPage'));
@@ -78,6 +75,12 @@ function RouteFallback() {
       <LoadingSpinner />
     </div>
   );
+}
+
+/** Redirects legacy level-specific routes to the new course manage page with levelId in the query */
+function LevelManageRedirect() {
+  const { courseId, levelId } = useParams();
+  return <Navigate to={`/instructor/courses/${courseId}/manage?levelId=${levelId}`} replace />;
 }
 
 export default function AppRoutes() {
@@ -152,9 +155,10 @@ export default function AppRoutes() {
             <Route path="courses/:courseId" element={<InstructorCourseDetailPage />} />
             <Route path="courses/:courseId/manage" element={<CourseManagerPage />} />
             <Route path="courses/:courseId/levels/:levelId" element={<InstructorLevelDetailPage />} />
-            <Route path="courses/:courseId/levels/:levelId/learning" element={<InstructorLevelLearningPage />} />
-            <Route path="courses/:courseId/levels/:levelId/quiz" element={<InstructorLevelQuizPage />} />
-            <Route path="courses/:courseId/levels/:levelId/assessment" element={<InstructorLevelAssessmentPage />} />
+            {/* Legacy level-specific routes redirect to course manage page */}
+            <Route path="courses/:courseId/levels/:levelId/learning" element={<LevelManageRedirect />} />
+            <Route path="courses/:courseId/levels/:levelId/quiz" element={<LevelManageRedirect />} />
+            <Route path="courses/:courseId/levels/:levelId/assessment" element={<LevelManageRedirect />} />
             <Route path="edit-course/:courseId" element={<EditCoursePage />} />
             <Route path="practice" element={<PracticeProblemsPage />} />
             <Route path="assessments" element={<ManageAssessmentsPage />} />

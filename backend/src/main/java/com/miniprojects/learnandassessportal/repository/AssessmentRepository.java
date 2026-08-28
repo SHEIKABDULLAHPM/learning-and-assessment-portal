@@ -2,6 +2,7 @@ package com.miniprojects.learnandassessportal.repository;
 
 import com.miniprojects.learnandassessportal.model.Assessment;
 import jakarta.persistence.LockModeType;
+import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
@@ -9,16 +10,31 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import java.util.List;
+import java.util.Optional;
 
 public interface AssessmentRepository extends JpaRepository<Assessment, Long> {
+    @EntityGraph(attributePaths = {"level", "level.course"})
     List<Assessment> findByInstructor_EmailOrderByScheduledAtDesc(String email);
+
+    @EntityGraph(attributePaths = {"level", "level.course"})
     List<Assessment> findByCourse_CourseIdOrderByScheduledAtDesc(Integer courseId);
+
+    @EntityGraph(attributePaths = {"level", "level.course"})
     List<Assessment> findByStatusOrderByScheduledAtAsc(Assessment.AssessmentStatus status);
+
+    @EntityGraph(attributePaths = {"level", "level.course"})
     List<Assessment> findAllByOrderByScheduledAtDesc();
+
+    @EntityGraph(attributePaths = {"level", "level.course"})
     java.util.Optional<Assessment> findFirstByCourse_CourseIdOrderByCreatedAtDesc(Integer courseId);
+
     void deleteByCourse_CourseId(Integer courseId);
-    java.util.Optional<Assessment> findByLevel_LevelId(Long levelId);
+
+    @EntityGraph(attributePaths = {"level", "level.course"})
+    java.util.Optional<Assessment> findFirstByLevel_LevelIdOrderByCreatedAtDesc(Long levelId);
+
     List<Assessment> findByCategory_CategoryId(Long categoryId);
+
     List<Assessment> findByType_TypeId(Long typeId);
 
     /**

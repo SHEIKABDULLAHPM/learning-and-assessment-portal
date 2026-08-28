@@ -61,4 +61,14 @@ public interface ExecutionJobRepository extends JpaRepository<ExecutionJob, Long
     @Query("SELECT COUNT(j) FROM ExecutionJob j WHERE j.executionPool = :pool " +
            "AND j.status = 'QUEUED'")
     long countQueuedByPool(@Param("pool") ExecutionJob.ExecutionPool pool);
+
+    /** FK-safe cleanup: execution_jobs reference submissions/attempts/questions (all NO ACTION),
+     *  so they must be removed before the assessment is deleted. */
+    void deleteByAssessment_AssessmentId(Long assessmentId);
+
+    /** Remove all execution jobs belonging to any assessment of a course. */
+    void deleteByAssessment_Course_CourseId(Integer courseId);
+
+    /** Remove execution jobs for a specific (assessment, student) before their submissions are deleted. */
+    void deleteBySubmission_Assessment_AssessmentIdAndSubmission_Student_UserId(Long assessmentId, Integer userId);
 }

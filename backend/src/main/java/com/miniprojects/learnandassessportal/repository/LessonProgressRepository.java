@@ -17,6 +17,7 @@ public interface LessonProgressRepository extends JpaRepository<LessonProgress, 
 
     // Cascade cleanup parity with the other repositories (course/lesson/user deletion).
     void deleteByLesson_LessonId(Long lessonId);
+    void deleteByLesson_Module_ModuleId(Integer moduleId);
     void deleteByLesson_Module_Course_CourseId(Integer courseId);
     void deleteByStudent_UserId(Integer userId);
 }

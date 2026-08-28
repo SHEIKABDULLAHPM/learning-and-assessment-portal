@@ -133,7 +133,8 @@ export default function LevelAssessmentPage() {
                   <span className="text-gray-600">Scheduled:</span>
                   <span className="font-medium text-gray-900">
                     {new Date(assessmentData.scheduledAt).toLocaleDateString('en-US', {
-                      weekday: 'short', month: 'short', day: 'numeric', year: 'numeric'
+                      weekday: 'short', month: 'short', day: 'numeric', year: 'numeric',
+                      timeZone: 'Asia/Kolkata'
                     })}
                   </span>
                 </div>
@@ -159,7 +160,8 @@ export default function LevelAssessmentPage() {
             {assessmentData.bookingDate && (
               <p className="text-xs text-amber-700 mt-2">
                 Date: {new Date(`${assessmentData.bookingDate}T00:00:00`).toLocaleDateString('en-US', {
-                  weekday: 'short', month: 'short', day: 'numeric', year: 'numeric'
+                  weekday: 'short', month: 'short', day: 'numeric', year: 'numeric',
+                  timeZone: 'Asia/Kolkata'
                 })}
                 {assessmentData.bookingTime && ` at ${assessmentData.bookingTime}`}
               </p>

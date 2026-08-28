@@ -1,5 +1,5 @@
 import { useParams, Link, useNavigate } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   BookOpen, CheckCircle2, Lock, PlayCircle, ArrowRight,
   AlertCircle, Clock, HelpCircle, ClipboardCheck, MessageSquare

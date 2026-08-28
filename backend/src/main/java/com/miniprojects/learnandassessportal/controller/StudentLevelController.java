@@ -432,7 +432,7 @@ public class StudentLevelController {
         result.put("learningCompleted", progress.getLearningStatus() == LevelProgress.LearningStatus.COMPLETED);
 
         // Find assessment for this level
-        Assessment assessment = assessmentRepository.findByLevel_LevelId(levelId).orElse(null);
+        Assessment assessment = assessmentRepository.findFirstByLevel_LevelIdOrderByCreatedAtDesc(levelId).orElse(null);
         if (assessment != null) {
             result.put("assessmentId", assessment.getAssessmentId());
             result.put("title", assessment.getTitle());

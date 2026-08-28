@@ -28,6 +28,7 @@ import com.miniprojects.learnandassessportal.model.AssessmentSubmission;
 import com.miniprojects.learnandassessportal.model.AssessmentTestCase;
 import com.miniprojects.learnandassessportal.model.AssessmentType;
 import com.miniprojects.learnandassessportal.model.Course;
+import com.miniprojects.learnandassessportal.model.CourseLevel;
 import com.miniprojects.learnandassessportal.model.TimeExtension;
 import com.miniprojects.learnandassessportal.model.Module;
 import com.miniprojects.learnandassessportal.model.ProctoringPolicy;
@@ -44,7 +45,9 @@ import com.miniprojects.learnandassessportal.repository.AssessmentSubmissionRepo
 import com.miniprojects.learnandassessportal.repository.AssessmentTestCaseRepository;
 import com.miniprojects.learnandassessportal.repository.AssessmentTypeRepository;
 import com.miniprojects.learnandassessportal.repository.CourseEnrollmentRepository;
+import com.miniprojects.learnandassessportal.repository.CourseLevelRepository;
 import com.miniprojects.learnandassessportal.repository.CourseRepository;
+import com.miniprojects.learnandassessportal.repository.ExecutionJobRepository;
 import com.miniprojects.learnandassessportal.repository.InstructorTypeAssignmentRepository;
 import com.miniprojects.learnandassessportal.repository.ModuleRepository;
 import com.miniprojects.learnandassessportal.repository.ProctoringPolicyRepository;
@@ -100,6 +103,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
+import org.hibernate.Hibernate;
 import org.springframework.web.server.ResponseStatusException;
 
 @Service
@@ -197,11 +201,13 @@ public class AssessmentService {
     private final AuthorizationPolicyService authorizationPolicyService;
     private final AuditLogService auditLogService;
     private final CourseEnrollmentRepository courseEnrollmentRepository;
+    private final CourseLevelRepository courseLevelRepository;
     private final QuizRepository quizRepository;
     private final QuizAttemptRepository quizAttemptRepository;
     private final ModuleRepository moduleRepository;
     private final LinuxEnvironmentService linuxEnvironmentService;
     private final ExecutionSchedulerService executionSchedulerService;
+    private final ExecutionJobRepository executionJobRepository;
     @Autowired
     @Lazy
     private ProctoringService proctoringService;
@@ -255,7 +261,37 @@ public class AssessmentService {
         if (request.getCapacityPerSlot() != null && request.getCapacityPerSlot() <= 0) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "capacityPerSlot, when set, must be a positive number");
         }
+        // Validate scoring/config ranges at creation time, mirroring the update path
+        // (updateResultSettings) so invalid state cannot be persisted through create.
+        if (request.getPassMarks() != null && (request.getPassMarks() < 0 || request.getPassMarks() > 100)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Pass marks must be between 0 and 100");
+        }
+        if (request.getNegativeMarking() != null && (request.getNegativeMarking() < 0 || request.getNegativeMarking() > 100)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Negative marking must be between 0 and 100");
+        }
+        if (request.getAttemptLimit() != null && request.getAttemptLimit() < 1) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Attempt limit must be at least 1");
+        }
+        if (request.getQuestionCount() != null && request.getQuestionCount() < 1) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Question count must be at least 1");
+        }
+        if (request.getMarksPerQuestion() != null && request.getMarksPerQuestion() < 1) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Marks per question must be at least 1");
+        }
+        if (request.getPartialCredit() != null && request.getPartialCredit() < 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Partial credit cannot be negative");
+        }
         Course course = (Course)this.courseRepository.findById(request.getCourseId()).orElseThrow(() -> new ResponseStatusException((HttpStatusCode)HttpStatus.NOT_FOUND, "Course not found"));
+        // Associate the assessment with a level (level-wise flow). When a levelId is
+        // provided it must belong to the same course, otherwise it is rejected.
+        CourseLevel level = null;
+        if (request.getLevelId() != null) {
+            level = this.courseLevelRepository.findById(request.getLevelId())
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Level not found"));
+            if (!level.getCourse().getCourseId().equals(course.getCourseId())) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Level does not belong to the selected course");
+            }
+        }
         AssessmentCategory category = null;
         if (request.getCategoryId() != null && !(category = (AssessmentCategory)this.categoryRepository.findById(request.getCategoryId()).orElseThrow(() -> new ResponseStatusException((HttpStatusCode)HttpStatus.NOT_FOUND, "Category not found"))).getEnabled().booleanValue()) {
             throw new ResponseStatusException((HttpStatusCode)HttpStatus.BAD_REQUEST, "Category is disabled");
@@ -278,7 +314,17 @@ public class AssessmentService {
             allowedCompilers = Arrays.stream(request.getAllowedCompilers().split(",")).map(String::trim).map(String::toLowerCase).distinct().collect(Collectors.joining(","));
         }
         this.validateCompilersWithinType(type, allowedCompilers);
-        Assessment assessment = Assessment.builder().title(request.getTitle()).description(request.getDescription()).course(course).instructor(instructor).category(category).type(type).allowedCompilers(allowedCompilers).scheduledAt(request.getScheduledAt()).durationMinutes(request.getDurationMinutes()).venue(VENUE_ONLINE).totalSlots(request.getTotalSlots()).capacityPerSlot(request.getCapacityPerSlot()).slotStartDate(request.getSlotStartDate() != null ? request.getSlotStartDate() : request.getScheduledAt().toLocalDate()).slotEndDate(request.getSlotEndDate() != null ? request.getSlotEndDate() : request.getScheduledAt().toLocalDate()).slotStartHour(request.getSlotStartHour() != null ? request.getSlotStartHour() : 9).slotEndHour(request.getSlotEndHour() != null ? request.getSlotEndHour() : 18).passMarks(request.getPassMarks() != null ? request.getPassMarks() : 100).negativeMarking(request.getNegativeMarking() != null ? request.getNegativeMarking() : 0).questionCount(request.getQuestionCount()).attemptLimit(request.getAttemptLimit()).resultVisibility(this.parseResultVisibility(request.getResultVisibility())).showProctoringInfo(request.getShowProctoringInfo() != null ? request.getShowProctoringInfo() : true).showDetailedResult(request.getShowDetailedResult() != null ? request.getShowDetailedResult() : true).marksPerQuestion(request.getMarksPerQuestion()).partialCredit(request.getPartialCredit()).status(Assessment.AssessmentStatus.SCHEDULED).build();
+        // When an ADMIN creates an assessment, assign ownership to the course's
+        // instructor (the actual content owner) rather than the admin who pressed
+        // the button.  Instructors creating their own assessments keep themselves
+        // as the owner.
+        User assessmentInstructor;
+        if (instructor.getRole() == User.Role.ADMIN && course.getInstructor() != null) {
+            assessmentInstructor = course.getInstructor();
+        } else {
+            assessmentInstructor = instructor;
+        }
+        Assessment assessment = Assessment.builder().title(request.getTitle()).description(request.getDescription()).course(course).instructor(assessmentInstructor).category(category).type(type).allowedCompilers(allowedCompilers).scheduledAt(request.getScheduledAt()).durationMinutes(request.getDurationMinutes()).venue(VENUE_ONLINE).totalSlots(request.getTotalSlots()).capacityPerSlot(request.getCapacityPerSlot()).slotStartDate(request.getSlotStartDate() != null ? request.getSlotStartDate() : request.getScheduledAt().toLocalDate()).slotEndDate(request.getSlotEndDate() != null ? request.getSlotEndDate() : request.getScheduledAt().toLocalDate()).slotStartHour(request.getSlotStartHour() != null ? request.getSlotStartHour() : 9).slotEndHour(request.getSlotEndHour() != null ? request.getSlotEndHour() : 18).passMarks(request.getPassMarks() != null ? request.getPassMarks() : 100).negativeMarking(request.getNegativeMarking() != null ? request.getNegativeMarking() : 0).questionCount(request.getQuestionCount()).attemptLimit(request.getAttemptLimit()).resultVisibility(this.parseResultVisibility(request.getResultVisibility())).showProctoringInfo(request.getShowProctoringInfo() != null ? request.getShowProctoringInfo() : true).showDetailedResult(request.getShowDetailedResult() != null ? request.getShowDetailedResult() : true).marksPerQuestion(request.getMarksPerQuestion()).partialCredit(request.getPartialCredit()).level(level).status(Assessment.AssessmentStatus.SCHEDULED).build();
         assessment = (Assessment)this.assessmentRepository.save(assessment);
         this.applyPolicyRequest(this.ensureDefaultProctoringPolicy(assessment), request.getProctoringPolicy());
         if (request.getQuestions() != null) {
@@ -319,6 +365,9 @@ public class AssessmentService {
         if (assessment.getCourse() != null) {
             this.authorizationPolicyService.assertCourseAccess(assessment.getCourse().getCourseId(), email);
         }
+        // Force-initialise lazy associations while the session is still open,
+        // so Jackson can serialize the response after the transaction ends.
+        Hibernate.initialize(assessment.getLevel());
         return assessment;
     }
 
@@ -333,7 +382,20 @@ public class AssessmentService {
     }
 
     public Assessment getAssessmentByCourse(Integer courseId) {
-        return this.assessmentRepository.findFirstByCourse_CourseIdOrderByCreatedAtDesc(courseId).orElse(null);
+        Assessment assessment = this.assessmentRepository.findFirstByCourse_CourseIdOrderByCreatedAtDesc(courseId).orElse(null);
+        if (assessment != null) {
+            Hibernate.initialize(assessment.getLevel());
+        }
+        return assessment;
+    }
+
+    @Transactional(readOnly=true)
+    public Assessment getAssessmentByLevel(Long levelId) {
+        Assessment assessment = this.assessmentRepository.findFirstByLevel_LevelIdOrderByCreatedAtDesc(levelId).orElse(null);
+        if (assessment != null) {
+            Hibernate.initialize(assessment.getLevel());
+        }
+        return assessment;
     }
 
     public List<Assessment> stripHiddenTestCases(List<Assessment> assessments) {
@@ -393,9 +455,17 @@ public class AssessmentService {
         if (existing != null) {
             return existing;
         }
-        User instructor = this.authorizationPolicyService.requireUser(instructorEmail);
+        User caller = this.authorizationPolicyService.requireUser(instructorEmail);
         Course course = (Course)this.courseRepository.findById(courseId).orElseThrow(() -> new ResponseStatusException((HttpStatusCode)HttpStatus.NOT_FOUND, "Course not found"));
-        Assessment assessment = Assessment.builder().title(course.getTitle() + " Assessment").description("Assessment for " + course.getTitle()).course(course).instructor(instructor).scheduledAt(LocalDateTime.now().plusDays(7L)).durationMinutes(60).venue(VENUE_ONLINE).totalSlots(30).slotStartDate(AssessmentSlotTimeUtil.today().plusDays(7L)).slotEndDate(AssessmentSlotTimeUtil.today().plusDays(7L)).slotStartHour(9).slotEndHour(18).status(Assessment.AssessmentStatus.DRAFT).passMarks(100).negativeMarking(0.0).resultVisibility(Assessment.ResultVisibility.IMMEDIATE).showProctoringInfo(true).showDetailedResult(true).build();
+        // When an ADMIN ensures an assessment, assign ownership to the course's
+        // instructor rather than the admin caller.
+        User assessmentInstructor;
+        if (caller.getRole() == User.Role.ADMIN && course.getInstructor() != null) {
+            assessmentInstructor = course.getInstructor();
+        } else {
+            assessmentInstructor = caller;
+        }
+        Assessment assessment = Assessment.builder().title(course.getTitle() + " Assessment").description("Assessment for " + course.getTitle()).course(course).instructor(assessmentInstructor).scheduledAt(LocalDateTime.now().plusDays(7L)).durationMinutes(60).venue(VENUE_ONLINE).totalSlots(30).slotStartDate(AssessmentSlotTimeUtil.today().plusDays(7L)).slotEndDate(AssessmentSlotTimeUtil.today().plusDays(7L)).slotStartHour(9).slotEndHour(18).status(Assessment.AssessmentStatus.DRAFT).passMarks(100).negativeMarking(0.0).resultVisibility(Assessment.ResultVisibility.IMMEDIATE).showProctoringInfo(true).showDetailedResult(true).build();
         assessment = (Assessment)this.assessmentRepository.save(assessment);
         this.ensureDefaultProctoringPolicy(assessment);
         return assessment;
@@ -406,6 +476,7 @@ public class AssessmentService {
     public void deleteAssessment(Long assessmentId, String instructorEmail) {
         this.authorizationPolicyService.assertAssessmentOwner(assessmentId, instructorEmail);
         Assessment assessment = this.getAssessmentById(assessmentId);
+        this.executionJobRepository.deleteByAssessment_AssessmentId(assessmentId);
         this.timeExtensionRepository.deleteBySlot_Assessment_AssessmentId(assessmentId);
         this.timeExtensionRepository.deleteByAttempt_Assessment_AssessmentId(assessmentId);
         this.proctoringViolationRepository.deleteBySession_Assessment_AssessmentId(assessmentId);
@@ -465,6 +536,19 @@ public class AssessmentService {
                 String allowedCompilers = Arrays.stream(request.getAllowedCompilers().split(",")).map(String::trim).map(String::toLowerCase).distinct().collect(Collectors.joining(","));
                 assessment.setAllowedCompilers(allowedCompilers);
             }
+        }
+        // Level-wise scoping: link/unlink this assessment to a level. levelId > 0
+        // associates the assessment with that level (must belong to the same course);
+        // levelId == 0 explicitly removes the association.
+        if (request.getLevelId() != null && request.getLevelId() > 0) {
+            CourseLevel level = this.courseLevelRepository.findById(request.getLevelId())
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Level not found"));
+            if (assessment.getCourse() == null || !level.getCourse().getCourseId().equals(assessment.getCourse().getCourseId())) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Level does not belong to this assessment's course");
+            }
+            assessment.setLevel(level);
+        } else if (request.getLevelId() != null && request.getLevelId() == 0L) {
+            assessment.setLevel(null);
         }
         this.validateCompilersWithinType(assessment.getType(), assessment.getAllowedCompilers());
         if (request.getScheduledAt() != null) {
@@ -2219,6 +2303,7 @@ public class AssessmentService {
             }
         }
         this.timeExtensionRepository.deleteBySlot_SlotId(slotId);
+        this.executionJobRepository.deleteBySubmission_Assessment_AssessmentIdAndSubmission_Student_UserId(assessmentId, studentId);
         this.proctoringViolationRepository.deleteBySession_Assessment_AssessmentIdAndSession_Student_UserId(assessmentId, studentId);
         this.proctoringSessionRepository.deleteByAssessment_AssessmentIdAndStudent_UserId(assessmentId, studentId);
         this.submissionRepository.deleteByAssessment_AssessmentIdAndStudent_UserId(assessmentId, studentId);
@@ -2263,6 +2348,7 @@ public class AssessmentService {
                 }
             }
             this.timeExtensionRepository.deleteByAttempt_Assessment_AssessmentIdAndAttempt_Student_UserId(assessmentId, entry.getKey());
+            this.executionJobRepository.deleteBySubmission_Assessment_AssessmentIdAndSubmission_Student_UserId(assessmentId, entry.getKey());
             this.proctoringViolationRepository.deleteBySession_Assessment_AssessmentIdAndSession_Student_UserId(assessmentId, entry.getKey());
             this.proctoringSessionRepository.deleteByAssessment_AssessmentIdAndStudent_UserId(assessmentId, entry.getKey());
             this.submissionRepository.deleteByAssessment_AssessmentIdAndStudent_UserId(assessmentId, entry.getKey());

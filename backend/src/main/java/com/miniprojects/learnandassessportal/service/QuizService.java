@@ -43,6 +43,11 @@ public class QuizService {
 
         quiz.setModule(module);
 
+        // Propagate level from module to quiz for level-wise association
+        if (module.getLevel() != null && quiz.getLevel() == null) {
+            quiz.setLevel(module.getLevel());
+        }
+
         if (quiz.getQuestions() != null) {
             for (Question q : quiz.getQuestions()) {
                 q.setQuiz(quiz);

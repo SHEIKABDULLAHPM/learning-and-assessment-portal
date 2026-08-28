@@ -15,6 +15,7 @@ public class CreateAssessmentRequest {
     private String title;
     private String description;
     private Integer courseId;
+    private Long levelId;
     private Long categoryId;
     private Long typeId;
     private String allowedCompilers;

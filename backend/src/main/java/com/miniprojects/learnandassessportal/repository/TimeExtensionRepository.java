@@ -29,4 +29,7 @@ public interface TimeExtensionRepository extends JpaRepository<TimeExtension, Lo
 
     /** Delete all extensions linked to attempts of a given assessment (by attempt FK). */
     void deleteByAttempt_Assessment_AssessmentId(Long assessmentId);
+
+    /** Delete all extensions whose attempt belongs to an assessment of a given course. */
+    void deleteByAttempt_Assessment_Course_CourseId(Integer courseId);
 }

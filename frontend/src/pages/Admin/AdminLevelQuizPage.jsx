@@ -66,6 +66,8 @@ export default function AdminLevelQuizPage() {
       </div>
 
       <PageHeader
+        variant="hero"
+        eyebrow="Level Quiz"
         title={`Level ${level.levelNumber} — Quiz`}
         subtitle={`Quiz configuration for "${level.title}"`}
         backTo={`/admin/courses/${courseId}/levels/${levelId}`}

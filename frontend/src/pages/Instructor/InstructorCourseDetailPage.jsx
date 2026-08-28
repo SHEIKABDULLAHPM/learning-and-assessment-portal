@@ -194,9 +194,9 @@ export default function InstructorCourseDetailPage() {
                       </Button>
                     )}
                     <Link
-                      to={`/instructor/courses/${courseId}/levels/${level.levelId}`}
+                      to={`/instructor/courses/${courseId}/manage?levelId=${level.levelId}`}
                       className="p-2 rounded-lg text-gray-400 hover:text-indigo-600 hover:bg-indigo-50 transition-colors"
-                      title="Open Level"
+                      title="Manage Level Content"
                     >
                       <Settings className="h-4 w-4" />
                     </Link>

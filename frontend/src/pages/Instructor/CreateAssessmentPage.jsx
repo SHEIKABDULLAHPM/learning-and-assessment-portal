@@ -12,6 +12,7 @@ import {
   getEnabledAssessmentCategories,
   getEnabledAssessmentTypesByCategory,
 } from '../../features/assessment/assessmentService';
+import { getCourseLevels } from '../../features/instructor/instructorService';
 import { POPULAR_COMPILERS } from '../../features/coding/codeService';
 import api from '../../lib/axios';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
@@ -61,6 +62,7 @@ export default function CreateAssessmentPage() {
     title: '',
     description: '',
     courseId: '',
+    levelId: '',
     categoryId: '',
     typeId: '',
     allowedCompilers: '',
@@ -91,6 +93,13 @@ export default function CreateAssessmentPage() {
       const res = await api.get('/courses/mine');
       return res.data;
     },
+  });
+
+  // Levels of the currently selected course (level-wise assessment scoping).
+  const { data: courseLevels = [] } = useQuery({
+    queryKey: ['instructor-course-levels', form.courseId],
+    queryFn: () => getCourseLevels(form.courseId),
+    enabled: !!form.courseId,
   });
 
   const { data: categories = [], isLoading: loadingCategories } = useQuery({
@@ -299,6 +308,7 @@ export default function CreateAssessmentPage() {
     createMutation.mutate({
       ...form,
       courseId: Number(form.courseId),
+      levelId: form.levelId ? Number(form.levelId) : null,
       questions: payload,
     });
   };
@@ -347,7 +357,7 @@ export default function CreateAssessmentPage() {
               <label className="block text-sm font-medium text-gray-700 mb-1">Course *</label>
               <select
                 value={form.courseId}
-                onChange={(e) => setForm({ ...form, courseId: e.target.value })}
+                onChange={(e) => setForm({ ...form, courseId: e.target.value, levelId: '' })}
                 className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
                 required
               >
@@ -357,6 +367,32 @@ export default function CreateAssessmentPage() {
                 ))}
               </select>
             </div>
+            {form.courseId && courseLevels.length > 0 && (
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">
+                  <Layers className="h-3.5 w-3.5 inline mr-1" />
+                  Level
+                </label>
+                <select
+                  value={form.levelId}
+                  onChange={(e) => setForm({ ...form, levelId: e.target.value })}
+                  className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
+                >
+                  <option value="">Select a level</option>
+                  {courseLevels
+                    .slice()
+                    .sort((a, b) => (a.levelNumber || 0) - (b.levelNumber || 0))
+                    .map((lvl) => (
+                      <option key={lvl.levelId} value={lvl.levelId}>
+                        Level {lvl.levelNumber} — {lvl.title}
+                      </option>
+                    ))}
+                </select>
+                <p className="text-xs text-gray-400 mt-1">
+                  Link this assessment to a level so it is managed independently per level.
+                </p>
+              </div>
+            )}
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1">
                 <Layers className="h-3.5 w-3.5 inline mr-1" />

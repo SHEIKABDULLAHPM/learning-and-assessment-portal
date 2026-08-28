@@ -27,8 +27,105 @@ export function formatTime(secs) {
   return `${m}:${s.toString().padStart(2, '0')}`;
 }
 
-/** Generate and download a sample CSV template for bulk course upload */
-export function downloadCSVTemplate() {
+/** ─── IST (Indian Standard Time) Date Formatting ──────────────────
+ * All dates in this application are stored and served in IST (Asia/Kolkata).
+ * These helpers ensure consistent display regardless of the browser's local
+ * timezone.
+ */
+const IST_TIMEZONE = 'Asia/Kolkata';
+
+/** Format a date/time string to IST with date + time.
+ * @param {string|Date} dateStr - ISO date string or Date object
+ * @param {object} [opts] - Additional Intl.DateTimeFormat options
+ * @returns {string} Formatted date-time string in IST
+ */
+export function formatISTDateTime(dateStr, opts = {}) {
+  if (!dateStr) return '—';
+  const d = dateStr instanceof Date ? dateStr : new Date(dateStr);
+  if (isNaN(d.getTime())) return '—';
+  return d.toLocaleString('en-US', {
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    timeZone: IST_TIMEZONE,
+    ...opts,
+  });
+}
+
+/** Format a date string to IST with date only.
+ * @param {string|Date} dateStr
+ * @param {object} [opts]
+ * @returns {string} Formatted date string in IST
+ */
+export function formatISTDate(dateStr, opts = {}) {
+  if (!dateStr) return '—';
+  const d = dateStr instanceof Date ? dateStr : new Date(dateStr);
+  if (isNaN(d.getTime())) return '—';
+  return d.toLocaleDateString('en-US', {
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+    timeZone: IST_TIMEZONE,
+    ...opts,
+  });
+}
+
+/** Format a date string to IST with full weekday + date.
+ * @param {string|Date} dateStr
+ * @returns {string} e.g. "Mon, Aug 28, 2026"
+ */
+export function formatISTDateFull(dateStr) {
+  return formatISTDate(dateStr, { weekday: 'short' });
+}
+
+/** Format a time string (HH:mm) as IST wall-clock time.
+ * @param {string} timeStr - "HH:mm" in IST
+ * @returns {string} e.g. "09:00 AM"
+ */
+export function formatISTTime(timeStr) {
+  if (!timeStr) return '—';
+  const [h, m] = timeStr.split(':').map(Number);
+  if (isNaN(h) || isNaN(m)) return timeStr;
+  // IST is UTC+05:30
+  const d = new Date(Date.UTC(2000, 0, 1, h - 5, m - 30));
+  return d.toLocaleTimeString('en-US', {
+    hour: '2-digit',
+    minute: '2-digit',
+    timeZone: IST_TIMEZONE,
+  });
+}
+
+/** Format a timestamp to IST short time (e.g. "2:30 PM").
+ * @param {string|Date} dateStr
+ * @returns {string}
+ */
+export function formatISTTimeShort(dateStr) {
+  if (!dateStr) return '—';
+  const d = dateStr instanceof Date ? dateStr : new Date(dateStr);
+  if (isNaN(d.getTime())) return '—';
+  return d.toLocaleTimeString('en-US', {
+    hour: '2-digit',
+    minute: '2-digit',
+    timeZone: IST_TIMEZONE,
+  });
+}
+
+/** Format a date for datetime-local input value in IST.
+ * @param {string|Date} dateStr
+ * @returns {string} "YYYY-MM-DDTHH:MM" in IST
+ */
+export function toISTInputValue(dateStr) {
+  if (!dateStr) return '';
+  const d = dateStr instanceof Date ? dateStr : new Date(dateStr);
+  if (isNaN(d.getTime())) return '';
+  return d.toLocaleString('sv-SE', { timeZone: IST_TIMEZONE }).slice(0, 16);
+}
+
+/** Generate and download a sample CSV template for bulk course upload.
+ * @param {string} [levelTitle] - Optional level title to show in the filename */
+export function downloadCSVTemplate(levelTitle) {
   const headers = 'ModuleTitle,LessonTitle,LessonType,LessonContent';
   const sampleRows = [
     'Introduction to Java,What is Java?,VIDEO,https://www.youtube.com/watch?v=example1',
@@ -42,7 +139,8 @@ export function downloadCSVTemplate() {
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;
-  link.download = 'course_content_template.csv';
+  const suffix = levelTitle ? `_${levelTitle.replace(/[^a-zA-Z0-9]/g, '_')}` : '';
+  link.download = `course_content_template${suffix}.csv`;
   link.click();
   URL.revokeObjectURL(url);
 }

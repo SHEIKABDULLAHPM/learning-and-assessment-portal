@@ -6,4 +6,5 @@ import lombok.Data;
 public class ModuleRequest {
     private String title;
     private Integer moduleOrder;
+    private Long levelId;
 }

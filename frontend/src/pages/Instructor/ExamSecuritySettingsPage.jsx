@@ -406,7 +406,7 @@ export default function ExamSecuritySettingsPage() {
             <span className={`inline-flex items-center rounded-full px-2.5 py-1 font-semibold ${isEditable ? 'bg-emerald-100 text-emerald-700' : 'bg-red-100 text-red-700'}`}>
               {isEditable ? 'Editable' : 'Locked'}
             </span>
-            {lastSyncAt && <span className="text-gray-500 flex items-center gap-1"><Clock className="h-3 w-3" /> {lastSyncAt.toLocaleTimeString()}</span>}
+            {lastSyncAt && <span className="text-gray-500 flex items-center gap-1"><Clock className="h-3 w-3" /> {lastSyncAt.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' })}</span>}
             {hasUnsavedChanges && <span className="text-amber-600 flex items-center gap-1"><Sliders className="h-3 w-3 animate-pulse" /> Syncing...</span>}
           </div>
         }

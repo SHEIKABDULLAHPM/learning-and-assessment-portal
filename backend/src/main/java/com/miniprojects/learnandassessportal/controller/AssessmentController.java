@@ -21,6 +21,8 @@ import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.server.ResponseStatusException;
+import com.miniprojects.learnandassessportal.model.User;
+import com.miniprojects.learnandassessportal.service.LevelProgressionService;
 
 import java.time.LocalDate;
 import java.util.List;
@@ -59,6 +61,9 @@ public class AssessmentController {
 
     @Autowired
     private ExecutionJobRepository executionJobRepository;
+
+    @Autowired
+    private LevelProgressionService levelProgressionService;
 
     // ─── Assessment Category & Type (Instructor-accessible reads) ───
 
@@ -173,6 +178,28 @@ public class AssessmentController {
         Assessment assessment = assessmentService.getAssessmentByCourse(courseId);
         if (assessment == null) {
             return ResponseEntity.ok(Map.of("exists", false));
+        }
+        return ResponseEntity.ok(assessmentService.stripHiddenTestCases(assessment));
+    }
+
+    @GetMapping("/by-level/{levelId}")
+    public ResponseEntity<?> getAssessmentByLevel(
+            @PathVariable Long levelId,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        if (userDetails == null) throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        Assessment assessment = assessmentService.getAssessmentByLevel(levelId);
+        if (assessment == null) {
+            return ResponseEntity.ok(Map.of("exists", false));
+        }
+        // Verify the caller has access to the course this assessment belongs to
+        assessmentService.assertReadCourseAccess(assessment.getCourse().getCourseId(), userDetails.getUsername());
+        // Level-wise isolation: students may only read this level's assessment when
+        // the level is content-accessible (unlocked). Instructors/admins pass through
+        // for management.
+        User caller = userRepository.findByEmail(userDetails.getUsername())
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "User not found"));
+        if (caller.getRole() == User.Role.STUDENT) {
+            levelProgressionService.assertLevelContentAccessible(caller.getUserId(), levelId);
         }
         return ResponseEntity.ok(assessmentService.stripHiddenTestCases(assessment));
     }
@@ -354,6 +381,8 @@ public class AssessmentController {
             return ResponseEntity.ok(result);
         } catch (IllegalArgumentException e) {
             return ResponseEntity.badRequest().body(Map.of("error", e.getMessage()));
+        } catch (org.springframework.web.server.ResponseStatusException e) {
+            throw e;
         } catch (Exception e) {
             return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
                     .body(Map.of("error", "Failed to preview CSV: " + e.getMessage()));

@@ -4,23 +4,28 @@ import api from '../../lib/axios';
 import toast from 'react-hot-toast';
 
 /**
- * Modal for adding a new module to a course.
+ * Modal for adding a new module to a course, optionally linked to a level.
  * @param {string|number} courseId
+ * @param {string|number} [levelId] - If provided, the module is associated with this level
  * @param {function} onClose
  * @param {function} onSuccess
  */
-export default function AddModuleModal({ courseId, onClose, onSuccess }) {
+export default function AddModuleModal({ courseId, levelId, onClose, onSuccess }) {
   const { register, handleSubmit, formState: { isSubmitting } } = useForm();
 
   const onSubmit = async (data) => {
     try {
-      await api.post(`/courses/${courseId}/modules`, { title: data.title, moduleOrder: 1 });
+      const payload = { title: data.title, moduleOrder: 1 };
+      if (levelId) {
+        payload.levelId = Number(levelId);
+      }
+      await api.post(`/courses/${courseId}/modules`, payload);
       toast.success('Module added successfully!');
       onSuccess();
       onClose();
     } catch (error) {
       console.error(error);
-      toast.error('Failed to add module');
+      toast.error(error.response?.data?.message || 'Failed to add module');
     }
   };
 
@@ -35,6 +40,11 @@ export default function AddModuleModal({ courseId, onClose, onSuccess }) {
             className="w-full border border-gray-300 p-2.5 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none"
           />
         </div>
+        {levelId && (
+          <p className="text-xs text-gray-500 bg-gray-50 rounded-lg p-2.5">
+            This module will be linked to the currently selected level.
+          </p>
+        )}
         <div className="flex justify-end gap-3 pt-2">
           <button type="button" onClick={onClose} className="px-4 py-2 text-gray-700 hover:bg-gray-100 rounded-lg">
             Cancel

@@ -1767,7 +1767,7 @@ function StudentMonitorPanel({
                 </span>
                 {s.latestViolationAt && (
                   <span className="ml-auto text-gray-400 whitespace-nowrap">
-                    {new Date(s.latestViolationAt).toLocaleTimeString()}
+                    {new Date(s.latestViolationAt).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' })}
                   </span>
                 )}
               </div>
@@ -2072,7 +2072,7 @@ function ViolationTimelineModal({ session, logs, onClose }) {
                 </span>
                 <span className="text-gray-500">
                   {item?.timestamp
-                    ? new Date(item.timestamp).toLocaleString()
+                    ? new Date(item.timestamp).toLocaleString('en-US', { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' })
                     : "N/A"}
                 </span>
               </div>
@@ -2165,7 +2165,7 @@ function LogsTab({ logs, loading }) {
                 </td>
                 <td className="px-4 py-2 text-xs text-gray-400 whitespace-nowrap">
                   {v.timestamp
-                    ? new Date(v.timestamp).toLocaleTimeString()
+                    ? new Date(v.timestamp).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' })
                     : "—"}
                 </td>
               </tr>
@@ -2216,7 +2216,7 @@ function AlertBanner({ alerts, onClear }) {
               {alert.details}
             </span>
             <span className="whitespace-nowrap text-gray-400">
-              {alert.timestamp.toLocaleTimeString()}
+              {alert.timestamp.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' })}
             </span>
           </div>
         ))}

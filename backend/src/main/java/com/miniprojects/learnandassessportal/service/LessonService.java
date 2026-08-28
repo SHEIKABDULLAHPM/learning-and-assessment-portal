@@ -20,6 +20,7 @@ public class LessonService {
     private static final String LESSON_NOT_FOUND = "Lesson not found with ID: ";
     private static final String MODULE_NOT_FOUND = "Module not found with ID: ";
     private static final String PDF_REQUIRED = "Google Drive link is required";
+    private static final String VIDEO_REQUIRED = "Video URL is required for video lessons";
 
     private final LessonRepository lessonRepository;
     private final ModuleRepository moduleRepository;
@@ -41,6 +42,9 @@ public class LessonService {
         lesson.setContentType(contentType);
 
         if (contentType == Lesson.ContentType.VIDEO) {
+            if (videoUrl == null || videoUrl.isBlank()) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, VIDEO_REQUIRED);
+            }
             lesson.setVideoPath(videoUrl);
         } else if (contentType == Lesson.ContentType.PDF) {
             if (pdfUrl == null || pdfUrl.isBlank()) {

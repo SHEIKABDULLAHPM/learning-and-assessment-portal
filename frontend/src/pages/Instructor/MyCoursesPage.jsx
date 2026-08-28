@@ -109,7 +109,7 @@ export default function MyCoursesPage() {
                       {levelCounts[course.courseId] ?? '—'} level{(levelCounts[course.courseId] ?? 0) !== 1 ? 's' : ''}
                     </span>
                     <span className="text-xs text-gray-400">
-                      Created {new Date(course.createdAt).toLocaleDateString()}
+                      Created {new Date(course.createdAt).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric', timeZone: 'Asia/Kolkata' })}
                     </span>
                   </div>
                 </div>

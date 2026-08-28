@@ -1,5 +1,4 @@
-import { useMemo } from 'react';
-import { useQuery, useQueries } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import {
   BookOpen, GraduationCap, Clock, PlayCircle, ArrowRight, Sparkles, ChevronRight, LayoutDashboard,
@@ -7,7 +6,7 @@ import {
 import StatCard from '../../components/common/StatCard';
 import { buttonVariants } from '../../components/ui/Button';
 import PageHeader from '../../components/common/PageHeader';
-import { cn, getCompletedLessonsKey } from '../../lib/utils';
+import { cn } from '../../lib/utils';
 import { useAuth } from '../../hooks/useAuth';
 import api from '../../lib/axios';
 
@@ -32,43 +31,7 @@ export default function StudentDashboard() {
   const scheduledAssessments = slotList.filter(s => ACTIVE_SLOT_STATUSES.includes(s.status)).length;
   const upcomingAssessment = slotList.find(s => ['BOOKED', 'CONFIRMED'].includes(s.status));
 
-  // The backend doesn't send a lesson count on the enrollment payload, so count
-  // each enrolled course's lessons from its modules to compute real progress.
-  const lessonCountQueries = useQueries({
-    queries: enrolledCourseIds.map((courseId) => ({
-      queryKey: ['course-lesson-count', courseId],
-      queryFn: async () => {
-        const res = await api.get(`/courses/${courseId}/modules`);
-        const modules = Array.isArray(res.data) ? res.data : [];
-        return modules.reduce((sum, m) => sum + (m.lessons?.length || 0), 0);
-      },
-      enabled: enrolledCourseIds.length > 0,
-    })),
-  });
-  const lessonCountByCourse = useMemo(() => {
-    const map = {};
-    enrolledCourseIds.forEach((id, idx) => {
-      map[id] = lessonCountQueries[idx]?.data ?? 0;
-    });
-    return map;
-  }, [enrolledCourseIds, lessonCountQueries]);
 
-  // Read per-course progress from localStorage (completed lessons)
-  const courseProgress = useMemo(() => {
-    const map = {};
-    for (const enr of enrollmentList) {
-      const id = enr.course?.courseId || enr.courseId;
-      if (!id) continue;
-      try {
-        const saved = localStorage.getItem(getCompletedLessonsKey(id, user?.userId));
-        const set = saved ? new Set(JSON.parse(saved)) : new Set();
-        map[id] = set;
-      } catch {
-        map[id] = new Set();
-      }
-    }
-    return map;
-  }, [enrollmentList, user?.userId]);
 
   const { data: myCourses } = useQuery({
     queryKey: ['my-courses'],

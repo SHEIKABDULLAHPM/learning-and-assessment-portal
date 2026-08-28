@@ -188,7 +188,10 @@ export default function StudentAllocationsPage() {
             {assessment.scheduledAt && (
               <span className="inline-flex items-center gap-1">
                 <Calendar className="h-3.5 w-3.5" />
-                {new Date(assessment.scheduledAt).toLocaleString()}
+                {(() => {
+                  const d = new Date(assessment.scheduledAt);
+                  return d.toLocaleString('en-US', { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' });
+                })()}
               </span>
             )}
             {assessment.venue && (
@@ -386,7 +389,7 @@ export default function StudentAllocationsPage() {
                     </select>
                   </td>
                   <td className="px-5 py-3 text-sm text-gray-500">
-                    {slot.slotDate ? new Date(`${slot.slotDate}T00:00:00`).toLocaleDateString() : '—'}
+                    {slot.slotDate ? new Date(`${slot.slotDate}T00:00:00`).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric', timeZone: 'Asia/Kolkata' }) : '—'}
                   </td>
                   <td className="px-5 py-3 text-sm text-gray-500">
                     {slot.slotTime || '—'}
@@ -395,7 +398,7 @@ export default function StudentAllocationsPage() {
                     {slot.attemptCount ?? 0}
                   </td>
                   <td className="px-5 py-3 text-sm text-gray-500">
-                    {slot.bookedAt ? new Date(slot.bookedAt).toLocaleString() : '—'}
+                    {slot.bookedAt ? new Date(slot.bookedAt).toLocaleString('en-US', { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' }) : '—'}
                   </td>
                    <td className="px-5 py-3 text-right">
                      <div className="flex items-center justify-end gap-1">
@@ -552,11 +555,11 @@ export default function StudentAllocationsPage() {
                       </div>
                       <div className="text-xs text-gray-600 space-y-1">
                         <p><span className="font-medium">Scope:</span> {ext.extensionScope || 'INDIVIDUAL'}</p>
-                        {ext.originalDeadline && <p><span className="font-medium">Original:</span> {new Date(ext.originalDeadline).toLocaleString()}</p>}
-                        {ext.newDeadline && <p><span className="font-medium">New deadline:</span> {new Date(ext.newDeadline).toLocaleString()}</p>}
+                        {ext.originalDeadline && <p><span className="font-medium">Original:</span> {new Date(ext.originalDeadline).toLocaleString('en-US', { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' })}</p>}
+                        {ext.newDeadline && <p><span className="font-medium">New deadline:</span> {new Date(ext.newDeadline).toLocaleString('en-US', { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' })}</p>}
                         {ext.reason && <p><span className="font-medium">Reason:</span> {ext.reason}</p>}
                         {ext.grantedBy && <p><span className="font-medium">Granted by:</span> {ext.grantedBy}</p>}
-                        {ext.grantedAt && <p><span className="font-medium">At:</span> {new Date(ext.grantedAt).toLocaleString()}</p>}
+                        {ext.grantedAt && <p><span className="font-medium">At:</span> {new Date(ext.grantedAt).toLocaleString('en-US', { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' })}</p>}
                       </div>
                     </div>
                   ))}

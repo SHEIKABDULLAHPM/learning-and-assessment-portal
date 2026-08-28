@@ -3,8 +3,8 @@ import { useParams, Link } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'react-hot-toast';
 import {
-  BookOpen, HelpCircle, ClipboardCheck, ChevronRight, Layers,
-  Pencil, Settings, CheckCircle2, Lock, AlertCircle, ExternalLink,
+  BookOpen, HelpCircle, ClipboardCheck, Layers,
+  Pencil, Settings, CheckCircle2, Lock, AlertCircle, ExternalLink, GraduationCap,
 } from 'lucide-react';
 import PageHeader from '../../components/common/PageHeader';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
@@ -73,71 +73,54 @@ export default function AdminLevelDetailPage() {
 
   return (
     <div>
-      {/* Breadcrumbs */}
-      <div className="flex items-center gap-2 text-sm text-gray-500 mb-4 flex-wrap">
-        <Link to="/admin/courses" className="hover:text-indigo-600 transition-colors">Courses</Link>
-        <ChevronRight className="h-3.5 w-3.5 shrink-0" />
-        <Link to={`/admin/courses/${courseId}`} className="hover:text-indigo-600 transition-colors truncate max-w-[200px]">
-          {course.title}
-        </Link>
-        <ChevronRight className="h-3.5 w-3.5 shrink-0" />
-        <span className="text-gray-900 font-medium">Level {level.levelNumber}</span>
-      </div>
-
-      {/* Level Header */}
-      <div className="bg-white rounded-2xl border border-gray-200 shadow-sm p-6 mb-6">
-        <div className="flex flex-col sm:flex-row items-start sm:items-center gap-4">
-          <div className="h-12 w-12 rounded-xl bg-indigo-50 flex items-center justify-center shrink-0">
-            <span className="text-lg font-bold text-indigo-600">
-              {String(level.levelNumber).padStart(2, '0')}
-            </span>
-          </div>
-          <div className="flex-1 min-w-0">
-            <div className="flex items-center gap-2">
-              <h1 className="text-2xl font-bold text-gray-900">{level.title}</h1>
-              <Badge variant={statusConfig.variant}>{statusConfig.label}</Badge>
-            </div>
-            {level.description && (
-              <p className="text-sm text-gray-500 mt-1">{level.description}</p>
-            )}
-            <div className="flex items-center gap-4 mt-2 text-sm text-gray-500">
-              <span>Pass Marks: {level.passMarks}%</span>
-              <span>Quiz Pass: {level.quizPassPercent}%</span>
-              {level.attemptLimit != null && <span>Max Attempts: {level.attemptLimit}</span>}
-              {level.requiresApproval && (
-                <span className="flex items-center gap-1 text-amber-600">
-                  <AlertCircle className="h-3.5 w-3.5" /> Approval Required
-                </span>
-              )}
-            </div>
-          </div>
-          <div className="flex gap-2 shrink-0">
+      <PageHeader
+        variant="hero"
+        eyebrow="Level Configuration"
+        icon={GraduationCap}
+        title={`Level ${level.levelNumber} — ${level.title}`}
+        subtitle={`${course.title} \u00b7 ${level.description || 'Configure learning, quiz, and assessment settings'}`}
+        backTo={`/admin/courses/${courseId}`}
+        backLabel="Back to Course"
+        actions={
+          <div className="flex gap-2">
             {level.status === 'DRAFT' && (
               <Button
-                variant="success"
                 size="sm"
                 onClick={() => statusMutation.mutate({ status: 'PUBLISHED' })}
                 loading={statusMutation.isPending}
+                className="bg-white/15 text-white ring-white/25 border-0 hover:bg-white/25 backdrop-blur-sm"
               >
                 <CheckCircle2 className="h-3.5 w-3.5" /> Publish
               </Button>
             )}
             {level.status === 'PUBLISHED' && (
               <Button
-                variant="warning"
                 size="sm"
                 onClick={() => statusMutation.mutate({ status: 'DRAFT' })}
                 loading={statusMutation.isPending}
+                className="bg-white/15 text-white ring-white/25 border-0 hover:bg-white/25 backdrop-blur-sm"
               >
                 <Lock className="h-3.5 w-3.5" /> Unpublish
               </Button>
             )}
-            <Button variant="secondary" size="sm" onClick={() => setEditModal(true)}>
+            <Button variant="secondary" size="sm" onClick={() => setEditModal(true)} className="bg-white/15 text-white ring-white/25 border-0 hover:bg-white/25 backdrop-blur-sm">
               <Pencil className="h-3.5 w-3.5" /> Edit
             </Button>
           </div>
+        }
+      >
+        <div className="flex flex-wrap items-center gap-3">
+          <Badge variant={statusConfig.variant} className="bg-white/15 text-white ring-white/25 border-0">{statusConfig.label}</Badge>
+          <span className="text-sm text-indigo-100">Pass: {level.passMarks}%</span>
+          <span className="text-sm text-indigo-100">Quiz Pass: {level.quizPassPercent}%</span>
+          {level.attemptLimit != null && <span className="text-sm text-indigo-100">Max Attempts: {level.attemptLimit}</span>}
+          {level.requiresApproval && (
+            <span className="flex items-center gap-1 text-amber-200 text-sm">
+              <AlertCircle className="h-3.5 w-3.5" /> Approval Required
+            </span>
+          )}
         </div>
-      </div>
+      </PageHeader>
 
       {/* Level Navigation */}
       <div className="flex items-center justify-between mb-6">

@@ -47,6 +47,9 @@ public class Quiz {
     public Module getModule() { return module; }
     public void setModule(Module module) { this.module = module; }
 
+    public CourseLevel getLevel() { return level; }
+    public void setLevel(CourseLevel level) { this.level = level; }
+
     public List<Question> getQuestions() { return questions; }
     public void setQuestions(List<Question> questions) {
         this.questions = questions;

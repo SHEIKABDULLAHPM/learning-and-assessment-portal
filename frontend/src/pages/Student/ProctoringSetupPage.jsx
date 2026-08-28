@@ -168,9 +168,10 @@ function ViolationAlert({ violation }) {
           {violation?.violationType || "VIOLATION"}
         </span>
         <span className="ml-auto opacity-70">
-          {new Date(
-            violation?.detectedAt || violation?.timestamp || Date.now(),
-          ).toLocaleTimeString()}
+          {(() => {
+            const d = new Date(violation?.detectedAt || violation?.timestamp || Date.now());
+            return d.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' });
+          })()}
         </span>
       </div>
       {violation?.details && (

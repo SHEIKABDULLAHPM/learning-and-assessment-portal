@@ -158,7 +158,7 @@ export default function MyResultsPage() {
                   {latest?.completedAt && (
                     <span className="inline-flex items-center gap-1.5 font-medium">
                       <Calendar className="h-4 w-4 text-gray-400" />
-                      {new Date(latest.completedAt).toLocaleDateString()}
+                      {new Date(latest.completedAt).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric', timeZone: 'Asia/Kolkata' })}
                     </span>
                   )}
                 </div>

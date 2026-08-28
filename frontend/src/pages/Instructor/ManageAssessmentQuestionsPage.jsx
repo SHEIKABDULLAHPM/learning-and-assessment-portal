@@ -1,6 +1,6 @@
-import { useParams } from 'react-router-dom';
+import { useParams, Link } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { Code2, Trash2, PlusCircle, Eye, EyeOff, Edit2, TerminalSquare, Save, RotateCcw, Copy, Hash, CheckCircle2, XCircle } from 'lucide-react';
+import { Code2, Trash2, PlusCircle, Eye, EyeOff, Edit2, TerminalSquare, Save, RotateCcw, Copy, Hash, CheckCircle2, XCircle, ChevronRight } from 'lucide-react';
 import {
   getAssessmentQuestions,
   getAssessment,
@@ -15,8 +15,9 @@ import AssessmentQuestionModal from '../../components/instructor/AssessmentQuest
 import LoadingSpinner from '../../components/common/LoadingSpinner';
 import ConfirmDialog from '../../components/common/ConfirmDialog';
 import PageHeader from '../../components/common/PageHeader';
+import Badge from '../../components/ui/Badge';
 import toast from 'react-hot-toast';
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 
 export default function ManageAssessmentQuestionsPage() {
   const { assessmentId } = useParams();
@@ -26,9 +27,10 @@ export default function ManageAssessmentQuestionsPage() {
   const [confirmDeleteQuestionId, setConfirmDeleteQuestionId] = useState(null);
   const [confirmDeleteAll, setConfirmDeleteAll] = useState(false);
 
-  const { data: assessment } = useQuery({
+  const { data: assessment, isLoading: loadingAssessment } = useQuery({
     queryKey: ['assessment', assessmentId],
     queryFn: () => getAssessment(assessmentId),
+    staleTime: 5 * 60 * 1000, // Cache for 5 minutes - assessment rarely changes
   });
 
   // Derive the bulk-upload question type from the assessment's category/subtype.
@@ -53,6 +55,8 @@ export default function ManageAssessmentQuestionsPage() {
   const { data: questions = [], isLoading } = useQuery({
     queryKey: ['assessment-questions', assessmentId],
     queryFn: () => getAssessmentQuestions(assessmentId),
+    staleTime: 2 * 60 * 1000, // Cache for 2 minutes
+    select: (data) => data || [],
   });
 
   const { data: markedSheet } = useQuery({
@@ -201,17 +205,39 @@ export default function ManageAssessmentQuestionsPage() {
     return q.correctAnswer || '';
   };
 
-  if (isLoading) {
+  // Memoized question statistics to avoid recalculating on every render
+  const questionStats = useMemo(() => ({
+    easy: questions.filter((q) => q.difficulty === 'EASY').length,
+    medium: questions.filter((q) => q.difficulty === 'MEDIUM').length,
+    hard: questions.filter((q) => q.difficulty === 'HARD').length,
+    mcq: questions.filter((q) => isMcqQuestion(q)).length,
+    coding: questions.filter((q) => !isMcqQuestion(q)).length,
+    totalMarks: questions.reduce((sum, q) => sum + (q.marks || 1), 0),
+  }), [questions]);
+
+  if (isLoading || loadingAssessment) {
     return <LoadingSpinner message="Loading questions..." className="h-64" />;
   }
 
+  const assessmentTitle = assessment?.title || 'Assessment';
+  const assessmentStatus = assessment?.status || 'DRAFT';
+
   return (
     <div className="space-y-6">
+      {/* Breadcrumb navigation */}
+      <div className="flex items-center gap-2 text-sm text-gray-500">
+        <Link to="/instructor/assessments" className="hover:text-indigo-600 transition-colors">Assessments</Link>
+        <ChevronRight className="h-3.5 w-3.5 shrink-0" />
+        <span className="text-gray-900 font-medium truncate max-w-[300px]">{assessmentTitle}</span>
+        <ChevronRight className="h-3.5 w-3.5 shrink-0" />
+        <span className="text-gray-900 font-medium">Questions</span>
+      </div>
+
       <PageHeader
-        title="Assessment Questions"
+        title={`Questions — ${assessmentTitle}`}
         backTo="/instructor/assessments"
         backLabel="Back to Assessments"
-        subtitle={`${questions.length} question(s) configured`}
+        subtitle={`${questions.length} question(s) · ${questionStats.totalMarks} total marks · ${assessmentStatus}`}
         actions={
           <div className="flex items-center gap-2">
             {questions.length > 0 && (
@@ -298,10 +324,34 @@ export default function ManageAssessmentQuestionsPage() {
         </div>
       )}
 
+      {/* Assessment context banner */}
+      {assessment && (
+        <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-4 flex items-center gap-4 flex-wrap">
+          <div className="flex items-center gap-2">
+            <span className="text-sm font-semibold text-gray-900">{assessmentTitle}</span>
+            <Badge variant={
+              assessmentStatus === 'SCHEDULED' ? 'blue' :
+              assessmentStatus === 'COMPLETED' ? 'green' :
+              assessmentStatus === 'DRAFT' ? 'gray' :
+              assessmentStatus === 'PUBLISHED' ? 'indigo' : 'gray'
+            }>{assessmentStatus}</Badge>
+          </div>
+          {assessment.course && (
+            <span className="text-xs text-gray-500">Course: {assessment.course.title}</span>
+          )}
+          {assessment.level && (
+            <span className="text-xs text-gray-500">Level {assessment.level.levelNumber}</span>
+          )}
+          {assessment.durationMinutes && (
+            <span className="text-xs text-gray-500">{assessment.durationMinutes} min</span>
+          )}
+        </div>
+      )}
+
       {/* Statistics */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
         {['EASY', 'MEDIUM', 'HARD'].map((d) => {
-          const count = questions.filter((q) => q.difficulty === d).length;
+          const count = d === 'EASY' ? questionStats.easy : d === 'MEDIUM' ? questionStats.medium : questionStats.hard;
           return (
             <div key={d} className="bg-white rounded-lg border border-gray-200 p-4 text-center">
               <p className="text-2xl font-bold text-gray-900">{count}</p>
@@ -309,6 +359,10 @@ export default function ManageAssessmentQuestionsPage() {
             </div>
           );
         })}
+        <div className="bg-white rounded-lg border border-gray-200 p-4 text-center">
+          <p className="text-2xl font-bold text-indigo-600">{questionStats.totalMarks}</p>
+          <p className="text-xs font-semibold text-indigo-600">Total Marks</p>
+        </div>
       </div>
 
       {/* Questions List */}

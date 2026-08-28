@@ -1,25 +1,36 @@
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'react-hot-toast';
-import { GraduationCap, UserPlus, RefreshCw, Trash2, Search } from 'lucide-react';
+import { GraduationCap, UserPlus, RefreshCw, Trash2, ChevronRight, Layers } from 'lucide-react';
 import PageHeader from '../../components/common/PageHeader';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
 import ConfirmDialog from '../../components/common/ConfirmDialog';
 import Button from '../../components/ui/Button';
-import Badge from '../../components/ui/Badge';
+
+import { formatISTDateTime } from '../../lib/utils';
 import {
   getAdminCourses,
   getAllUsers,
   getCourseEnrollments,
   enrollStudent,
   unenrollStudent,
+  getCourseLevels,
 } from '../../features/admin/adminService';
 
 export default function EnrollmentManagementPage() {
   const queryClient = useQueryClient();
   const [selectedCourse, setSelectedCourse] = useState('');
+  const [selectedLevel, setSelectedLevel] = useState('');
   const [selectedStudent, setSelectedStudent] = useState('');
   const [confirmDialog, setConfirmDialog] = useState(null);
+
+  // Fetch levels when a course is selected
+  const { data: levels = [], isLoading: loadingLevels } = useQuery({
+    queryKey: ['admin-course-levels', selectedCourse],
+    queryFn: () => getCourseLevels(selectedCourse),
+    enabled: !!selectedCourse,
+  });
 
   const { data: courses = [], isLoading: loadingCourses } = useQuery({
     queryKey: ['admin-courses'],
@@ -61,6 +72,7 @@ export default function EnrollmentManagementPage() {
   if (loadingCourses || loadingUsers) return <LoadingSpinner message="Loading enrollments..." className="h-64" />;
 
   const selectedCourseName = courses.find((c) => c.courseId === Number(selectedCourse))?.title;
+  const selectedLevelName = levels.find((l) => String(l.levelId) === String(selectedLevel))?.title;
 
   return (
     <div>
@@ -85,12 +97,29 @@ export default function EnrollmentManagementPage() {
             <label className="block text-sm font-medium text-gray-700 mb-1.5">Course</label>
             <select
               value={selectedCourse}
-              onChange={(e) => setSelectedCourse(e.target.value)}
+              onChange={(e) => {
+                setSelectedCourse(e.target.value);
+                setSelectedLevel('');
+              }}
               className="w-full border border-gray-200 rounded-xl px-4 py-2.5 text-sm focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-400 outline-none transition-all"
             >
               <option value="">Select course...</option>
               {courses.map((c) => (
                 <option key={c.courseId} value={c.courseId}>{c.title}</option>
+              ))}
+            </select>
+          </div>
+          <div className="flex-1 w-full">
+            <label className="block text-sm font-medium text-gray-700 mb-1.5">Level</label>
+            <select
+              value={selectedLevel}
+              onChange={(e) => setSelectedLevel(e.target.value)}
+              disabled={!selectedCourse || loadingLevels}
+              className="w-full border border-gray-200 rounded-xl px-4 py-2.5 text-sm focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-400 outline-none transition-all disabled:opacity-50"
+            >
+              <option value="">All levels</option>
+              {levels.map((l) => (
+                <option key={l.levelId} value={l.levelId}>Level {l.levelNumber} — {l.title}</option>
               ))}
             </select>
           </div>
@@ -117,12 +146,28 @@ export default function EnrollmentManagementPage() {
         </div>
       </div>
 
+      {/* Breadcrumb when course + level selected */}
+      {selectedCourse && (
+        <div className="flex items-center gap-2 text-sm text-gray-500 mb-4 flex-wrap">
+          <Link to="/admin/courses" className="hover:text-indigo-600 transition-colors">Courses</Link>
+          <ChevronRight className="h-3.5 w-3.5 shrink-0" />
+          <span className="text-gray-900 font-medium">{selectedCourseName}</span>
+          {selectedLevel && (
+            <>
+              <ChevronRight className="h-3.5 w-3.5 shrink-0" />
+              <Layers className="h-3.5 w-3.5 text-gray-400" />
+              <span className="text-gray-900 font-medium">Level {selectedLevelName}</span>
+            </>
+          )}
+        </div>
+      )}
+
       {/* Enrolled Students List */}
       {selectedCourse && (
         <div className="bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden">
           <div className="px-6 py-4 border-b border-gray-100">
             <h2 className="text-base font-semibold text-gray-900">
-              Enrolled Students — {selectedCourseName}
+              Enrolled Students — {selectedCourseName}{selectedLevelName ? ` / Level ${selectedLevelName}` : ''}
             </h2>
             <p className="text-xs text-gray-500 mt-0.5">
               {enrollments.length} student{enrollments.length !== 1 ? 's' : ''} enrolled
@@ -154,7 +199,7 @@ export default function EnrollmentManagementPage() {
                       </td>
                       <td className="px-6 py-3.5 text-sm text-gray-600">{enrollment.student?.email}</td>
                       <td className="px-6 py-3.5 text-sm text-gray-600">
-                        {enrollment.enrolledAt ? new Date(enrollment.enrolledAt).toLocaleDateString() : '—'}
+                        {enrollment.enrolledAt ? formatISTDateTime(enrollment.enrolledAt) : '—'}
                       </td>
                       <td className="px-6 py-3.5 text-right">
                         <button

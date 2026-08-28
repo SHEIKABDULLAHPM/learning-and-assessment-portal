@@ -37,7 +37,11 @@ public class Assessment {
     @NotFound(action = NotFoundAction.IGNORE)
     private Course course;
 
-    @ManyToOne(fetch = FetchType.LAZY)
+    // EAGER (default ManyToOne): a level is a small reference row read together with
+    // the assessment. EAGER keeps the level serializable in responses AND available to
+    // the @Async auto-submit/finish paths that run off the servlet thread where
+    // open-session-in-view does not apply (mirrors category/type below).
+    @ManyToOne
     @JoinColumn(name = "level_id")
     @JsonIgnoreProperties({"course"})
     private CourseLevel level;

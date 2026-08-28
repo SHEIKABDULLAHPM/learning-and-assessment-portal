@@ -7,11 +7,17 @@ import { downloadCSVTemplate } from '../../lib/utils';
 /**
  * CSV template download + bulk upload toolbar for a course.
  * @param {string|number} courseId
+ * @param {string|number} [levelId] - If provided, uploads are scoped to this level
+ * @param {string} [levelTitle] - Display label for the selected level
  * @param {function} onUploadSuccess - called after a successful upload to refresh data
  */
-export default function CSVUploadToolbar({ courseId, onUploadSuccess }) {
+export default function CSVUploadToolbar({ courseId, levelId, levelTitle, onUploadSuccess }) {
   const fileInputRef = useRef(null);
   const [isUploading, setIsUploading] = useState(false);
+
+  const handleTemplateDownload = () => {
+    downloadCSVTemplate(levelTitle);
+  };
 
   const handleFileChange = async (event) => {
     const file = event.target.files[0];
@@ -19,11 +25,14 @@ export default function CSVUploadToolbar({ courseId, onUploadSuccess }) {
     setIsUploading(true);
     const formData = new FormData();
     formData.append('file', file);
+    if (levelId) {
+      formData.append('levelId', levelId);
+    }
     try {
       await api.post(`/courses/${courseId}/bulk-upload`, formData, {
         headers: { 'Content-Type': 'multipart/form-data' },
       });
-      toast.success('Course content uploaded successfully!');
+      toast.success(levelTitle ? `Content uploaded to ${levelTitle}!` : 'Course content uploaded successfully!');
       onUploadSuccess();
     } catch (error) {
       const msg = error.response?.data || 'Failed to upload CSV. Please check the format.';
@@ -37,7 +46,7 @@ export default function CSVUploadToolbar({ courseId, onUploadSuccess }) {
   return (
     <>
       <button
-        onClick={downloadCSVTemplate}
+        onClick={handleTemplateDownload}
         className="inline-flex items-center px-4 py-2.5 border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 font-medium text-sm"
       >
         <Download className="h-4 w-4 mr-2" /> CSV Template

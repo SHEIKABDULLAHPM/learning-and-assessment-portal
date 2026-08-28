@@ -353,7 +353,7 @@ function UserViewModal({ user, onClose }) {
           </div>
           <div>
             <span className="text-gray-500">Account Created</span>
-            <p className="font-medium text-gray-900">{user.createdAt ? new Date(user.createdAt).toLocaleDateString() : '—'}</p>
+            <p className="font-medium text-gray-900">{user.createdAt ? new Date(user.createdAt).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric', timeZone: 'Asia/Kolkata' }) : '—'}</p>
           </div>
         </div>
       </div>

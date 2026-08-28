@@ -3,9 +3,9 @@ import { useParams, Link } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'react-hot-toast';
 import {
-  BookOpen, HelpCircle, ClipboardCheck, ChevronRight,
+  BookOpen, HelpCircle, ClipboardCheck,
   Pencil, CheckCircle2, Lock, AlertCircle, ExternalLink,
-  Users, MessageSquare,
+  Users, MessageSquare, GraduationCap, Settings,
 } from 'lucide-react';
 import PageHeader from '../../components/common/PageHeader';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
@@ -107,71 +107,54 @@ export default function InstructorLevelDetailPage() {
 
   return (
     <div>
-      {/* Breadcrumbs */}
-      <div className="flex items-center gap-2 text-sm text-gray-500 mb-4 flex-wrap">
-        <Link to="/instructor/courses" className="hover:text-indigo-600 transition-colors">My Courses</Link>
-        <ChevronRight className="h-3.5 w-3.5 shrink-0" />
-        <Link to={`/instructor/courses/${courseId}`} className="hover:text-indigo-600 transition-colors truncate max-w-[200px]">
-          {course.title}
-        </Link>
-        <ChevronRight className="h-3.5 w-3.5 shrink-0" />
-        <span className="text-gray-900 font-medium">Level {level.levelNumber}</span>
-      </div>
-
-      {/* Level Header */}
-      <div className="bg-white rounded-2xl border border-gray-200 shadow-sm p-6 mb-6">
-        <div className="flex flex-col sm:flex-row items-start sm:items-center gap-4">
-          <div className="h-12 w-12 rounded-xl bg-indigo-50 flex items-center justify-center shrink-0">
-            <span className="text-lg font-bold text-indigo-600">
-              {String(level.levelNumber).padStart(2, '0')}
-            </span>
-          </div>
-          <div className="flex-1 min-w-0">
-            <div className="flex items-center gap-2">
-              <h1 className="text-2xl font-bold text-gray-900">{level.title}</h1>
-              <Badge variant={statusConfig.variant}>{statusConfig.label}</Badge>
-            </div>
-            {level.description && (
-              <p className="text-sm text-gray-500 mt-1">{level.description}</p>
-            )}
-            <div className="flex items-center gap-4 mt-2 text-sm text-gray-500">
-              <span>Pass Marks: {level.passMarks}%</span>
-              <span>Quiz Pass: {level.quizPassPercent}%</span>
-              {level.attemptLimit != null && <span>Max Attempts: {level.attemptLimit}</span>}
-              {level.requiresApproval && (
-                <span className="flex items-center gap-1 text-amber-600">
-                  <AlertCircle className="h-3.5 w-3.5" /> Approval Required
-                </span>
-              )}
-            </div>
-          </div>
-          <div className="flex gap-2 shrink-0">
+      <PageHeader
+        variant="hero"
+        eyebrow="Level Management"
+        icon={GraduationCap}
+        title={`Level ${level.levelNumber} — ${level.title}`}
+        subtitle={`${course.title} \u00b7 ${level.description || 'Manage learning, quiz, and assessment'}`}
+        backTo={`/instructor/courses/${courseId}`}
+        backLabel="Back to Course"
+        actions={
+          <div className="flex gap-2">
             {level.status === 'DRAFT' && (
               <Button
-                variant="success"
                 size="sm"
                 onClick={() => statusMutation.mutate({ status: 'PUBLISHED' })}
                 loading={statusMutation.isPending}
+                className="bg-white/15 text-white ring-white/25 border-0 hover:bg-white/25 backdrop-blur-sm"
               >
                 <CheckCircle2 className="h-3.5 w-3.5" /> Publish
               </Button>
             )}
             {level.status === 'PUBLISHED' && (
               <Button
-                variant="warning"
                 size="sm"
                 onClick={() => statusMutation.mutate({ status: 'DRAFT' })}
                 loading={statusMutation.isPending}
+                className="bg-white/15 text-white ring-white/25 border-0 hover:bg-white/25 backdrop-blur-sm"
               >
                 <Lock className="h-3.5 w-3.5" /> Unpublish
               </Button>
             )}
-            <Button variant="secondary" size="sm" onClick={() => setEditModal(true)}>
+            <Button variant="secondary" size="sm" onClick={() => setEditModal(true)} className="bg-white/15 text-white ring-white/25 border-0 hover:bg-white/25 backdrop-blur-sm">
               <Pencil className="h-3.5 w-3.5" /> Edit
             </Button>
           </div>
+        }
+      >
+        <div className="flex flex-wrap items-center gap-3">
+          <Badge variant={statusConfig.variant} className="bg-white/15 text-white ring-white/25 border-0">{statusConfig.label}</Badge>
+          <span className="text-sm text-indigo-100">Pass: {level.passMarks}%</span>
+          <span className="text-sm text-indigo-100">Quiz Pass: {level.quizPassPercent}%</span>
+          {level.attemptLimit != null && <span className="text-sm text-indigo-100">Max Attempts: {level.attemptLimit}</span>}
+          {level.requiresApproval && (
+            <span className="flex items-center gap-1 text-amber-200 text-sm">
+              <AlertCircle className="h-3.5 w-3.5" /> Approval Required
+            </span>
+          )}
         </div>
-      </div>
+      </PageHeader>
 
       {/* Level Navigation */}
       <div className="flex items-center justify-between mb-6">
@@ -197,64 +180,23 @@ export default function InstructorLevelDetailPage() {
         </div>
       </div>
 
-      {/* Three Configuration Sections */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 mb-8">
-        {/* Learning Section */}
-        <Link
-          to={`/instructor/courses/${courseId}/levels/${levelId}/learning`}
-          className="group bg-white rounded-2xl border border-gray-200 shadow-sm p-6 hover:shadow-md hover:border-indigo-200 transition-all"
-        >
-          <div className="flex items-start gap-3 mb-4">
-            <div className="h-10 w-10 rounded-xl bg-indigo-50 flex items-center justify-center shrink-0 group-hover:bg-indigo-100 transition-colors">
-              <BookOpen className="h-5 w-5 text-indigo-600" />
-            </div>
-            <div className="min-w-0">
-              <h3 className="text-base font-semibold text-gray-900 group-hover:text-indigo-600 transition-colors">Learning</h3>
-              <p className="text-xs text-gray-500 mt-0.5">Modules, lessons, and content</p>
-            </div>
+      {/* Navigation to Course Manager */}
+      <div className="bg-white rounded-2xl border border-gray-200 shadow-sm p-6 mb-8">
+        <div className="flex items-center gap-4">
+          <div className="h-12 w-12 rounded-xl bg-indigo-50 flex items-center justify-center shrink-0">
+            <Settings className="h-6 w-6 text-indigo-600" />
           </div>
-          <div className="mt-4 flex items-center text-xs text-indigo-600 font-medium group-hover:translate-x-0.5 transition-transform">
-            Manage Learning <ExternalLink className="h-3 w-3 ml-1" />
+          <div className="flex-1 min-w-0">
+            <h3 className="text-base font-semibold text-gray-900">Manage Level Content</h3>
+            <p className="text-xs text-gray-500 mt-0.5">Manage learning content, quiz, and assessment for this level</p>
           </div>
-        </Link>
-
-        {/* Quiz Section */}
-        <Link
-          to={`/instructor/courses/${courseId}/levels/${levelId}/quiz`}
-          className="group bg-white rounded-2xl border border-gray-200 shadow-sm p-6 hover:shadow-md hover:border-indigo-200 transition-all"
-        >
-          <div className="flex items-start gap-3 mb-4">
-            <div className="h-10 w-10 rounded-xl bg-violet-50 flex items-center justify-center shrink-0 group-hover:bg-violet-100 transition-colors">
-              <HelpCircle className="h-5 w-5 text-violet-600" />
-            </div>
-            <div className="min-w-0">
-              <h3 className="text-base font-semibold text-gray-900 group-hover:text-indigo-600 transition-colors">Quiz</h3>
-              <p className="text-xs text-gray-500 mt-0.5">Quiz configuration and questions</p>
-            </div>
-          </div>
-          <div className="mt-4 flex items-center text-xs text-indigo-600 font-medium group-hover:translate-x-0.5 transition-transform">
-            Manage Quiz <ExternalLink className="h-3 w-3 ml-1" />
-          </div>
-        </Link>
-
-        {/* Assessment Section */}
-        <Link
-          to={`/instructor/courses/${courseId}/levels/${levelId}/assessment`}
-          className="group bg-white rounded-2xl border border-gray-200 shadow-sm p-6 hover:shadow-md hover:border-indigo-200 transition-all"
-        >
-          <div className="flex items-start gap-3 mb-4">
-            <div className="h-10 w-10 rounded-xl bg-emerald-50 flex items-center justify-center shrink-0 group-hover:bg-emerald-100 transition-colors">
-              <ClipboardCheck className="h-5 w-5 text-emerald-600" />
-            </div>
-            <div className="min-w-0">
-              <h3 className="text-base font-semibold text-gray-900 group-hover:text-indigo-600 transition-colors">Assessment</h3>
-              <p className="text-xs text-gray-500 mt-0.5">Questions, slots, bookings, results</p>
-            </div>
-          </div>
-          <div className="mt-4 flex items-center text-xs text-indigo-600 font-medium group-hover:translate-x-0.5 transition-transform">
-            Manage Assessment <ExternalLink className="h-3 w-3 ml-1" />
-          </div>
-        </Link>
+          <Link
+            to={`/instructor/courses/${courseId}/manage?levelId=${levelId}`}
+            className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-semibold rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white shadow-sm shadow-indigo-600/25 transition-all hover:-translate-y-0.5"
+          >
+            Open Manager <ExternalLink className="h-3.5 w-3.5" />
+          </Link>
+        </div>
       </div>
 
       {/* Student Progress Summary */}

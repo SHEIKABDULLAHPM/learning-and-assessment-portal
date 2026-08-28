@@ -44,6 +44,7 @@ public class CourseController {
     public ResponseEntity<?> bulkUploadContent(
             @PathVariable Integer courseId,
             @RequestParam("file") MultipartFile file,
+            @RequestParam(value = "levelId", required = false) Long levelId,
             @AuthenticationPrincipal UserDetails userDetails) {
 
         if (userDetails == null) {
@@ -51,7 +52,7 @@ public class CourseController {
         }
         authorizationPolicyService.assertCourseOwner(courseId, userDetails.getUsername());
 
-        bulkUploadService.processCsvBulkUpload(courseId, file);
+        bulkUploadService.processCsvBulkUpload(courseId, file, levelId);
         return ResponseEntity.ok("Bulk upload successful");
     }
 

@@ -45,6 +45,15 @@ public class LevelProgressionService {
 
     @Transactional
     public CourseLevel createLevel(Integer courseId, CourseLevel level) {
+        if (level == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Level data is required");
+        }
+        if (level.getLevelNumber() == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "levelNumber is required");
+        }
+        if (level.getTitle() == null || level.getTitle().isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Level title is required");
+        }
         // Validate level number doesn't already exist for this course
         CourseLevel existing = courseLevelRepository.findByCourse_CourseIdAndLevelNumber(courseId, level.getLevelNumber()).orElse(null);
         if (existing != null) {
@@ -438,7 +447,7 @@ public class LevelProgressionService {
         }
 
         // Find the assessment for this level
-        Assessment assessment = assessmentRepository.findByLevel_LevelId(levelId)
+        Assessment assessment = assessmentRepository.findFirstByLevel_LevelIdOrderByCreatedAtDesc(levelId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "No assessment configured for this level"));
 
         User student = userRepository.findById(studentId)
@@ -552,7 +561,7 @@ public class LevelProgressionService {
         }
 
         // Include assessment ID if one exists for this level
-        assessmentRepository.findByLevel_LevelId(levelId).ifPresent(a ->
+        assessmentRepository.findFirstByLevel_LevelIdOrderByCreatedAtDesc(levelId).ifPresent(a ->
             dashboard.put("assessmentId", a.getAssessmentId())
         );
 
@@ -711,7 +720,7 @@ public class LevelProgressionService {
     }
 
     private int countAssessmentAttempts(Integer studentId, Long levelId) {
-        Assessment assessment = assessmentRepository.findByLevel_LevelId(levelId).orElse(null);
+        Assessment assessment = assessmentRepository.findFirstByLevel_LevelIdOrderByCreatedAtDesc(levelId).orElse(null);
         if (assessment == null) return 0;
         return (int) assessmentAttemptRepository.countByAssessment_AssessmentIdAndStudent_UserId(assessment.getAssessmentId(), studentId);
     }

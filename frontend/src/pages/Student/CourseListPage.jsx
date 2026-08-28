@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
-import { Users, PlayCircle, UserPlus, UserMinus, CheckCircle2, BookOpen } from 'lucide-react';
+import { Users, PlayCircle, UserPlus, UserMinus, CheckCircle2, BookOpen, ChevronRight } from 'lucide-react';
 import api from '../../lib/axios';
 import { toast } from 'react-hot-toast';
 import EmptyState from '../../components/ui/EmptyState';

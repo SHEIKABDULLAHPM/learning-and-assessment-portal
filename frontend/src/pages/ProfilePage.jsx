@@ -359,7 +359,7 @@ export default function ProfilePage() {
               <Shield className="h-4 w-4 text-gray-400" /> Account Info
             </h3>
             <InfoRow label="User ID" value={`#${profile?.userId}`} icon={User} />
-            <InfoRow label="Joined" value={profile?.createdAt ? new Date(profile.createdAt).toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' }) : '—'} icon={Calendar} />
+            <InfoRow label="Joined" value={profile?.createdAt ? new Date(profile.createdAt).toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric', timeZone: 'Asia/Kolkata' }) : '—'} icon={Calendar} />
             {isStudent && profile?.rollNumber && <InfoRow label="Roll Number" value={profile.rollNumber} icon={Hash} />}
             {!isStudent && profile?.employeeId && <InfoRow label="Employee ID" value={profile.employeeId} icon={Hash} />}
             {isStudent && profile?.program && <InfoRow label="Program" value={profile.program} icon={GraduationCap} />}
@@ -742,7 +742,7 @@ export default function ProfilePage() {
             {/* Last Updated + Refresh */}
             <div className="flex items-center justify-between pt-3 border-t border-gray-100">
               <span className="text-xs text-gray-400">
-                {gh?.githubLastFetched ? `Updated ${new Date(gh.githubLastFetched).toLocaleDateString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}` : ''}
+                {gh?.githubLastFetched ? `Updated ${new Date(gh.githubLastFetched).toLocaleDateString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' })}` : ''}
               </span>
               <button onClick={() => githubRefreshMutation.mutate()} disabled={githubRefreshMutation.isPending}
                 className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-gray-700 bg-gray-100 hover:bg-gray-200 rounded-lg disabled:opacity-50 transition-colors">
