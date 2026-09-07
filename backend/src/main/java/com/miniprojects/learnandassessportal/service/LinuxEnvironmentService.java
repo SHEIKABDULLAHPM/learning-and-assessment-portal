@@ -1,12 +1,14 @@
 package com.miniprojects.learnandassessportal.service;
 
 import com.miniprojects.learnandassessportal.model.Assessment;
-import com.miniprojects.learnandassessportal.model.AssessmentSlot;
+import com.miniprojects.learnandassessportal.model.BookingSlot;
+import com.miniprojects.learnandassessportal.model.StudentBooking;
 import com.miniprojects.learnandassessportal.model.User;
 import com.miniprojects.learnandassessportal.repository.AssessmentRepository;
-import com.miniprojects.learnandassessportal.repository.AssessmentSlotRepository;
+import com.miniprojects.learnandassessportal.repository.StudentBookingRepository;
 import com.miniprojects.learnandassessportal.repository.CourseEnrollmentRepository;
 import com.miniprojects.learnandassessportal.repository.UserRepository;
+import java.time.LocalDateTime;
 import com.miniprojects.learnandassessportal.util.AssessmentSlotTimeUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -82,7 +84,7 @@ public class LinuxEnvironmentService {
 
     private final AssessmentRepository assessmentRepository;
     private final CourseEnrollmentRepository courseEnrollmentRepository;
-    private final AssessmentSlotRepository slotRepository;
+    private final StudentBookingRepository studentBookingRepository;
     private final UserRepository userRepository;
 
     /** Shell session per assessment:user. */
@@ -92,11 +94,11 @@ public class LinuxEnvironmentService {
 
     public LinuxEnvironmentService(AssessmentRepository assessmentRepository,
                                    CourseEnrollmentRepository courseEnrollmentRepository,
-                                   AssessmentSlotRepository slotRepository,
+                                   StudentBookingRepository studentBookingRepository,
                                    UserRepository userRepository) {
         this.assessmentRepository = assessmentRepository;
         this.courseEnrollmentRepository = courseEnrollmentRepository;
-        this.slotRepository = slotRepository;
+        this.studentBookingRepository = studentBookingRepository;
         this.userRepository = userRepository;
     }
 
@@ -360,37 +362,27 @@ public class LinuxEnvironmentService {
     }
 
     private void enforceSlotTime(Assessment assessment, Integer userId) {
-        List<AssessmentSlot.SlotStatus> activeStatuses = List.of(
-                AssessmentSlot.SlotStatus.BOOKED,
-                AssessmentSlot.SlotStatus.CONFIRMED,
-                AssessmentSlot.SlotStatus.CHECKED_IN,
-                AssessmentSlot.SlotStatus.IN_PROGRESS);
-        AssessmentSlot slot = slotRepository
-                .findTopByAssessment_AssessmentIdAndStudent_UserIdAndSlotDateAndStatusIn(
-                        assessment.getAssessmentId(), userId, AssessmentSlotTimeUtil.today(), activeStatuses)
-                .orElse(null);
-        if (assessment.getSlotStartHour() == null) {
-            // Non-slot-scheduled assessments have no exam window to enforce.
-            return;
-        }
-        if (slot == null) {
-            // Slot-scheduled assessments require an active booking for TODAY, mirroring
-            // the my-questions/run/submit/finish gates — an enrolled student must not
-            // start a terminal environment outside their booked exam window.
+        StudentBooking booking = studentBookingRepository
+                .findActiveBooking(userId, assessment.getAssessmentId())
+                .stream().findFirst().orElse(null);
+        if (booking == null || booking.getSlot() == null) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN,
-                    "No active slot booking for today. Please book a slot first.");
+                    "No active booking for this assessment. Please book a slot first.");
         }
-        int slotMinutes = assessment.getDurationMinutes() != null && assessment.getDurationMinutes() > 0
-                ? assessment.getDurationMinutes() : 60;
-        LocalTime slotEnd = slot.getSlotTime().plusMinutes(slotMinutes);
-        boolean wrapsMidnight = slotEnd.isBefore(slot.getSlotTime()) || slotEnd.equals(slot.getSlotTime());
-        if (!wrapsMidnight && AssessmentSlotTimeUtil.now().isAfter(slotEnd)) {
-            slot.setStatus(AssessmentSlot.SlotStatus.COMPLETED);
-            slotRepository.save(slot);
+        BookingSlot bs = booking.getSlot();
+        LocalDateTime nowDateTime = AssessmentSlotTimeUtil.nowDateTime();
+        if (nowDateTime.isBefore(bs.getStartDateTime())) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                    "You can only start the exam after the booking window opens at " + bs.getStartDateTime()
+                            + ". Current time: " + nowDateTime);
+        }
+        if (nowDateTime.isAfter(bs.getEndDateTime())) {
+            booking.setStatus(StudentBooking.BookingStatus.COMPLETED);
+            booking.setUpdatedAt(nowDateTime);
+            studentBookingRepository.save(booking);
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Exam slot has ended. Submission is closed.");
         }
     }
-
     private String determineAssessmentKind(Assessment assessment) {
         String category = assessment.getCategory() != null ? assessment.getCategory().getName().toLowerCase() : "";
         String type = assessment.getType() != null ? assessment.getType().getName().toLowerCase() : "";

@@ -59,6 +59,7 @@ export default function QuizResults({
   timeElapsed,
   onRetry,
   alreadyPassed = false,
+  timeExpired = false,
 }) {
   const score = result?.score ?? null;
   const totalAttempted = result?.totalAttempted ?? questions.length;
@@ -96,6 +97,11 @@ export default function QuizResults({
         {/* Score card */}
         <div className="bg-white rounded-2xl border border-gray-200 shadow-sm p-8 text-center mb-6 relative overflow-hidden">
           <div className="absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-indigo-500 via-violet-500 to-emerald-500" />
+          {timeExpired && (
+            <div className="mb-4 inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200 text-xs font-semibold">
+              <Clock className="h-4 w-4" /> Time expired — your answers were submitted automatically
+            </div>
+          )}
           {passed && (
             <div className="absolute top-5 right-5">
               <Trophy className="h-10 w-10 text-amber-400" />

@@ -107,8 +107,7 @@ public class SecurityConfig {
                     .requestMatchers(HttpMethod.PUT, "/api/practice-problems/**").hasAnyRole("INSTRUCTOR", "ADMIN")
                     .requestMatchers(HttpMethod.DELETE, "/api/practice-problems/**").hasAnyRole("INSTRUCTOR", "ADMIN")
                     .requestMatchers(HttpMethod.POST, "/api/assessments", "/api/assessments/ensure-for-course/**").hasAnyRole("INSTRUCTOR", "ADMIN")
-                    .requestMatchers(HttpMethod.PUT, "/api/assessments/*/settings", "/api/assessments/*/proctoring-policy", "/api/assessments/*/linux-marked-sheet", "/api/assessments/questions/**", "/api/assessments/slots/**").hasAnyRole("INSTRUCTOR", "ADMIN")
-                    .requestMatchers(HttpMethod.POST, "/api/assessments/*/slots").hasAnyRole("INSTRUCTOR", "ADMIN")
+                    .requestMatchers(HttpMethod.PUT, "/api/assessments/*/settings", "/api/assessments/*/proctoring-policy", "/api/assessments/*/linux-marked-sheet", "/api/assessments/questions/**").hasAnyRole("INSTRUCTOR", "ADMIN")
                     .requestMatchers(HttpMethod.PUT, "/api/assessments/*/result-settings").hasAnyRole("INSTRUCTOR", "ADMIN")
                     .requestMatchers(HttpMethod.POST, "/api/assessments/*/result/publish").hasAnyRole("INSTRUCTOR", "ADMIN")
                     .requestMatchers(HttpMethod.GET, "/api/assessments/*/result-settings").hasAnyRole("INSTRUCTOR", "ADMIN")
@@ -123,6 +122,7 @@ public class SecurityConfig {
                             "/api/assessments/review/feedback"
                         ).hasAnyRole("INSTRUCTOR", "ADMIN")
                     .requestMatchers(HttpMethod.POST, "/api/assessments/*/book", "/api/assessments/run", "/api/assessments/submit", "/api/assessments/*/finish", "/api/assessments/review/request", "/api/assessments/*/questions/*/mcq-answer", "/api/assessments/*/questions/*/script-answer", "/api/assessments/*/linux-progress/evaluate").hasRole("STUDENT")
+                    // New venue-allocation booking system endpoints (/api/student/bookings fall through to anyRequest().authenticated())
                     // Execution architecture: student sees own jobs; instructor/admin sees all; pool status is instructor/admin only
                     .requestMatchers(HttpMethod.GET, "/api/assessments/pools/status").hasAnyRole("INSTRUCTOR", "ADMIN")
                     .requestMatchers(HttpMethod.GET, "/api/assessments/execution/system-status").hasAnyRole("INSTRUCTOR", "ADMIN")
@@ -135,8 +135,7 @@ public class SecurityConfig {
                     .requestMatchers(HttpMethod.GET, "/api/assessments/*/unlock-status").hasRole("STUDENT")
                     .requestMatchers(HttpMethod.GET, "/api/assessments/*/my-questions", "/api/assessments/my-slots", "/api/assessments/my-results", "/api/assessments/*/linux-progress").hasRole("STUDENT")
                     .requestMatchers(HttpMethod.GET, "/api/assessments/categories/enabled", "/api/assessments/categories/*/types/enabled").hasAnyRole("INSTRUCTOR", "ADMIN")
-                        .requestMatchers(HttpMethod.GET, "/api/courses/mine", "/api/assessments/mine", "/api/assessments/review/submissions", "/api/assessments/*/results", "/api/assessments/*/report", "/api/assessments/*/linux-marked-sheet").hasAnyRole("INSTRUCTOR", "ADMIN")
-                        .requestMatchers(HttpMethod.GET, "/api/assessments/*/slots").hasAnyRole("INSTRUCTOR", "ADMIN")
+                        .requestMatchers(HttpMethod.GET, "/api/courses/mine", "/api/assessments/mine", "/api/assessments/review/submissions", "/api/assessments/*/results", "/api/assessments/*/students", "/api/assessments/*/report", "/api/assessments/*/linux-marked-sheet").hasAnyRole("INSTRUCTOR", "ADMIN")
                         .requestMatchers(HttpMethod.GET, "/api/modules/*/quizzes/*/attempts").hasAnyRole("INSTRUCTOR", "ADMIN")
                     .requestMatchers(
                             "/api/proctoring/sessions/start",
@@ -185,6 +184,7 @@ public class SecurityConfig {
                         // Student-accessible quiz GETs must be listed first (specific beats wildcard).
                         .requestMatchers(HttpMethod.GET,
                             "/api/modules/*/quizzes/random",
+                            "/api/modules/*/quizzes/start",
                             "/api/modules/*/quizzes/attempts",
                             "/api/modules/*/quizzes/pass-status").hasRole("STUDENT")
                         .requestMatchers(HttpMethod.GET,

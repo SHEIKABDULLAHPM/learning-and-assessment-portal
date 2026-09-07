@@ -11,6 +11,7 @@ import LoadingSpinner from '../../components/common/LoadingSpinner';
 import Button from '../../components/ui/Button';
 import Badge from '../../components/ui/Badge';
 import Modal from '../../components/ui/Modal';
+import ConceptsListEditor from '../../components/common/ConceptsListEditor';
 import {
   getAdminCourse,
   getCourseLevels,
@@ -260,6 +261,7 @@ function EditLevelModal({ level, onSave, onClose, loading }) {
     quizPassPercent: level?.quizPassPercent ?? 60,
     attemptLimit: level?.attemptLimit || '',
     requiresApproval: level?.requiresApproval || false,
+    concepts: level?.concepts || '[]',
   });
 
   const handleSubmit = (e) => {
@@ -349,8 +351,14 @@ function EditLevelModal({ level, onSave, onClose, loading }) {
             onChange={(e) => setForm({ ...form, requiresApproval: e.target.checked })}
             className="h-4 w-4 text-indigo-600 rounded border-gray-300 focus:ring-indigo-500"
           />
-          <span className="text-sm text-gray-700">Require instructor approval for reattempts</span>
+          <span className="text-sm text-gray-700">Require approval for reattempts</span>
         </label>
+        <div className="border-t border-gray-100 pt-4">
+          <ConceptsListEditor
+            value={form.concepts}
+            onChange={(concepts) => setForm({ ...form, concepts })}
+          />
+        </div>
         <div className="flex justify-end gap-3 pt-2">
           <Button type="button" variant="ghost" onClick={onClose}>Cancel</Button>
           <Button type="submit" loading={loading}>Save Changes</Button>

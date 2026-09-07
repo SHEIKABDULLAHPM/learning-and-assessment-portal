@@ -315,6 +315,26 @@ public class ProctoringController {
         return ResponseEntity.ok(proctoringService.getAssessmentSummary(assessmentId, userDetails.getUsername()));
     }
 
+    @GetMapping("/assessments/all/logs")
+    @PreAuthorize("hasAnyRole('INSTRUCTOR','ADMIN')")
+    public ResponseEntity<List<ProctoringViolationDto>> getAllAssessmentLogs(
+            @AuthenticationPrincipal UserDetails userDetails) {
+        if (userDetails == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        }
+        return ResponseEntity.ok(proctoringService.getAllAssessmentLogs(userDetails.getUsername()));
+    }
+
+    @GetMapping("/assessments/all/summary")
+    @PreAuthorize("hasAnyRole('INSTRUCTOR','ADMIN')")
+    public ResponseEntity<Map<String, Object>> getAllAssessmentSummary(
+            @AuthenticationPrincipal UserDetails userDetails) {
+        if (userDetails == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        }
+        return ResponseEntity.ok(proctoringService.getAllAssessmentSummary(userDetails.getUsername()));
+    }
+
     // ─── Faculty Actions ──────────────────────────────────────────
 
     @PostMapping("/sessions/{sessionId}/warn")

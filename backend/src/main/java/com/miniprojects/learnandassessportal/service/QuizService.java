@@ -6,8 +6,10 @@ import com.miniprojects.learnandassessportal.model.Module;
 import com.miniprojects.learnandassessportal.model.Question;
 import com.miniprojects.learnandassessportal.model.Quiz;
 import com.miniprojects.learnandassessportal.model.QuizAttempt;
+import com.miniprojects.learnandassessportal.model.QuizAttemptQuestion;
 import com.miniprojects.learnandassessportal.model.User;
 import com.miniprojects.learnandassessportal.repository.ModuleRepository;
+import com.miniprojects.learnandassessportal.repository.QuizAttemptQuestionRepository;
 import com.miniprojects.learnandassessportal.repository.QuizAttemptRepository;
 import com.miniprojects.learnandassessportal.repository.QuizRepository;
 import com.miniprojects.learnandassessportal.repository.UserRepository;
@@ -31,6 +33,7 @@ public class QuizService {
     private final QuizRepository quizRepository;
     private final ModuleRepository moduleRepository;
     private final QuizAttemptRepository quizAttemptRepository;
+    private final QuizAttemptQuestionRepository quizAttemptQuestionRepository;
     private final UserRepository userRepository;
     private final AuthorizationPolicyService authorizationPolicyService;
 
@@ -67,6 +70,47 @@ public class QuizService {
         return findQuiz(quizId);
     }
 
+    /**
+     * Updates an existing quiz's title / description / Questions-Per-Attempt.
+     * QPA is clamped to the pool size so it can never exceed the available questions.
+     */
+    @Transactional
+    @PreAuthorize("hasAuthority('MODULE_EDIT')")
+    public Quiz updateQuizSettings(Integer moduleId, Long quizId, String title, String description,
+                                   Integer questionsPerAttempt, Integer durationMinutes, String instructorEmail) {
+        authorizationPolicyService.assertQuizOwner(quizId, instructorEmail);
+        Quiz quiz = findQuiz(quizId);
+
+        if (quiz.getModule() == null || !moduleId.equals(quiz.getModule().getModuleId())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                "Quiz " + quizId + " does not belong to module " + moduleId);
+        }
+
+        if (title != null && !title.isBlank()) {
+            quiz.setTitle(title.trim());
+        }
+        if (description != null) {
+            quiz.setDescription(description.trim());
+        }
+        int poolSize = quiz.getQuestions() == null ? 0 : quiz.getQuestions().size();
+        if (questionsPerAttempt != null) {
+            if (questionsPerAttempt <= 0) {
+                quiz.setQuestionsPerAttempt(null);
+            } else {
+                quiz.setQuestionsPerAttempt(Math.min(questionsPerAttempt, poolSize));
+            }
+        }
+        if (durationMinutes != null) {
+            if (durationMinutes <= 0) {
+                quiz.setDurationMinutes(null);
+            } else {
+                quiz.setDurationMinutes(durationMinutes);
+            }
+        }
+
+        return quizRepository.save(quiz);
+    }
+
     private Quiz findQuiz(Long quizId) {
         return quizRepository.findById(quizId)
             .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
@@ -89,9 +133,23 @@ public class QuizService {
         if (allQuestions.isEmpty())
             return null;
 
+        // Honor the instructor-configured Questions-Per-Attempt when any quiz in this
+        // module sets it (largest wins for multi-quiz pools). This keeps the module-quiz
+        // path consistent with the level-quiz path, which already draws exactly QPA
+        // questions per attempt. Falls back to the requested numQuestions otherwise.
+        int configuredQpa = quizzes.stream()
+                .map(Quiz::getQuestionsPerAttempt)
+                .filter(Objects::nonNull)
+                .filter(v -> v > 0)
+                .mapToInt(Integer::intValue)
+                .max()
+                .orElse(0);
+        int drawCount = configuredQpa > 0
+                ? Math.min(configuredQpa, allQuestions.size())
+                : Math.min(numQuestions, allQuestions.size());
+
         Collections.shuffle(allQuestions);
-        int count = Math.min(numQuestions, allQuestions.size());
-        List<Question> selectedQuestions = new ArrayList<>(allQuestions.subList(0, count));
+        List<Question> selectedQuestions = new ArrayList<>(allQuestions.subList(0, drawCount));
 
         for (Question q : selectedQuestions) {
             randomizeOptions(q, RANDOM);
@@ -119,6 +177,8 @@ public class QuizService {
         randomQuiz.setTitle("Module Quiz");
         randomQuiz.setDescription("Randomized quiz from uploaded question pool");
         randomQuiz.setQuestions(safeQuestions);
+        randomQuiz.setQuestionsPerAttempt(configuredQpa > 0 ? drawCount : null);
+        randomQuiz.setPoolSize(allQuestions.size());
 
         return randomQuiz;
     }
@@ -279,17 +339,22 @@ public class QuizService {
         if (answer == null || answer.isBlank())
             return null;
 
-        Map<String, String> optionMap = getOptionMap(question);
+        // The stored correct_option is a KEY (A/B/C/D) and students may submit a
+        // key or full option text. A single label/letter/digit must be interpreted
+        // as a KEY first — otherwise a question whose option TEXT happens to be a
+        // bare letter/digit (e.g. an option literally "B" or "1") would be
+        // mis-resolved to the option whose text matches, producing false
+        // correct/incorrect results.
+        String label = normalizeLabel(answer);
+        if (label != null && getOptionMap(question).containsKey(label)) {
+            return label;
+        }
 
+        Map<String, String> optionMap = getOptionMap(question);
         for (Map.Entry<String, String> entry : optionMap.entrySet()) {
             if (areEquivalentAnswerTexts(entry.getValue(), answer)) {
                 return entry.getKey();
             }
-        }
-
-        String label = normalizeLabel(answer);
-        if (label != null && optionMap.containsKey(label)) {
-            return label;
         }
 
         return null;
@@ -357,6 +422,200 @@ public class QuizService {
         quizRepository.delete(quiz);
     }
 
+    private int resolveDrawCount(Quiz quiz, int poolSize) {
+        Integer qpa = quiz.getQuestionsPerAttempt();
+        if (qpa != null && qpa > 0) {
+            return Math.min(qpa, poolSize);
+        }
+        return poolSize;
+    }
+
+    /**
+     * Begins (or resumes) a level-quiz attempt for a student.
+     *
+     * <p>On first open this draws a RANDOM subset of the quiz's question pool
+     * (Questions-Per-Attempt when configured, otherwise the whole pool), persists
+     * it to {@code quiz_attempt_questions} and returns an IN-PROGRESS attempt
+     * (submittedAt == null). On re-entry (refresh / navigation) the same
+     * in-progress attempt and its frozen question set are returned unchanged, so
+     * the student is always served exactly the questions they started with.</p>
+     *
+     * @return the in-progress (or newly created) attempt with its persisted subset
+     */
+    @Transactional
+    public QuizAttempt beginLevelQuizAttempt(Long quizId, Integer studentId) {
+        Quiz quiz = findQuiz(quizId);
+        User student = userRepository.findById(studentId)
+            .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
+                "User not found with id: " + studentId));
+
+        List<Question> pool = quiz.getQuestions() == null ? List.of() : quiz.getQuestions();
+        int drawCount = resolveDrawCount(quiz, pool.size());
+
+        // Re-entry: reuse an existing in-progress attempt that already has a frozen subset.
+        List<QuizAttempt> inProgress = quizAttemptRepository
+            .findByStudent_UserIdAndQuiz_QuizIdAndSubmittedAtIsNullOrderByAttemptDateDesc(studentId, quizId);
+        for (QuizAttempt a : inProgress) {
+            if (!quizAttemptQuestionRepository.findByAttempt_AttemptIdOrderByPositionAsc(a.getAttemptId()).isEmpty()) {
+                return a;
+            }
+        }
+
+        QuizAttempt attempt = new QuizAttempt();
+        attempt.setQuiz(quiz);
+        attempt.setStudent(student);
+        attempt.setLevel(quiz.getLevel());
+        attempt.setCourse(quiz.getLevel() != null ? quiz.getLevel().getCourse() : null);
+        attempt.setScore(0);
+        attempt.setTotalMarks(drawCount);
+        attempt.setPercentage(0.0);
+        attempt.setSubmittedAt(null);
+        attempt.setAttemptDate(LocalDateTime.now());
+        LocalDateTime startedAt = LocalDateTime.now();
+        attempt.setStartedAt(startedAt);
+        Integer duration = quiz.getDurationMinutes();
+        attempt.setDeadlineAt(duration != null && duration > 0 ? startedAt.plusMinutes(duration) : null);
+        QuizAttempt saved = quizAttemptRepository.save(attempt);
+
+        // Random subset, shuffled order.
+        List<Question> shuffled = new ArrayList<>(pool);
+        Collections.shuffle(shuffled, RANDOM);
+        int count = Math.min(drawCount, shuffled.size());
+        for (int i = 0; i < count; i++) {
+            QuizAttemptQuestion qaq = new QuizAttemptQuestion();
+            qaq.setAttempt(saved);
+            qaq.setQuestion(shuffled.get(i));
+            qaq.setPosition(i);
+            qaq.setStudentAnswer(null);
+            quizAttemptQuestionRepository.save(qaq);
+        }
+        return saved;
+    }
+
+    /**
+     * Begins (or resumes) a module-quiz attempt for a student. Mirrors the
+     * level-quiz flow so the legacy module path is equally QPA-aware,
+     * refresh-stable, and timer-enforced. The first quiz in the module is used
+     * as the pool (legacy behaviour aggregated all module quizzes).
+     *
+     * @return the in-progress (or newly created) attempt with its frozen subset,
+     *         or null when the module has no quiz
+     */
+    @Transactional
+    public QuizAttempt beginModuleQuizAttempt(Integer moduleId, Integer studentId) {
+        List<Quiz> quizzes = quizRepository.findByModule_ModuleId(moduleId);
+        if (quizzes.isEmpty()) return null;
+        Quiz quiz = quizzes.get(0);
+        return beginLevelQuizAttempt(quiz.getQuizId(), studentId);
+    }
+
+    /** The frozen question set (in drawn order) for an attempt. */
+    public List<QuizAttemptQuestion> getAttemptQuestions(Long attemptId) {
+        return quizAttemptQuestionRepository.findByAttempt_AttemptIdOrderByPositionAsc(attemptId);
+    }
+
+    /**
+     * Submits and scores an in-progress level-quiz attempt.
+     *
+     * <p>Scoring is scoped strictly to the attempt's persisted question subset
+     * (never the whole module pool), each per-question answer is persisted back
+     * to {@code quiz_attempt_questions}, and the attempt is marked submitted. The
+     * returned percentage is relative to the drawn subset; the authoritative
+     * pass/fail for level progression is applied later by
+     * {@code LevelProgressionService.evaluateLevelQuiz} against the stored
+     * percentage and the level's {@code quizPassPercent}.</p>
+     */
+    @Transactional
+    public QuizResultResponse submitLevelQuizAttempt(Long attemptId, Long quizId, Integer studentId,
+                                                     Map<Long, String> answers) {
+        QuizAttempt attempt = quizAttemptRepository.findById(attemptId)
+            .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
+                "Attempt not found with id: " + attemptId));
+
+        if (!attempt.getQuiz().getQuizId().equals(quizId)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                "Attempt " + attemptId + " does not belong to quiz " + quizId);
+        }
+        if (!attempt.getStudent().getUserId().equals(studentId)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                "Cannot submit another student's attempt");
+        }
+        if (attempt.getSubmittedAt() != null) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                "This attempt has already been submitted");
+        }
+
+        // Server-authoritative timer end: once the deadline passes, the attempt is
+        // closed and graded with whatever the student has answered — it cannot be
+        // extended by refreshing or delaying submission.
+        boolean timeExpired = attempt.getDeadlineAt() != null
+                && LocalDateTime.now().isAfter(attempt.getDeadlineAt());
+
+        List<QuizAttemptQuestion> subset = quizAttemptQuestionRepository
+            .findByAttempt_AttemptIdOrderByPositionAsc(attemptId);
+        if (subset.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                "No questions assigned to this attempt");
+        }
+
+        Map<Long, String> submitted = answers == null ? Collections.emptyMap() : answers;
+        List<QuizResultResponse.QuestionResult> results = new ArrayList<>();
+        int correctCount = 0;
+        int attemptedCount = 0;
+
+        for (QuizAttemptQuestion qaq : subset) {
+            Question q = qaq.getQuestion();
+            String submittedText = submitted.get(q.getQuestionId());
+            boolean attempted = submittedText != null && !submittedText.isBlank();
+            if (attempted) attemptedCount++;
+
+            String correctOptionKey = resolveAnswerToOptionKey(q, q.getCorrectOption());
+            String correctText = correctOptionKey != null
+                    ? getOptionText(q, correctOptionKey)
+                    : q.getCorrectOption();
+            String selectedKey = attempted ? resolveAnswerToOptionKey(q, submittedText) : null;
+            // Compare by resolved option KEY when both resolve (handles a client
+            // submitting either a key or the full option text). Falls back to a
+            // normalized text comparison when the correct option cannot be resolved.
+            boolean isCorrect;
+            if (attempted && correctOptionKey != null && selectedKey != null) {
+                isCorrect = correctOptionKey.equals(selectedKey);
+            } else {
+                isCorrect = attempted && correctText != null
+                        && areEquivalentAnswerTexts(submittedText, correctText);
+            }
+            if (isCorrect) correctCount++;
+
+            qaq.setStudentAnswer(submittedText);
+            quizAttemptQuestionRepository.save(qaq);
+
+            results.add(new QuizResultResponse.QuestionResult(
+                    q.getQuestionId(), q.getQuestionText(), selectedKey, correctOptionKey,
+                    submittedText, correctText, isCorrect, attempted));
+        }
+
+        int totalQuestions = subset.size();
+        double percentage = totalQuestions > 0
+                ? Math.round((double) correctCount / totalQuestions * 100.0)
+                : 0;
+        double passPercent = (attempt.getLevel() != null && attempt.getLevel().getQuizPassPercent() != null)
+                ? attempt.getLevel().getQuizPassPercent()
+                : 50.0;
+        boolean passed = percentage >= passPercent;
+
+        attempt.setScore(correctCount);
+        attempt.setTotalMarks(totalQuestions);
+        attempt.setPercentage(percentage);
+        attempt.setSubmittedAt(LocalDateTime.now());
+        quizAttemptRepository.save(attempt);
+
+        QuizResultResponse response =
+                new QuizResultResponse(correctCount, totalQuestions, attemptedCount, percentage, passed, results);
+        response.setAttemptId(attempt.getAttemptId());
+        response.setTimeExpired(timeExpired);
+        return response;
+    }
+
     public QuizAttempt saveQuizAttempt(Long quizId, Integer userId, int score, int totalMarks, double percentage) {
         Quiz quiz = findQuiz(quizId);
         User student = userRepository.findById(userId)
@@ -391,6 +650,17 @@ public class QuizService {
             throw new IllegalStateException("You have already passed this quiz. Reattempt is not allowed.");
         }
 
+        // Server-authoritative attempt path: when the client submits an attemptId
+        // (from the /start endpoint / persisted frozen subset), score is scoped to
+        // exactly the questions served to THAT attempt, with timer enforcement and
+        // per-question answer persistence. This keeps the module-quiz path fully
+        // consistent with the level-quiz path (QPA + refresh-stable + deadline).
+        if (submission.getAttemptId() != null) {
+            return submitLevelQuizAttempt(
+                    submission.getAttemptId(), quizId, submission.getUserId(), submission.getAnswers());
+        }
+
+        // Legacy fallback: whole-pool scoring without a persisted subset.
         QuizResultResponse result = evaluateQuiz(moduleId, quizId, submission);
 
         if (submission.getUserId() != null) {

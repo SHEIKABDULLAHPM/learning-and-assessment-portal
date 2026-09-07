@@ -1,0 +1,588 @@
+import { useState } from 'react';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import {
+  Calendar, Clock, Users, Plus, Pencil, Trash2, ChevronDown, ChevronRight,
+  MapPin, BookOpen, GraduationCap, Filter, RefreshCw, AlertCircle, CheckCircle2,
+  BarChart3, Zap,
+} from 'lucide-react';
+import {
+  getAdminBookingSlots, createBookingSlot, updateBookingSlot, deleteBookingSlot,
+  bulkGenerateBookingSlots, getBookingSlotStats, getAdminCourses,
+} from '../../features/admin/adminService';
+import PageHeader from '../../components/common/PageHeader';
+import LoadingSpinner from '../../components/common/LoadingSpinner';
+import EmptyState from '../../components/ui/EmptyState';
+import Button from '../../components/ui/Button';
+import Modal from '../../components/ui/Modal';
+import Badge from '../../components/ui/Badge';
+import { toast } from 'react-hot-toast';
+import { formatISTDateTime } from '../../lib/utils';
+
+// ─── Time Formatting Helpers ─────────────────────────────────
+function fmtDateTime(iso) {
+  if (!iso) return '—';
+  return formatISTDateTime(iso, {
+    day: '2-digit', month: '2-digit', year: 'numeric',
+    hour: '2-digit', minute: '2-digit', hour12: true,
+  });
+}
+
+
+
+// ─── Status Badge ─────────────────────────────────────────────
+const SLOT_STATUS = {
+  ACTIVE: { variant: 'green', label: 'Active', icon: CheckCircle2 },
+  CLOSED: { variant: 'gray', label: 'Closed', icon: AlertCircle },
+  EXPIRED: { variant: 'red', label: 'Expired', icon: AlertCircle },
+  ARCHIVED: { variant: 'gray', label: 'Archived', icon: AlertCircle },
+};
+
+function SlotStatusBadge({ status }) {
+  const s = SLOT_STATUS[status] || SLOT_STATUS.ACTIVE;
+  const Icon = s.icon;
+  return (
+    <Badge variant={s.variant}>
+      <Icon className="h-3 w-3 mr-1" />
+      {s.label}
+    </Badge>
+  );
+}
+
+// ─── Stats Card ───────────────────────────────────────────────
+function StatsCard({ icon, label, value, color }) {
+  const IconComp = icon;
+  return (
+    <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-4">
+      <div className="flex items-center gap-3">
+        <div className={`h-10 w-10 rounded-xl flex items-center justify-center ${color}`}>
+          <IconComp className="h-5 w-5" />
+        </div>
+        <div>
+          <p className="text-2xl font-bold text-gray-900">{value ?? '—'}</p>
+          <p className="text-xs text-gray-500">{label}</p>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ─── Slot Card ────────────────────────────────────────────────
+function SlotCard({ slot, onEdit, onDelete }) {
+  const eligibilities = slot.eligibilities || [];
+  const venueAllocations = slot.venueAllocations || [];
+  const remaining = slot.remainingCapacity ?? (slot.maxCapacity - slot.bookedCount);
+  const isFull = remaining <= 0;
+
+  return (
+    <div className={`bg-white rounded-xl border shadow-sm overflow-hidden transition-all hover:shadow-md ${
+      isFull ? 'border-red-200' : 'border-gray-200'
+    }`}>
+      <div className="p-4">
+        {/* Header */}
+        <div className="flex items-start justify-between mb-3">
+          <div className="flex items-center gap-3">
+            <div className={`h-10 w-10 rounded-xl flex items-center justify-center ${
+              isFull ? 'bg-red-50' : 'bg-indigo-50'
+            }`}>
+              <Calendar className={`h-5 w-5 ${isFull ? 'text-red-500' : 'text-indigo-600'}`} />
+            </div>
+            <div>
+              <h3 className="text-sm font-semibold text-gray-900">
+                {slot.durationMinutes} min Slot
+              </h3>
+              <p className="text-xs text-gray-500">
+                {fmtDateTime(slot.startDateTime)} → {fmtDateTime(slot.endDateTime)}
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            <SlotStatusBadge status={slot.status} />
+            <Button variant="secondary" size="sm" onClick={() => onEdit(slot)}>
+              <Pencil className="h-3 w-3" />
+            </Button>
+            <Button variant="danger" size="sm" onClick={() => onDelete(slot.slotId)}>
+              <Trash2 className="h-3 w-3" />
+            </Button>
+          </div>
+        </div>
+
+        {/* Capacity Bar */}
+        <div className="mb-3">
+          <div className="flex items-center justify-between text-xs mb-1">
+            <span className="text-gray-500">Capacity</span>
+            <span className={`font-medium ${isFull ? 'text-red-600' : 'text-emerald-600'}`}>
+              {slot.bookedCount}/{slot.maxCapacity} booked • {remaining} available
+            </span>
+          </div>
+          <div className="h-2 bg-gray-100 rounded-full overflow-hidden">
+            <div
+              className={`h-full rounded-full transition-all ${
+                isFull ? 'bg-red-500' : 'bg-emerald-500'
+              }`}
+              style={{ width: `${Math.min(100, (slot.bookedCount / slot.maxCapacity) * 100)}%` }}
+            />
+          </div>
+        </div>
+
+        {/* Venue Allocations */}
+        {venueAllocations.length > 0 && (
+          <div className="mb-2">
+            <p className="text-xs text-gray-500 mb-1">Eligible Venues:</p>
+            <div className="flex flex-wrap gap-1">
+              {venueAllocations.map((alloc, i) => (
+                <span key={i} className="inline-flex items-center gap-1 px-2 py-0.5 bg-gray-50 text-gray-600 rounded-full text-xs">
+                  <MapPin className="h-3 w-3" />
+                  {alloc.venue?.name || 'Unknown'} ({alloc.capacity} seats)
+                </span>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Eligibility Tags */}
+        {eligibilities.length > 0 && (
+          <div className="mt-2 flex flex-wrap gap-1">
+            {eligibilities.map((el, i) => (
+              <span key={i} className="inline-flex items-center gap-1 px-2 py-0.5 bg-indigo-50 text-indigo-700 rounded-full text-xs">
+                {el.courseTitle && <><BookOpen className="h-3 w-3" /> {el.courseTitle}</>}
+                {el.levelNumber && <><GraduationCap className="h-3 w-3" /> L{el.levelNumber}</>}
+                {el.assessmentTitle && <span className="font-medium">{el.assessmentTitle}</span>}
+                {!el.courseTitle && !el.levelNumber && !el.assessmentTitle && 'All Courses'}
+              </span>
+            ))}
+          </div>
+        )}
+
+        {/* Timing */}
+        <div className="flex flex-wrap items-center gap-3 text-xs text-gray-500 mt-2">
+          {slot.opensAt && (
+            <span className="flex items-center gap-1">
+              <Clock className="h-3.5 w-3.5" /> Opens: {fmtDateTime(slot.opensAt)}
+            </span>
+          )}
+          {slot.closesAt && (
+            <span className="flex items-center gap-1">
+              <Clock className="h-3.5 w-3.5" /> Closes: {fmtDateTime(slot.closesAt)}
+            </span>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ─── Main Page ────────────────────────────────────────────────
+export default function AdminBookingSlotsPage() {
+  const queryClient = useQueryClient();
+
+  // Filters
+  const [filterCourse, setFilterCourse] = useState('');
+  const [filterStatus, setFilterStatus] = useState('');
+
+  // Modal states
+  const [createModal, setCreateModal] = useState(false);
+  const [editModal, setEditModal] = useState(false);
+  const [editingSlot, setEditingSlot] = useState(null);
+  const [slotForm, setSlotForm] = useState({
+    startDateTime: '',
+    durationMinutes: 60,
+    maxCapacity: 100,
+    opensAt: '',
+    closesAt: '',
+  });
+
+  // Bulk generate modal
+  const [bulkModal, setBulkModal] = useState(false);
+
+  // ─── Queries ────────────────────────────────────────────────
+  const { data: slots = [], isLoading } = useQuery({
+    queryKey: ['admin-booking-slots', filterCourse, filterStatus],
+    queryFn: () => getAdminBookingSlots({
+      courseId: filterCourse || undefined,
+      status: filterStatus || undefined,
+    }),
+  });
+
+  const { data: coursesRaw } = useQuery({
+    queryKey: ['admin-courses'],
+    queryFn: getAdminCourses,
+  });
+  const courses = Array.isArray(coursesRaw) ? coursesRaw : [];
+
+  const { data: stats } = useQuery({
+    queryKey: ['admin-booking-stats-v2'],
+    queryFn: getBookingSlotStats,
+  });
+
+  // ─── Mutations ──────────────────────────────────────────────
+  const invalidateSlots = () => {
+    queryClient.invalidateQueries({ queryKey: ['admin-booking-slots'] });
+    queryClient.invalidateQueries({ queryKey: ['admin-booking-stats-v2'] });
+    // Also invalidate student-facing bookable slots
+    queryClient.invalidateQueries({ queryKey: ['bookable-slots-v2'] });
+  };
+
+  const createSlotMutation = useMutation({
+    mutationFn: (data) => createBookingSlot(data),
+    onSuccess: () => {
+      toast.success('Booking slot created');
+      setCreateModal(false);
+      setSlotForm({ startDateTime: '', durationMinutes: 60, maxCapacity: 100, opensAt: '', closesAt: '' });
+      invalidateSlots();
+    },
+    onError: (err) => toast.error(err.response?.data?.message || 'Failed to create slot'),
+  });
+
+  const updateSlotMutation = useMutation({
+    mutationFn: ({ id, data }) => updateBookingSlot(id, data),
+    onSuccess: () => {
+      toast.success('Booking slot updated');
+      setEditModal(false);
+      setEditingSlot(null);
+      invalidateSlots();
+    },
+    onError: (err) => toast.error(err.response?.data?.message || 'Failed to update slot'),
+  });
+
+  const deleteSlotMutation = useMutation({
+    mutationFn: (id) => deleteBookingSlot(id),
+    onSuccess: () => {
+      toast.success('Booking slot deleted');
+      invalidateSlots();
+    },
+    onError: (err) => toast.error(err.response?.data?.message || 'Failed to delete slot'),
+  });
+
+  const bulkGenerateMutation = useMutation({
+    mutationFn: () => bulkGenerateBookingSlots(null),
+    onSuccess: (result) => {
+      toast.success(`Generated ${result.totalGenerated || 0} booking slots`);
+      setBulkModal(false);
+      invalidateSlots();
+    },
+    onError: (err) => toast.error(err.response?.data?.message || 'Failed to generate slots'),
+  });
+
+  // ─── Handlers ───────────────────────────────────────────────
+  const openCreateModal = () => {
+    setSlotForm({ startDateTime: '', durationMinutes: 60, maxCapacity: 100, opensAt: '', closesAt: '' });
+    setCreateModal(true);
+  };
+
+  const openEditModal = (slot) => {
+    setEditingSlot(slot);
+    setSlotForm({
+      startDateTime: slot.startDateTime ? slot.startDateTime.slice(0, 16) : '',
+      durationMinutes: slot.durationMinutes || 60,
+      maxCapacity: slot.maxCapacity || 100,
+      opensAt: slot.opensAt ? slot.opensAt.slice(0, 16) : '',
+      closesAt: slot.closesAt ? slot.closesAt.slice(0, 16) : '',
+    });
+    setEditModal(true);
+  };
+
+  const handleDelete = (slotId) => {
+    if (confirm('Delete this booking slot? This cannot be undone.')) {
+      deleteSlotMutation.mutate(slotId);
+    }
+  };
+
+  if (isLoading) return <LoadingSpinner message="Loading booking slots..." className="h-64" />;
+
+  return (
+    <div className="animate-fadeIn">
+      <PageHeader
+        variant="hero"
+        eyebrow="Booking System"
+        icon={Calendar}
+        title="Booking Slots"
+        subtitle="Manage booking slots as the primary booking entity. Students select eligible time windows, and the system automatically allocates venues."
+        actions={
+          <div className="flex items-center gap-2">
+            <Button variant="secondary" onClick={() => setBulkModal(true)}>
+              <Zap className="h-4 w-4" /> Bulk Generate
+            </Button>
+            <Button variant="primary" onClick={openCreateModal}>
+              <Plus className="h-4 w-4" /> New Slot
+            </Button>
+          </div>
+        }
+      />
+
+      {/* Stats */}
+      {stats && (
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
+          <StatsCard icon={Calendar} label="Total Slots" value={stats.totalSlots} color="bg-indigo-50 text-indigo-600" />
+          <StatsCard icon={CheckCircle2} label="Active Slots" value={stats.activeSlots} color="bg-emerald-50 text-emerald-600" />
+          <StatsCard icon={Users} label="Total Bookings" value={stats.totalBookings} color="bg-blue-50 text-blue-600" />
+          <StatsCard icon={Zap} label="Active Bookings" value={stats.activeBookings} color="bg-amber-50 text-amber-600" />
+        </div>
+      )}
+
+      {/* Filters */}
+      <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-4 mb-6">
+        <div className="flex items-center gap-4">
+          <div className="flex items-center gap-2">
+            <Filter className="h-4 w-4 text-gray-400" />
+            <span className="text-sm font-medium text-gray-700">Filters:</span>
+          </div>
+          <select
+            value={filterCourse}
+            onChange={(e) => setFilterCourse(e.target.value)}
+            className="rounded-lg border border-gray-300 bg-white py-2 px-3 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
+          >
+            <option value="">All Courses</option>
+            {courses.map(c => (
+              <option key={c.courseId} value={c.courseId}>{c.title}</option>
+            ))}
+          </select>
+          <select
+            value={filterStatus}
+            onChange={(e) => setFilterStatus(e.target.value)}
+            className="rounded-lg border border-gray-300 bg-white py-2 px-3 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
+          >
+            <option value="">All Statuses</option>
+            <option value="ACTIVE">Active</option>
+            <option value="CLOSED">Closed</option>
+            <option value="EXPIRED">Expired</option>
+            <option value="ARCHIVED">Archived</option>
+          </select>
+        </div>
+      </div>
+
+      {/* Slots Grid */}
+      {slots.length === 0 ? (
+        <EmptyState
+          icon={Calendar}
+          title="No booking slots"
+          description="Create booking slots or use Bulk Generate to create slots from allocation schedules."
+          action={
+            <div className="flex gap-2 mt-4">
+              <Button variant="secondary" onClick={() => setBulkModal(true)}>
+                <Zap className="h-4 w-4" /> Bulk Generate
+              </Button>
+              <Button variant="primary" onClick={openCreateModal}>
+                <Plus className="h-4 w-4" /> Create Slot
+              </Button>
+            </div>
+          }
+        />
+      ) : (
+        <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+          {slots.map((slot) => (
+            <SlotCard
+              key={slot.slotId}
+              slot={slot}
+              onEdit={openEditModal}
+              onDelete={handleDelete}
+            />
+          ))}
+        </div>
+      )}
+
+      {/* ─── Create Slot Modal ─── */}
+      <Modal
+        isOpen={createModal}
+        onClose={() => setCreateModal(false)}
+        title="Create Booking Slot"
+        subtitle="Create a new booking slot as the primary booking entity."
+        size="lg"
+        icon={Calendar}
+      >
+        <form onSubmit={(e) => { e.preventDefault(); createSlotMutation.mutate(slotForm); }} className="space-y-4">
+          <div className="grid grid-cols-2 gap-4">
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">Start Date & Time</label>
+              <input
+                type="datetime-local"
+                required
+                value={slotForm.startDateTime}
+                onChange={(e) => setSlotForm({ ...slotForm, startDateTime: e.target.value })}
+                className="w-full rounded-lg border border-gray-300 bg-white py-2 px-3 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
+              />
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">Duration (minutes)</label>
+              <select
+                value={slotForm.durationMinutes}
+                onChange={(e) => setSlotForm({ ...slotForm, durationMinutes: Number(e.target.value) })}
+                className="w-full rounded-lg border border-gray-300 bg-white py-2 px-3 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
+              >
+                <option value={30}>30 minutes</option>
+                <option value={60}>60 minutes</option>
+                <option value={90}>90 minutes</option>
+                <option value={120}>120 minutes</option>
+              </select>
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-1">Max Capacity</label>
+            <input
+              type="number"
+              required
+              min="1"
+              value={slotForm.maxCapacity}
+              onChange={(e) => setSlotForm({ ...slotForm, maxCapacity: Number(e.target.value) })}
+              className="w-full rounded-lg border border-gray-300 bg-white py-2 px-3 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
+            />
+          </div>
+
+          <div className="grid grid-cols-2 gap-4">
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">Booking Opens At</label>
+              <input
+                type="datetime-local"
+                value={slotForm.opensAt}
+                onChange={(e) => setSlotForm({ ...slotForm, opensAt: e.target.value })}
+                className="w-full rounded-lg border border-gray-300 bg-white py-2 px-3 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
+              />
+              <p className="text-xs text-gray-500 mt-1">Leave empty to open immediately</p>
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">Booking Closes At</label>
+              <input
+                type="datetime-local"
+                value={slotForm.closesAt}
+                onChange={(e) => setSlotForm({ ...slotForm, closesAt: e.target.value })}
+                className="w-full rounded-lg border border-gray-300 bg-white py-2 px-3 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
+              />
+              <p className="text-xs text-gray-500 mt-1">Leave empty for no closing time</p>
+            </div>
+          </div>
+
+          <div className="flex justify-end gap-2 pt-2">
+            <Button variant="secondary" type="button" onClick={() => setCreateModal(false)}>Cancel</Button>
+            <Button variant="primary" type="submit" loading={createSlotMutation.isPending}>
+              Create Slot
+            </Button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* ─── Edit Slot Modal ─── */}
+      <Modal
+        isOpen={editModal}
+        onClose={() => { setEditModal(false); setEditingSlot(null); }}
+        title="Edit Booking Slot"
+        subtitle="Update the booking slot configuration."
+        size="lg"
+        icon={Pencil}
+      >
+        <form onSubmit={(e) => { e.preventDefault(); updateSlotMutation.mutate({ id: editingSlot?.slotId, data: slotForm }); }} className="space-y-4">
+          <div className="grid grid-cols-2 gap-4">
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">Start Date & Time</label>
+              <input
+                type="datetime-local"
+                required
+                value={slotForm.startDateTime}
+                onChange={(e) => setSlotForm({ ...slotForm, startDateTime: e.target.value })}
+                className="w-full rounded-lg border border-gray-300 bg-white py-2 px-3 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
+              />
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">Duration (minutes)</label>
+              <select
+                value={slotForm.durationMinutes}
+                onChange={(e) => setSlotForm({ ...slotForm, durationMinutes: Number(e.target.value) })}
+                className="w-full rounded-lg border border-gray-300 bg-white py-2 px-3 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
+              >
+                <option value={30}>30 minutes</option>
+                <option value={60}>60 minutes</option>
+                <option value={90}>90 minutes</option>
+                <option value={120}>120 minutes</option>
+              </select>
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-1">Max Capacity</label>
+            <input
+              type="number"
+              required
+              min="1"
+              value={slotForm.maxCapacity}
+              onChange={(e) => setSlotForm({ ...slotForm, maxCapacity: Number(e.target.value) })}
+              className="w-full rounded-lg border border-gray-300 bg-white py-2 px-3 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
+            />
+          </div>
+
+          <div className="grid grid-cols-2 gap-4">
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">Booking Opens At</label>
+              <input
+                type="datetime-local"
+                value={slotForm.opensAt}
+                onChange={(e) => setSlotForm({ ...slotForm, opensAt: e.target.value })}
+                className="w-full rounded-lg border border-gray-300 bg-white py-2 px-3 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
+              />
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">Booking Closes At</label>
+              <input
+                type="datetime-local"
+                value={slotForm.closesAt}
+                onChange={(e) => setSlotForm({ ...slotForm, closesAt: e.target.value })}
+                className="w-full rounded-lg border border-gray-300 bg-white py-2 px-3 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
+              />
+            </div>
+          </div>
+
+          {editingSlot && (
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">Status</label>
+              <select
+                value={slotForm.status || editingSlot.status}
+                onChange={(e) => setSlotForm({ ...slotForm, status: e.target.value })}
+                className="w-full rounded-lg border border-gray-300 bg-white py-2 px-3 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
+              >
+                <option value="ACTIVE">Active</option>
+                <option value="CLOSED">Closed</option>
+                <option value="ARCHIVED">Archived</option>
+              </select>
+            </div>
+          )}
+
+          <div className="flex justify-end gap-2 pt-2">
+            <Button variant="secondary" type="button" onClick={() => { setEditModal(false); setEditingSlot(null); }}>Cancel</Button>
+            <Button variant="primary" type="submit" loading={updateSlotMutation.isPending}>
+              Save Changes
+            </Button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* ─── Bulk Generate Modal ─── */}
+      <Modal
+        isOpen={bulkModal}
+        onClose={() => setBulkModal(false)}
+        title="Bulk Generate Slots"
+        subtitle="Generate booking slots from allocation schedules."
+        size="md"
+        icon={Zap}
+      >
+        <div className="space-y-4">
+          <div className="bg-amber-50 border border-amber-200 rounded-lg p-3">
+            <p className="text-sm text-amber-800">
+              <AlertCircle className="h-4 w-4 inline mr-1" />
+              This will generate booking slots for all active allocation schedules.
+              Existing slots will not be duplicated.
+            </p>
+          </div>
+
+          <div className="flex justify-end gap-2">
+            <Button variant="secondary" onClick={() => setBulkModal(false)}>Cancel</Button>
+            <Button
+              variant="primary"
+              loading={bulkGenerateMutation.isPending}
+              onClick={() => bulkGenerateMutation.mutate()}
+            >
+              <RefreshCw className="h-4 w-4" /> Generate Slots
+            </Button>
+          </div>
+        </div>
+      </Modal>
+    </div>
+  );
+}

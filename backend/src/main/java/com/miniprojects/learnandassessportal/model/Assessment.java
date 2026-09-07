@@ -8,7 +8,6 @@ import org.hibernate.annotations.NotFoundAction;
 import lombok.*;
 import java.util.Arrays;
 
-import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
@@ -78,36 +77,6 @@ public class Assessment {
 
     private String venue;
 
-    @Column(nullable = false)
-    private Integer totalSlots;
-
-    @Column(nullable = false)
-    private LocalDate slotStartDate;
-
-    @Column(nullable = false)
-    private LocalDate slotEndDate;
-
-    @Column(nullable = false)
-    @Builder.Default
-    private Integer slotStartHour = 9;
-
-    @Column(nullable = false)
-    @Builder.Default
-    private Integer slotEndHour = 18;
-
-    @Column(nullable = false)
-    @Builder.Default
-    private Integer bookedSlots = 0;
-
-    /**
-     * Per-window booking capacity (nullable). When NULL, each booking window uses
-     * the legacy global {@link #totalSlots} as its capacity. When set (> 0), every
-     * individual time window is capped at this value — e.g. 30 seats at 10:00 and
-     * 30 at 11:00 independently.
-     */
-    @Column(name = "capacity_per_slot")
-    private Integer capacityPerSlot;
-
     @Enumerated(EnumType.STRING)
     @Column(nullable = false)
     @Builder.Default
@@ -119,6 +88,12 @@ public class Assessment {
     @OneToMany(mappedBy = "assessment", cascade = CascadeType.ALL, orphanRemoval = true)
     @Builder.Default
     private List<AssessmentQuestion> questions = new ArrayList<>();
+
+    /** Sections within this assessment, ordered by display_order. */
+    @OneToMany(mappedBy = "assessment", cascade = CascadeType.ALL, orphanRemoval = true)
+    @OrderBy("displayOrder ASC")
+    @Builder.Default
+    private List<AssessmentSection> sections = new ArrayList<>();
 
     @OneToOne(mappedBy = "assessment", cascade = CascadeType.ALL, orphanRemoval = true, fetch = FetchType.LAZY)
     @JsonIgnoreProperties({"assessment"})

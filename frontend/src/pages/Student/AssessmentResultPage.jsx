@@ -13,6 +13,7 @@ import {
 } from '../../features/assessment/assessmentService';
 import { releaseAllMediaStreams } from '../../features/proctoring/mediaSessionManager';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
+import { parseISTDate } from '../../lib/utils';
 import Button from '../../components/ui/Button';
 import { cn } from '../../lib/utils';
 import toast from 'react-hot-toast';
@@ -31,7 +32,8 @@ function formatDuration(totalSeconds) {
 
 function formatDateTime(iso) {
   if (!iso) return '—';
-  const d = new Date(iso);
+  const d = parseISTDate(iso);
+  if (isNaN(d.getTime())) return '—';
   return d.toLocaleString('en-US', {
     year: 'numeric',
     month: 'short',

@@ -37,6 +37,7 @@ public class LevelProgressionService {
     private final AssessmentRepository assessmentRepository;
     private final AssessmentAttemptRepository assessmentAttemptRepository;
     private final AssessmentResultRepository assessmentResultRepository;
+    private final StudentBookingRepository studentBookingRepository;
     private final UserRepository userRepository;
 
     // ────────────────────────────────────────────────────────────────
@@ -85,6 +86,7 @@ public class LevelProgressionService {
         if (updatedData.getAttemptLimit() != null) level.setAttemptLimit(updatedData.getAttemptLimit());
         if (updatedData.getRequiresApproval() != null) level.setRequiresApproval(updatedData.getRequiresApproval());
         if (updatedData.getQuizPassPercent() != null) level.setQuizPassPercent(updatedData.getQuizPassPercent());
+        if (updatedData.getConcepts() != null) level.setConcepts(updatedData.getConcepts());
         return courseLevelRepository.save(level);
     }
 
@@ -231,11 +233,12 @@ public class LevelProgressionService {
             return progress;
         }
 
-        // SERVER-AUTHORITATIVE: Verify the actual latest quiz attempt for this student + quiz
-        // instead of trusting the frontend-reported percentage.
+        // SERVER-AUTHORITATIVE: Verify the actual latest SCORED quiz attempt for this
+        // student + quiz instead of trusting the frontend-reported percentage.
+        // (In-progress attempts have submittedAt NULL and percentage 0 — excluded.)
         if (quizId != null) {
             List<QuizAttempt> attempts = quizAttemptRepository
-                    .findByStudent_UserIdAndQuiz_QuizIdOrderByAttemptDateDesc(studentId, quizId);
+                    .findByStudent_UserIdAndQuiz_QuizIdAndSubmittedAtIsNotNullOrderByAttemptDateDesc(studentId, quizId);
             if (!attempts.isEmpty()) {
                 QuizAttempt latestAttempt = attempts.get(0);
                 Double actualPercentage = latestAttempt.getPercentage();
@@ -258,7 +261,7 @@ public class LevelProgressionService {
             // Check if attempts are exhausted
             if (quizId != null) {
                 List<QuizAttempt> attempts = quizAttemptRepository
-                        .findByStudent_UserIdAndQuiz_QuizIdOrderByAttemptDateDesc(studentId, quizId);
+                        .findByStudent_UserIdAndQuiz_QuizIdAndSubmittedAtIsNotNullOrderByAttemptDateDesc(studentId, quizId);
                 // Quiz attempts are tracked per quiz, not per level — keep FAILED status
                 // The frontend will handle attempt limit display
             }
@@ -410,6 +413,51 @@ public class LevelProgressionService {
         return levelProgressRepository.save(progress);
     }
 
+    /**
+     * Reconcile a stale BOOKED assessment status.
+     *
+     * The level-progress assessmentStatus is set to BOOKED when a student books a slot
+     * (bookAssessment), but it is never rolled back when that booking is deleted,
+     * cancelled, or expired. Since booking gate logic relies on the persisted status
+     * (isAssessmentEligible checks for ELIGIBLE/BOOKING_REQUIRED), a stale BOOKED value
+     * leaves the student permanently stuck on the "Assessment Booked" screen with no
+     * way to re-book.
+     *
+     * This method verifies the persisted status against the actual active bookings for
+     * the level's assessment. If the status is BOOKED but no active booking exists,
+     * it resets the status to ELIGIBLE so the student can book again. It is safe to call
+     * on every level-assessment read (the write only happens when the data is stale).
+     *
+     * @return the (possibly updated) LevelProgress
+     */
+    @Transactional
+    public LevelProgress reconcileBookedAssessmentStatus(Integer studentId, Long levelId) {
+        LevelProgress progress = getStudentLevelProgress(studentId, levelId);
+        if (progress.getAssessmentStatus() != LevelProgress.AssessmentStatus.BOOKED) {
+            return progress;
+        }
+
+        // A level can hold multiple assessments, and a student's active booking may be on a
+        // sibling assessment. Check the level as a whole rather than the single
+        // findFirstByLevel... assessment so a real booking is never treated as stale.
+        boolean hasAnyActiveBooking = !studentBookingRepository
+                .findActiveBookingsForLevel(studentId, levelId, List.of(
+                        StudentBooking.BookingStatus.BOOKED,
+                        StudentBooking.BookingStatus.CONFIRMED,
+                        StudentBooking.BookingStatus.CHECKED_IN,
+                        StudentBooking.BookingStatus.IN_PROGRESS))
+                .isEmpty();
+
+        if (!hasAnyActiveBooking) {
+            progress.setAssessmentStatus(LevelProgress.AssessmentStatus.ELIGIBLE);
+            progress.setUpdatedAt(LocalDateTime.now());
+            progress = levelProgressRepository.save(progress);
+            log.info("Reconciled stale BOOKED -> ELIGIBLE for student {} level {} (no active booking)",
+                    studentId, levelId);
+        }
+        return progress;
+    }
+
     // ────────────────────────────────────────────────────────────────
     // Reattempt Request
     // ────────────────────────────────────────────────────────────────
@@ -529,6 +577,7 @@ public class LevelProgressionService {
         dashboard.put("levelNumber", level.getLevelNumber());
         dashboard.put("title", level.getTitle());
         dashboard.put("description", level.getDescription());
+        dashboard.put("concepts", level.getConcepts());
         dashboard.put("levelStatus", progress.getLevelStatus().name());
         dashboard.put("learningStatus", progress.getLearningStatus().name());
         dashboard.put("quizStatus", progress.getQuizStatus().name());

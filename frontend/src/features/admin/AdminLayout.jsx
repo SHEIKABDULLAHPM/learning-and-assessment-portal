@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-  LayoutDashboard, Users, BookOpen, Settings, GraduationCap, Layers,
+  LayoutDashboard, Users, BookOpen, Settings, GraduationCap, Layers, CalendarRange, Calendar,
 } from 'lucide-react';
 import { useAuth } from '../../hooks/useAuth';
 import AppLayout from '../../components/layout/AppLayout';
@@ -13,6 +13,8 @@ const navItems = [
   { icon: Users, label: 'Users', path: '/admin/users' },
   { icon: BookOpen, label: 'Courses', path: '/admin/courses' },
   { icon: Layers, label: 'Assessment Categories', path: '/admin/assessment-categories' },
+  { icon: Calendar, label: 'Booking Slots', path: '/admin/booking-slots' },
+  { icon: CalendarRange, label: 'Venues & Allocations', path: '/admin/venues' },
   { icon: GraduationCap, label: 'Enrollments', path: '/admin/enrollments' },
   { icon: Settings, label: 'Settings', path: '/admin/settings' },
 ];

@@ -33,6 +33,25 @@ export function formatTime(secs) {
  * timezone.
  */
 const IST_TIMEZONE = 'Asia/Kolkata';
+const IST_OFFSET = '+05:30';
+
+/** Parse a date string that may be a LocalDateTime (no timezone) or ISO with tz.
+ * Backend LocalDateTime values are IST wall-clock time. If the string has no
+ * timezone indicator, we assume IST so that the resulting Date represents the
+ * correct instant.
+ * @param {string|Date} dateStr
+ * @returns {Date}
+ */
+export function parseISTDate(dateStr) {
+  if (dateStr instanceof Date) return dateStr;
+  if (!dateStr) return new Date(NaN);
+  // Already has timezone info (Z, +XX:XX)
+  if (/[Zz]$/.test(dateStr) || /\+[\d:]+$/.test(dateStr) || /[\-+][\d]{4}$/.test(dateStr)) {
+    return new Date(dateStr);
+  }
+  // LocalDateTime without timezone — treat as IST (Asia/Kolkata = UTC+05:30)
+  return new Date(dateStr + IST_OFFSET);
+}
 
 /** Format a date/time string to IST with date + time.
  * @param {string|Date} dateStr - ISO date string or Date object
@@ -41,17 +60,30 @@ const IST_TIMEZONE = 'Asia/Kolkata';
  */
 export function formatISTDateTime(dateStr, opts = {}) {
   if (!dateStr) return '—';
-  const d = dateStr instanceof Date ? dateStr : new Date(dateStr);
+  const d = parseISTDate(dateStr);
   if (isNaN(d.getTime())) return '—';
-  return d.toLocaleString('en-US', {
+
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: IST_TIMEZONE,
     year: 'numeric',
-    month: 'short',
-    day: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
     hour: '2-digit',
     minute: '2-digit',
-    timeZone: IST_TIMEZONE,
+    hour12: false,
     ...opts,
-  });
+  }).formatToParts(d);
+
+  const get = (type) => parts.find((p) => p.type === type)?.value || '';
+  const dd = get('day');
+  const mm = get('month');
+  const yyyy = get('year');
+  const hh = get('hour');
+  const min = get('minute');
+
+  if (opts.dateOnly) return `${dd}/${mm}/${yyyy}`;
+  if (opts.timeOnly) return `${hh}:${min}`;
+  return `${dd}/${mm}/${yyyy} ${hh}:${min}`;
 }
 
 /** Format a date string to IST with date only.
@@ -61,7 +93,7 @@ export function formatISTDateTime(dateStr, opts = {}) {
  */
 export function formatISTDate(dateStr, opts = {}) {
   if (!dateStr) return '—';
-  const d = dateStr instanceof Date ? dateStr : new Date(dateStr);
+  const d = parseISTDate(dateStr);
   if (isNaN(d.getTime())) return '—';
   return d.toLocaleDateString('en-US', {
     year: 'numeric',
@@ -103,7 +135,7 @@ export function formatISTTime(timeStr) {
  */
 export function formatISTTimeShort(dateStr) {
   if (!dateStr) return '—';
-  const d = dateStr instanceof Date ? dateStr : new Date(dateStr);
+  const d = parseISTDate(dateStr);
   if (isNaN(d.getTime())) return '—';
   return d.toLocaleTimeString('en-US', {
     hour: '2-digit',
@@ -118,7 +150,7 @@ export function formatISTTimeShort(dateStr) {
  */
 export function toISTInputValue(dateStr) {
   if (!dateStr) return '';
-  const d = dateStr instanceof Date ? dateStr : new Date(dateStr);
+  const d = parseISTDate(dateStr);
   if (isNaN(d.getTime())) return '';
   return d.toLocaleString('sv-SE', { timeZone: IST_TIMEZONE }).slice(0, 16);
 }

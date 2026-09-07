@@ -12,6 +12,7 @@ import {
 } from '../../features/assessment/assessmentService';
 import AssessmentCSVUpload from '../../components/instructor/AssessmentCSVUpload';
 import AssessmentQuestionModal from '../../components/instructor/AssessmentQuestionModal';
+import SectionManager from '../../features/assessment/SectionManager';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
 import ConfirmDialog from '../../components/common/ConfirmDialog';
 import PageHeader from '../../components/common/PageHeader';
@@ -56,7 +57,7 @@ export default function ManageAssessmentQuestionsPage() {
     queryKey: ['assessment-questions', assessmentId],
     queryFn: () => getAssessmentQuestions(assessmentId),
     staleTime: 2 * 60 * 1000, // Cache for 2 minutes
-    select: (data) => data || [],
+    select: (data) => (Array.isArray(data) ? data : []),
   });
 
   const { data: markedSheet } = useQuery({
@@ -263,6 +264,12 @@ export default function ManageAssessmentQuestionsPage() {
         }
       />
 
+      {/* Assessment Sections */}
+      <SectionManager
+        assessmentId={assessmentId}
+        onUpdate={() => queryClient.invalidateQueries({ queryKey: ['assessment', assessmentId] })}
+      />
+
       {/* CSV Bulk Upload */}
       <AssessmentCSVUpload
         assessmentId={assessmentId}
@@ -367,7 +374,7 @@ export default function ManageAssessmentQuestionsPage() {
 
       {/* Questions List */}
       {questions.length === 0 ? (
-        <div className="text-center py-16 bg-white rounded-xl border border-gray-200">
+        <div className="text-center py-12 bg-white rounded-xl border border-gray-200">
           <Code2 className="h-10 w-10 text-gray-300 mx-auto mb-3" />
           <p className="text-gray-500">No questions yet. Add questions to this assessment.</p>
         </div>

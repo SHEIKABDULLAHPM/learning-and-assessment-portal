@@ -48,13 +48,16 @@ function violationLabel(raw) {
   return VIOLATION_TYPE_MAP[raw] || VIOLATION_TYPE_MAP[raw.toUpperCase()] || raw.replace(/_/g, ' ');
 }
 
-// Backend LocalDateTime values are serialized as naive UTC (no timezone designator) —
-// the JVM runs in UTC. Parse them as UTC and render in IST so every date/time shown
-// on this page is correct Indian Standard Time regardless of the viewer's locale.
+import { parseISTDate } from '../../lib/utils';
+
+// Backend LocalDateTime values are IST wall-clock time (Asia/Kolkata). Parse
+// without timezone assumption and render in IST so every date/time shown on this
+// page is correct Indian Standard Time regardless of the viewer's locale.
 function formatDateTime(iso) {
   if (!iso) return '—';
   const hasZone = /(?:[zZ]|[+-]\d{2}:?\d{2})$/.test(iso.trim());
-  const d = new Date(hasZone ? iso : `${iso}Z`);
+  // Backend LocalDateTime strings have no timezone — treat as IST
+  const d = hasZone ? new Date(iso) : parseISTDate(iso);
   if (Number.isNaN(d.getTime())) return '—';
   return d.toLocaleString('en-US', {
     timeZone: 'Asia/Kolkata',
@@ -71,9 +74,10 @@ function formatWallClock(localDateTime) {
   const m = String(localDateTime).match(/^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2}))?/);
   if (!m) return '—';
   const [, y, mo, d, h, mi, s] = m.map(Number);
-  const utcDate = new Date(Date.UTC(y, mo - 1, d, h, mi, s || 0));
-  return utcDate.toLocaleString('en-US', {
-    timeZone: 'UTC',
+  // Parse as IST (Asia/Kolkata) since these are IST wall-clock values
+  const istDate = new Date(Date.UTC(y, mo - 1, d, h - 5, mi - 30, s || 0));
+  return istDate.toLocaleString('en-US', {
+    timeZone: 'Asia/Kolkata',
     dateStyle: 'medium',
     timeStyle: 'short',
   });

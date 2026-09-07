@@ -1,7 +1,7 @@
 import { useState, useMemo } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'react-hot-toast';
-import { Plus, Pencil, Trash2, Loader2, Layers, Tag, ChevronDown, ChevronRight, UserCheck, Shield, Check, X } from 'lucide-react';
+import { Plus, Pencil, Trash2, Loader2, Layers, Tag, ChevronDown, UserCheck, Shield, Check } from 'lucide-react';
 import PageHeader from '../../components/common/PageHeader';
 import ConfirmDialog from '../../components/common/ConfirmDialog';
 import Button from '../../components/ui/Button';
@@ -11,7 +11,6 @@ import {
   createAssessmentCategory,
   updateAssessmentCategory,
   deleteAssessmentCategory,
-  getAssessmentTypesByCategory,
   createAssessmentType,
   updateAssessmentType,
   deleteAssessmentType,
@@ -24,7 +23,7 @@ export default function AssessmentCategoriesPage() {
   const [confirmDialog, setConfirmDialog] = useState(null);
   const [catModal, setCatModal] = useState(null);
   const [typeModal, setTypeModal] = useState(null);
-  const [expandedCat, setExpandedCat] = useState(null);
+  const [expandedCats, setExpandedCats] = useState(new Set());
 
   // Instructor permissions modal state
   const [assignModalOpen, setAssignModalOpen] = useState(false);
@@ -42,13 +41,6 @@ export default function AssessmentCategoriesPage() {
     queryFn: getInstructorsWithAssignedTypes,
     enabled: assignModalOpen,
   });
-
-  const { data: rawTypes = [], refetch: refetchTypes } = useQuery({
-    queryKey: ['admin-types-by-category', expandedCat],
-    queryFn: () => (expandedCat ? getAssessmentTypesByCategory(expandedCat) : Promise.resolve([])),
-    enabled: !!expandedCat,
-  });
-  const typesByCat = Array.isArray(rawTypes) ? rawTypes : [];
 
   const invalidate = () => {
     queryClient.invalidateQueries({ queryKey: ['admin-categories'] });
@@ -75,7 +67,7 @@ export default function AssessmentCategoriesPage() {
 
   const typeDeleteMutation = useMutation({
     mutationFn: deleteAssessmentType,
-    onSuccess: () => { toast.success('Type deleted'); refetchTypes(); invalidate(); },
+    onSuccess: () => { toast.success('Type deleted'); invalidate(); },
     onError: (err) => toast.error(err.response?.data?.message || 'Failed to delete type'),
   });
 
@@ -104,8 +96,12 @@ export default function AssessmentCategoriesPage() {
   }
 
   const toggleExpand = (catId) => {
-    setExpandedCat(prev => (prev === catId ? null : catId));
-    if (expandedCat !== catId) refetchTypes();
+    setExpandedCats(prev => {
+      const next = new Set(prev);
+      if (next.has(catId)) next.delete(catId);
+      else next.add(catId);
+      return next;
+    });
   };
 
   const handleSavePermissions = async () => {
@@ -164,103 +160,111 @@ export default function AssessmentCategoriesPage() {
       />
 
 
-      <div className="space-y-4">
-        {categories.map((cat) => (
-          <div key={cat.categoryId} className="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden">
-            <div className="px-6 py-4 flex items-center justify-between hover:bg-gray-50">
-              <button
-                type="button"
-                className="flex items-center space-x-3 flex-1 text-left"
-                onClick={() => toggleExpand(cat.categoryId)}
-              >
-                {expandedCat === cat.categoryId ? (
-                  <ChevronDown className="h-4 w-4 text-gray-400" />
-                ) : (
-                  <ChevronRight className="h-4 w-4 text-gray-400" />
-                )}
-                <Layers className="h-5 w-5 text-indigo-500" />
-                <div>
-                  <div className="flex items-center space-x-2">
-                    <span className="font-semibold text-gray-800">{cat.name}</span>
-                    {!cat.enabled && (
-                      <span className="text-xs px-2 py-0.5 rounded-full bg-amber-100 text-amber-700">Disabled</span>
-                    )}
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
+        {categories.map((cat) => {
+          const catTypes = Array.isArray(cat.types) ? cat.types : [];
+          const isExpanded = expandedCats.has(cat.categoryId);
+          const visibleTypes = isExpanded ? catTypes : catTypes.slice(0, 4);
+          return (
+            <div key={cat.categoryId} className="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden flex flex-col">
+              {/* Category Header */}
+              <div className="p-5 pb-3">
+                <div className="flex items-start justify-between gap-2 mb-3">
+                  <div className="h-10 w-10 rounded-xl bg-indigo-50 flex items-center justify-center shrink-0">
+                    <Layers className="h-5 w-5 text-indigo-500" />
                   </div>
-                  <p className="text-xs text-gray-500">{cat.description}</p>
+                  {!cat.enabled && (
+                    <span className="text-[11px] px-2 py-0.5 rounded-full bg-amber-100 text-amber-700 font-medium">Disabled</span>
+                  )}
                 </div>
-              </button>
-              <div className="flex items-center space-x-1">
-                <button
-                  type="button"
-                  className="p-2 text-gray-500 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg"
-                  onClick={() => setCatModal({ id: cat.categoryId, name: cat.name, description: cat.description, enabled: cat.enabled, displayOrder: cat.displayOrder })}
-                  title="Edit category"
-                >
-                  <Pencil className="h-4 w-4" />
-                </button>
-                <button
-                  type="button"
-                  className="p-2 text-gray-500 hover:text-red-600 hover:bg-red-50 rounded-lg"
-                  onClick={() => setConfirmDialog({ kind: 'category', id: cat.categoryId, name: cat.name })}
-                  title="Delete category"
-                >
-                  <Trash2 className="h-4 w-4" />
-                </button>
+                <h3 className="text-sm font-semibold text-gray-800 line-clamp-1">{cat.name}</h3>
+                {cat.description && <p className="text-xs text-gray-500 mt-1 line-clamp-2">{cat.description}</p>}
+                <p className="text-xs text-gray-400 mt-2 flex items-center gap-1">
+                  <Tag className="h-3 w-3" /> {catTypes.length} type{catTypes.length !== 1 ? 's' : ''}
+                </p>
               </div>
-            </div>
 
-            {expandedCat === cat.categoryId && (
-              <div className="border-t border-gray-100 px-6 py-4 bg-slate-50">
-                <div className="mb-3 flex items-center justify-between">
-                  <h3 className="text-sm font-semibold text-gray-700 flex items-center">
-                    <Tag className="h-4 w-4 mr-1.5 text-indigo-500" /> Types
-                  </h3>
-                  <Button variant="secondary" size="sm" onClick={() => setTypeModal({ categoryId: cat.categoryId, name: '', description: '', enabled: true, displayOrder: 0, allowedCompilers: '' })}>
-                    <Plus className="h-4 w-4 mr-1.5" /> Add Type
-                  </Button>
-                </div>
-                {typesByCat.length === 0 ? (
-                  <p className="text-sm text-gray-400 py-2">No types defined for this category.</p>
+              {/* Types List */}
+              <div className="px-5 pb-3 flex-1">
+                {catTypes.length === 0 ? (
+                  <p className="text-xs text-gray-400">No types defined yet.</p>
                 ) : (
-                  <div className="border border-gray-200 rounded-lg divide-y divide-gray-100 bg-white">
-                    {typesByCat.map((t) => (
-                      <div key={t.typeId} className="px-4 py-3 flex items-center justify-between">
-                        <div>
-                          <span className="font-medium text-gray-800">{t.name}</span>
+                  <div className="space-y-1.5">
+                    {visibleTypes.map((t) => (
+                      <div key={t.typeId} className="flex items-center justify-between gap-2 rounded-lg border border-gray-100 bg-slate-50/70 px-2.5 py-1.5">
+                        <div className="min-w-0">
+                          <span className="text-xs font-medium text-gray-800">{t.name}</span>
                           {!t.enabled && (
-                            <span className="ml-2 text-xs px-2 py-0.5 rounded-full bg-amber-100 text-amber-700">Disabled</span>
+                            <span className="ml-1.5 text-[10px] px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-700">Disabled</span>
                           )}
-                          <p className="text-xs text-gray-500">{t.description}</p>
                         </div>
-                        <div className="flex items-center space-x-1">
+                        <div className="flex items-center shrink-0">
                           <button
                             type="button"
-                            className="p-2 text-gray-500 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg"
+                            className="p-1 text-gray-400 hover:text-indigo-600 hover:bg-indigo-50 rounded-md"
                             onClick={() => setTypeModal({ categoryId: cat.categoryId, id: t.typeId, name: t.name, description: t.description, enabled: t.enabled, displayOrder: t.displayOrder, configJson: t.configJson, allowedCompilers: t.allowedCompilers || '' })}
                             title="Edit type"
                           >
-                            <Pencil className="h-4 w-4" />
+                            <Pencil className="h-3.5 w-3.5" />
                           </button>
                           <button
                             type="button"
-                            className="p-2 text-gray-500 hover:text-red-600 hover:bg-red-50 rounded-lg"
+                            className="p-1 text-gray-400 hover:text-red-600 hover:bg-red-50 rounded-md"
                             onClick={() => setConfirmDialog({ kind: 'type', id: t.typeId, name: t.name })}
                             title="Delete type"
                           >
-                            <Trash2 className="h-4 w-4" />
+                            <Trash2 className="h-3.5 w-3.5" />
                           </button>
                         </div>
                       </div>
                     ))}
+                    {catTypes.length > 4 && (
+                      <button
+                        type="button"
+                        onClick={() => toggleExpand(cat.categoryId)}
+                        className="w-full text-xs font-medium text-indigo-600 hover:text-indigo-700 py-1 flex items-center justify-center gap-1"
+                      >
+                        {isExpanded ? (
+                          <><ChevronDown className="h-3 w-3" /> Show fewer</>
+                        ) : (
+                          <>+{catTypes.length - 4} more</>
+                        )}
+                      </button>
+                    )}
                   </div>
                 )}
               </div>
-            )}
-          </div>
-        ))}
+
+              {/* Footer Actions */}
+              <div className="mt-auto border-t border-gray-100 px-4 py-2.5 flex items-center justify-between gap-2 bg-gray-50/40">
+                <Button variant="secondary" size="xs" onClick={() => setTypeModal({ categoryId: cat.categoryId, name: '', description: '', enabled: true, displayOrder: 0, allowedCompilers: '' })}>
+                  <Plus className="h-3.5 w-3.5" /> Add Type
+                </Button>
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    className="p-2 text-gray-400 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg"
+                    onClick={() => setCatModal({ id: cat.categoryId, name: cat.name, description: cat.description, enabled: cat.enabled, displayOrder: cat.displayOrder })}
+                    title="Edit category"
+                  >
+                    <Pencil className="h-4 w-4" />
+                  </button>
+                  <button
+                    type="button"
+                    className="p-2 text-gray-400 hover:text-red-600 hover:bg-red-50 rounded-lg"
+                    onClick={() => setConfirmDialog({ kind: 'category', id: cat.categoryId, name: cat.name })}
+                    title="Delete category"
+                  >
+                    <Trash2 className="h-4 w-4" />
+                  </button>
+                </div>
+              </div>
+            </div>
+          );
+        })}
 
         {categories.length === 0 && (
-          <div className="text-center py-20 bg-white rounded-xl border-2 border-dashed border-gray-200">
+          <div className="text-center py-20 bg-white rounded-xl border-2 border-dashed border-gray-200 sm:col-span-2 xl:col-span-3">
             <Layers className="h-10 w-10 mx-auto text-gray-300 mb-3" />
             <p className="text-gray-500">No categories defined yet.</p>
           </div>

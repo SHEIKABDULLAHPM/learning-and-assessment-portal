@@ -2,6 +2,8 @@ package com.miniprojects.learnandassessportal.repository;
 
 import com.miniprojects.learnandassessportal.model.AssessmentQuestion;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 
 import java.util.Collection;
 import java.util.List;
@@ -10,4 +12,22 @@ public interface AssessmentQuestionRepository extends JpaRepository<AssessmentQu
     List<AssessmentQuestion> findByAssessment_AssessmentIdOrderByDifficultyAsc(Long assessmentId);
     List<AssessmentQuestion> findByAssessment_AssessmentIdAndDifficulty(Long assessmentId, AssessmentQuestion.Difficulty difficulty);
     List<AssessmentQuestion> findByQuestionIdIn(Collection<Long> ids);
+
+    /** All questions belonging to a section. */
+    List<AssessmentQuestion> findBySection_SectionId(Long sectionId);
+
+    /** Count questions in a section that have submissions for a given attempt+student. */
+    @Query("SELECT COUNT(q) FROM AssessmentQuestion q WHERE q.section.sectionId = :sectionId " +
+           "AND EXISTS (SELECT 1 FROM AssessmentSubmission s WHERE s.question = q " +
+           "AND s.attempt.attemptId = :attemptId AND s.student.userId = :studentId)")
+    long countBySection_SectionIdAndSubmissionExists(
+            @Param("sectionId") Long sectionId,
+            @Param("attemptId") Long attemptId,
+            @Param("studentId") Integer studentId);
+
+    /** All questions for an assessment in a specific section, ordered by difficulty. */
+    List<AssessmentQuestion> findByAssessment_AssessmentIdAndSection_SectionIdOrderByDifficultyAsc(
+            Long assessmentId, Long sectionId);
+
+    void deleteByAssessment_AssessmentId(Long assessmentId);
 }

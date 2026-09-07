@@ -48,7 +48,11 @@ export default function AdminLevelLearningPage() {
     : null;
 
   if (loadingCourse || loadingLevels || loadingModule) return <LoadingSpinner message="Loading learning content..." className="h-64" />;
-  if (!course || !level) return <div className="p-8 text-center text-red-500">Level not found.</div>;
+  if (!course || !level) return (
+    <div className="flex flex-col items-center justify-center py-20 text-center">
+      <p className="text-sm font-medium text-red-500">Level not found.</p>
+    </div>
+  );
 
   const lessons = linkedModule?.lessons || [];
 

@@ -75,17 +75,7 @@ export const getDashboardStats = async () => {
 
 // ─── Assessment (via existing service) ─────────────────────
 
-export const getAssessmentsByCourse = async (courseId) => {
-  const response = await api.get(`/assessments/by-course/${courseId}`);
-  return response.data;
-};
-
 export const getAssessmentByLevel = async (levelId) => {
   const response = await api.get(`/assessments/by-level/${levelId}`);
-  return response.data;
-};
-
-export const ensureAssessmentForCourse = async (courseId) => {
-  const response = await api.post(`/assessments/ensure-for-course/${courseId}`);
   return response.data;
 };

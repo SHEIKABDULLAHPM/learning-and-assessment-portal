@@ -2,6 +2,7 @@ package com.miniprojects.learnandassessportal.controller;
 
 import com.miniprojects.learnandassessportal.model.Assessment;
 import com.miniprojects.learnandassessportal.model.Course;
+import com.miniprojects.learnandassessportal.model.CourseEnrollment;
 import com.miniprojects.learnandassessportal.repository.AssessmentRepository;
 import com.miniprojects.learnandassessportal.repository.AssessmentResultRepository;
 import com.miniprojects.learnandassessportal.repository.CourseEnrollmentRepository;
@@ -33,21 +34,30 @@ public class InstructorController {
             @AuthenticationPrincipal org.springframework.security.core.userdetails.UserDetails userDetails) {
         String email = userDetails.getUsername();
         List<Course> myCourses = courseRepository.findByInstructor_Email(email);
-        long totalStudents = 0;
-        for (Course c : myCourses) {
-            totalStudents += courseEnrollmentRepository.countByCourse_CourseId(c.getCourseId());
-        }
+        long totalEnrollments = myCourses.stream()
+                .mapToLong(c -> courseEnrollmentRepository.countByCourse_CourseId(c.getCourseId()))
+                .sum();
+        long totalStudents = myCourses.stream()
+                .flatMap(c -> courseEnrollmentRepository.findByCourse_CourseId(c.getCourseId()).stream())
+                .map(CourseEnrollment::getStudent)
+                .distinct()
+                .count();
         List<Assessment> myAssessments = assessmentRepository.findByInstructor_EmailOrderByScheduledAtDesc(email);
-        long totalResults = myAssessments.isEmpty()
+        // Only count level-linked assessments — standalone assessments are
+        // auto-generated when a course is created, not manually created by the instructor.
+        List<Assessment> instructorAssessments = myAssessments.stream()
+                .filter(a -> a.getLevel() != null)
+                .toList();
+        long totalResults = instructorAssessments.isEmpty()
                 ? 0
-                : myAssessments.stream()
+                : instructorAssessments.stream()
                         .flatMap(a -> assessmentResultRepository
                                 .findByAssessment_AssessmentIdOrderByPercentageDesc(a.getAssessmentId())
                                 .stream())
                         .count();
-        long totalViolations = myAssessments.isEmpty()
+        long totalViolations = instructorAssessments.isEmpty()
                 ? 0
-                : myAssessments.stream()
+                : instructorAssessments.stream()
                         .flatMap(a -> proctoringViolationRepository
                                 .findBySession_Assessment_AssessmentIdOrderByDetectedAtDesc(a.getAssessmentId())
                                 .stream())
@@ -55,7 +65,8 @@ public class InstructorController {
         return Map.of(
             "totalCourses", myCourses.size(),
             "totalStudents", totalStudents,
-            "totalAssessments", (long) myAssessments.size(),
+            "totalEnrollments", totalEnrollments,
+            "totalAssessments", (long) instructorAssessments.size(),
             "totalResults", totalResults,
             "totalViolations", totalViolations
         );

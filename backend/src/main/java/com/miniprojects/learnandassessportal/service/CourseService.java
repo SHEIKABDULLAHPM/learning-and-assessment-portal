@@ -4,7 +4,7 @@ import com.miniprojects.learnandassessportal.model.Course;
 import com.miniprojects.learnandassessportal.model.User;
 import com.miniprojects.learnandassessportal.repository.AssessmentRepository;
 import com.miniprojects.learnandassessportal.repository.AssessmentResultRepository;
-import com.miniprojects.learnandassessportal.repository.AssessmentSlotRepository;
+import com.miniprojects.learnandassessportal.repository.StudentBookingRepository;
 import com.miniprojects.learnandassessportal.repository.AssessmentSubmissionRepository;
 import com.miniprojects.learnandassessportal.repository.CourseRepository;
 import com.miniprojects.learnandassessportal.repository.CourseEnrollmentRepository;
@@ -46,7 +46,7 @@ public class CourseService {
     private final TimeExtensionRepository timeExtensionRepository;
     private final ExecutionJobRepository executionJobRepository;
     private final AssessmentRepository assessmentRepository;
-    private final AssessmentSlotRepository assessmentSlotRepository;
+    private final StudentBookingRepository studentBookingRepository;
     private final AssessmentSubmissionRepository assessmentSubmissionRepository;
     private final AssessmentResultRepository assessmentResultRepository;
     private final ProctoringSessionRepository proctoringSessionRepository;
@@ -88,6 +88,7 @@ public class CourseService {
         existingCourse.setTitle(updatedData.getTitle());
         existingCourse.setDescription(updatedData.getDescription());
         existingCourse.setCategory(updatedData.getCategory());
+        existingCourse.setThumbnail(updatedData.getThumbnail());
 
         return courseRepository.save(existingCourse);
     }
@@ -111,7 +112,9 @@ public class CourseService {
         proctoringSessionRepository.deleteByAssessment_Course_CourseId(courseId);
         assessmentSubmissionRepository.deleteByAssessment_Course_CourseId(courseId);
         assessmentResultRepository.deleteByAssessment_Course_CourseId(courseId);
-        assessmentSlotRepository.deleteByAssessment_Course_CourseId(courseId);
+        // Student bookings will be cascade-deleted when assessments are removed
+        assessmentRepository.findByCourse_CourseIdOrderByScheduledAtDesc(courseId).forEach(a ->
+            studentBookingRepository.deleteByAssessment_AssessmentId(a.getAssessmentId()));
         assessmentRepository.deleteByCourse_CourseId(courseId);
 
         quizAttemptRepository.deleteByQuiz_Module_Course_CourseId(courseId);

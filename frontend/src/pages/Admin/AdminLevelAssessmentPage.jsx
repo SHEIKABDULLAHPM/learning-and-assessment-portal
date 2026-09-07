@@ -3,7 +3,7 @@ import { useParams, Link } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'react-hot-toast';
 import {
-  ClipboardCheck, ChevronRight, Plus, Trash2, Pencil,
+  ClipboardCheck, ChevronRight, Plus, Trash2, Pencil, Settings2,
 } from 'lucide-react';
 import PageHeader from '../../components/common/PageHeader';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
@@ -15,11 +15,11 @@ import { getAdminCourse, getCourseLevels } from '../../features/admin/adminServi
 import {
   createAssessment,
   deleteAssessment,
-  getAssessment,
   updateAssessmentSettings,
   getEnabledAssessmentCategories,
   getEnabledAssessmentTypesByCategory,
 } from '../../features/assessment/assessmentService';
+import SectionManager from '../../features/assessment/SectionManager';
 import { formatISTDateTime } from '../../lib/utils';
 import api from '../../lib/axios';
 
@@ -139,29 +139,42 @@ export default function AdminLevelAssessmentPage() {
         }
       />
 
+      {/* Assessment Sections */}
+      {assessment && (
+        <div className="mb-6">
+          <SectionManager
+            assessmentId={assessment.assessmentId}
+            onUpdate={() => queryClient.invalidateQueries({ queryKey: ['admin-level-assessment', levelId] })}
+          />
+        </div>
+      )}
+
       {/* Assessment Settings Summary */}
-      <div className="bg-white rounded-2xl border border-gray-200 shadow-sm p-6 mb-6">
-        <h2 className="text-base font-semibold text-gray-900 mb-4">Assessment Settings</h2>
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-          <div className="text-center p-3 rounded-xl bg-gray-50">
-            <p className="text-lg font-bold text-gray-900">{level.passMarks}%</p>
-            <p className="text-xs text-gray-500 mt-0.5">Pass Marks</p>
+      <div className="bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden mb-6">
+        <div className="px-6 py-4 border-b border-gray-100 flex items-center gap-2">
+          <Settings2 className="h-5 w-5 text-indigo-500" />
+          <h2 className="text-base font-semibold text-gray-900">Assessment Settings</h2>
+        </div>
+        <div className="p-6 grid grid-cols-2 sm:grid-cols-4 gap-4">
+          <div className="rounded-xl border border-gray-100 bg-gray-50/60 p-4">
+            <p className="text-2xl font-bold text-gray-900">{level.passMarks}%</p>
+            <p className="text-xs text-gray-500 mt-1">Pass Marks</p>
           </div>
-          <div className="text-center p-3 rounded-xl bg-gray-50">
-            <p className="text-lg font-bold text-gray-900">{level.attemptLimit ?? '∞'}</p>
-            <p className="text-xs text-gray-500 mt-0.5">Max Attempts</p>
+          <div className="rounded-xl border border-gray-100 bg-gray-50/60 p-4">
+            <p className="text-2xl font-bold text-gray-900">{level.attemptLimit ?? '∞'}</p>
+            <p className="text-xs text-gray-500 mt-1">Max Attempts</p>
           </div>
-          <div className="text-center p-3 rounded-xl bg-gray-50">
-            <p className="text-lg font-bold text-gray-900">
+          <div className="rounded-xl border border-gray-100 bg-gray-50/60 p-4">
+            <p className="text-2xl font-bold text-gray-900">
               {level.requiresApproval ? 'Yes' : 'No'}
             </p>
-            <p className="text-xs text-gray-500 mt-0.5">Requires Approval</p>
+            <p className="text-xs text-gray-500 mt-1">Requires Approval</p>
           </div>
-          <div className="text-center p-3 rounded-xl bg-gray-50">
-            <p className="text-lg font-bold text-gray-900">
+          <div className="rounded-xl border border-gray-100 bg-gray-50/60 p-4">
+            <p className="text-2xl font-bold text-gray-900">
               {assessment ? (assessment.durationMinutes || '—') + ' min' : '—'}
             </p>
-            <p className="text-xs text-gray-500 mt-0.5">Duration</p>
+            <p className="text-xs text-gray-500 mt-1">Duration</p>
           </div>
         </div>
       </div>
@@ -171,10 +184,13 @@ export default function AdminLevelAssessmentPage() {
         <div className="bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden">
           <div className="px-6 py-4 border-b border-gray-100 flex items-center justify-between gap-3">
             <div className="min-w-0">
-              <h2 className="text-base font-semibold text-gray-900">{assessment.title}</h2>
-              {assessment.description && (
-                <p className="text-xs text-gray-500 mt-0.5">{assessment.description}</p>
-              )}
+              <h2 className="text-base font-semibold text-gray-900 flex items-center gap-2">
+                <ClipboardCheck className="h-5 w-5 text-indigo-500 shrink-0" />
+                Assessment Details
+              </h2>
+              <p className="text-xs text-gray-500 mt-1">
+                {assessment.title}{assessment.description ? ` — ${assessment.description}` : ''}
+              </p>
             </div>
             <div className="flex items-center gap-2 shrink-0">
               <Badge variant={statusConfig?.variant || 'gray'}>{statusConfig?.label || assessment.status}</Badge>
@@ -197,78 +213,66 @@ export default function AdminLevelAssessmentPage() {
             </div>
           </div>
           <div className="p-6">
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-              <div>
-                <p className="text-xs text-gray-500">Course</p>
-                <p className="text-sm font-medium text-gray-900 mt-0.5">
+            <dl className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-6 gap-y-5">
+              <div className="min-w-0">
+                <dt className="text-xs font-medium text-gray-500 uppercase tracking-wide">Course</dt>
+                <dd className="text-sm font-medium text-gray-900 mt-1 truncate">
                   {assessment.course?.title || course.title}
-                </p>
+                </dd>
               </div>
-              <div>
-                <p className="text-xs text-gray-500">Level</p>
-                <p className="text-sm font-medium text-gray-900 mt-0.5">
+              <div className="min-w-0">
+                <dt className="text-xs font-medium text-gray-500 uppercase tracking-wide">Level</dt>
+                <dd className="text-sm font-medium text-gray-900 mt-1">
                   Level {assessment.level?.levelNumber ?? level.levelNumber}
-                </p>
+                </dd>
               </div>
-              <div>
-                <p className="text-xs text-gray-500">Category</p>
-                <p className="text-sm font-medium text-gray-900 mt-0.5">
-                  {assessment.category?.name || '—'}
-                </p>
+              <div className="min-w-0">
+                <dt className="text-xs font-medium text-gray-500 uppercase tracking-wide">Category</dt>
+                <dd className="text-sm font-medium text-gray-900 mt-1">
+                  {(assessment.category || assessment.sections?.[0]?.category)?.name || '—'}
+                </dd>
               </div>
-              <div>
-                <p className="text-xs text-gray-500">Type</p>
-                <p className="text-sm font-medium text-gray-900 mt-0.5">
-                  {assessment.type?.name || '—'}
-                </p>
+              <div className="min-w-0">
+                <dt className="text-xs font-medium text-gray-500 uppercase tracking-wide">Type</dt>
+                <dd className="text-sm font-medium text-gray-900 mt-1">
+                  {(assessment.type || assessment.sections?.[0]?.type)?.name || '—'}
+                </dd>
               </div>
-              <div>
-                <p className="text-xs text-gray-500">Instructor</p>
-                <p className="text-sm font-medium text-gray-900 mt-0.5">
+              <div className="min-w-0">
+                <dt className="text-xs font-medium text-gray-500 uppercase tracking-wide">Instructor</dt>
+                <dd className="text-sm font-medium text-gray-900 mt-1 truncate">
                   {assessment.instructor?.fullName || 'Unassigned'}
-                </p>
+                </dd>
               </div>
-              <div>
-                <p className="text-xs text-gray-500">Total Slots</p>
-                <p className="text-sm font-medium text-gray-900 mt-0.5">
-                  {assessment.totalSlots ?? '—'}
-                </p>
-              </div>
-              <div>
-                <p className="text-xs text-gray-500">Booked Slots</p>
-                <p className="text-sm font-medium text-gray-900 mt-0.5">
-                  {assessment.bookedSlots ?? 0}
-                </p>
-              </div>
-              <div>
-                <p className="text-xs text-gray-500">Questions</p>
-                <p className="text-sm font-medium text-gray-900 mt-0.5">
+              <div className="min-w-0">
+                <dt className="text-xs font-medium text-gray-500 uppercase tracking-wide">Questions</dt>
+                <dd className="text-sm font-medium text-gray-900 mt-1">
                   {assessment.questions?.length || 0}
-                </p>
+                </dd>
               </div>
-              <div>
-                <p className="text-xs text-gray-500">Scheduled At</p>
-                <p className="text-sm font-medium text-gray-900 mt-0.5">
+              <div className="min-w-0">
+                <dt className="text-xs font-medium text-gray-500 uppercase tracking-wide">Scheduled At</dt>
+                <dd className="text-sm font-medium text-gray-900 mt-1">
                   {formatISTDateTime(assessment.scheduledAt)}
-                </p>
+                </dd>
               </div>
               {assessment.negativeMarking > 0 && (
-                <div>
-                  <p className="text-xs text-gray-500">Negative Marking</p>
-                  <p className="text-sm font-medium text-amber-600 mt-0.5">
+                <div className="min-w-0">
+                  <dt className="text-xs font-medium text-gray-500 uppercase tracking-wide">Negative Marking</dt>
+                  <dd className="text-sm font-medium text-amber-600 mt-1">
                     {assessment.negativeMarking}%
-                  </p>
+                  </dd>
                 </div>
               )}
               {assessment.questionCount && (
-                <div>
-                  <p className="text-xs text-gray-500">Questions per Attempt</p>
-                  <p className="text-sm font-medium text-gray-900 mt-0.5">
+                <div className="min-w-0">
+                  <dt className="text-xs font-medium text-gray-500 uppercase tracking-wide">Questions per Attempt</dt>
+                  <dd className="text-sm font-medium text-gray-900 mt-1">
                     {assessment.questionCount}
-                  </p>
+                  </dd>
                 </div>
               )}
-            </div>
+            </dl>
           </div>
         </div>
       ) : (
@@ -318,7 +322,7 @@ export default function AdminLevelAssessmentPage() {
           message={`This permanently deletes "${deleteTarget.title}" for Level ${level.levelNumber}. This action cannot be undone.`}
           confirmLabel="Delete"
           onConfirm={() => deleteMutation.mutate(deleteTarget.assessmentId)}
-          onCancel={() => setDeleteTarget(null)}
+          onClose={() => setDeleteTarget(null)}
         />
       )}
 
@@ -343,9 +347,6 @@ function CreateAssessmentModal({ courseId, levelId, level, onClose, onCreated })
     description: '',
     scheduledAt: '',
     durationMinutes: 60,
-    totalSlots: 30,
-    slotStartHour: 9,
-    slotEndHour: 18,
     categoryId: '',
     typeId: '',
     passMarks: level?.passMarks ?? 60,
@@ -354,7 +355,7 @@ function CreateAssessmentModal({ courseId, levelId, level, onClose, onCreated })
   const [types, setTypes] = useState([]);
 
   useEffect(() => {
-    getEnabledAssessmentCategories().then((data) => setCategories(data || [])).catch(() => setCategories([]));
+    getEnabledAssessmentCategories().then((data) => setCategories(Array.isArray(data) ? data : [])).catch(() => setCategories([]));
   }, []);
 
   useEffect(() => {
@@ -364,7 +365,7 @@ function CreateAssessmentModal({ courseId, levelId, level, onClose, onCreated })
       return;
     }
     getEnabledAssessmentTypesByCategory(form.categoryId)
-      .then((data) => setTypes(data || []))
+      .then((data) => setTypes(Array.isArray(data) ? data : []))
       .catch(() => setTypes([]));
   }, [form.categoryId]);
 
@@ -391,11 +392,9 @@ function CreateAssessmentModal({ courseId, levelId, level, onClose, onCreated })
       toast.error('Duration must be a positive number');
       return;
     }
-    if (!form.totalSlots || form.totalSlots <= 0) {
-      toast.error('Total slots must be a positive number');
-      return;
-    }
-    const scheduled = new Date(form.scheduledAt);
+
+    // Preserve IST: datetime-local value is already in IST, send as-is.
+    const scheduledAtIst = form.scheduledAt.length === 16 ? `${form.scheduledAt}:00` : form.scheduledAt;
     createMutation.mutate({
       title: form.title.trim(),
       description: form.description.trim() || null,
@@ -403,11 +402,8 @@ function CreateAssessmentModal({ courseId, levelId, level, onClose, onCreated })
       levelId,
       categoryId: form.categoryId ? Number(form.categoryId) : null,
       typeId: form.typeId ? Number(form.typeId) : null,
-      scheduledAt: scheduled.toISOString(),
+      scheduledAt: scheduledAtIst,
       durationMinutes: Number(form.durationMinutes),
-      totalSlots: Number(form.totalSlots),
-      slotStartHour: Number(form.slotStartHour),
-      slotEndHour: Number(form.slotEndHour),
       passMarks: form.passMarks != null ? Number(form.passMarks) : null,
       negativeMarking: 0,
     });
@@ -472,19 +468,6 @@ function CreateAssessmentModal({ courseId, levelId, level, onClose, onCreated })
             />
           </div>
           <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1.5">
-              Total Slots <span className="text-red-500">*</span>
-            </label>
-            <input
-              type="number"
-              min={1}
-              required
-              value={form.totalSlots}
-              onChange={(e) => setForm({ ...form, totalSlots: e.target.value })}
-              className="w-full border border-gray-200 rounded-xl px-4 py-2.5 text-sm focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-400 outline-none transition-all"
-            />
-          </div>
-          <div>
             <label className="block text-sm font-medium text-gray-700 mb-1.5">Pass Marks (%)</label>
             <input
               type="number"
@@ -527,31 +510,6 @@ function CreateAssessmentModal({ courseId, levelId, level, onClose, onCreated })
           </div>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1.5">Slot Start Hour</label>
-            <input
-              type="number"
-              min={0}
-              max={23}
-              value={form.slotStartHour}
-              onChange={(e) => setForm({ ...form, slotStartHour: e.target.value })}
-              className="w-full border border-gray-200 rounded-xl px-4 py-2.5 text-sm focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-400 outline-none transition-all"
-            />
-          </div>
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1.5">Slot End Hour</label>
-            <input
-              type="number"
-              min={0}
-              max={23}
-              value={form.slotEndHour}
-              onChange={(e) => setForm({ ...form, slotEndHour: e.target.value })}
-              className="w-full border border-gray-200 rounded-xl px-4 py-2.5 text-sm focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-400 outline-none transition-all"
-            />
-          </div>
-        </div>
-
         <div className="flex justify-end gap-3 pt-2">
           <Button type="button" variant="ghost" onClick={onClose}>Cancel</Button>
           <Button type="submit" loading={createMutation.isPending}>
@@ -571,9 +529,6 @@ function EditAssessmentModal({ assessment, level, onClose, onSave, loading }) {
     description: assessment?.description || '',
     scheduledAt: assessment?.scheduledAt ? assessment.scheduledAt.slice(0, 16) : '',
     durationMinutes: assessment?.durationMinutes || 60,
-    totalSlots: assessment?.totalSlots || 30,
-    slotStartHour: assessment?.slotStartHour ?? 9,
-    slotEndHour: assessment?.slotEndHour ?? 18,
     passMarks: assessment?.passMarks ?? level?.passMarks ?? 60,
     negativeMarking: assessment?.negativeMarking ?? 0,
     questionCount: assessment?.questionCount || '',
@@ -585,15 +540,13 @@ function EditAssessmentModal({ assessment, level, onClose, onSave, loading }) {
       toast.error('Assessment title is required');
       return;
     }
-    const scheduled = form.scheduledAt ? new Date(form.scheduledAt) : null;
+    // Preserve IST: datetime-local value is already in IST, send as-is.
+    const scheduledAtIst = form.scheduledAt ? (form.scheduledAt.length === 16 ? `${form.scheduledAt}:00` : form.scheduledAt) : null;
     onSave({
       title: form.title.trim(),
       description: form.description.trim() || null,
-      scheduledAt: scheduled ? scheduled.toISOString() : assessment.scheduledAt,
+      scheduledAt: scheduledAtIst || assessment.scheduledAt,
       durationMinutes: Number(form.durationMinutes),
-      totalSlots: Number(form.totalSlots),
-      slotStartHour: Number(form.slotStartHour),
-      slotEndHour: Number(form.slotEndHour),
       passMarks: form.passMarks != null ? Number(form.passMarks) : null,
       negativeMarking: Number(form.negativeMarking) || 0,
       questionCount: form.questionCount ? Number(form.questionCount) : null,
@@ -652,16 +605,6 @@ function EditAssessmentModal({ assessment, level, onClose, onSave, loading }) {
             />
           </div>
           <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1.5">Total Slots</label>
-            <input
-              type="number"
-              min={1}
-              value={form.totalSlots}
-              onChange={(e) => setForm({ ...form, totalSlots: e.target.value })}
-              className="w-full border border-gray-200 rounded-xl px-4 py-2.5 text-sm focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-400 outline-none transition-all"
-            />
-          </div>
-          <div>
             <label className="block text-sm font-medium text-gray-700 mb-1.5">Pass Marks (%)</label>
             <input
               type="number"
@@ -674,29 +617,7 @@ function EditAssessmentModal({ assessment, level, onClose, onSave, loading }) {
           </div>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1.5">Slot Start Hour</label>
-            <input
-              type="number"
-              min={0}
-              max={23}
-              value={form.slotStartHour}
-              onChange={(e) => setForm({ ...form, slotStartHour: e.target.value })}
-              className="w-full border border-gray-200 rounded-xl px-4 py-2.5 text-sm focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-400 outline-none transition-all"
-            />
-          </div>
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1.5">Slot End Hour</label>
-            <input
-              type="number"
-              min={0}
-              max={23}
-              value={form.slotEndHour}
-              onChange={(e) => setForm({ ...form, slotEndHour: e.target.value })}
-              className="w-full border border-gray-200 rounded-xl px-4 py-2.5 text-sm focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-400 outline-none transition-all"
-            />
-          </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-1.5">Negative Marking (%)</label>
             <input

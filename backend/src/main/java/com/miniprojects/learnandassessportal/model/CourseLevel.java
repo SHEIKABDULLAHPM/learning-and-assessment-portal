@@ -55,6 +55,9 @@ public class CourseLevel {
     @Builder.Default
     private Double quizPassPercent = 60.0;
 
+    @Column(name = "concepts", columnDefinition = "TEXT")
+    private String concepts;
+
     @Column(name = "created_at", nullable = false)
     @Builder.Default
     private LocalDateTime createdAt = LocalDateTime.now();

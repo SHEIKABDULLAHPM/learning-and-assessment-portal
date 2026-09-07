@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   CheckCircle2, ArrowLeft, Loader2, Clock, ChevronLeft, ChevronRight, Code,
@@ -26,12 +27,13 @@ function CodeBlock({ code }) {
  *
  * @param {{
  *   courseId: string,
- *   quiz: { title?: string, questions: object[] },
+ *   quiz: { title?: string, questions: object[], questionsPerAttempt?: number },
  *   selectedAnswers: Record<string,string>,
  *   onSelect: (questionId: string, option: string) => void,
  *   onSubmit: () => void,
  *   submitting: boolean,
- *   timeElapsed: number,
+ *   deadlineAt?: string|null,
+ *   onTimeExpire?: () => void,
  *   currentQuestionIndex: number,
  *   setCurrentQuestionIndex: (i: number | ((prev: number) => number)) => void,
  * }} props
@@ -43,17 +45,44 @@ export default function QuizInProgress({
   onSelect,
   onSubmit,
   submitting,
-  timeElapsed,
+  deadlineAt,
+  onTimeExpire,
   currentQuestionIndex,
   setCurrentQuestionIndex,
 }) {
   const questions = quiz?.questions || [];
+  const [remaining, setRemaining] = useState(null);
+
+  // Server-authoritative countdown derived from deadlineAt (frozen on first start).
+  useEffect(() => {
+    if (!deadlineAt) { setRemaining(null); return; }
+    const tick = () => {
+      const ms = new Date(deadlineAt).getTime() - Date.now();
+      setRemaining(Math.max(0, Math.floor(ms / 1000)));
+    };
+    tick();
+    const id = setInterval(tick, 1000);
+    return () => clearInterval(id);
+  }, [deadlineAt]);
+
+  // Auto-submit once the timer hits zero.
+  useEffect(() => {
+    if (remaining === 0) onTimeExpire?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [remaining]);
+
   const answeredCount = Object.keys(selectedAnswers).length;
   const progress = Math.round(((currentQuestionIndex + 1) / questions.length) * 100);
   const currentQuestion = questions[currentQuestionIndex];
   const isLastQuestion = currentQuestionIndex === questions.length - 1;
   const isFirstQuestion = currentQuestionIndex === 0;
   const currentAnswered = currentQuestion && selectedAnswers[currentQuestion.questionId];
+  const low = remaining !== null && remaining <= 60;
+  const timerColor = low
+    ? 'text-red-600 bg-red-50 animate-pulse'
+    : remaining !== null && remaining <= 180
+    ? 'text-amber-600 bg-amber-50'
+    : 'text-slate-700 bg-slate-100';
 
   const goToNext = () => {
     if (currentQuestionIndex < questions.length - 1) setCurrentQuestionIndex((i) => i + 1);
@@ -82,15 +111,24 @@ export default function QuizInProgress({
             </div>
           </div>
           <div className="flex items-center gap-3">
+            {quiz.questionsPerAttempt ? (
+              <span className="hidden sm:inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-1 rounded-full bg-violet-50 text-violet-700 border border-violet-100" title="Questions per attempt">
+                {quiz.questionsPerAttempt} per attempt
+              </span>
+            ) : null}
             <span className={cn(
               'text-xs font-semibold px-2.5 py-1 rounded-full',
               answeredCount === questions.length ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-gray-600'
             )}>
               {answeredCount}/{questions.length} answered
             </span>
-            <div className="text-sm text-gray-500 flex items-center gap-1 font-medium">
-              <Clock className="h-4 w-4 text-indigo-500" /> {formatTime(timeElapsed)}
-            </div>
+            {remaining !== null ? (
+              <div className={cn('text-sm rounded-lg px-3 py-1 flex items-center gap-1 font-bold tabular-nums transition-colors', timerColor)} title="Time remaining — auto-submits at zero">
+                <Clock className="h-4 w-4" /> {formatTime(remaining)}
+              </div>
+            ) : (
+              <div className="text-xs text-gray-400 font-medium">No time limit</div>
+            )}
           </div>
         </div>
         {/* Progress bar */}
@@ -226,3 +264,4 @@ export default function QuizInProgress({
     </div>
   );
 }
+

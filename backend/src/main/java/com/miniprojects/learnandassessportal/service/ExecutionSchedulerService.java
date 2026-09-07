@@ -11,6 +11,7 @@ import com.miniprojects.learnandassessportal.repository.AssessmentRepository;
 import com.miniprojects.learnandassessportal.repository.AssessmentSubmissionRepository;
 import com.miniprojects.learnandassessportal.repository.ExecutionJobRepository;
 import com.miniprojects.learnandassessportal.repository.UserRepository;
+import com.miniprojects.learnandassessportal.util.AssessmentSlotTimeUtil;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.ApplicationContext;
@@ -268,7 +269,7 @@ public class ExecutionSchedulerService {
 
             // 5. Verify assessment has not expired (check effective deadline)
             if (attempt.getEffectiveDeadlineAt() != null
-                    && LocalDateTime.now().isAfter(attempt.getEffectiveDeadlineAt())) {
+                    && AssessmentSlotTimeUtil.nowDateTime().isAfter(attempt.getEffectiveDeadlineAt())) {
                 log.warn("Execution rejected for job {}: attempt {} has expired (deadline={})",
                         job.getJobId(), attempt.getAttemptId(), attempt.getEffectiveDeadlineAt());
                 throw new IllegalStateException("Execution rejected: attempt has expired");

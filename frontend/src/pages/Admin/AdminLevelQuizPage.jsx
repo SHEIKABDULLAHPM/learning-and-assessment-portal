@@ -43,7 +43,11 @@ export default function AdminLevelQuizPage() {
   const level = levels.find((l) => String(l.levelId) === String(levelId));
 
   if (loadingCourse || loadingLevels || loadingQuiz) return <LoadingSpinner message="Loading quiz configuration..." className="h-64" />;
-  if (!course || !level) return <div className="p-8 text-center text-red-500">Level not found.</div>;
+  if (!course || !level) return (
+    <div className="flex flex-col items-center justify-center py-20 text-center">
+      <p className="text-sm font-medium text-red-500">Level not found.</p>
+    </div>
+  );
 
   const quizzes = quizData?.quizzes || [];
   const linkedModule = quizData?.module;
@@ -121,7 +125,14 @@ export default function AdminLevelQuizPage() {
                       <p className="text-xs text-gray-500 mt-0.5 truncate">{quiz.description}</p>
                     )}
                   </div>
-                  <Badge variant="indigo">{quiz.questions?.length || 0} questions</Badge>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <Badge variant="indigo">{quiz.questions?.length || 0} questions</Badge>
+                    {quiz.questionsPerAttempt ? (
+                      <Badge variant="purple">{quiz.questionsPerAttempt} per attempt</Badge>
+                    ) : (
+                      <Badge variant="gray">All per attempt</Badge>
+                    )}
+                  </div>
                 </div>
               </div>
             ))}

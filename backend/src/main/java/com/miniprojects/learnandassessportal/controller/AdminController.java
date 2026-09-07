@@ -12,6 +12,7 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -31,7 +32,6 @@ public class AdminController {
     private final RefreshTokenRepository refreshTokenRepository;
     private final ProctoringSessionRepository proctoringSessionRepository;
     private final QuizAttemptRepository quizAttemptRepository;
-    private final AssessmentSlotRepository assessmentSlotRepository;
     private final AssessmentSubmissionRepository assessmentSubmissionRepository;
     private final AssessmentResultRepository assessmentResultRepository;
     private final ProctoringViolationRepository proctoringViolationRepository;
@@ -41,9 +41,12 @@ public class AdminController {
     private final AssessmentTypeRepository typeRepository;
     private final InstructorTypeAssignmentRepository instructorTypeAssignmentRepository;
     private final PracticeSubmissionRepository practiceSubmissionRepository;
+    private final StudentBookingRepository studentBookingRepository;
+    private final BookingSlotRepository bookingSlotRepository;
     private final LessonProgressRepository lessonProgressRepository;
     private final PasswordEncoder passwordEncoder;
     private final CourseLevelRepository courseLevelRepository;
+    private final LevelProgressRepository levelProgressRepository;
     private final com.miniprojects.learnandassessportal.service.LevelProgressionService levelProgressionService;
 
 
@@ -123,6 +126,13 @@ public class AdminController {
             user.setRole(User.Role.valueOf(body.get("role").toUpperCase()));
         if (body.containsKey("accountStatus"))
             user.setAccountStatus(User.AccountStatus.valueOf(body.get("accountStatus").toUpperCase()));
+        if (body.containsKey("password")) {
+            String password = body.get("password");
+            if (password == null || password.length() < 8 || !password.matches(".*[A-Z].*") || !password.matches(".*\\d.*"))
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "Password must be at least 8 characters with at least one uppercase letter and one digit");
+            user.setPasswordHash(passwordEncoder.encode(password));
+        }
         return userRepository.save(user);
     }
 
@@ -139,20 +149,40 @@ public class AdminController {
         courseEnrollmentRepository.deleteByStudent_UserId(userId);
         assessmentSubmissionRepository.deleteByStudent_UserId(userId);
         assessmentResultRepository.deleteByStudent_UserId(userId);
-        Set<Long> affectedAssessmentIds = assessmentSlotRepository
-                .findByStudent_UserIdOrderByBookedAtDesc(userId)
-                .stream()
-                .map(slot -> slot.getAssessment().getAssessmentId())
-                .collect(Collectors.toSet());
-        assessmentSlotRepository.deleteByStudent_UserId(userId);
-        for (Long assessmentId : affectedAssessmentIds) {
-            assessmentRepository.findById(assessmentId).ifPresent(assessment -> {
-                assessment.setBookedSlots(
-                        (int) assessmentSlotRepository.countByAssessment_AssessmentIdAndStatusIn(assessmentId,
-                                List.of(AssessmentSlot.SlotStatus.BOOKED,
-                                        AssessmentSlot.SlotStatus.CONFIRMED,
-                                        AssessmentSlot.SlotStatus.IN_PROGRESS)));
-                assessmentRepository.save(assessment);
+        // Release the venue-seat counters held by this user's active bookings BEFORE
+        // deleting them, otherwise the booking slot booked_count stays inflated and the
+        // affected windows permanently lose capacity. Statuses that hold a seat:
+        // BOOKED/CONFIRMED/CHECKED_IN/IN_PROGRESS (completed/cancelled/expired do not).
+        List<com.miniprojects.learnandassessportal.model.StudentBooking> sealedBookings =
+                studentBookingRepository.findByStudent_UserIdAndStatusIn(
+                        userId, List.of(
+                                com.miniprojects.learnandassessportal.model.StudentBooking.BookingStatus.BOOKED,
+                                com.miniprojects.learnandassessportal.model.StudentBooking.BookingStatus.CONFIRMED,
+                                com.miniprojects.learnandassessportal.model.StudentBooking.BookingStatus.CHECKED_IN,
+                                com.miniprojects.learnandassessportal.model.StudentBooking.BookingStatus.IN_PROGRESS));
+        Set<com.miniprojects.learnandassessportal.model.BookingSlot> slotsToRecompute = new LinkedHashSet<>();
+        for (com.miniprojects.learnandassessportal.model.StudentBooking b : sealedBookings) {
+            if (b.getSlot() != null && b.getSlot().getSlotId() != null) {
+                slotsToRecompute.add(b.getSlot());
+            }
+        }
+        studentBookingRepository.deleteByStudent_UserId(userId);
+        // Recompute each affected slot's booked_count from the remaining ACTIVE bookings
+        // (clamped >= 0), mirroring BookingEngine.expireActiveBookings.
+        for (com.miniprojects.learnandassessportal.model.BookingSlot slotRef : slotsToRecompute) {
+            bookingSlotRepository.findById(slotRef.getSlotId()).ifPresent(slot -> {
+                long active = studentBookingRepository.countBySlot_SlotIdAndStatusIn(
+                        slot.getSlotId(), List.of(
+                                com.miniprojects.learnandassessportal.model.StudentBooking.BookingStatus.BOOKED,
+                                com.miniprojects.learnandassessportal.model.StudentBooking.BookingStatus.CONFIRMED,
+                                com.miniprojects.learnandassessportal.model.StudentBooking.BookingStatus.CHECKED_IN,
+                                com.miniprojects.learnandassessportal.model.StudentBooking.BookingStatus.IN_PROGRESS));
+                int recomputed = (int) Math.max(0, active);
+                if (slot.getBookedCount() == null || slot.getBookedCount() != recomputed) {
+                    slot.setBookedCount(recomputed);
+                    slot.setUpdatedAt(java.time.LocalDateTime.now());
+                    bookingSlotRepository.save(slot);
+                }
             });
         }
         proctoringViolationRepository.deleteBySession_Student_UserId(userId);
@@ -200,34 +230,6 @@ public class AdminController {
                 .toList();
     }
 
-    // ─── Assessment Assignment ───────────────────────────────────
-
-    @PutMapping("/assessments/{assessmentId}/assign")
-    public ResponseEntity<Assessment> assignAssessmentToInstructor(
-            @PathVariable Long assessmentId,
-            @RequestBody Map<String, Integer> body) {
-        Integer instructorId = body.get("instructorId");
-        if (instructorId == null) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "instructorId is required");
-        }
-        Assessment assessment = assessmentRepository.findById(assessmentId)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Assessment not found"));
-        User instructor = userRepository.findById(instructorId)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Instructor not found"));
-        if (instructor.getRole() != User.Role.INSTRUCTOR && instructor.getRole() != User.Role.ADMIN) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "User must be an INSTRUCTOR or ADMIN");
-        }
-        assessment.setInstructor(instructor);
-        return ResponseEntity.ok(assessmentRepository.save(assessment));
-    }
-
-    @GetMapping("/assessments/unassigned")
-    public List<Assessment> getUnassignedAssessments() {
-        return assessmentRepository.findAll().stream()
-                .filter(a -> a.getInstructor() == null)
-                .toList();
-    }
-
     // ─── Course Enrollment (Admin-managed) ───────────────────────
 
     @GetMapping("/courses/{courseId}/enrollments")
@@ -265,6 +267,66 @@ public class AdminController {
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Enrollment not found"));
         courseEnrollmentRepository.delete(enrollment);
         return ResponseEntity.ok(Map.of("message", "Student unenrolled successfully"));
+    }
+
+    // ─── Level-wise Enrollment (Admin) ─────────────────────────
+
+    /**
+     * Level-wise enrollment summary for a course: for each level, the count of
+     * enrolled students and how many have reached each status.
+     */
+    @GetMapping("/courses/{courseId}/level-summary")
+    public List<Map<String, Object>> getLevelWiseSummary(@PathVariable Integer courseId) {
+        List<CourseLevel> levels = courseLevelRepository.findByCourse_CourseIdOrderByLevelNumberAsc(courseId);
+        List<Map<String, Object>> result = new java.util.ArrayList<>();
+        for (CourseLevel level : levels) {
+            List<LevelProgress> progressList = levelProgressRepository.findByLevel_LevelIdOrderByStudent_FullNameAsc(level.getLevelId());
+            long completed = progressList.stream().filter(p -> p.getLevelStatus() == LevelProgress.LevelOverallStatus.COMPLETED).count();
+            long inProgress = progressList.stream().filter(p -> p.getLevelStatus() == LevelProgress.LevelOverallStatus.IN_PROGRESS).count();
+            long locked = progressList.stream().filter(p -> p.getLevelStatus() == LevelProgress.LevelOverallStatus.LOCKED).count();
+            long failed = progressList.stream().filter(p -> p.getLevelStatus() == LevelProgress.LevelOverallStatus.FAILED).count();
+            result.add(java.util.Map.of(
+                "levelId", level.getLevelId(),
+                "levelNumber", level.getLevelNumber(),
+                "title", level.getTitle(),
+                "status", level.getStatus().name(),
+                "totalStudents", progressList.size(),
+                "completed", completed,
+                "inProgress", inProgress,
+                "locked", locked,
+                "failed", failed
+            ));
+        }
+        return result;
+    }
+
+    /**
+     * Enrolled students for a specific level with their progress details.
+     */
+    @GetMapping("/courses/{courseId}/levels/{levelId}/level-enrollments")
+    public List<Map<String, Object>> getLevelEnrollments(
+            @PathVariable Integer courseId, @PathVariable Long levelId) {
+        CourseLevel level = courseLevelRepository.findById(levelId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Level not found"));
+        // Verify level belongs to the course
+        if (level.getCourse() == null || !level.getCourse().getCourseId().equals(courseId)) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Level not found in this course");
+        }
+        List<LevelProgress> progressList = levelProgressRepository.findByLevel_LevelIdOrderByStudent_FullNameAsc(levelId);
+        return progressList.stream().map(p -> {
+            Map<String, Object> entry = new java.util.LinkedHashMap<>();
+            entry.put("userId", p.getStudent().getUserId());
+            entry.put("fullName", p.getStudent().getFullName());
+            entry.put("email", p.getStudent().getEmail());
+            entry.put("levelStatus", p.getLevelStatus().name());
+            entry.put("learningStatus", p.getLearningStatus().name());
+            entry.put("quizStatus", p.getQuizStatus().name());
+            entry.put("assessmentStatus", p.getAssessmentStatus().name());
+            entry.put("overallStatus", p.getOverallStatus().name());
+            entry.put("completedAt", p.getCompletedAt());
+            entry.put("updatedAt", p.getUpdatedAt());
+            return entry;
+        }).toList();
     }
 
     // ─── System Settings ────────────────────────────────────────

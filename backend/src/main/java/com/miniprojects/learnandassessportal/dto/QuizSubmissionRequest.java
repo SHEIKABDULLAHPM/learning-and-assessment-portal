@@ -8,6 +8,8 @@ public class QuizSubmissionRequest {
 
     private Integer userId;
 
+    private Long attemptId;
+
     public QuizSubmissionRequest() {}
 
     public QuizSubmissionRequest(Map<Long, String> answers, Integer userId) {
@@ -29,5 +31,13 @@ public class QuizSubmissionRequest {
 
     public void setUserId(Integer userId) {
         this.userId = userId;
+    }
+
+    public Long getAttemptId() {
+        return attemptId;
+    }
+
+    public void setAttemptId(Long attemptId) {
+        this.attemptId = attemptId;
     }
 }

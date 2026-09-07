@@ -5,7 +5,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.miniprojects.learnandassessportal.dto.*;
 import com.miniprojects.learnandassessportal.model.Assessment;
 import com.miniprojects.learnandassessportal.model.AssessmentAttempt;
-import com.miniprojects.learnandassessportal.model.AssessmentSlot;
+import com.miniprojects.learnandassessportal.model.BookingSlot;
+import com.miniprojects.learnandassessportal.model.StudentBooking;
 import com.miniprojects.learnandassessportal.model.ProctoringSession;
 import com.miniprojects.learnandassessportal.model.ProctoringViolation;
 import com.miniprojects.learnandassessportal.model.User;
@@ -15,7 +16,7 @@ import com.miniprojects.learnandassessportal.repository.AssessmentAttemptReposit
 import com.miniprojects.learnandassessportal.repository.AssessmentRepository;
 import com.miniprojects.learnandassessportal.repository.AssessmentResultRepository;
 import com.miniprojects.learnandassessportal.repository.AssessmentSubmissionRepository;
-import com.miniprojects.learnandassessportal.repository.AssessmentSlotRepository;
+import com.miniprojects.learnandassessportal.repository.StudentBookingRepository;
 import com.miniprojects.learnandassessportal.repository.ProctoringSessionRepository;
 import com.miniprojects.learnandassessportal.repository.ProctoringViolationRepository;
 import com.miniprojects.learnandassessportal.repository.UserRepository;
@@ -63,7 +64,7 @@ public class ProctoringService {
 
     private final ProctoringSessionRepository sessionRepository;
     private final ProctoringViolationRepository violationRepository;
-    private final AssessmentSlotRepository slotRepository;
+    private final StudentBookingRepository studentBookingRepository;
     private final AssessmentRepository assessmentRepository;
     private final UserRepository userRepository;
     private final ObjectMapper objectMapper;
@@ -418,36 +419,40 @@ public class ProctoringService {
                     "Assessment already completed. Reattempt is not allowed.");
         }
 
-        List<AssessmentSlot.SlotStatus> activeSlotStatuses = List.of(
-                AssessmentSlot.SlotStatus.BOOKED,
-                AssessmentSlot.SlotStatus.CONFIRMED,
-                AssessmentSlot.SlotStatus.CHECKED_IN);
-        AssessmentSlot bookedSlot = slotRepository
-                .findTopByAssessment_AssessmentIdAndStudent_UserIdAndSlotDateAndStatusIn(
-                        assessment.getAssessmentId(), student.getUserId(), AssessmentSlotTimeUtil.today(), activeSlotStatuses)
+        // Find the student's active booking via the new booking system.
+        Set<StudentBooking.BookingStatus> activeBookingStatuses = Set.of(
+                StudentBooking.BookingStatus.BOOKED,
+                StudentBooking.BookingStatus.CONFIRMED,
+                StudentBooking.BookingStatus.CHECKED_IN);
+        StudentBooking studentBooking = studentBookingRepository
+                .findActiveBooking(student.getUserId(), assessment.getAssessmentId())
+                .stream().findFirst()
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.FORBIDDEN,
-                        "No active slot booking for today. Please book a slot first."));
+                        "No active booking for this assessment. Please book a slot first."));
 
-        LocalTime slotStart = bookedSlot.getSlotTime();
-        int slotMinutes = assessment.getDurationMinutes() != null && assessment.getDurationMinutes() > 0
-                ? assessment.getDurationMinutes() : 60;
-        LocalTime slotEnd = slotStart.plusMinutes(slotMinutes);
-        // Midnight-wrapping window (e.g. 23:00 + 60 min = 00:00): slotEnd wraps to
-        // 00:00, so "now isAfter slotEnd" is true the instant the window OPENS — a
-        // 23:00 booking could never be started. For a wrapping window only the start
-        // bound applies; the next-day slotDate query cleans the slot up after the date
-        // rolls (same rule as enforceSlotTimeOrProctoring).
-        boolean wrapsMidnight = slotEnd.isBefore(slotStart) || slotEnd.equals(slotStart);
-        LocalTime now = AssessmentSlotTimeUtil.now();
-        if (now.isBefore(slotStart) || (!wrapsMidnight && now.isAfter(slotEnd))) {
+        BookingSlot bookingSlot = studentBooking.getSlot();
+        if (bookingSlot == null) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN,
-                    "You can only start the exam during your booked slot time ("
-                            + slotStart + " - " + slotEnd + "). Current time: " + now);
+                    "Booking slot not found. Please rebook.");
         }
 
-        long remainingSlotMinutes = wrapsMidnight
-                ? Duration.between(now, LocalTime.MAX).plus(Duration.ofMinutes(1)).plus(Duration.between(LocalTime.MIN, slotEnd)).toMinutes()
-                : Duration.between(now, slotEnd).toMinutes();
+        // Validate the student can start within the booking window.
+        LocalDateTime slotStart = bookingSlot.getStartDateTime();
+        LocalDateTime slotEnd = bookingSlot.getEndDateTime();
+        int slotMinutes = bookingSlot.getDurationMinutes() != null ? bookingSlot.getDurationMinutes()
+                : (assessment.getDurationMinutes() != null ? assessment.getDurationMinutes() : 60);
+        LocalDateTime nowDateTime = AssessmentSlotTimeUtil.nowDateTime();
+
+        if (nowDateTime.isBefore(slotStart)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                    "You can only start the exam after the booking window opens at " + slotStart + ". Current time: " + nowDateTime);
+        }
+        if (nowDateTime.isAfter(slotEnd)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                    "Your booking window has ended. Please book a new slot.");
+        }
+
+        long remainingSlotMinutes = Duration.between(nowDateTime, slotEnd).toMinutes();
         int cappedDuration = Math.min(
                 slotMinutes,
                 Math.max(1, (int) remainingSlotMinutes));
@@ -461,7 +466,7 @@ public class ProctoringService {
                 .orElse(null);
         if (existingAttempt != null && existingAttempt.getEffectiveDeadlineAt() != null) {
             long remainingFromExtension = Duration.between(
-                    LocalDateTime.now(), existingAttempt.getEffectiveDeadlineAt()).toMinutes();
+                    AssessmentSlotTimeUtil.nowDateTime(), existingAttempt.getEffectiveDeadlineAt()).toMinutes();
             if (remainingFromExtension > 0) {
                 cappedDuration = Math.max(cappedDuration, Math.min(
                         slotMinutes + (existingAttempt.getTotalExtensionMinutes() != null ? existingAttempt.getTotalExtensionMinutes() : 0),
@@ -512,7 +517,7 @@ public class ProctoringService {
             // so scoring, results and the single-device lock stay attempt-scoped.
             AssessmentAttempt attempt = assessmentService.bindAttemptAtStart(
                     assessment.getAssessmentId(), student.getUserId(),
-                    bookedSlot != null ? bookedSlot.getSlotId() : null,
+                    bookingSlot != null ? bookingSlot.getSlotId() : null,
                     safeTrim(request.getDeviceHash(), 128));
 
             ProctoringSession.ApprovalStatus approvalStatus = aiEnabled
@@ -552,11 +557,11 @@ public class ProctoringService {
             // Lifecycle: the student has arrived & started the proctoring setup —
             // advance the booking to CHECKED_IN (still ACTIVE, still consumes
             // capacity). IN_PROGRESS is set when the approved session actually runs.
-            if (bookedSlot != null
-                    && (bookedSlot.getStatus() == AssessmentSlot.SlotStatus.BOOKED
-                        || bookedSlot.getStatus() == AssessmentSlot.SlotStatus.CONFIRMED)) {
-                bookedSlot.setStatus(AssessmentSlot.SlotStatus.CHECKED_IN);
-                slotRepository.save(bookedSlot);
+            if (studentBooking.getStatus() == StudentBooking.BookingStatus.BOOKED
+                    || studentBooking.getStatus() == StudentBooking.BookingStatus.CONFIRMED) {
+                studentBooking.setStatus(StudentBooking.BookingStatus.CHECKED_IN);
+                studentBooking.setUpdatedAt(AssessmentSlotTimeUtil.nowDateTime());
+                studentBookingRepository.save(studentBooking);
             }
 
             try {
@@ -904,29 +909,20 @@ public class ProctoringService {
         session = sessionRepository.save(session);
         publishSessionState(session, "STARTED");
 
-        List<AssessmentSlot.SlotStatus> activeSlotStatuses = List.of(
-                AssessmentSlot.SlotStatus.BOOKED,
-                AssessmentSlot.SlotStatus.CONFIRMED,
-                AssessmentSlot.SlotStatus.CHECKED_IN);
         Assessment assessment = session.getAssessment();
         int cappedDuration = assessment.getDurationMinutes() != null ? assessment.getDurationMinutes() : 60;
         try {
-            AssessmentSlot bookedSlot = slotRepository
-                    .findTopByAssessment_AssessmentIdAndStudent_UserIdAndSlotDateAndStatusIn(
-                            assessment.getAssessmentId(), session.getStudent().getUserId(),
-                            AssessmentSlotTimeUtil.today(), activeSlotStatuses)
-                    .orElse(null);
-            if (bookedSlot != null) {
-                int slotMinutes = assessment.getDurationMinutes() != null && assessment.getDurationMinutes() > 0
-                        ? assessment.getDurationMinutes() : 60;
-                LocalTime slotEnd = bookedSlot.getSlotTime().plusMinutes(slotMinutes);
-                long remainingSlotMinutes = Duration.between(AssessmentSlotTimeUtil.now(), slotEnd).toMinutes();
+            StudentBooking activeBooking = studentBookingRepository
+                    .findActiveBooking(session.getStudent().getUserId(), assessment.getAssessmentId())
+                    .stream().findFirst().orElse(null);
+            if (activeBooking != null && activeBooking.getSlot() != null) {
+                BookingSlot bs = activeBooking.getSlot();
+                long remainingSlotMinutes = Duration.between(AssessmentSlotTimeUtil.nowDateTime(), bs.getEndDateTime()).toMinutes();
                 cappedDuration = Math.min(cappedDuration, Math.max(1, (int) remainingSlotMinutes));
-                // Lifecycle: the approved exam is now live — the booking advances to
-                // IN_PROGRESS (still ACTIVE / consumes capacity).
-                if (bookedSlot.getStatus() != AssessmentSlot.SlotStatus.IN_PROGRESS) {
-                    bookedSlot.setStatus(AssessmentSlot.SlotStatus.IN_PROGRESS);
-                    slotRepository.save(bookedSlot);
+                if (activeBooking.getStatus() != StudentBooking.BookingStatus.IN_PROGRESS) {
+                    activeBooking.setStatus(StudentBooking.BookingStatus.IN_PROGRESS);
+                    activeBooking.setUpdatedAt(AssessmentSlotTimeUtil.nowDateTime());
+                    studentBookingRepository.save(activeBooking);
                 }
             }
         } catch (Exception e) {
@@ -948,7 +944,7 @@ public class ProctoringService {
         }
         if (approveAttempt != null && approveAttempt.getEffectiveDeadlineAt() != null) {
             long remainingFromExtension = Duration.between(
-                    LocalDateTime.now(), approveAttempt.getEffectiveDeadlineAt()).toMinutes();
+                    AssessmentSlotTimeUtil.nowDateTime(), approveAttempt.getEffectiveDeadlineAt()).toMinutes();
             cappedDuration = Math.max(cappedDuration, Math.max(1, (int) remainingFromExtension));
         }
 
@@ -1071,10 +1067,9 @@ public class ProctoringService {
                 .filter(s -> {
                     // Exclude sessions where the assessment slot is already COMPLETED
                     // (auto-submitted or manually submitted — assessment is done)
-                    return slotRepository
-                            .findTopByAssessment_AssessmentIdAndStudent_UserIdOrderByBookedAtDesc(
-                                    s.getAssessment().getAssessmentId(), s.getStudent().getUserId())
-                            .map(slot -> slot.getStatus() != AssessmentSlot.SlotStatus.COMPLETED)
+                    return studentBookingRepository.findActiveBooking(s.getStudent().getUserId(), s.getAssessment().getAssessmentId())
+                            .stream().findFirst()
+                            .map(sb -> sb.getStatus() != StudentBooking.BookingStatus.COMPLETED)
                             .orElse(true);
                 })
                 .toList();
@@ -1484,7 +1479,7 @@ public class ProctoringService {
      */
     @Transactional
     public void syncActiveSessionToSlotStatus(Long assessmentId, Integer studentId,
-            AssessmentSlot.SlotStatus slotStatus) {
+            StudentBooking.BookingStatus bookingStatus) {
         List<ProctoringSession.SessionStatus> nonTerminal = List.of(
                 ProctoringSession.SessionStatus.PENDING_APPROVAL,
                 ProctoringSession.SessionStatus.APPROVED,
@@ -1494,7 +1489,7 @@ public class ProctoringService {
         sessionRepository
                 .findByAssessment_AssessmentIdAndStudent_UserIdAndStatusInOrderByStartedAtDesc(assessmentId, studentId, nonTerminal)
                 .forEach(session -> {
-                    switch (slotStatus) {
+                    switch (bookingStatus) {
                         case CANCELLED -> {
                             session.setStatus(ProctoringSession.SessionStatus.TERMINATED);
                             session.setEndedAt(LocalDateTime.now());
@@ -1752,6 +1747,27 @@ public class ProctoringService {
     }
 
     @Transactional(readOnly = true)
+    public List<ProctoringViolationDto> getAllAssessmentLogs(String reviewerEmail) {
+        List<ProctoringViolationDto> logs = violationRepository
+                .findBySession_Assessment_Instructor_EmailOrderByDetectedAtDesc(reviewerEmail)
+                .stream()
+                .map(this::toDto)
+                .toList();
+        auditLogService.logEvent(
+                reviewerEmail,
+                null,
+                "EVIDENCE",
+                "ALL",
+                "EVIDENCE_ALL_ASSESSMENT_LOG_ACCESS",
+                null,
+                Map.of("count", logs.size()),
+                null,
+                null,
+                "All assessment logs viewed");
+        return logs;
+    }
+
+    @Transactional(readOnly = true)
     public Map<String, Object> getAssessmentSummary(Long assessmentId, String reviewerEmail) {
         assertFacultyAccessToAssessment(assessmentId, reviewerEmail);
         List<ProctoringSession> sessions = sessionRepository
@@ -1828,6 +1844,84 @@ public class ProctoringService {
             null,
             null,
             "Assessment summary viewed");
+        return payload;
+    }
+
+    @Transactional(readOnly = true)
+    public Map<String, Object> getAllAssessmentSummary(String reviewerEmail) {
+        List<ProctoringSession> sessions = sessionRepository
+                .findByAssessment_Instructor_EmailOrderByStartedAtDesc(reviewerEmail);
+        List<ProctoringViolation> logs = violationRepository
+                .findBySession_Assessment_Instructor_EmailOrderByDetectedAtDesc(reviewerEmail);
+
+        int totalViolations = 0;
+        int totalWarnings = 0;
+        double riskSum = 0.0;
+        double maxRisk = 0.0;
+        Map<String, Integer> statusCounts = new HashMap<>();
+
+        Map<Integer, ProctoringSession> latestPerStudent = new LinkedHashMap<>();
+        for (ProctoringSession session : sessions) {
+            Integer sid = session.getStudent() == null ? -1 : session.getStudent().getUserId();
+            latestPerStudent.merge(sid, session, (a, b) ->
+                    a.getStartedAt() != null && b.getStartedAt() != null
+                            ? (a.getStartedAt().isAfter(b.getStartedAt()) ? a : b)
+                            : (a.getStartedAt() != null ? a : b));
+        }
+
+        List<Map<String, Object>> candidates = new ArrayList<>();
+        for (ProctoringSession session : latestPerStudent.values()) {
+            int sessionViolations = session.getTotalViolations() == null ? 0 : session.getTotalViolations();
+            int sessionWarnings = session.getTotalWarnings() == null ? 0 : session.getTotalWarnings();
+            double sessionRisk = session.getRiskScore() == null ? 0.0 : session.getRiskScore();
+
+            totalViolations += sessionViolations;
+            totalWarnings += sessionWarnings;
+            riskSum += sessionRisk;
+            maxRisk = Math.max(maxRisk, sessionRisk);
+
+            String status = session.getStatus() == null ? "UNKNOWN" : session.getStatus().name();
+            statusCounts.put(status, statusCounts.getOrDefault(status, 0) + 1);
+
+            Map<String, Object> row = new HashMap<>();
+            row.put("sessionId", session.getSessionId());
+            row.put("studentId", session.getStudent() == null ? null : session.getStudent().getUserId());
+            row.put("studentName", session.getStudent() == null ? "Unknown" : session.getStudent().getFullName());
+            row.put("status", status);
+            row.put("rejectionReason", session.getRejectionReason());
+            row.put("blocked", isRejoinBlockedTermination(session));
+            row.put("totalViolations", sessionViolations);
+            row.put("totalWarnings", sessionWarnings);
+            row.put("riskScore", sessionRisk);
+            row.put("startedAt", session.getStartedAt());
+            row.put("endedAt", session.getEndedAt());
+            row.put("lastHeartbeatAt", session.getLastHeartbeatAt());
+            row.put("lastFrameAt", session.getLastFrameAt());
+            candidates.add(row);
+        }
+
+        Map<String, Object> payload = new HashMap<>();
+        payload.put("assessmentId", null);
+        payload.put("timestamp", LocalDateTime.now().toString());
+        payload.put("candidateCount", sessions.size());
+        payload.put("totalEvents", logs.size());
+        payload.put("totalViolations", totalViolations);
+        payload.put("totalWarnings", totalWarnings);
+        payload.put("averageRiskScore", sessions.isEmpty() ? 0.0 : riskSum / sessions.size());
+        payload.put("maxRiskScore", maxRisk);
+        payload.put("statusCounts", statusCounts);
+        payload.put("candidates", candidates);
+        auditLogService.logEvent(
+            reviewerEmail,
+            null,
+            "EVIDENCE",
+            "ALL",
+            "EVIDENCE_ALL_SUMMARY_ACCESS",
+            null,
+            Map.of("sessionCount", sessions.size(), "violationCount", logs.size()),
+            null,
+            null,
+            "All assessment summary viewed");
         return payload;
     }
 
@@ -2033,11 +2127,11 @@ public class ProctoringService {
             Long assessId = session.getAssessment().getAssessmentId();
             Integer stuId = session.getStudent().getUserId();
             assessmentService.allowReattemptInvalidation(assessId, stuId);
-            slotRepository
-                    .findTopByAssessment_AssessmentIdAndStudent_UserIdOrderByBookedAtDesc(assessId, stuId)
-                    .ifPresent(slot -> {
-                        slot.setStatus(AssessmentSlot.SlotStatus.BOOKED);
-                        slotRepository.save(slot);
+            studentBookingRepository.findActiveBooking(stuId, assessId).stream().findFirst()
+                    .ifPresent(booking -> {
+                        booking.setStatus(StudentBooking.BookingStatus.BOOKED);
+                        booking.setUpdatedAt(AssessmentSlotTimeUtil.nowDateTime());
+                        studentBookingRepository.save(booking);
                     });
 
 ProctoringViolation audit = ProctoringViolation.builder()
@@ -3051,15 +3145,11 @@ session.setSessionTokenIssuedAt(null);
             remaining = durationMinutes - Math.max(0, elapsedMinutes);
         }
         try {
-            AssessmentSlot bookedSlot = slotRepository
-                    .findTopByAssessment_AssessmentIdAndStudent_UserIdAndSlotDateAndStatusIn(
-                            assessment.getAssessmentId(), session.getStudent().getUserId(),
-                            AssessmentSlotTimeUtil.today(),
-                            List.of(AssessmentSlot.SlotStatus.BOOKED, AssessmentSlot.SlotStatus.CONFIRMED))
-                    .orElse(null);
-            if (bookedSlot != null) {
-                LocalTime slotEnd = bookedSlot.getSlotTime().plusMinutes(durationMinutes);
-                long remainingSlotMinutes = Duration.between(AssessmentSlotTimeUtil.now(), slotEnd).toMinutes();
+            StudentBooking hbBooking = studentBookingRepository
+                    .findActiveBooking(session.getStudent().getUserId(), assessment.getAssessmentId())
+                    .stream().findFirst().orElse(null);
+            if (hbBooking != null && hbBooking.getSlot() != null) {
+                long remainingSlotMinutes = Duration.between(AssessmentSlotTimeUtil.nowDateTime(), hbBooking.getSlot().getEndDateTime()).toMinutes();
                 remaining = Math.min(remaining, Math.max(1, remainingSlotMinutes));
             }
         } catch (Exception e) {

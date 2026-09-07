@@ -1,10 +1,11 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useRef, useCallback } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'react-hot-toast';
 import {
   Plus, Search, BookOpen, Users, Pencil, Trash2,
   ChevronRight, RefreshCw, Layers, UserCheck,
+  Upload, X, Image, GraduationCap,
 } from 'lucide-react';
 import PageHeader from '../../components/common/PageHeader';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
@@ -20,6 +21,8 @@ import {
   getCourseLevels,
   getInstructors,
   assignCourseToInstructor,
+  uploadCourseImage,
+  removeCourseImage,
 } from '../../features/admin/adminService';
 
 export default function AdminCourseListPage() {
@@ -61,9 +64,8 @@ export default function AdminCourseListPage() {
 
   const createMutation = useMutation({
     mutationFn: (data) => createCourse(data),
-    onSuccess: () => {
+    onSuccess: (result) => {
       toast.success('Course created');
-      setCourseModal(null);
       queryClient.invalidateQueries({ queryKey: ['admin-courses'] });
     },
     onError: (err) => toast.error(err.response?.data?.message || 'Failed to create course'),
@@ -71,9 +73,8 @@ export default function AdminCourseListPage() {
 
   const updateMutation = useMutation({
     mutationFn: ({ courseId, data }) => updateCourse(courseId, data),
-    onSuccess: () => {
+    onSuccess: (result) => {
       toast.success('Course updated');
-      setCourseModal(null);
       queryClient.invalidateQueries({ queryKey: ['admin-courses'] });
     },
     onError: (err) => toast.error(err.response?.data?.message || 'Failed to update course'),
@@ -167,9 +168,15 @@ export default function AdminCourseListPage() {
                       to={`/admin/courses/${course.courseId}`}
                       className="group flex items-center gap-3 min-w-0"
                     >
-                      <div className="h-10 w-10 rounded-xl bg-indigo-50 flex items-center justify-center shrink-0 group-hover:bg-indigo-100 transition-colors">
-                        <BookOpen className="h-5 w-5 text-indigo-600" />
-                      </div>
+                      {course.thumbnail ? (
+                        <div className="h-10 w-10 rounded-xl overflow-hidden bg-gray-100 shrink-0">
+                          <img src={course.thumbnail} alt="" className="w-full h-full object-cover" />
+                        </div>
+                      ) : (
+                        <div className="h-10 w-10 rounded-xl bg-indigo-50 flex items-center justify-center shrink-0 group-hover:bg-indigo-100 transition-colors">
+                          <BookOpen className="h-5 w-5 text-indigo-600" />
+                        </div>
+                      )}
                       <div className="min-w-0">
                         <p className="text-sm font-semibold text-gray-900 group-hover:text-indigo-600 transition-colors truncate">
                           {course.title}
@@ -269,11 +276,11 @@ export default function AdminCourseListPage() {
         <CourseFormModal
           mode={courseModal.mode}
           course={courseModal.course}
-          onSave={(data) => {
+          onSave={async (data) => {
             if (courseModal.mode === 'create') {
-              createMutation.mutate(data);
+              return await createMutation.mutateAsync(data);
             } else {
-              updateMutation.mutate({ courseId: courseModal.course.courseId, data });
+              return await updateMutation.mutateAsync({ courseId: courseModal.course.courseId, data });
             }
           }}
           onClose={() => setCourseModal(null)}
@@ -314,20 +321,114 @@ export default function AdminCourseListPage() {
 
 // ─── Course Form Modal ─────────────────────────────────────
 
+const ACCEPTED_IMAGE_TYPES = ['image/svg+xml', 'image/png', 'image/jpeg', 'image/gif', 'image/webp'];
+const ACCEPTED_EXTENSIONS = '.svg,.png,.jpg,.jpeg,.gif,.webp';
+const MAX_IMAGE_SIZE = 5 * 1024 * 1024; // 5 MB
+
 function CourseFormModal({ mode, course, onSave, onClose, loading }) {
+  const queryClient = useQueryClient();
   const [form, setForm] = useState({
     title: course?.title || '',
     description: course?.description || '',
     category: course?.category || '',
   });
+  const [thumbnailPreview, setThumbnailPreview] = useState(course?.thumbnail || '');
+  const [pendingFile, setPendingFile] = useState(null);
+  const [dragOver, setDragOver] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [removing, setRemoving] = useState(false);
+  const fileInputRef = useRef(null);
 
-  const handleSubmit = (e) => {
+  const validateFile = useCallback((file) => {
+    if (!ACCEPTED_IMAGE_TYPES.includes(file.type)) {
+      // Fallback: check extension for SVG (browsers may not set MIME correctly)
+      const ext = file.name.split('.').pop().toLowerCase();
+      if (!['svg', 'png', 'jpg', 'jpeg', 'gif', 'webp'].includes(ext)) {
+        toast.error('Unsupported format. Use SVG, PNG, JPEG, GIF, or WebP.');
+        return false;
+      }
+    }
+    if (file.size > MAX_IMAGE_SIZE) {
+      toast.error('Image must be 5 MB or smaller.');
+      return false;
+    }
+    return true;
+  }, []);
+
+  const handleFileSelect = useCallback((file) => {
+    if (!validateFile(file)) return;
+    setPendingFile(file);
+    const reader = new FileReader();
+    reader.onload = (e) => setThumbnailPreview(e.target.result);
+    reader.readAsDataURL(file);
+  }, [validateFile]);
+
+  const handleDrop = useCallback((e) => {
+    e.preventDefault();
+    setDragOver(false);
+    const file = e.dataTransfer.files?.[0];
+    if (file) handleFileSelect(file);
+  }, [handleFileSelect]);
+
+  const handleDragOver = useCallback((e) => {
+    e.preventDefault();
+    setDragOver(true);
+  }, []);
+
+  const handleDragLeave = useCallback(() => {
+    setDragOver(false);
+  }, []);
+
+  const handleRemoveImage = useCallback(async () => {
+    if (!course?.courseId || !course?.thumbnail) {
+      setPendingFile(null);
+      setThumbnailPreview('');
+      return;
+    }
+    setRemoving(true);
+    try {
+      await removeCourseImage(course.courseId);
+      setPendingFile(null);
+      setThumbnailPreview('');
+      toast.success('Image removed');
+      queryClient.invalidateQueries({ queryKey: ['admin-courses'] });
+    } catch {
+      toast.error('Failed to remove image');
+    } finally {
+      setRemoving(false);
+    }
+  }, [course, queryClient]);
+
+  const handleSubmit = async (e) => {
     e.preventDefault();
     if (!form.title.trim()) {
       toast.error('Title is required');
       return;
     }
-    onSave(form);
+
+    try {
+      // Save course data — mutateAsync returns the created/updated course object
+      const result = await onSave(form);
+      const courseId = result?.courseId || course?.courseId;
+
+      // Upload image if one was selected
+      if (pendingFile && courseId) {
+        setUploading(true);
+        try {
+          await uploadCourseImage(courseId, pendingFile);
+          queryClient.invalidateQueries({ queryKey: ['admin-courses'] });
+        } catch {
+          toast.error('Course saved but image upload failed');
+        } finally {
+          setUploading(false);
+        }
+      }
+
+      // Close modal on successful save
+      onClose();
+    } catch {
+      // Error already shown by mutation onError — keep modal open for retry
+    }
   };
 
   return (
@@ -339,7 +440,94 @@ function CourseFormModal({ mode, course, onSave, onClose, loading }) {
       icon={BookOpen}
       size="lg"
     >
-      <form onSubmit={handleSubmit} className="space-y-4">
+      <form onSubmit={handleSubmit} className="space-y-5">
+        {/* Course Image Upload */}
+        <div>
+          <label className="block text-sm font-medium text-gray-700 mb-1.5">
+            Course Image
+          </label>
+          <p className="text-xs text-gray-400 mb-2">
+            Upload a thumbnail for this course. Supported: SVG, PNG, JPEG, GIF, WebP (max 5 MB).
+          </p>
+
+          {thumbnailPreview ? (
+            <div className="relative group">
+              <div className="w-full h-44 rounded-xl border border-gray-200 overflow-hidden bg-gray-50">
+                <img
+                  src={thumbnailPreview}
+                  alt="Course thumbnail preview"
+                  className="w-full h-full object-cover"
+                  onError={(e) => { e.target.style.display = 'none'; }}
+                />
+              </div>
+              <div className="absolute top-2 right-2 flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  className="p-1.5 rounded-lg bg-white/90 text-gray-600 hover:text-indigo-600 hover:bg-white shadow-sm border border-gray-200 transition-all"
+                  title="Change image"
+                >
+                  <Pencil className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={handleRemoveImage}
+                  disabled={removing}
+                  className="p-1.5 rounded-lg bg-white/90 text-gray-600 hover:text-red-600 hover:bg-white shadow-sm border border-gray-200 transition-all disabled:opacity-50"
+                  title="Remove image"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+              {pendingFile && (
+                <p className="text-xs text-indigo-600 mt-1.5 font-medium">
+                  ✓ New image selected — will be uploaded on save
+                </p>
+              )}
+            </div>
+          ) : (
+            <div
+              onDrop={handleDrop}
+              onDragOver={handleDragOver}
+              onDragLeave={handleDragLeave}
+              onClick={() => fileInputRef.current?.click()}
+              className={`
+                w-full h-40 rounded-xl border-2 border-dashed cursor-pointer
+                flex flex-col items-center justify-center gap-2 transition-all
+                ${dragOver
+                  ? 'border-indigo-400 bg-indigo-50/50' 
+                  : 'border-gray-200 bg-gray-50/50 hover:border-indigo-300 hover:bg-indigo-50/30'
+                }
+              `}
+            >
+              <div className="p-2.5 rounded-xl bg-indigo-100/60">
+                <Upload className="h-5 w-5 text-indigo-500" />
+              </div>
+              <div className="text-center">
+                <p className="text-sm font-medium text-gray-600">
+                  Click to upload or drag & drop
+                </p>
+                <p className="text-xs text-gray-400 mt-0.5">
+                  SVG, PNG, JPEG, GIF, or WebP · Max 5 MB
+                </p>
+              </div>
+            </div>
+          )}
+
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept={ACCEPTED_EXTENSIONS}
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              if (file) handleFileSelect(file);
+              e.target.value = '';
+            }}
+            className="hidden"
+          />
+        </div>
+
+        {/* Course Details */}
         <div>
           <label className="block text-sm font-medium text-gray-700 mb-1.5">
             Course Title <span className="text-red-500">*</span>
@@ -373,7 +561,7 @@ function CourseFormModal({ mode, course, onSave, onClose, loading }) {
         </div>
         <div className="flex justify-end gap-3 pt-2">
           <Button type="button" variant="ghost" onClick={onClose}>Cancel</Button>
-          <Button type="submit" loading={loading}>
+          <Button type="submit" loading={loading || uploading}>
             {mode === 'create' ? 'Create Course' : 'Save Changes'}
           </Button>
         </div>

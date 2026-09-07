@@ -5,6 +5,7 @@ import com.miniprojects.learnandassessportal.dto.QuizSubmissionRequest;
 import com.miniprojects.learnandassessportal.model.Question;
 import com.miniprojects.learnandassessportal.model.Quiz;
 import com.miniprojects.learnandassessportal.model.QuizAttempt;
+import com.miniprojects.learnandassessportal.model.QuizAttemptQuestion;
 import com.miniprojects.learnandassessportal.model.User;
 import com.miniprojects.learnandassessportal.repository.UserRepository;
 import com.miniprojects.learnandassessportal.service.QuizService;
@@ -51,6 +52,8 @@ public class QuizController {
             @RequestParam("file") MultipartFile file,
             @RequestParam(value = "title", defaultValue = "Module Quiz") String title,
             @RequestParam(value = "description", defaultValue = "Uploaded Quiz") String description,
+            @RequestParam(value = "questionsPerAttempt", required = false) Integer questionsPerAttempt,
+            @RequestParam(value = "durationMinutes", required = false) Integer durationMinutes,
             @AuthenticationPrincipal UserDetails userDetails) {
         if (userDetails == null) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
@@ -62,6 +65,13 @@ public class QuizController {
             quiz.setTitle(title);
             quiz.setDescription(description);
             quiz.setQuestions(questions);
+            if (questionsPerAttempt != null && questionsPerAttempt > 0) {
+                // Clamp to the pool size so the configured QPA is never larger than the pool.
+                quiz.setQuestionsPerAttempt(Math.min(questionsPerAttempt, questions.size()));
+            }
+            if (durationMinutes != null && durationMinutes > 0) {
+                quiz.setDurationMinutes(durationMinutes);
+            }
 
             Quiz savedQuiz = quizService.saveQuiz(moduleId, quiz, userDetails.getUsername());
 
@@ -173,6 +183,63 @@ public class QuizController {
     }
 
     /**
+     * Start (or resume) a server-authoritative module-quiz attempt for the
+     * current student. Persists a random QPA-aware frozen subset on first open
+     * and returns the SAME attempt + subset on re-entry (refresh / navigation),
+     * so the served questions, timer, and scoring stay consistent.
+     */
+    @GetMapping("/start")
+    public ResponseEntity<?> startQuizAttempt(
+            @PathVariable Integer moduleId,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        if (userDetails == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        }
+        Integer studentId = resolveStudentId(userDetails, null);
+        authorizationPolicyService.assertModuleAccess(moduleId, userDetails.getUsername());
+
+        QuizAttempt attempt = quizService.beginModuleQuizAttempt(moduleId, studentId);
+        if (attempt == null) {
+            return ResponseEntity.ok(Map.of("error", "No quiz questions available for this module."));
+        }
+
+        List<QuizAttemptQuestion> drawn = quizService.getAttemptQuestions(attempt.getAttemptId());
+        List<Map<String, Object>> questionList = new java.util.ArrayList<>();
+        if (drawn != null) {
+            for (QuizAttemptQuestion qaq : drawn) {
+                com.miniprojects.learnandassessportal.model.Question q = qaq.getQuestion();
+                Map<String, Object> qInfo = new java.util.LinkedHashMap<>();
+                qInfo.put("questionId", q.getQuestionId());
+                qInfo.put("questionText", q.getQuestionText());
+                qInfo.put("code", q.getCode());
+                qInfo.put("optionA", q.getOptionA());
+                qInfo.put("optionB", q.getOptionB());
+                qInfo.put("optionC", q.getOptionC());
+                qInfo.put("optionD", q.getOptionD());
+                qInfo.put("answer", qaq.getStudentAnswer());
+                questionList.add(qInfo);
+            }
+        }
+
+        Quiz quiz = attempt.getQuiz();
+        Map<String, Object> result = new java.util.LinkedHashMap<>();
+        result.put("quizId", quiz.getQuizId());
+        result.put("title", quiz.getTitle());
+        result.put("description", quiz.getDescription());
+        result.put("moduleId", moduleId);
+        result.put("attemptId", attempt.getAttemptId());
+        result.put("questions", questionList);
+        result.put("questionsPerAttempt", quiz.getQuestionsPerAttempt());
+        result.put("poolSize", quiz.getQuestions() == null ? 0 : quiz.getQuestions().size());
+        result.put("durationMinutes", quiz.getDurationMinutes());
+        result.put("startedAt", attempt.getStartedAt());
+        result.put("deadlineAt", attempt.getDeadlineAt());
+        result.put("submitted", attempt.getSubmittedAt() != null);
+        result.put("alreadyPassed", quizService.hasStudentPassedModule(studentId, moduleId));
+        return ResponseEntity.ok(result);
+    }
+
+    /**
      * Student submits answers — server evaluates, saves attempt, and returns score.
      */
     @PostMapping("/{quizId}/submit")
@@ -241,6 +308,35 @@ public class QuizController {
         }
         quizService.deleteQuiz(moduleId, quizId, userDetails.getUsername());
         return ResponseEntity.noContent().build();
+    }
+
+    /**
+     * Update an existing quiz's title / description / Questions-Per-Attempt.
+     * Fields are applied selectively (only non-null fields are updated); QPA is
+     * clamped to the pool size server-side.
+     */
+    @PutMapping("/{quizId}")
+    public ResponseEntity<Quiz> updateQuizSettings(
+            @PathVariable Integer moduleId,
+            @PathVariable Long quizId,
+            @RequestBody Map<String, Object> body,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        if (userDetails == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        }
+        Quiz updated = quizService.updateQuizSettings(
+                moduleId,
+                quizId,
+                body.get("title") != null ? body.get("title").toString() : null,
+                body.get("description") != null ? body.get("description").toString() : null,
+                body.get("questionsPerAttempt") != null
+                        ? ((Number) body.get("questionsPerAttempt")).intValue()
+                        : null,
+                body.get("durationMinutes") != null
+                        ? ((Number) body.get("durationMinutes")).intValue()
+                        : null,
+                userDetails.getUsername());
+        return ResponseEntity.ok(updated);
     }
 
     private Integer resolveStudentId(UserDetails userDetails, Integer requestedUserId) {

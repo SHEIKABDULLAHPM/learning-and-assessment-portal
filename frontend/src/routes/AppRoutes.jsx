@@ -11,7 +11,6 @@ const ForgotPasswordPage = lazy(() => import('../pages/Auth/ForgotPasswordPage')
 const ResetPasswordPage = lazy(() => import('../pages/Auth/ResetPasswordPage'));
 const RegisterPage = lazy(() => import('../pages/Auth/RegisterPage'));
 const StudentLayout = lazy(() => import('../features/student/StudentLayout'));
-const StudentDashboard = lazy(() => import('../pages/Student/StudentDashboard'));
 const CourseListPage = lazy(() => import('../pages/Student/CourseListPage'));
 const CoursePlayerPage = lazy(() => import('../pages/Student/CoursePlayerPage'));
 const StudentMyCoursesPage = lazy(() => import('../pages/Student/StudentMyCoursesPage'));
@@ -30,13 +29,12 @@ const EditCoursePage = lazy(() => import('../pages/Instructor/EditCoursePage'));
 const StudentQuizPage = lazy(() => import('../pages/Student/StudentQuizPage'));
 const PracticePage = lazy(() => import('../pages/Student/PracticePage'));
 const PracticeProblemsPage = lazy(() => import('../pages/Instructor/PracticeProblemsPage'));
+const StudentReviewPage = lazy(() => import('../pages/Student/StudentReviewPage'));
 
 // Assessment pages - Student
-const AssessmentSlotsPage = lazy(() => import('../pages/Student/AssessmentSlotsPage'));
 const AssessmentGuidelinesPage = lazy(() => import('../pages/Student/AssessmentGuidelinesPage'));
 const SecureAssessmentPage = lazy(() => import('../pages/Student/SecureAssessmentPage'));
 const AssessmentResultPage = lazy(() => import('../pages/Student/AssessmentResultPage'));
-const MyResultsPage = lazy(() => import('../pages/Student/MyResultsPage'));
 
 // Assessment pages - Instructor
 const ManageAssessmentsPage = lazy(() => import('../pages/Instructor/ManageAssessmentsPage'));
@@ -45,14 +43,17 @@ const AssessmentSettingsPage = lazy(() => import('../pages/Instructor/Assessment
 const AssessmentConfigurationPage = lazy(() => import('../pages/Instructor/AssessmentConfigurationPage'));
 const ExamSecuritySettingsPage = lazy(() => import('../pages/Instructor/ExamSecuritySettingsPage'));
 const ManageAssessmentQuestionsPage = lazy(() => import('../pages/Instructor/ManageAssessmentQuestionsPage'));
-const StudentAllocationsPage = lazy(() => import('../pages/Instructor/StudentAllocationsPage'));
 const AssessmentResultsPage = lazy(() => import('../pages/Instructor/AssessmentResultsPage'));
 const AssessmentReportPage = lazy(() => import('../pages/Instructor/AssessmentReportPage'));
+const BookedStudentsPage = lazy(() => import('../pages/Instructor/BookedStudentsPage'));
 const ReviewSubmissionsPage = lazy(() => import('../pages/Instructor/ReviewSubmissionsPage'));
 
 // Proctoring pages
 const ProctoringSetupPage = lazy(() => import('../pages/Student/ProctoringSetupPage'));
 const InstructorMonitorDashboard = lazy(() => import('../pages/Instructor/InstructorMonitorDashboard'));
+const AssessmentAttendancesPage = lazy(() => import('../pages/Instructor/monitoring/AssessmentAttendancesPage'));
+const ReattemptOverridePage = lazy(() => import('../pages/Instructor/monitoring/ReattemptOverridePage'));
+const ViolationLogsPage = lazy(() => import('../pages/Instructor/monitoring/ViolationLogsPage'));
 
 // Admin pages
 const AdminLayout = lazy(() => import('../features/admin/AdminLayout'));
@@ -67,6 +68,8 @@ const AdminLevelAssessmentPage = lazy(() => import('../pages/Admin/AdminLevelAss
 const EnrollmentManagementPage = lazy(() => import('../pages/Admin/EnrollmentManagementPage'));
 const SystemSettingsPage = lazy(() => import('../pages/Admin/SystemSettingsPage'));
 const AssessmentCategoriesPage = lazy(() => import('../pages/Admin/AssessmentCategoriesPage'));
+const AdminVenuesPage = lazy(() => import('../pages/Admin/AdminVenuesPage'));
+const AdminBookingSlotsPage = lazy(() => import('../pages/Admin/AdminBookingSlotsPage'));
 const ProfilePage = lazy(() => import('../pages/ProfilePage'));
 
 function RouteFallback() {
@@ -106,6 +109,8 @@ export default function AppRoutes() {
             <Route path="courses/:courseId/levels/:levelId/quiz" element={<AdminLevelQuizPage />} />
             <Route path="courses/:courseId/levels/:levelId/assessment" element={<AdminLevelAssessmentPage />} />
             <Route path="assessment-categories" element={<AssessmentCategoriesPage />} />
+            <Route path="booking-slots" element={<AdminBookingSlotsPage />} />
+            <Route path="venues" element={<AdminVenuesPage />} />
             <Route path="enrollments" element={<EnrollmentManagementPage />} />
             <Route path="settings" element={<SystemSettingsPage />} />
             <Route path="profile" element={<ProfilePage />} />
@@ -117,33 +122,29 @@ export default function AppRoutes() {
         {/* Student routes – only STUDENT role */}
         <Route element={<ProtectedRoute allowedRoles="STUDENT" />}>
           <Route path="/student" element={<StudentLayout />}>
-            <Route index element={<Navigate to="dashboard" replace />} />
-            <Route path="dashboard" element={<StudentDashboard />} />
+            <Route index element={<Navigate to="courses" replace />} />
+            <Route path="dashboard" element={<Navigate to="/student/courses" replace />} />
             <Route path="courses" element={<CourseListPage />} />
             <Route path="my-courses" element={<StudentMyCoursesPage />} />
-            <Route path="assessments" element={<AssessmentSlotsPage />} />
-            <Route path="my-results" element={<MyResultsPage />} />
+            <Route path="review" element={<StudentReviewPage />} />
             <Route path="assessment/:assessmentId/result" element={<AssessmentResultPage />} />
             <Route path="profile" element={<ProfilePage />} />
+            {/* Course & level routes — inside layout for sidebar */}
+            <Route path="courses/:courseId" element={<CourseOverviewPage />} />
+            <Route path="courses/:courseId/levels/:levelId" element={<LevelDashboardPage />} />
+            <Route path="courses/:courseId/levels/:levelId/learning" element={<LevelLearningPage />} />
+            <Route path="courses/:courseId/levels/:levelId/quiz" element={<LevelQuizPage />} />
+            <Route path="courses/:courseId/levels/:levelId/assessment" element={<LevelAssessmentPage />} />
+            {/* Assessment sub-pages — inside layout for sidebar */}
+            <Route path="assessment/:assessmentId/guidelines" element={<AssessmentGuidelinesPage />} />
+            <Route path="assessment/:assessmentId/proctoring" element={<ProctoringSetupPage />} />
+            {/* Practice — inside layout so the compact sidebar stays accessible */}
+            <Route path="practice" element={<PracticePage />} />
           </Route>
-          {/* Level-wise routes */}
-          <Route path="/student/courses/:courseId" element={<CourseOverviewPage />} />
-          <Route path="/student/courses/:courseId/levels/:levelId" element={<LevelDashboardPage />} />
-          <Route path="/student/courses/:courseId/levels/:levelId/learning" element={<LevelLearningPage />} />
-          <Route path="/student/courses/:courseId/levels/:levelId/quiz" element={<LevelQuizPage />} />
-          <Route path="/student/courses/:courseId/levels/:levelId/assessment" element={<LevelAssessmentPage />} />
-          {/* CoursePlayerPage uses its own full-screen layout */}
+          {/* Full-screen pages — NO sidebar (intentionally immersive) */}
           <Route path="/student/courses/:courseId/learn" element={<CoursePlayerPage />} />
-          {/* Student Quiz Page – full-screen quiz experience */}
           <Route path="/student/courses/:courseId/modules/:moduleId/quiz" element={<StudentQuizPage />} />
-          {/* Practice – standalone full-screen coding practice */}
-          <Route path="/student/practice" element={<PracticePage />} />
-          {/* Assessment – guidelines page */}
-          <Route path="/student/assessment/:assessmentId/guidelines" element={<AssessmentGuidelinesPage />} />
-          {/* Assessment – secure exam (full-screen) */}
           <Route path="/student/assessment/:assessmentId/exam" element={<SecureAssessmentPage />} />
-          {/* Proctoring – setup page before exam */}
-          <Route path="/student/assessment/:assessmentId/proctoring" element={<ProctoringSetupPage />} />
         </Route>
 
         {/* Instructor routes – INSTRUCTOR role */}
@@ -167,11 +168,14 @@ export default function AppRoutes() {
             <Route path="assessments/:assessmentId/configure" element={<AssessmentConfigurationPage />} />
             <Route path="assessments/:assessmentId/security" element={<ExamSecuritySettingsPage />} />
             <Route path="assessments/:assessmentId/questions" element={<ManageAssessmentQuestionsPage />} />
-            <Route path="assessments/:assessmentId/students" element={<StudentAllocationsPage />} />
+            <Route path="assessments/:assessmentId/students" element={<BookedStudentsPage />} />
             <Route path="assessments/:assessmentId/results" element={<AssessmentResultsPage />} />
             <Route path="assessments/:assessmentId/report/:userId" element={<AssessmentReportPage />} />
             <Route path="assessments/reviews" element={<ReviewSubmissionsPage />} />
             <Route path="monitoring" element={<InstructorMonitorDashboard />} />
+            <Route path="monitoring/attendances" element={<AssessmentAttendancesPage />} />
+            <Route path="monitoring/reattempt" element={<ReattemptOverridePage />} />
+            <Route path="monitoring/logs" element={<ViolationLogsPage />} />
             <Route path="monitoring/:assessmentId" element={<InstructorMonitorDashboard />} />
             <Route path="profile" element={<ProfilePage />} />
           </Route>

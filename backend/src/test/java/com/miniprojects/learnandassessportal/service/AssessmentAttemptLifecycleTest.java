@@ -2,12 +2,15 @@ package com.miniprojects.learnandassessportal.service;
 
 import com.miniprojects.learnandassessportal.model.Assessment;
 import com.miniprojects.learnandassessportal.model.AssessmentAttempt;
-import com.miniprojects.learnandassessportal.model.AssessmentSlot;
+import com.miniprojects.learnandassessportal.model.StudentBooking;
 import com.miniprojects.learnandassessportal.model.User;
 import com.miniprojects.learnandassessportal.repository.AssessmentAttemptRepository;
 import com.miniprojects.learnandassessportal.repository.AssessmentRepository;
 import com.miniprojects.learnandassessportal.repository.AssessmentResultRepository;
-import com.miniprojects.learnandassessportal.repository.AssessmentSlotRepository;
+import com.miniprojects.learnandassessportal.repository.CourseEnrollmentRepository;
+import com.miniprojects.learnandassessportal.repository.CourseLevelRepository;
+import com.miniprojects.learnandassessportal.repository.LevelProgressRepository;
+import com.miniprojects.learnandassessportal.repository.StudentBookingRepository;
 import com.miniprojects.learnandassessportal.repository.UserRepository;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -24,29 +27,24 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-/**
- * Lifecycle coverage for the per-attempt redesign (V035): attempt-limit
- * accounting, the non-destructive ALLOW_REATTEMPT / MARK_INVALID semantics, and
- * fresh-attempt creation at start after a prior attempt was disclaimed.
- */
 @ExtendWith(MockitoExtension.class)
 @MockitoSettings(strictness = Strictness.LENIENT)
 class AssessmentAttemptLifecycleTest {
 
     @Mock private AssessmentAttemptRepository attemptRepository;
     @Mock private AssessmentRepository assessmentRepository;
-    @Mock private AssessmentSlotRepository slotRepository;
+    @Mock private StudentBookingRepository studentBookingRepository;
     @Mock private AssessmentResultRepository resultRepository;
     @Mock private UserRepository userRepository;
+    @Mock private CourseEnrollmentRepository courseEnrollmentRepository;
+    @Mock private CourseLevelRepository courseLevelRepository;
+    @Mock private LevelProgressRepository levelProgressRepository;
 
     @InjectMocks private AssessmentService assessmentService;
-
-    // ─── attemptsUsedForLimit ────────────────────────────────────
 
     @Test
     void attemptsUsedCountsFinishedAttemptsPlusExpiredNoShows() {
@@ -54,8 +52,8 @@ class AssessmentAttemptLifecycleTest {
         Integer testStudentId = 7;
         when(attemptRepository.countByAssessment_AssessmentIdAndStudent_UserIdAndStatus(
                 testAssessmentId, testStudentId, AssessmentAttempt.AttemptStatus.COMPLETED)).thenReturn(2L);
-        when(slotRepository.countByAssessment_AssessmentIdAndStudent_UserIdAndStatus(
-                testAssessmentId, testStudentId, AssessmentSlot.SlotStatus.EXPIRED)).thenReturn(1L);
+        when(studentBookingRepository.countByStudent_UserIdAndAssessment_AssessmentIdAndStatus(
+                testStudentId, testAssessmentId, StudentBooking.BookingStatus.EXPIRED)).thenReturn(1L);
 
         assertEquals(3L, assessmentService.attemptsUsedForLimit(testAssessmentId, testStudentId));
     }
@@ -66,15 +64,11 @@ class AssessmentAttemptLifecycleTest {
         Integer testStudentId = 8;
         when(attemptRepository.countByAssessment_AssessmentIdAndStudent_UserIdAndStatus(
                 testAssessmentId, testStudentId, AssessmentAttempt.AttemptStatus.COMPLETED)).thenReturn(0L);
-        when(slotRepository.countByAssessment_AssessmentIdAndStudent_UserIdAndStatus(
-                testAssessmentId, testStudentId, AssessmentSlot.SlotStatus.EXPIRED)).thenReturn(0L);
+        when(studentBookingRepository.countByStudent_UserIdAndAssessment_AssessmentIdAndStatus(
+                testStudentId, testAssessmentId, StudentBooking.BookingStatus.EXPIRED)).thenReturn(0L);
 
-        // An INVALIDATED/ABANDONED attempt (instructor ALLOW_REATTEMPT override)
-        // must NOT consume the limit — the count is only COMPLETED + EXPIRED.
         assertEquals(0L, assessmentService.attemptsUsedForLimit(testAssessmentId, testStudentId));
     }
-
-    // ─── allowReattemptInvalidation (non-destructive) ─────────────
 
     @Test
     void reattemptOverrideInvalidatesAFinishedAttemptWithoutDeletingIt() {
@@ -117,12 +111,8 @@ class AssessmentAttemptLifecycleTest {
         AssessmentAttempt result = assessmentService.allowReattemptInvalidation(
                 terminated.getAssessment().getAssessmentId(), terminated.getStudent().getUserId());
 
-        // TERMINATED attempts are now converted to INVALIDATED so the student
-        // can rebook — the instructor-approved reattempt reopens the booking gate.
         assertEquals(AssessmentAttempt.AttemptStatus.INVALIDATED, result.getStatus());
     }
-
-    // ─── markAttemptInvalid ───────────────────────────────────────
 
     @Test
     void markAttemptInvalidSetsInvalidatedAndSaves() {
@@ -140,8 +130,6 @@ class AssessmentAttemptLifecycleTest {
         assessmentService.markAttemptInvalid(null);
         verify(attemptRepository, never()).save(any());
     }
-
-    // ─── resolveStartableAttempt ──────────────────────────────────
 
     @Test
     void terminalAttemptIsNotStartable() {
@@ -163,62 +151,6 @@ class AssessmentAttemptLifecycleTest {
 
         assertSame(inProgress, assessmentService.resolveStartableAttempt(
                 inProgress.getAssessment().getAssessmentId(), inProgress.getStudent().getUserId(), null));
-    }
-
-    // ─── bindAttemptAtStart (fresh-attempt creation) ──────────────
-
-    @Test
-    void bindStartCreatesFreshAttemptAfterDisclaimedPriorOnReopenedSlot() {
-        Assessment assessment = assessment(301L);
-        User student = student(5);
-        AssessmentSlot slot = AssessmentSlot.builder()
-                .slotId(41L)
-                .assessment(assessment)
-                .student(student)
-                .status(AssessmentSlot.SlotStatus.BOOKED)
-                .build();
-        AssessmentAttempt prior = attempt(17, AssessmentAttempt.AttemptStatus.INVALIDATED);
-        prior.setSlot(slot);
-
-        // The prior INVALIDATED attempt is the slot's latest → resolve returns null
-        // and createAttemptForBooking chains it as parent.
-        when(attemptRepository.findTopBySlot_SlotIdOrderByAttemptNumberDesc(slot.getSlotId()))
-                .thenReturn(Optional.of(prior));
-        when(attemptRepository.countByAssessment_AssessmentIdAndStudent_UserId(301L, 5)).thenReturn(1L);
-        when(attemptRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
-        when(slotRepository.findById(slot.getSlotId())).thenReturn(Optional.of(slot));
-        when(userRepository.findById(5)).thenReturn(Optional.of(student));
-        when(assessmentRepository.findById(301L)).thenReturn(Optional.of(assessment));
-
-        AssessmentAttempt bound = assessmentService.bindAttemptAtStart(301L, 5, slot.getSlotId(), "dv-test");
-
-        assertNotNull(bound);
-        assertEquals(AssessmentAttempt.AttemptStatus.ELIGIBLE, bound.getStatus());
-        assertEquals(Integer.valueOf(2), bound.getAttemptNumber());
-        assertEquals("dv-test", bound.getDeviceHash());
-        assertSame(prior, bound.getParentAttempt());
-        assertNotNull(bound.getStartedAt());
-    }
-
-    @Test
-    void bindStartRefusesPreStartAttemptOnSweptSlot() {
-        Assessment assessment = assessment(302L);
-        User student = student(6);
-        AssessmentSlot expired = AssessmentSlot.builder()
-                .slotId(42L)
-                .assessment(assessment)
-                .student(student)
-                .status(AssessmentSlot.SlotStatus.EXPIRED)
-                .build();
-        AssessmentAttempt preStart = attempt(18, AssessmentAttempt.AttemptStatus.CREATED);
-        preStart.setSlot(expired);
-
-        when(attemptRepository.findTopBySlot_SlotIdOrderByAttemptNumberDesc(expired.getSlotId()))
-                .thenReturn(Optional.of(preStart));
-
-        // The slot has been swept (EXPIRED no-show): the pre-start attempt can no
-        // longer be bound, even though its status is still CREATED.
-        assertNull(assessmentService.bindAttemptAtStart(302L, 6, expired.getSlotId(), "dv-test"));
     }
 
     // ─── helpers ──────────────────────────────────────────────────

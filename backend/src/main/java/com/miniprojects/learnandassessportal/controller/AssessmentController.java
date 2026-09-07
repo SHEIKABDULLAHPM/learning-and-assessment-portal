@@ -434,80 +434,9 @@ public class AssessmentController {
                 assessmentId, resolvedUserId, userDetails.getUsername()));
     }
 
-    // ─── Slot Booking (Student) ───────────────────────────────────
-
-    @PostMapping("/{assessmentId}/book")
-    public ResponseEntity<AssessmentSlot> bookSlot(
-            @PathVariable Long assessmentId,
-            @RequestParam(required = false) Integer userId,
-            @RequestBody AssessmentSlotRequest request,
-            @AuthenticationPrincipal UserDetails userDetails) {
-        Integer resolvedUserId = resolveStudentId(userDetails, userId);
-        return ResponseEntity.status(HttpStatus.CREATED)
-                .body(assessmentService.bookSlot(assessmentId, resolvedUserId, request));
-    }
-
-    @GetMapping("/{assessmentId}/slot-schedule")
-    public ResponseEntity<List<Map<String, Object>>> getSlotSchedule(@PathVariable Long assessmentId) {
-        return ResponseEntity.ok(assessmentService.getSlotSchedule(assessmentId));
-    }
-
-    @GetMapping("/my-slots")
-    public ResponseEntity<List<AssessmentSlot>> getMySlots(
-            @RequestParam(required = false) Integer userId,
-            @AuthenticationPrincipal UserDetails userDetails) {
-        Integer resolvedUserId = resolveStudentId(userDetails, userId);
-        return ResponseEntity.ok(assessmentService.getStudentSlots(resolvedUserId));
-    }
-
-    @GetMapping("/{assessmentId}/slots")
-    public ResponseEntity<List<AssessmentSlot>> getAssessmentSlots(
-            @PathVariable Long assessmentId,
-            @RequestParam(required = false) String search,
-            @RequestParam(required = false) String status,
-            @RequestParam(required = false) LocalDate slotDate,
-            @AuthenticationPrincipal UserDetails userDetails) {
-        if (userDetails == null) throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
-        return ResponseEntity.ok(assessmentService.getAssessmentSlots(
-                assessmentId, search, status, slotDate, userDetails.getUsername()));
-    }
-
-    @PostMapping("/{assessmentId}/slots")
-    public ResponseEntity<AssessmentSlot> createAssessmentSlot(
-            @PathVariable Long assessmentId,
-            @RequestBody AssessmentSlotRequest request,
-            @AuthenticationPrincipal UserDetails userDetails) {
-        if (userDetails == null) throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
-        return ResponseEntity.status(HttpStatus.CREATED)
-                .body(assessmentService.createSlotBookingByInstructor(assessmentId, request, userDetails.getUsername()));
-    }
-
-    @PutMapping("/slots/{slotId}")
-    public ResponseEntity<AssessmentSlot> updateAssessmentSlot(
-            @PathVariable Long slotId,
-            @RequestBody AssessmentSlotRequest request,
-            @AuthenticationPrincipal UserDetails userDetails) {
-        if (userDetails == null) throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
-        return ResponseEntity.ok(assessmentService.updateAssessmentSlot(slotId, request, userDetails.getUsername()));
-    }
-
-    @DeleteMapping("/slots/{slotId}")
-    public ResponseEntity<?> deleteAssessmentSlot(
-            @PathVariable Long slotId,
-            @AuthenticationPrincipal UserDetails userDetails) {
-        if (userDetails == null) throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
-        assessmentService.deleteAssessmentSlot(slotId, userDetails.getUsername());
-        return ResponseEntity.ok(Map.of("message", "Slot booking deleted successfully"));
-    }
-
-    @DeleteMapping("/{assessmentId}/slots")
-    public ResponseEntity<?> deleteAllAssessmentSlots(
-            @PathVariable Long assessmentId,
-            @AuthenticationPrincipal UserDetails userDetails) {
-        if (userDetails == null) throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
-        int deleted = assessmentService.deleteAllAssessmentSlots(assessmentId, userDetails.getUsername());
-        return ResponseEntity.ok(Map.of("message", "All slot bookings deleted successfully", "deleted", deleted));
-    }
+    // ─── Booking System ───────────────────────────────────────────
+    // Old per-assessment slot booking endpoints moved to the Booking System:
+    // /api/student/bookings (StudentBookingController) and /api/admin/booking-slots.
 
     // ─── Code Execution (Student) ─────────────────────────────────
 
@@ -812,7 +741,7 @@ public class AssessmentController {
                 e.getGrantedAt(),
                 e.getIsLatest(),
                 e.getExtensionScope() != null ? e.getExtensionScope().name() : "INDIVIDUAL",
-                e.getSlot() != null ? e.getSlot().getSlotId() : null);
+                null /* legacy slot removed */);
     }
 
     // ─── Results ──────────────────────────────────────────────────
@@ -871,6 +800,17 @@ public class AssessmentController {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
         }
         return ResponseEntity.ok(assessmentService.getAssessmentResults(assessmentId, userDetails.getUsername()));
+    }
+
+    /** Read-only booked-students view for an assessment (instructor/admin, owner-gated). */
+    @GetMapping("/{assessmentId}/students")
+    public ResponseEntity<Map<String, Object>> getBookedStudents(
+            @PathVariable Long assessmentId,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        if (userDetails == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        }
+        return ResponseEntity.ok(assessmentService.getBookedStudents(assessmentId, userDetails.getUsername()));
     }
 
     /**

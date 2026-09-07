@@ -13,6 +13,12 @@ public interface QuizAttemptRepository extends JpaRepository<QuizAttempt, Long> 
 
     List<QuizAttempt> findByStudent_UserIdAndQuiz_QuizIdOrderByAttemptDateDesc(Integer userId, Long quizId);
 
+    /** Completed (scored) attempts — used to resolve the authoritative latest percentage. */
+    List<QuizAttempt> findByStudent_UserIdAndQuiz_QuizIdAndSubmittedAtIsNotNullOrderByAttemptDateDesc(Integer userId, Long quizId);
+
+    /** In-progress attempt (created on first open, not yet scored) — for re-entry continuity. */
+    List<QuizAttempt> findByStudent_UserIdAndQuiz_QuizIdAndSubmittedAtIsNullOrderByAttemptDateDesc(Integer userId, Long quizId);
+
     List<QuizAttempt> findByStudent_UserIdAndQuiz_Module_ModuleIdOrderByAttemptDateDesc(Integer userId, Integer moduleId);
 
     boolean existsByStudent_UserIdAndQuiz_Module_ModuleIdAndPercentageGreaterThanEqual(Integer userId, Integer moduleId, Double percentage);

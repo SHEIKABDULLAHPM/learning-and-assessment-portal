@@ -3,7 +3,7 @@ import { useParams, Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { BookOpen, Menu, ChevronLeft, ChevronRight, FileText, ArrowLeft } from 'lucide-react';
 import api from '../../lib/axios';
-import { getCompletedLessonsKey, cn } from '../../lib/utils';
+import { getCompletedLessonsKey } from '../../lib/utils';
 import { useAuth } from '../../hooks/useAuth';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
 import ContentRenderer from '../../components/student/ContentRenderer';

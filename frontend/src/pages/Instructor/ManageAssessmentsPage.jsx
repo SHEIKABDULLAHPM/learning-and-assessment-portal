@@ -2,11 +2,11 @@ import { useState, useMemo } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
-  Clock, Users, Trash2, Search, Code2, BookOpen, Settings, FileText, Upload, Shield,
-  Layers, AlertTriangle, RefreshCw, ChevronRight, ChevronDown, Plus, ClipboardCheck,
+  Users, Trash2, Search, Code2, BookOpen, Settings, FileText, Upload, Shield,
+  Layers, AlertTriangle, RefreshCw, ChevronDown, Plus, ClipboardCheck,
 } from 'lucide-react';
 import {
-  getMyAssessments, deleteAssessment, ensureAssessmentForCourse,
+  deleteAssessment,
   ASSESSMENT_STATUS,
 } from '../../features/assessment/assessmentService';
 import { getAssessmentByLevel } from '../../features/instructor/instructorService';
@@ -15,8 +15,6 @@ import LoadingSpinner from '../../components/common/LoadingSpinner';
 import ConfirmDialog from '../../components/common/ConfirmDialog';
 import PageHeader from '../../components/common/PageHeader';
 import Badge from '../../components/ui/Badge';
-import Button from '../../components/ui/Button';
-import { cn } from '../../lib/utils';
 import toast from 'react-hot-toast';
 
 export default function ManageAssessmentsPage() {
@@ -33,12 +31,6 @@ export default function ManageAssessmentsPage() {
       const res = await api.get('/courses/mine');
       return res.data;
     },
-  });
-
-  // Fetch existing assessments
-  const { data: assessments = [], isLoading: loadingAssessments, error: assessmentsError, refetch: refetchAssessments } = useQuery({
-    queryKey: ['instructor-assessments'],
-    queryFn: getMyAssessments,
   });
 
   // Fetch levels for each course to build the course→level hierarchy
@@ -89,7 +81,7 @@ export default function ManageAssessmentsPage() {
   const deleteMutation = useMutation({
     mutationFn: (id) => deleteAssessment(id),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['instructor-assessments'] });
+      queryClient.invalidateQueries({ queryKey: ['instructor-assessment-level-map'] });
       queryClient.invalidateQueries({ queryKey: ['instructor-dashboard-stats'] });
       toast.success('Assessment deleted');
     },
@@ -98,14 +90,6 @@ export default function ManageAssessmentsPage() {
 
   // Build assessments grouped by course and level
   const groupedData = useMemo(() => {
-    // Create assessment lookup by course
-    const assessmentByCourse = {};
-    assessments.forEach((a) => {
-      if (a.course?.courseId) {
-        assessmentByCourse[a.course.courseId] = a;
-      }
-    });
-
     // Build course → level → assessment hierarchy
     const result = [];
     const filteredCourses = courses.filter((c) =>
@@ -114,7 +98,6 @@ export default function ManageAssessmentsPage() {
 
     filteredCourses.forEach((course) => {
       const levels = courseLevelsMap[course.courseId] || [];
-      const assessment = assessmentByCourse[course.courseId];
 
       // Group levels with their assessment info (fetched per-level via getAssessmentByLevel)
       const levelGroups = levels.map((level) => ({
@@ -122,20 +105,14 @@ export default function ManageAssessmentsPage() {
         assessment: levelAssessmentMap[level.levelId] || null,
       }));
 
-      // If an assessment exists but no level references one, show it at course level
-      const hasLevelAssessments = levels.some((l) => levelAssessmentMap[l.levelId]);
-      const courseLevelAssessment = assessment && !hasLevelAssessments ? assessment : null;
-
       result.push({
         course,
-        assessment,
         levels: levelGroups,
-        courseLevelAssessment,
       });
     });
 
     return result;
-  }, [courses, assessments, courseLevelsMap, levelAssessmentMap, search]);
+  }, [courses, courseLevelsMap, levelAssessmentMap, search]);
 
   const toggleCourseExpand = (courseId) => {
     setExpandedCourses((prev) => {
@@ -154,23 +131,12 @@ export default function ManageAssessmentsPage() {
   };
 
   // Navigate to assessment sub-page
-  const handleAction = async (courseId, assessmentId, path) => {
-    let targetAssessmentId = assessmentId;
-    if (!targetAssessmentId) {
-      try {
-        const created = await ensureAssessmentForCourse(courseId);
-        targetAssessmentId = created.assessmentId;
-        queryClient.invalidateQueries({ queryKey: ['instructor-assessments'] });
-      } catch (err) {
-        toast.error(err.response?.data?.message || 'Failed to set up assessment');
-        return;
-      }
-    }
-    navigate(`/instructor/assessments/${targetAssessmentId}/${path}`);
+  const handleAction = (assessmentId, path) => {
+    navigate(`/instructor/assessments/${assessmentId}/${path}`);
   };
 
   // ─── Loading ────────────────────────────────────────────────
-  if (loadingCourses || loadingAssessments) {
+  if (loadingCourses) {
     return (
       <div className="space-y-6 animate-fadeIn">
         <PageHeader
@@ -186,8 +152,8 @@ export default function ManageAssessmentsPage() {
   }
 
   // ─── Error ──────────────────────────────────────────────────
-  if (coursesError || assessmentsError) {
-    const error = coursesError || assessmentsError;
+  if (coursesError) {
+    const error = coursesError;
     return (
       <div className="space-y-6 animate-fadeIn">
         <PageHeader
@@ -197,7 +163,7 @@ export default function ManageAssessmentsPage() {
           title="My Assessments"
           subtitle="Manage assessments for your courses."
         />
-        <div className="text-center py-16 bg-white rounded-2xl border border-red-200">
+        <div className="text-center py-12 bg-white rounded-2xl border border-red-200">
           <div className="mx-auto h-16 w-16 rounded-2xl bg-red-50 flex items-center justify-center mb-4">
             <AlertTriangle className="h-8 w-8 text-red-400" />
           </div>
@@ -206,7 +172,7 @@ export default function ManageAssessmentsPage() {
             {error?.response?.data?.message || 'An unexpected error occurred. Please try again.'}
           </p>
           <button
-            onClick={() => { refetchCourses(); refetchAssessments(); }}
+            onClick={() => refetchCourses()}
             className="mt-4 inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-indigo-600 hover:text-indigo-700 hover:bg-indigo-50 rounded-lg transition-colors"
           >
             <RefreshCw className="h-4 w-4" /> Retry
@@ -248,7 +214,7 @@ export default function ManageAssessmentsPage() {
 
       {/* Course-wise and Level-wise Assessment List */}
       {groupedData.length === 0 ? (
-        <div className="text-center py-16 bg-white rounded-2xl border border-dashed border-gray-300">
+        <div className="text-center py-12 bg-white rounded-2xl border border-dashed border-gray-300">
           <div className="mx-auto h-16 w-16 rounded-2xl bg-indigo-50 flex items-center justify-center mb-4">
             <BookOpen className="h-8 w-8 text-indigo-300" />
           </div>
@@ -264,219 +230,173 @@ export default function ManageAssessmentsPage() {
           </p>
         </div>
       ) : (
-        <div className="space-y-4">
-          {groupedData.map(({ course, assessment, levels, courseLevelAssessment }) => {
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
+          {groupedData.map(({ course, levels }) => {
             const isExpanded = expandedCourses.has(course.courseId);
-            const hasAssessment = !!assessment;
-            const questionCount = assessment?.questions?.length || 0;
+            const visibleLevels = isExpanded ? levels : levels.slice(0, 2);
 
             return (
               <div
                 key={course.courseId}
-                className="bg-white rounded-2xl border border-gray-200 shadow-sm hover:shadow-md transition-all overflow-hidden"
+                className="group bg-white rounded-2xl border border-gray-200 shadow-sm hover:shadow-md transition-all overflow-hidden flex flex-col"
               >
-                {/* Course Header */}
-                <button
-                  onClick={() => toggleCourseExpand(course.courseId)}
-                  className="w-full flex items-center gap-4 p-5 text-left hover:bg-gray-50/50 transition-colors"
+                {/* Course Header — click to open this course at its corresponding level */}
+                <Link
+                  to={`/instructor/courses/${course.courseId}/manage?tab=assessment${levels[0]?.level.levelId ? `&levelId=${levels[0].level.levelId}` : ''}`}
+                  className="block p-5 pb-3 transition-colors hover:bg-indigo-50/40"
+                  title={`Manage ${course.title}`}
                 >
-                  <div className="h-11 w-11 rounded-xl bg-gradient-to-br from-indigo-50 to-violet-100 flex items-center justify-center shrink-0">
-                    <BookOpen className="h-5 w-5 text-indigo-600" />
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center gap-3 flex-wrap">
-                      <h3 className="font-semibold text-gray-900 truncate text-lg">{course.title}</h3>
-                      {hasAssessment ? (
-                        <Badge variant={
-                          assessment.status === 'SCHEDULED' ? 'blue' :
-                          assessment.status === 'COMPLETED' ? 'green' :
-                          assessment.status === 'IN_PROGRESS' ? 'yellow' :
-                          assessment.status === 'DRAFT' ? 'gray' :
-                          assessment.status === 'PUBLISHED' ? 'indigo' : 'gray'
-                        }>
-                          {ASSESSMENT_STATUS[assessment.status]?.label || assessment.status}
-                        </Badge>
-                      ) : (
-                        <span className="px-2.5 py-1 text-xs font-semibold rounded-full bg-gray-50 text-gray-400 border border-gray-200">
-                          No Assessment
-                        </span>
-                      )}
+                  <div className="flex items-start justify-between gap-2 mb-3">
+                    <div className="h-11 w-11 rounded-xl bg-gradient-to-br from-indigo-50 to-violet-100 flex items-center justify-center shrink-0">
+                      <BookOpen className="h-5 w-5 text-indigo-600" />
                     </div>
-                    {course.category && (
-                      <p className="text-xs text-gray-400 mt-1">{course.category}</p>
-                    )}
-                    {assessment && (
-                      <div className="flex flex-wrap items-center gap-3 mt-1.5 text-xs text-gray-500">
-                        <span className="inline-flex items-center gap-1">
-                          <Code2 className="h-3.5 w-3.5 text-gray-400" />
-                          {questionCount} question{questionCount !== 1 ? 's' : ''}
-                        </span>
-                        {assessment.level && (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-100 text-[11px] font-semibold">
-                            <Layers className="h-3 w-3" /> Level {assessment.level.levelNumber} — {assessment.level.title}
-                          </span>
-                        )}
-                        {assessment.durationMinutes && (
-                          <span className="inline-flex items-center gap-1">
-                            <Clock className="h-3.5 w-3.5 text-gray-400" /> {assessment.durationMinutes} min
-                          </span>
-                        )}
-                        <span className="inline-flex items-center gap-1">
-                          <Users className="h-3.5 w-3.5 text-gray-400" />
-                          {assessment.bookedSlots || 0}/{assessment.totalSlots} slots
-                        </span>
-                      </div>
-                    )}
+                    <span className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold rounded-full bg-indigo-50 text-indigo-600 border border-indigo-100">
+                      <Layers className="h-3 w-3" /> {levels.length} level{levels.length !== 1 ? 's' : ''}
+                    </span>
                   </div>
-                  <div className="flex items-center gap-2 shrink-0">
-                    {assessment && (
+                  <h3 className="font-semibold text-gray-900 line-clamp-1 group-hover:text-indigo-600 transition-colors">{course.title}</h3>
+                  {course.category && <p className="text-xs text-gray-400 mt-0.5">{course.category}</p>}
+                  <p className="text-[11px] text-gray-400 mt-2">
+                    Each level manages its own assessment, questions, security, students, and results.
+                  </p>
+                </Link>
+
+                {/* Levels Body */}
+                <div className="px-5 flex-1">
+                  <div className="flex items-center justify-between mb-2">
+                    <span className="text-xs font-semibold text-gray-700 flex items-center gap-1">
+                      <Layers className="h-3.5 w-3.5 text-indigo-500" /> Levels
+                    </span>
+                    {levels.length > 2 && (
                       <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          handleAction(course.courseId, assessment.assessmentId, 'questions');
-                        }}
-                        className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white shadow-sm shadow-indigo-600/25 transition-all hover:-translate-y-0.5"
+                        type="button"
+                        onClick={() => toggleCourseExpand(course.courseId)}
+                        className="text-[11px] font-semibold text-indigo-600 hover:text-indigo-700 uppercase tracking-wide"
                       >
-                        <Upload className="h-3.5 w-3.5" /> Questions
+                        {isExpanded ? 'Collapse' : 'Show all'}
                       </button>
                     )}
-                    <ChevronDown
-                      className={cn(
-                        'h-5 w-5 text-gray-400 transition-transform duration-200',
-                        isExpanded && 'rotate-180'
-                      )}
-                    />
                   </div>
-                </button>
 
-                {/* Expanded Level-wise Content */}
-                {isExpanded && (
-                  <div className="border-t border-gray-100 bg-gray-50/30">
-                    {levels.length > 0 ? (
-                      <div className="divide-y divide-gray-100">
-                        {levels.map(({ level, assessment: levelAssessment }) => (
-                          <div key={level.levelId} className="px-5 py-4">
-                            <div className="flex items-center justify-between mb-2">
-                              <div className="flex items-center gap-2">
-                                <span className="h-7 w-7 rounded-lg bg-indigo-50 flex items-center justify-center text-xs font-bold text-indigo-600">
-                                  {String(level.levelNumber).padStart(2, '0')}
-                                </span>
-                                <h4 className="text-sm font-semibold text-gray-900">
-                                  Level {level.levelNumber} — {level.title}
-                                </h4>
-                                {level.status && (
-                                  <Badge variant={level.status === 'PUBLISHED' ? 'green' : 'gray'}>
-                                    {level.status}
-                                  </Badge>
-                                )}
-                              </div>
+                  {levels.length === 0 ? (
+                    <div className="rounded-xl border border-dashed border-gray-300 p-4 text-center">
+                      <ClipboardCheck className="h-8 w-8 mx-auto text-gray-300 mb-2" />
+                      <p className="text-sm text-gray-500">No levels configured</p>
+                      <Link
+                        to={`/instructor/courses/${course.courseId}`}
+                        className="mt-2 inline-flex items-center gap-1 text-xs font-medium text-indigo-600 hover:text-indigo-700"
+                      >
+                        <Plus className="h-3.5 w-3.5" /> Add Levels
+                      </Link>
+                    </div>
+                  ) : (
+                    <div className="space-y-2">
+                      {visibleLevels.map(({ level, assessment: levelAssessment }) => (
+                        <div key={level.levelId} className="rounded-lg border border-gray-100 bg-slate-50/70 p-2.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span className="h-6 w-6 rounded-md bg-indigo-50 flex items-center justify-center text-[11px] font-bold text-indigo-600 shrink-0">
+                                {String(level.levelNumber || 0).padStart(2, '0')}
+                              </span>
                               <Link
-                                to={`/instructor/courses/${course.courseId}/manage?levelId=${level.levelId}`}
-                                className="inline-flex items-center gap-1 text-xs font-medium text-indigo-600 hover:text-indigo-700"
+                                to={`/instructor/courses/${course.courseId}/manage?tab=assessment&levelId=${level.levelId}`}
+                                className="min-w-0 group/level"
+                                title={`Manage ${level.title} assessment`}
                               >
-                                Manage Content <ChevronRight className="h-3.5 w-3.5" />
+                                <p className="text-xs font-semibold text-gray-800 truncate transition-colors group-hover/level:text-indigo-600">{level.title}</p>
+                                {levelAssessment ? (
+                                  <p className="text-[11px] text-gray-400 truncate transition-colors group-hover/level:text-indigo-500">{levelAssessment.title}</p>
+                                ) : (
+                                  <p className="text-[11px] text-gray-400">No assessment</p>
+                                )}
                               </Link>
                             </div>
-
-                            {levelAssessment ? (
-                              <div className="bg-white rounded-xl border border-gray-200 p-4 mt-2">
-                                <div className="flex items-center justify-between">
-                                  <div className="flex items-center gap-3">
-                                    <div className="h-9 w-9 rounded-lg bg-emerald-50 flex items-center justify-center">
-                                      <ClipboardCheck className="h-4.5 w-4.5 text-emerald-600" />
-                                    </div>
-                                    <div>
-                                      <p className="text-sm font-semibold text-gray-900">{levelAssessment.title}</p>
-                                      <div className="flex items-center gap-2 mt-0.5">
-                                        <Badge variant={
-                                          levelAssessment.status === 'SCHEDULED' ? 'blue' :
-                                          levelAssessment.status === 'COMPLETED' ? 'green' :
-                                          levelAssessment.status === 'DRAFT' ? 'gray' : 'gray'
-                                        } className="text-[10px]">
-                                          {ASSESSMENT_STATUS[levelAssessment.status]?.label || levelAssessment.status}
-                                        </Badge>
-                                        {levelAssessment.category && (
-                                          <Badge variant="blue" className="text-[10px]">{levelAssessment.category.name}</Badge>
-                                        )}
-                                        {levelAssessment.type && (
-                                          <Badge variant="indigo" className="text-[10px]">{levelAssessment.type.name}</Badge>
-                                        )}
-                                      </div>
-                                    </div>
-                                  </div>
-                                  <div className="flex items-center gap-2">
-                                    <span className="text-xs text-gray-500">
-                                      {levelAssessment.questions?.length || 0} questions
-                                    </span>
-                                  </div>
-                                </div>
-
-                                {/* Level Assessment Actions */}
-                                <div className="flex flex-wrap items-center gap-2 mt-3 pt-3 border-t border-gray-100">
-                                  <button
-                                    onClick={() => handleAction(course.courseId, levelAssessment.assessmentId, 'questions')}
-                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-100 transition-colors"
-                                  >
-                                    <Upload className="h-3.5 w-3.5" /> Questions
-                                  </button>
-                                  <button
-                                    onClick={() => handleAction(course.courseId, levelAssessment.assessmentId, 'settings')}
-                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg text-gray-600 bg-gray-100 hover:bg-gray-200 border border-gray-200 transition-colors"
-                                  >
-                                    <Settings className="h-3.5 w-3.5" /> Settings
-                                  </button>
-                                  <button
-                                    onClick={() => handleAction(course.courseId, levelAssessment.assessmentId, 'security')}
-                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-100 transition-colors"
-                                  >
-                                    <Shield className="h-3.5 w-3.5" /> Security
-                                  </button>
-                                  <button
-                                    onClick={() => handleAction(course.courseId, levelAssessment.assessmentId, 'students')}
-                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg text-blue-600 bg-blue-50 hover:bg-blue-100 border border-blue-100 transition-colors"
-                                  >
-                                    <Users className="h-3.5 w-3.5" /> Students
-                                  </button>
-                                  <button
-                                    onClick={() => handleAction(course.courseId, levelAssessment.assessmentId, 'results')}
-                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg text-violet-600 bg-violet-50 hover:bg-violet-100 border border-violet-100 transition-colors"
-                                  >
-                                    <FileText className="h-3.5 w-3.5" /> Results
-                                  </button>
-                                  <button
-                                    onClick={() => setConfirmDeleteId(levelAssessment.assessmentId)}
-                                    className="p-1.5 text-red-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors ml-auto"
-                                    title="Delete assessment"
-                                  >
-                                    <Trash2 className="h-3.5 w-3.5" />
-                                  </button>
-                                </div>
-                              </div>
-                            ) : (
-                              <div className="bg-white rounded-xl border border-dashed border-gray-300 p-4 mt-2 text-center">
-                                <ClipboardCheck className="h-8 w-8 mx-auto text-gray-300 mb-2" />
-                                <p className="text-sm text-gray-500">No assessment configured for this level</p>
-                                <p className="text-xs text-gray-400 mt-0.5">
-                                  Assessment is associated with the course. Select a level in Manage to configure level-specific settings.
-                                </p>
-                              </div>
-                            )}
+                            <Link
+                              to={`/instructor/courses/${course.courseId}/manage?levelId=${level.levelId}`}
+                              className="shrink-0 p-1.5 rounded-lg text-gray-400 hover:text-indigo-600 hover:bg-indigo-50 transition-colors"
+                              title="Manage Content"
+                            >
+                              <Settings className="h-3.5 w-3.5" />
+                            </Link>
                           </div>
-                        ))}
-                      </div>
-                    ) : (
-                      <div className="px-5 py-4 text-center">
-                        <p className="text-sm text-gray-500">No levels configured for this course.</p>
-                        <Link
-                          to={`/instructor/courses/${course.courseId}`}
-                          className="mt-2 inline-flex items-center gap-1 text-xs font-medium text-indigo-600 hover:text-indigo-700"
+                          {levelAssessment && (
+                            <div className="flex flex-wrap items-center gap-1 mt-2 pt-2 border-t border-gray-100">
+                              <Badge variant={
+                                levelAssessment.status === 'SCHEDULED' ? 'blue' :
+                                levelAssessment.status === 'COMPLETED' ? 'green' :
+                                levelAssessment.status === 'DRAFT' ? 'gray' : 'gray'
+                              } className="text-[10px]">
+                                {ASSESSMENT_STATUS[levelAssessment.status]?.label || levelAssessment.status}
+                              </Badge>
+                              {(levelAssessment.category || levelAssessment.sections?.[0]?.category) && (
+                                <Badge variant="blue" className="text-[10px]">{(levelAssessment.category || levelAssessment.sections?.[0]?.category)?.name}</Badge>
+                              )}
+                              {(levelAssessment.type || levelAssessment.sections?.[0]?.type) && (
+                                <Badge variant="indigo" className="text-[10px]">{(levelAssessment.type || levelAssessment.sections?.[0]?.type)?.name}</Badge>
+                              )}
+                              <span className="text-[11px] text-gray-400">
+                                {levelAssessment.questions?.length || 0} Qs
+                              </span>
+                              <div className="flex items-center gap-0.5 ml-auto">
+                                <button
+                                  onClick={() => handleAction(levelAssessment.assessmentId, 'questions')}
+                                  className="p-1.5 rounded-md text-gray-400 hover:text-emerald-600 hover:bg-emerald-50 transition-colors"
+                                  title="Questions"
+                                >
+                                  <Upload className="h-3.5 w-3.5" />
+                                </button>
+                                <button
+                                  onClick={() => handleAction(levelAssessment.assessmentId, 'settings')}
+                                  className="p-1.5 rounded-md text-gray-400 hover:text-gray-600 hover:bg-gray-100 transition-colors"
+                                  title="Settings"
+                                >
+                                  <Settings className="h-3.5 w-3.5" />
+                                </button>
+                                <button
+                                  onClick={() => handleAction(levelAssessment.assessmentId, 'security')}
+                                  className="p-1.5 rounded-md text-gray-400 hover:text-indigo-600 hover:bg-indigo-50 transition-colors"
+                                  title="Security"
+                                >
+                                  <Shield className="h-3.5 w-3.5" />
+                                </button>
+                                <button
+                                  onClick={() => handleAction(levelAssessment.assessmentId, 'students')}
+                                  className="p-1.5 rounded-md text-gray-400 hover:text-blue-600 hover:bg-blue-50 transition-colors"
+                                  title="Students"
+                                >
+                                  <Users className="h-3.5 w-3.5" />
+                                </button>
+                                <button
+                                  onClick={() => handleAction(levelAssessment.assessmentId, 'results')}
+                                  className="p-1.5 rounded-md text-gray-400 hover:text-violet-600 hover:bg-violet-50 transition-colors"
+                                  title="Results"
+                                >
+                                  <FileText className="h-3.5 w-3.5" />
+                                </button>
+                                <button
+                                  onClick={() => setConfirmDeleteId(levelAssessment.assessmentId)}
+                                  className="p-1.5 rounded-md text-gray-400 hover:text-red-600 hover:bg-red-50 transition-colors"
+                                  title="Delete assessment"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                      {!isExpanded && levels.length > 2 && (
+                        <button
+                          type="button"
+                          onClick={() => toggleCourseExpand(course.courseId)}
+                          className="w-full text-xs font-medium text-indigo-600 hover:bg-indigo-50 rounded-lg py-1.5 transition-colors"
                         >
-                          <Plus className="h-3.5 w-3.5" /> Add Levels
-                        </Link>
-                      </div>
-                    )}
-                  </div>
-                )}
+                          +{levels.length - 2} more level{levels.length - 2 !== 1 ? 's' : ''}
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
               </div>
             );
           })}
@@ -499,5 +419,3 @@ export default function ManageAssessmentsPage() {
     </div>
   );
 }
-
-

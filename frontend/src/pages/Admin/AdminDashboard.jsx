@@ -1,4 +1,3 @@
-import { useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { Users, BookOpen, ShieldCheck, GraduationCap, ArrowRight, LayoutDashboard, Layers } from 'lucide-react';
@@ -14,6 +13,11 @@ export default function AdminDashboard() {
   });
 
   if (isLoading) return <LoadingSpinner message="Loading dashboard..." className="h-64" />;
+  if (!stats) return (
+    <div className="flex flex-col items-center justify-center py-20 text-center">
+      <p className="text-sm font-medium text-gray-500">Failed to load dashboard data.</p>
+    </div>
+  );
 
   const statCards = [
     { label: 'Total Users', value: stats?.totalUsers ?? '—', icon: Users, color: 'bg-indigo-500' },

@@ -36,7 +36,7 @@ export default function InstructorDashboard() {
       icon: Users,
       colorSoft: 'bg-blue-50 text-blue-600',
       accent: 'from-blue-500 to-cyan-500',
-      footer: <span className="text-xs text-gray-500">across your courses</span>,
+      footer: <span className="text-xs text-gray-500">{instructorStats?.totalEnrollments ?? '—'} enrollments across your courses</span>,
     },
     {
       label: 'Assessments',

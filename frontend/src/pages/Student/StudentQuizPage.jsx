@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useRef } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Loader2, AlertCircle, ArrowLeft } from 'lucide-react';
@@ -21,9 +21,9 @@ export default function StudentQuizPage() {
   const [submitting, setSubmitting] = useState(false);
   const [result, setResult] = useState(null);
   const [quizStarted, setQuizStarted] = useState(false);
-  const [timeElapsed, setTimeElapsed] = useState(0);
-  const timerRef = useRef(null);
   const [currentQuestionIndex, setCurrentQuestionIndex] = useState(0);
+  const [timeExpiredNotice, setTimeExpiredNotice] = useState(false);
+  const startedRef = useRef(false);
 
   // Fetch previous attempts for this module
   const { data: previousAttempts = [], refetch: refetchAttempts } = useQuery({
@@ -54,13 +54,11 @@ export default function StudentQuizPage() {
   });
   const alreadyPassed = passStatus?.passed ?? false;
 
-  // Fetch a randomized quiz from the question pool
+  // Server-authoritative attempt: persisted QPA-aware frozen subset + timer.
   const { data: quiz, isLoading, isError, refetch } = useQuery({
-    queryKey: ['student-quiz-random', moduleId],
+    queryKey: ['student-quiz-start', moduleId],
     queryFn: async () => {
-      const res = await api.get(`/modules/${moduleId}/quizzes/random`, {
-        params: { numQuestions: 10 },
-      });
+      const res = await api.get(`/modules/${moduleId}/quizzes/start`);
       if (res.data?.error) return null;
       return res.data;
     },
@@ -70,17 +68,15 @@ export default function StudentQuizPage() {
 
   const questions = quiz?.questions || [];
   const hasQuiz = questions.length > 0;
-
-  useEffect(() => () => clearInterval(timerRef.current), []);
+  const attemptId = quiz?.attemptId;
 
   const startQuiz = () => {
     setQuizStarted(true);
     setSelectedAnswers({});
     setSubmitted(false);
     setResult(null);
-    setTimeElapsed(0);
     setCurrentQuestionIndex(0);
-    timerRef.current = setInterval(() => setTimeElapsed((t) => t + 1), 1000);
+    startedRef.current = true;
   };
 
   const handleSelect = (questionId, option) => {
@@ -94,14 +90,12 @@ export default function StudentQuizPage() {
       toast.error('Please answer at least one question before submitting.');
       return;
     }
-    clearInterval(timerRef.current);
     setSubmitting(true);
 
     try {
-      // Transform option keys to full answer text for each question.
-      // Send all served questions: answered ones with text, unanswered with empty string.
-      // This ensures the backend knows the total question count and can distinguish
-      // attempted vs unattempted questions via text-based comparison.
+      // Transform option keys to full answer text for each served question.
+      // Unanswered served questions are sent as empty strings so the backend
+      // distinguishes attempted vs unattempted (scoped to the frozen subset).
       const textAnswers = {};
       for (const q of questions) {
         const optKey = selectedAnswers[q.questionId];
@@ -113,14 +107,14 @@ export default function StudentQuizPage() {
         {
           answers: textAnswers,
           userId: userId ? parseInt(userId) : null,
+          attemptId,
         }
       );
 
+      if (data?.timeExpired) setTimeExpiredNotice(true);
       setResult(data);
       setSubmitted(true);
       refetchAttempts();
-      // Re-check pass status so UI updates if this attempt was a pass
-      // (queryClient will refetch on next render)
       await queryClient.invalidateQueries({ queryKey: ['quiz-pass-status', moduleId, userId] });
       await queryClient.invalidateQueries({ queryKey: ['course-module-attempts', courseId, userId] });
       await queryClient.invalidateQueries({ queryKey: ['assessment-unlock'] });
@@ -133,6 +127,12 @@ export default function StudentQuizPage() {
     } catch (error) {
       console.error('Quiz submission error:', error);
       const msg = error?.response?.data?.message || 'Failed to submit quiz. Please try again.';
+      if (msg.includes('already passed')) {
+        setSubmitted(true);
+        setResult({ percentage: 100, passed: true });
+        toast.success('You have already passed this quiz.');
+        return;
+      }
       toast.error(msg);
     } finally {
       setSubmitting(false);
@@ -143,9 +143,9 @@ export default function StudentQuizPage() {
     setSelectedAnswers({});
     setSubmitted(false);
     setResult(null);
-    setTimeElapsed(0);
     setCurrentQuestionIndex(0);
-    timerRef.current = setInterval(() => setTimeElapsed((t) => t + 1), 1000);
+    setTimeExpiredNotice(false);
+    startedRef.current = false;
     refetch();
   };
 
@@ -189,7 +189,11 @@ export default function StudentQuizPage() {
     return (
       <QuizIntro
         courseId={courseId}
-        quiz={quiz}
+        quiz={{
+          ...quiz,
+          questions,
+          durationMinutes: quiz.durationMinutes,
+        }}
         previousAttempts={previousAttempts}
         onStart={startQuiz}
         alreadyPassed={alreadyPassed}
@@ -205,9 +209,11 @@ export default function StudentQuizPage() {
         questions={questions}
         result={result}
         previousAttempts={previousAttempts}
-        timeElapsed={timeElapsed}
+        timeElapsed={0}
         onRetry={handleRetry}
         alreadyPassed={alreadyPassed || result?.passed}
+        timeExpired={timeExpiredNotice}
+        durationMinutes={quiz.durationMinutes}
       />
     );
   }
@@ -216,12 +222,13 @@ export default function StudentQuizPage() {
   return (
     <QuizInProgress
       courseId={courseId}
-      quiz={quiz}
+      quiz={{ ...quiz, questions }}
       selectedAnswers={selectedAnswers}
       onSelect={handleSelect}
       onSubmit={handleSubmit}
       submitting={submitting}
-      timeElapsed={timeElapsed}
+      deadlineAt={quiz.deadlineAt}
+      onTimeExpire={() => handleSubmit()}
       currentQuestionIndex={currentQuestionIndex}
       setCurrentQuestionIndex={setCurrentQuestionIndex}
     />

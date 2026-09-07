@@ -33,6 +33,10 @@ public class UploadAccessFilter extends OncePerRequestFilter {
             "^/uploads/avatars/avatar_(\\d+)_[^/]+\\.(png|jpe?g|gif|webp)$",
             Pattern.CASE_INSENSITIVE);
 
+    private static final Pattern COURSE_IMAGE_PATH = Pattern.compile(
+            "^/uploads/courses/course_(\\d+)_[^/]+\\.(png|jpe?g|gif|webp|svg)$",
+            Pattern.CASE_INSENSITIVE);
+
     public UploadAccessFilter() {
     }
 
@@ -63,12 +67,21 @@ public class UploadAccessFilter extends OncePerRequestFilter {
             return;
         }
         String role = String.valueOf(roleObj);
+        String uri = request.getRequestURI();
+
+        // Course images are public to all authenticated users (students browse
+        // courses, instructors manage them, admins oversee everything).
+        if (COURSE_IMAGE_PATH.matcher(uri).matches()) {
+            filterChain.doFilter(request, response);
+            return;
+        }
+
         // Instructors and admins need to view any student's avatar.
         if ("INSTRUCTOR".equals(role) || "ADMIN".equals(role)) {
             filterChain.doFilter(request, response);
             return;
         }
-        Matcher matcher = AVATAR_PATH.matcher(request.getRequestURI());
+        Matcher matcher = AVATAR_PATH.matcher(uri);
         if (matcher.matches() && matcher.group(1).equals(String.valueOf(userIdObj))) {
             filterChain.doFilter(request, response);
             return;

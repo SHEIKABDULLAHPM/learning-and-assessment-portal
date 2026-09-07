@@ -28,7 +28,7 @@ export default function ProtectedRoute({ allowedRoles, children }) {
       ? '/admin/dashboard'
       : user.role === 'INSTRUCTOR'
         ? '/instructor/dashboard'
-        : '/student/dashboard';
+        : '/student/courses';
     return <Navigate to={home} replace />;
   }
 

@@ -30,13 +30,15 @@ export default function AssessmentConfigurationPage() {
     enabled: !!assessmentId,
   });
 
-  const typeName = (assessment?.type?.name || '').toLowerCase();
+  // Derive type from assessment-level or first section
+  const effectiveType = assessment?.type || assessment?.sections?.[0]?.type;
+  const typeName = (effectiveType?.name || '').toLowerCase();
   const isNonCodingType =
     /mcq|multiple\s*choice|objective|quiz|fill/i.test(typeName);
 
   // Compilers the Admin permitted for this type (blank = all permitted).
-  const typePermittedCompilers = assessment?.type?.allowedCompilers
-    ? assessment.type.allowedCompilers
+  const typePermittedCompilers = effectiveType?.allowedCompilers
+    ? effectiveType.allowedCompilers
         .split(',')
         .map((s) => s.trim())
         .filter(Boolean)
@@ -102,7 +104,7 @@ export default function AssessmentConfigurationPage() {
 
   if (error || !assessment) {
     return (
-      <div className="text-center py-16 text-gray-500">
+      <div className="text-center py-12 text-gray-500">
         <p className="font-medium">Assessment not found</p>
         <button
           onClick={() => navigate('/instructor/assessments')}
@@ -115,7 +117,7 @@ export default function AssessmentConfigurationPage() {
   }
 
   return (
-    <div className="space-y-6 animate-fadeIn max-w-3xl">
+    <div className="space-y-5 animate-fadeIn">
       <PageHeader
         variant="hero"
         eyebrow="Assessment Configuration"
@@ -124,8 +126,9 @@ export default function AssessmentConfigurationPage() {
         subtitle="Configure how students experience this assessment."
       />
 
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-5 items-start">
       {/* ─── Admin-assigned category & subtype (read-only) ─────────── */}
-      <section className="bg-white rounded-2xl border border-gray-200 shadow-sm p-5">
+      <section className="bg-white rounded-2xl border border-gray-200 shadow-sm p-5 h-full">
         <div className="flex items-center gap-2 mb-1">
           <ShieldCheck className="h-4 w-4 text-indigo-500" />
           <h2 className="text-sm font-bold text-gray-800">
@@ -136,32 +139,33 @@ export default function AssessmentConfigurationPage() {
           Assigned by the Administrator for this assessment.
         </p>
         <div className="flex flex-wrap items-center gap-3">
-          {assessment.category ? (
+          {(assessment.category || assessment.sections?.[0]?.category) ? (
             <span className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-blue-50 text-blue-700 rounded-full border border-blue-100">
-              <Layers className="h-3.5 w-3.5" /> {assessment.category.name}
+              <Layers className="h-3.5 w-3.5" /> {(assessment.category || assessment.sections?.[0]?.category)?.name}
             </span>
           ) : (
-            <span className="text-sm text-gray-400">No category assigned</span>
+            <span className="text-sm text-gray-400">No category assigned — configure in sections</span>
           )}
-          {assessment.type ? (
+          {(assessment.type || assessment.sections?.[0]?.type) ? (
             <span className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-indigo-50 text-indigo-700 rounded-full border border-indigo-100">
-              <GitBranch className="h-3.5 w-3.5" /> {assessment.type.name}
+              <GitBranch className="h-3.5 w-3.5" /> {(assessment.type || assessment.sections?.[0]?.type)?.name}
             </span>
           ) : (
-            <span className="text-sm text-gray-400">No subtype assigned</span>
+            <span className="text-sm text-gray-400">No subtype assigned — configure in sections</span>
           )}
         </div>
       </section>
 
+      <div className="lg:col-span-2">
       {/* ─── Compiler configuration ────────────────────────────────── */}
       {isNonCodingType ? (
-        <section className="bg-white rounded-2xl border border-gray-200 shadow-sm p-5">
+        <section className="bg-white rounded-2xl border border-gray-200 shadow-sm p-5 h-full">
           <div className="flex items-start gap-3">
             <Info className="h-5 w-5 text-sky-500 mt-0.5 shrink-0" />
             <div>
               <h2 className="text-sm font-bold text-gray-800">Compiler Configuration</h2>
               <p className="text-xs text-gray-500 mt-1 leading-relaxed">
-                This assessment uses the <span className="font-semibold">{assessment.type?.name}</span>{' '}
+                This assessment uses the <span className="font-semibold">{(assessment.type || assessment.sections?.[0]?.type)?.name}</span>{' '}
                 format and does not require compiler selection. Students answer
                 directly in the assessment interface.
               </p>
@@ -292,6 +296,8 @@ export default function AssessmentConfigurationPage() {
           </div>
         </section>
       )}
+      </div>
+      </div>
     </div>
   );
 }

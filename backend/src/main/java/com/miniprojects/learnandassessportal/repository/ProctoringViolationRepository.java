@@ -12,6 +12,10 @@ public interface ProctoringViolationRepository extends JpaRepository<ProctoringV
 
     List<ProctoringViolation> findBySession_Assessment_AssessmentIdOrderByDetectedAtDesc(Long assessmentId);
 
+    List<ProctoringViolation> findAllByOrderByDetectedAtDesc();
+
+    List<ProctoringViolation> findBySession_Assessment_Instructor_EmailOrderByDetectedAtDesc(String email);
+
     List<ProctoringViolation> findBySession_SessionIdInOrderByDetectedAtDesc(List<String> sessionIds);
 
     long deleteByDetectedAtBefore(LocalDateTime cutoff);

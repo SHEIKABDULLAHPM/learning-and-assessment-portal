@@ -1,0 +1,8 @@
+# Docker Compose override to PAUSE the AI proctoring engine.
+# Usage: docker compose -f docker-compose.yml -f docker-compose.noai.yml up -d --build
+# The ai-proctoring-engine service is put behind the "ai-off" profile so it is
+# never started by default. Everything else (mysql, backend, frontend, judge0)
+# runs normally with non-AI proctoring.
+services:
+  ai-proctoring-engine:
+    profiles: ["ai-off"]

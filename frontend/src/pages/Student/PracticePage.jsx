@@ -1,7 +1,6 @@
 import { useState, useCallback, useEffect } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Code2, Menu, ArrowLeft, LayoutGrid } from 'lucide-react';
-import { Link } from 'react-router-dom';
+import { Code2, Menu, LayoutGrid } from 'lucide-react';
 import { getPracticeProblems, submitPracticeSolution } from '../../features/coding/practice';
 import { POPULAR_LANGUAGES } from '../../features/coding/codeService';
 import { useCodeExecution } from '../../hooks/useCodeExecution';
@@ -83,13 +82,13 @@ export default function PracticePage() {
   };
 
   if (isLoading) {
-    return <LoadingSpinner message="Loading practice problems..." className="h-dvh bg-slate-50" icon={Code2} />;
+    return <LoadingSpinner message="Loading practice problems..." className="h-[calc(100dvh-9rem)] bg-slate-50 rounded-2xl" icon={Code2} />;
   }
 
   const activeIndex = problems.findIndex((p) => p.problemId === activeProblem?.problemId);
 
   return (
-    <div className="flex h-dvh bg-white overflow-hidden">
+    <div className="relative flex h-[calc(100dvh-9rem)] min-h-[480px] bg-white rounded-2xl border border-gray-200 overflow-hidden shadow-sm">
       {/* Problem Sidebar */}
       <ProblemSidebar
         problems={problems}
@@ -106,18 +105,11 @@ export default function PracticePage() {
           <div className="flex items-center gap-2 min-w-0">
             <button
               onClick={() => setSidebarOpen(!sidebarOpen)}
-              className="p-2 rounded-lg hover:bg-gray-100 text-gray-500 lg:hidden -ml-1"
+              className="p-2 rounded-lg hover:bg-gray-100 text-gray-500 md:hidden -ml-1"
               aria-label="Toggle problem list"
             >
               <Menu className="h-4 w-4" />
             </button>
-            <Link
-              to="/student/dashboard"
-              className="hidden sm:inline-flex items-center text-sm font-medium text-gray-500 hover:text-indigo-600 transition-colors"
-            >
-              <ArrowLeft className="h-4 w-4 mr-1.5" /> Dashboard
-            </Link>
-            <div className="hidden sm:block h-5 w-px bg-gray-200" />
             <div className="min-w-0">
               {activeProblem && (
                 <span className="block text-[10px] font-semibold text-indigo-600 uppercase tracking-wide leading-none">

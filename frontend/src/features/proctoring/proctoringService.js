@@ -246,10 +246,20 @@ export const getAssessmentLogs = async (assessmentId) => {
   return response.data;
 };
 
+export const getAllAssessmentLogs = async () => {
+  const response = await api.get('/proctoring/assessments/all/logs');
+  return response.data;
+};
+
 export const getAssessmentSummary = async (assessmentId) => {
   const response = await api.get(
     `/proctoring/assessments/${assessmentId}/summary`,
   );
+  return response.data;
+};
+
+export const getAllAssessmentSummary = async () => {
+  const response = await api.get('/proctoring/assessments/all/summary');
   return response.data;
 };
 

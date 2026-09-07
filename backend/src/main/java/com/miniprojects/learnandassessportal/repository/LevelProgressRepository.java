@@ -15,6 +15,9 @@ public interface LevelProgressRepository extends JpaRepository<LevelProgress, Lo
 
     List<LevelProgress> findByCourse_CourseId(Integer courseId);
 
+    /** All students' progress for a specific level (admin enrollment view). */
+    List<LevelProgress> findByLevel_LevelIdOrderByStudent_FullNameAsc(Long levelId);
+
     boolean existsByLevel_LevelIdAndStudent_UserId(Long levelId, Integer userId);
 
     void deleteByCourse_CourseId(Integer courseId);

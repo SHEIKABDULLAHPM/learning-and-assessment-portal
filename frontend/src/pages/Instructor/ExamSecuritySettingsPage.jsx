@@ -390,7 +390,7 @@ export default function ExamSecuritySettingsPage() {
   }
 
   return (
-    <div className="mx-auto max-w-5xl space-y-6">
+    <div className="space-y-5">
       <PageHeader
         title="Proctored Exam Setup"
         backTo="/instructor/assessments"
@@ -477,7 +477,8 @@ export default function ExamSecuritySettingsPage() {
         </button>
       </div>
 
-      <form onSubmit={submit} className="space-y-4">
+      <form onSubmit={submit}>
+        <div className="grid grid-cols-1 xl:grid-cols-2 gap-5">
         {/* ── AI-PROCTORED SECTION ── */}
         {isAi && AI_FIELD_GROUPS.map((group) => (
           <SectionCard key={group.label} icon={group.icon} color={group.color} label={group.label} desc={group.desc}>
@@ -507,7 +508,7 @@ export default function ExamSecuritySettingsPage() {
             </div>
             <div className="border-t border-gray-100 pt-3">
               <h4 className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-3">Limits & Thresholds</h4>
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
                 <NumericField label="Tab Switch Limit" hint="Max allowed tab switches before action" value={form.tabSwitchLimit} min={1} onChange={(v) => updateField('tabSwitchLimit', v)} disabled={!isEditable} icon={SwitchIcon} />
               </div>
             </div>
@@ -516,7 +517,7 @@ export default function ExamSecuritySettingsPage() {
 
         {/* ── SESSION & NETWORK ── */}
         <SectionCard icon={Wifi} color="indigo" label="Session & Network" desc="Connection and device session policies">
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
             {renderToggleField('singleDeviceLogin', 'Single Device Login', 'Allow only one active session per student')}
             {renderToggleField('disconnectAutoSubmit', 'Auto-Submit on Disconnect', 'Terminate and submit if offline beyond timeout')}
             <NumericField label="Heartbeat Timeout" hint="Seconds without heartbeat before considered disconnected" value={form.heartbeatTimeoutSeconds} min={5} onChange={(v) => updateField('heartbeatTimeoutSeconds', v)} disabled={!isEditable} icon={Clock} />
@@ -535,7 +536,7 @@ export default function ExamSecuritySettingsPage() {
 
         {/* ── VIOLATION RULES ── */}
         <SectionCard icon={AlertTriangle} color="amber" label="Violation Rules" desc="Thresholds for warnings and auto-termination">
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
             <NumericField label="Warning Threshold" hint="Number of warnings before escalation" value={form.warningThreshold} min={1} onChange={(v) => updateField('warningThreshold', v)} disabled={!isEditable} icon={AlertTriangle} />
             <NumericField label="Max Violation Limit" hint="Auto-terminate after this many violations" value={form.maxViolationLimit} min={1} onChange={(v) => updateField('maxViolationLimit', v)} disabled={!isEditable} icon={Gavel} />
             {renderToggleField('autoTerminate', 'Auto-Terminate', 'Automatically terminate session on threshold breach')}
@@ -543,7 +544,7 @@ export default function ExamSecuritySettingsPage() {
         </SectionCard>
 
         {/* ── ACTIONS ── */}
-        <div className="rounded-xl border border-gray-200 bg-white p-5 shadow-sm">
+        <div className="xl:col-span-2 rounded-xl border border-gray-200 bg-white p-5 shadow-sm">
           <h3 className="text-sm font-semibold text-gray-900 mb-4 flex items-center gap-2">
             <Sliders className="h-4 w-4 text-gray-400" /> Actions
           </h3>
@@ -567,6 +568,7 @@ export default function ExamSecuritySettingsPage() {
           {previewSummary && (
             <pre className="mt-4 max-h-80 overflow-auto rounded-lg bg-gray-900 p-4 text-xs text-green-200 font-mono">{previewSummary}</pre>
           )}
+        </div>
         </div>
       </form>
 

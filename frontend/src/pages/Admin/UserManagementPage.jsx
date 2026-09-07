@@ -1,5 +1,7 @@
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import axios from '../../lib/axios';
+import { formatISTDateTime } from '../../lib/utils';
 import { toast } from 'react-hot-toast';
 import { Users, Mail, RefreshCw, Plus, Eye, Pencil, Trash2, ToggleRight, ToggleLeft, UserPlus } from 'lucide-react';
 import PageHeader from '../../components/common/PageHeader';
@@ -8,90 +10,84 @@ import Modal from '../../components/ui/Modal';
 import Button from '../../components/ui/Button';
 
 const ROLES = ['STUDENT', 'INSTRUCTOR', 'ADMIN'];
-const STATUSES = ['ACTIVE', 'INACTIVE'];
+const fetchUsers = async () => {
+  const res = await axios.get('/admin/users', { params: { size: 1000 } });
+  return res.data.content || res.data;
+};
 
 export default function UserManagementPage() {
-  const [users, setUsers] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const queryClient = useQueryClient();
   const [modal, setModal] = useState(null); // null | { mode: 'create'|'view'|'edit', user? }
   const [confirmDialog, setConfirmDialog] = useState(null); // { action, title, message, userId?, role? }
 
-  useEffect(() => { fetchUsers(); }, []);
+  const { data: users = [], isLoading: loading } = useQuery({
+    queryKey: ['admin-users'],
+    queryFn: fetchUsers,
+  });
 
-  const fetchUsers = async () => {
-    try {
-      setLoading(true);
-      const res = await axios.get('/admin/users', { params: { size: 1000 } });
-      setUsers(res.data.content || res.data);
-    } catch {
-      toast.error('Failed to load users');
-    } finally {
-      setLoading(false);
-    }
+  const invalidateUsers = () => {
+    queryClient.invalidateQueries({ queryKey: ['admin-users'] });
+    queryClient.invalidateQueries({ queryKey: ['admin-instructors'] });
+    queryClient.invalidateQueries({ queryKey: ['admin-dashboard-stats'] });
   };
 
   // ─── Create ──────────────────────────────────────────────
 
-  const handleCreate = async (form) => {
-    try {
-      await axios.post('/admin/users', form);
+  const createMutation = useMutation({
+    mutationFn: (form) => axios.post('/admin/users', form),
+    onSuccess: () => {
       toast.success('User created');
       setModal(null);
-      fetchUsers();
-    } catch (err) {
-      toast.error(err.response?.data?.message || 'Failed to create user');
-    }
-  };
+      invalidateUsers();
+    },
+    onError: (err) => toast.error(err.response?.data?.message || 'Failed to create user'),
+  });
 
   // ─── Update ──────────────────────────────────────────────
 
-  const handleUpdate = async (userId, data) => {
-    try {
-      await axios.put(`/admin/users/${userId}`, data);
+  const updateMutation = useMutation({
+    mutationFn: ({ userId, data }) => axios.put(`/admin/users/${userId}`, data),
+    onSuccess: () => {
       toast.success('User updated');
       setModal(null);
-      fetchUsers();
-    } catch (err) {
-      toast.error(err.response?.data?.message || 'Failed to update user');
-    }
-  };
+      invalidateUsers();
+    },
+    onError: (err) => toast.error(err.response?.data?.message || 'Failed to update user'),
+  });
 
   // ─── Delete ──────────────────────────────────────────────
 
-  const handleDelete = async (userId) => {
-    try {
-      await axios.delete(`/admin/users/${userId}`);
+  const deleteMutation = useMutation({
+    mutationFn: (userId) => axios.delete(`/admin/users/${userId}`),
+    onSuccess: () => {
       toast.success('User deleted');
-      fetchUsers();
-    } catch {
-      toast.error('Failed to delete user');
-    }
-  };
+      invalidateUsers();
+    },
+    onError: () => toast.error('Failed to delete user'),
+  });
 
   // ─── Toggle Status ───────────────────────────────────────
 
-  const toggleStatus = async (user) => {
-    const newStatus = user.accountStatus === 'ACTIVE' ? 'INACTIVE' : 'ACTIVE';
-    try {
-      await axios.put(`/admin/users/${user.userId}`, { accountStatus: newStatus });
-      toast.success(`${user.fullName} ${newStatus === 'ACTIVE' ? 'activated' : 'deactivated'}`);
-      fetchUsers();
-    } catch {
-      toast.error('Failed to update status');
-    }
-  };
+  const statusMutation = useMutation({
+    mutationFn: ({ userId, accountStatus }) => axios.put(`/admin/users/${userId}`, { accountStatus }),
+    onSuccess: (_, vars) => {
+      const newStatus = vars.accountStatus;
+      toast.success(`User ${newStatus === 'ACTIVE' ? 'activated' : 'deactivated'}`);
+      invalidateUsers();
+    },
+    onError: () => toast.error('Failed to update status'),
+  });
 
   // ─── Assign Role ─────────────────────────────────────────
 
-  const assignRole = async (userId, role) => {
-    try {
-      await axios.put(`/admin/users/${userId}`, { role });
+  const roleMutation = useMutation({
+    mutationFn: ({ userId, role }) => axios.put(`/admin/users/${userId}`, { role }),
+    onSuccess: () => {
       toast.success('Role updated');
-      fetchUsers();
-    } catch {
-      toast.error('Failed to update role');
-    }
-  };
+      invalidateUsers();
+    },
+    onError: () => toast.error('Failed to update role'),
+  });
 
   if (loading) return <div className="text-center py-12 text-gray-500">Loading users...</div>;
 
@@ -105,7 +101,7 @@ export default function UserManagementPage() {
         icon={Users}
         actions={
           <>
-            <Button variant="secondary" size="md" onClick={fetchUsers}>
+            <Button variant="secondary" size="md" onClick={() => queryClient.invalidateQueries({ queryKey: ['admin-users'] })}>
               <RefreshCw className="h-4 w-4" /> Refresh
             </Button>
             <Button onClick={() => setModal({ mode: 'create' })}>
@@ -210,7 +206,7 @@ export default function UserManagementPage() {
         <UserFormModal
           mode={modal.mode}
           user={modal.user}
-          onSave={modal.mode === 'create' ? handleCreate : (data) => handleUpdate(modal.user.userId, data)}
+          onSave={modal.mode === 'create' ? (data) => createMutation.mutate(data) : (data) => updateMutation.mutate({ userId: modal.user.userId, data })}
           onClose={() => setModal(null)}
         />
       )}
@@ -227,9 +223,9 @@ export default function UserManagementPage() {
         onConfirm={async () => {
           const cd = confirmDialog;
           setConfirmDialog(null);
-          if (cd.action === 'delete') await handleDelete(cd.userId);
-          else if (cd.action === 'toggleStatus') await toggleStatus(cd.user);
-          else if (cd.action === 'assignRole') await assignRole(cd.userId, cd.role);
+          if (cd.action === 'delete') deleteMutation.mutate(cd.userId);
+          else if (cd.action === 'toggleStatus') statusMutation.mutate({ userId: cd.user.userId, accountStatus: cd.user.accountStatus === 'ACTIVE' ? 'INACTIVE' : 'ACTIVE' });
+          else if (cd.action === 'assignRole') roleMutation.mutate({ userId: cd.userId, role: cd.role });
         }}
         title={confirmDialog?.title || 'Confirm'}
         message={confirmDialog?.message}
@@ -285,8 +281,8 @@ function UserFormModal({ mode, user, onSave, onClose }) {
           </label>
           <input type="password" value={form.password}
             onChange={(e) => setForm({ ...form, password: e.target.value })}
-            required={mode === 'create'} minLength={6}
-            className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none" placeholder="Min 6 characters" />
+            required={mode === 'create'} minLength={8}
+            className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none" placeholder="Min 8 chars, 1 uppercase, 1 digit" />
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div>
@@ -353,7 +349,7 @@ function UserViewModal({ user, onClose }) {
           </div>
           <div>
             <span className="text-gray-500">Account Created</span>
-            <p className="font-medium text-gray-900">{user.createdAt ? new Date(user.createdAt).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric', timeZone: 'Asia/Kolkata' }) : '—'}</p>
+            <p className="font-medium text-gray-900">{formatISTDateTime(user.createdAt, { dateOnly: true })}</p>
           </div>
         </div>
       </div>

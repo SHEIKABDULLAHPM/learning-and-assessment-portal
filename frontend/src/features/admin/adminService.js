@@ -27,6 +27,24 @@ export const deleteCourse = async (courseId) => {
   return response.data;
 };
 
+// ─── Course Image ──────────────────────────────────────────
+
+/** Upload a course image (SVG, PNG, JPEG, GIF, WebP). Max 5 MB. */
+export const uploadCourseImage = async (courseId, file) => {
+  const formData = new FormData();
+  formData.append('file', file);
+  const response = await api.post(`/courses/${courseId}/image`, formData, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+  });
+  return response.data;
+};
+
+/** Remove the course image. */
+export const removeCourseImage = async (courseId) => {
+  const response = await api.delete(`/courses/${courseId}/image`);
+  return response.data;
+};
+
 // ─── Level Management ──────────────────────────────────────
 
 export const getCourseLevels = async (courseId) => {
@@ -66,11 +84,6 @@ export const assignCourseToInstructor = async (courseId, instructorId) => {
   return response.data;
 };
 
-export const assignAssessmentToInstructor = async (assessmentId, instructorId) => {
-  const response = await api.put(`/admin/assessments/${assessmentId}/assign`, { instructorId: Number(instructorId) });
-  return response.data;
-};
-
 // ─── Enrollment Management ─────────────────────────────────
 
 export const getCourseEnrollments = async (courseId) => {
@@ -88,15 +101,17 @@ export const unenrollStudent = async (courseId, studentId) => {
   return response.data;
 };
 
-// ─── Assessment Management ─────────────────────────────────
+// ─── Level-wise Enrollment (Admin) ─────────────────────────
 
-export const getAllAssessments = async () => {
-  const response = await api.get('/assessments');
+/** Summary of student counts per level for a course. */
+export const getLevelWiseSummary = async (courseId) => {
+  const response = await api.get(`/admin/courses/${courseId}/level-summary`);
   return response.data;
 };
 
-export const getAssessmentsByCourse = async (courseId) => {
-  const response = await api.get(`/assessments/by-course/${courseId}`);
+/** Enrolled students for a specific level with their progress. */
+export const getLevelEnrollments = async (courseId, levelId) => {
+  const response = await api.get(`/admin/courses/${courseId}/levels/${levelId}/level-enrollments`);
   return response.data;
 };
 
@@ -111,5 +126,136 @@ export const getDashboardStats = async () => {
 
 export const getAllUsers = async (params = {}) => {
   const response = await api.get('/admin/users', { params });
+  return response.data;
+};
+
+// ─── Venues (Admin) ───────────────────────────────────────
+
+export const getAllVenues = async () => {
+  const response = await api.get('/admin/venues');
+  return response.data;
+};
+
+export const createVenue = async (data) => {
+  const response = await api.post('/admin/venues', data);
+  return response.data;
+};
+
+export const updateVenue = async (id, data) => {
+  const response = await api.put(`/admin/venues/${id}`, data);
+  return response.data;
+};
+
+export const deleteVenue = async (id) => {
+  const response = await api.delete(`/admin/venues/${id}`);
+  return response.data;
+};
+
+// ─── Venue Allocations (Admin) ────────────────────────────
+
+export const getAllocations = async (venueId) => {
+  const params = venueId ? { venueId } : {};
+  const response = await api.get('/admin/venue-allocations', { params });
+  return response.data;
+};
+
+export const getAllocation = async (id) => {
+  const response = await api.get(`/admin/venue-allocations/${id}`);
+  return response.data;
+};
+
+export const createAllocation = async (data) => {
+  const response = await api.post('/admin/venue-allocations', data);
+  return response.data;
+};
+
+export const updateAllocation = async (id, data) => {
+  const response = await api.put(`/admin/venue-allocations/${id}`, data);
+  return response.data;
+};
+
+export const deleteAllocation = async (id) => {
+  const response = await api.delete(`/admin/venue-allocations/${id}`);
+  return response.data;
+};
+
+// ─── Allocation Eligibilities (Admin) ──────────────────────
+
+export const getEligibilities = async (allocationId) => {
+  const response = await api.get(`/admin/venue-allocations/${allocationId}/eligibilities`);
+  return response.data;
+};
+
+export const addEligibility = async (allocationId, data) => {
+  const response = await api.post(`/admin/venue-allocations/${allocationId}/eligibilities`, data);
+  return response.data;
+};
+
+export const removeEligibility = async (allocationId, eligibilityId) => {
+  const response = await api.delete(`/admin/venue-allocations/${allocationId}/eligibilities/${eligibilityId}`);
+  return response.data;
+};
+
+// ─── Allocation Schedules (Admin) ─────────────────────────
+
+export const getSchedules = async (allocationId) => {
+  const response = await api.get(`/admin/venue-allocations/${allocationId}/schedules`);
+  return response.data;
+};
+
+export const createSchedule = async (allocationId, data) => {
+  const response = await api.post(`/admin/venue-allocations/${allocationId}/schedules`, data);
+  return response.data;
+};
+
+export const updateSchedule = async (allocationId, scheduleId, data) => {
+  const response = await api.put(`/admin/venue-allocations/${allocationId}/schedules/${scheduleId}`, data);
+  return response.data;
+};
+
+export const deleteSchedule = async (allocationId, scheduleId) => {
+  const response = await api.delete(`/admin/venue-allocations/${allocationId}/schedules/${scheduleId}`);
+  return response.data;
+};
+
+export const regenerateSlots = async (allocationId, scheduleId) => {
+  const response = await api.post(`/admin/venue-allocations/${allocationId}/schedules/${scheduleId}/regenerate`);
+  return response.data;
+};
+
+// ─── Booking Slots (Admin — Primary Booking Entity) ──────
+
+export const getAdminBookingSlots = async (params = {}) => {
+  const response = await api.get('/admin/booking-slots', { params });
+  return response.data;
+};
+
+export const getAdminBookingSlot = async (slotId) => {
+  const response = await api.get(`/admin/booking-slots/${slotId}`);
+  return response.data;
+};
+
+export const createBookingSlot = async (data) => {
+  const response = await api.post('/admin/booking-slots', data);
+  return response.data;
+};
+
+export const updateBookingSlot = async (slotId, data) => {
+  const response = await api.put(`/admin/booking-slots/${slotId}`, data);
+  return response.data;
+};
+
+export const deleteBookingSlot = async (slotId) => {
+  const response = await api.delete(`/admin/booking-slots/${slotId}`);
+  return response.data;
+};
+
+export const bulkGenerateBookingSlots = async (allocationId) => {
+  const response = await api.post('/admin/booking-slots/bulk-generate', { allocationId });
+  return response.data;
+};
+
+export const getBookingSlotStats = async () => {
+  const response = await api.get('/admin/booking-slots/stats');
   return response.data;
 };

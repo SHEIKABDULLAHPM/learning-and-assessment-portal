@@ -54,11 +54,6 @@ public class AssessmentAttempt {
     @Builder.Default
     private AttemptStatus status = AttemptStatus.CREATED;
 
-    /** The booking slot this attempt references (may be null for non-slot-scheduled assessments). */
-    @ManyToOne
-    @JoinColumn(name = "slot_id")
-    private AssessmentSlot slot;
-
     /** The previous attempt this one supersedes (reattempt chain). Never nulled, never deleted. */
     @ManyToOne
     @JoinColumn(name = "parent_attempt_id")

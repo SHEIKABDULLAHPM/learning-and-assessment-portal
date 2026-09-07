@@ -169,31 +169,40 @@ export default function AssessmentCSVUpload({ assessmentId, onUploadSuccess, mod
 
   return (
     <div className="space-y-4">
-      {/* Action buttons */}
-      <div className="flex items-center gap-3">
-        <button
-          onClick={() => downloadAssessmentQuestionTemplate(mode)}
-          className="inline-flex items-center gap-1.5 px-3.5 py-2 border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 font-medium text-sm transition-colors"
-        >
-          <Download className="h-4 w-4" />
-          CSV Template
-        </button>
+      {/* Action toolbar */}
+      <div className="bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden">
+        <div className="px-5 py-3 border-b border-gray-100 flex items-center gap-2">
+          <FileSpreadsheet className="h-4 w-4 text-indigo-500" />
+          <h3 className="text-sm font-semibold text-gray-800">Bulk Question Upload</h3>
+          <span className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-0.5 bg-indigo-50 text-indigo-700 text-xs font-semibold rounded-full">
+            {config.badge}
+          </span>
+        </div>
+        <div className="flex items-center gap-3 flex-wrap px-5 py-4">
+          <button
+            onClick={() => downloadAssessmentQuestionTemplate(mode)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 font-medium text-sm transition-colors"
+          >
+            <Download className="h-4 w-4" />
+            CSV Template
+          </button>
 
-        <button
-          onClick={() => {
-            resetFlow();
-            setShowUploadModal(true);
-          }}
-          disabled={isUploading || isPreviewing}
-          className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 disabled:opacity-50 font-medium text-sm transition-colors shadow-sm"
-        >
-          {isUploading || isPreviewing ? (
-            <Loader2 className="animate-spin h-4 w-4" />
-          ) : (
-            <UploadCloud className="h-4 w-4" />
-          )}
-          {isUploading ? 'Importing...' : isPreviewing ? 'Validating...' : 'Bulk Upload CSV'}
-        </button>
+          <button
+            onClick={() => {
+              resetFlow();
+              setShowUploadModal(true);
+            }}
+            disabled={isUploading || isPreviewing}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 disabled:opacity-50 font-medium text-sm transition-colors shadow-sm"
+          >
+            {isUploading || isPreviewing ? (
+              <Loader2 className="animate-spin h-4 w-4" />
+            ) : (
+              <UploadCloud className="h-4 w-4" />
+            )}
+            {isUploading ? 'Importing...' : isPreviewing ? 'Validating...' : 'Bulk Upload CSV'}
+          </button>
+        </div>
 
         <input
           type="file"
@@ -212,52 +221,59 @@ export default function AssessmentCSVUpload({ assessmentId, onUploadSuccess, mod
         size={preview ? '3xl' : '2xl'}
       >
         {!preview ? (
-          <div className="space-y-4">
-            <div className="flex items-center gap-2">
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-indigo-50 text-indigo-700 text-xs font-semibold rounded-full">
+          <div className="space-y-5">
+            <div className="flex items-start gap-3">
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-indigo-50 text-indigo-700 text-xs font-semibold rounded-full shrink-0 mt-0.5">
                 <FileSpreadsheet className="h-3.5 w-3.5" />
                 {config.badge}
               </span>
               <p className="text-sm text-gray-600">{config.description}</p>
             </div>
 
-            <div className="overflow-x-auto border border-gray-200 rounded-lg">
-              <table className="min-w-full text-xs">
-                <thead className="bg-gray-50">
-                  <tr>
-                    {config.headers.map((header) => (
-                      <th key={header} className="px-2 py-2 text-left font-semibold text-gray-600 whitespace-nowrap">
-                        {header}
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr className="border-t border-gray-200">
-                    {config.sampleRow.map((cell, idx) => (
-                      <td key={idx} className="px-2 py-2 text-gray-600 whitespace-nowrap">
-                        {cell}
-                      </td>
-                    ))}
-                  </tr>
-                </tbody>
-              </table>
+            <div className="border border-gray-200 rounded-lg overflow-hidden">
+              <div className="overflow-x-auto">
+                <table className="min-w-full text-xs">
+                  <thead className="bg-gray-50">
+                    <tr>
+                      {config.headers.map((header) => (
+                        <th key={header} className="px-3 py-2.5 text-left font-semibold text-gray-600 whitespace-nowrap">
+                          {header}
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr className="border-t border-gray-200">
+                      {config.sampleRow.map((cell, idx) => (
+                        <td key={idx} className="px-3 py-2.5 text-gray-600 whitespace-nowrap">
+                          {cell}
+                        </td>
+                      ))}
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
             </div>
 
-            <ul className="space-y-1.5 text-xs text-gray-500 bg-gray-50 border border-gray-100 rounded-lg p-3">
-              {config.requirements.map((req, idx) => (
-                <li key={idx} className="flex items-start gap-2">
-                  <span className="text-indigo-400 mt-0.5">•</span>
-                  {req}
+            <div>
+              <h4 className="text-[11px] font-semibold text-gray-500 uppercase tracking-wider mb-2">
+                Format Requirements
+              </h4>
+              <ul className="space-y-1.5 text-xs text-gray-600 bg-gray-50 border border-gray-100 rounded-lg p-3.5">
+                {config.requirements.map((req, idx) => (
+                  <li key={idx} className="flex items-start gap-2">
+                    <span className="text-indigo-400 mt-0.5 shrink-0">•</span>
+                    <span>{req}</span>
+                  </li>
+                ))}
+                <li className="flex items-start gap-2">
+                  <span className="text-indigo-400 mt-0.5 shrink-0">•</span>
+                  <span>Keep headers unchanged and quote values containing commas or new lines.</span>
                 </li>
-              ))}
-              <li className="flex items-start gap-2">
-                <span className="text-indigo-400 mt-0.5">•</span>
-                Keep headers unchanged and quote values containing commas or new lines.
-              </li>
-            </ul>
+              </ul>
+            </div>
 
-            <div className="flex items-center justify-between gap-2 pt-2">
+            <div className="flex items-center justify-between gap-2 pt-1 border-t border-gray-100">
               <button
                 onClick={() => downloadAssessmentQuestionTemplate(mode)}
                 className="inline-flex items-center gap-1.5 px-3 py-2 border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 text-sm font-medium"
@@ -291,25 +307,27 @@ export default function AssessmentCSVUpload({ assessmentId, onUploadSuccess, mod
           <div className="space-y-4">
             {/* Preview summary */}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <div className="text-center p-3 rounded-lg bg-gray-50">
-                <p className="text-xl font-bold text-gray-900">{preview.totalRows}</p>
-                <p className="text-xs text-gray-500">Total Rows</p>
+              <div className="rounded-lg border border-gray-100 bg-gray-50 p-4 text-center">
+                <p className="text-2xl font-bold text-gray-900">{preview.totalRows}</p>
+                <p className="text-xs text-gray-500 mt-1">Total Rows</p>
               </div>
-              <div className="text-center p-3 rounded-lg bg-green-50">
-                <p className="text-xl font-bold text-green-600">{readyCount}</p>
-                <p className="text-xs text-green-600">Ready to Import</p>
+              <div className="rounded-lg border border-green-100 bg-green-50 p-4 text-center">
+                <p className="text-2xl font-bold text-green-600">{readyCount}</p>
+                <p className="text-xs text-green-600 mt-1">Ready to Import</p>
               </div>
-              <div className="text-center p-3 rounded-lg bg-red-50">
-                <p className="text-xl font-bold text-red-600">{preview.errorCount}</p>
-                <p className="text-xs text-red-600">Errors</p>
+              <div className="rounded-lg border border-red-100 bg-red-50 p-4 text-center">
+                <p className="text-2xl font-bold text-red-600">{preview.errorCount}</p>
+                <p className="text-xs text-red-600 mt-1">Errors</p>
               </div>
             </div>
 
-            <p className="text-xs text-gray-500 flex items-start gap-1.5">
-              <AlertTriangle className="h-3.5 w-3.5 text-amber-500 shrink-0 mt-0.5" />
-              Nothing has been imported yet. Fix the rows flagged below in your sheet, then re-choose the file,
-              or confirm the import to add the valid questions.
-            </p>
+            <div className="flex items-start gap-2 text-xs text-gray-500 bg-amber-50 border border-amber-100 rounded-lg p-3">
+              <AlertTriangle className="h-4 w-4 text-amber-500 shrink-0 mt-0.5" />
+              <p>
+                Nothing has been imported yet. Fix the rows flagged below in your sheet, then re-choose the file,
+                or confirm the import to add the valid questions.
+              </p>
+            </div>
 
             {/* Per-row preview */}
             {preview.rows?.length > 0 && (
@@ -318,22 +336,22 @@ export default function AssessmentCSVUpload({ assessmentId, onUploadSuccess, mod
                   <table className="min-w-full text-xs">
                     <thead className="bg-gray-50 sticky top-0">
                       <tr>
-                        <th className="px-3 py-2 text-left font-semibold text-gray-600">Row</th>
-                        <th className="px-3 py-2 text-left font-semibold text-gray-600">Question</th>
-                        <th className="px-3 py-2 text-left font-semibold text-gray-600">Type</th>
-                        <th className="px-3 py-2 text-left font-semibold text-gray-600">Status</th>
-                        <th className="px-3 py-2 text-left font-semibold text-gray-600">Message</th>
+                        <th className="px-3 py-2.5 text-left font-semibold text-gray-600">Row</th>
+                        <th className="px-3 py-2.5 text-left font-semibold text-gray-600">Question</th>
+                        <th className="px-3 py-2.5 text-left font-semibold text-gray-600">Type</th>
+                        <th className="px-3 py-2.5 text-left font-semibold text-gray-600">Status</th>
+                        <th className="px-3 py-2.5 text-left font-semibold text-gray-600">Message</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-gray-100">
                       {preview.rows.map((row) => (
                         <tr key={row.row} className={row.status === 'OK' ? 'bg-white' : 'bg-red-50/40'}>
-                          <td className="px-3 py-2 font-mono text-gray-500">{row.row}</td>
-                          <td className="px-3 py-2 text-gray-800 font-medium max-w-xs truncate" title={row.title}>
+                          <td className="px-3 py-2.5 font-mono text-gray-500">{row.row}</td>
+                          <td className="px-3 py-2.5 text-gray-800 font-medium max-w-xs truncate" title={row.title}>
                             {row.title || '—'}
                           </td>
-                          <td className="px-3 py-2 text-gray-600">{row.type || '—'}</td>
-                          <td className="px-3 py-2">
+                          <td className="px-3 py-2.5 text-gray-600">{row.type || '—'}</td>
+                          <td className="px-3 py-2.5">
                             {row.status === 'OK' ? (
                               <span className="inline-flex items-center gap-1 text-green-700 font-semibold">
                                 <CheckCircle2 className="h-3.5 w-3.5" /> OK
@@ -344,7 +362,7 @@ export default function AssessmentCSVUpload({ assessmentId, onUploadSuccess, mod
                               </span>
                             )}
                           </td>
-                          <td className="px-3 py-2 text-red-700">{row.error || ''}</td>
+                          <td className="px-3 py-2.5 text-red-700">{row.error || ''}</td>
                         </tr>
                       ))}
                     </tbody>
@@ -353,7 +371,7 @@ export default function AssessmentCSVUpload({ assessmentId, onUploadSuccess, mod
               </div>
             )}
 
-            <div className="flex items-center justify-between gap-2 pt-2">
+            <div className="flex items-center justify-between gap-2 pt-1 border-t border-gray-100">
               <button
                 onClick={() => fileInputRef.current?.click()}
                 disabled={isPreviewing || isUploading}

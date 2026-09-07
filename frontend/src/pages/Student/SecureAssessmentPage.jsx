@@ -1195,15 +1195,23 @@ export default function SecureAssessmentPage() {
     setVisitedSet((prev) => (prev.has(id) ? prev : new Set([...prev, id])));
   }, [activeQuestionIdx, questions]);
 
-  // ─── Sections: group questions by their section name ──────────────
+  // ─── Sections: prefer assessment.sections if available, fall back to question sectionName ──────
   const sections = useMemo(() => {
+    // If the assessment has proper sections from the API, use them.
+    if (assessment?.sections && assessment.sections.length > 0) {
+      return assessment.sections
+        .filter((s) => s.enabled)
+        .sort((a, b) => (a.displayOrder || 0) - (b.displayOrder || 0))
+        .map((s) => s.title);
+    }
+    // Legacy: group questions by section name string.
     const names = [];
     questions.forEach((q) => {
       const name = q?.sectionName || assessment?.type?.name || "Section 1";
       if (!names.includes(name)) names.push(name);
     });
     return names.length > 0 ? names : ["Section 1"];
-  }, [questions, assessment?.type?.name]);
+  }, [questions, assessment?.sections, assessment?.type?.name]);
 
   const [activeSection, setActiveSection] = useState(null);
 
@@ -1625,25 +1633,39 @@ export default function SecureAssessmentPage() {
       {sections.length > 1 && (
         <div className="shrink-0 px-4 py-2 bg-white border-b border-gray-200 flex items-center gap-1.5 overflow-x-auto">
           <Layers className="h-4 w-4 text-indigo-400 shrink-0" />
-          {sections.map((name) => {
+          {sections.map((name, sIdx) => {
+            // Prefer assessment.sections for question count, fall back to legacy filter
+            const sectionMeta = assessment?.sections?.find((s) => s.title === name);
             const count = questions.filter(
-              (q) => (q?.sectionName || assessment?.type?.name || "Section 1") === name,
+              (q) => (q?.sectionName || q?.effectiveSectionName || assessment?.type?.name || "Section 1") === name,
             ).length;
             const active =
               name ===
-              (activeSection || currentQuestion?.sectionName || assessment?.type?.name || "Section 1");
+              (activeSection || currentQuestion?.sectionName || currentQuestion?.effectiveSectionName || assessment?.type?.name || "Section 1");
+            // Sequential restriction: section is locked if prior sections are not completed
+            const isSequential = assessment?.sections?.some((s) => s.navigationMode === 'SEQUENTIAL');
+            const isLocked = isSequential && sIdx > 0 && !sections.slice(0, sIdx).every((prevName) => {
+              const prevSectionQuestions = questions.filter(
+                (q) => (q?.sectionName || q?.effectiveSectionName || assessment?.type?.name || 'Section 1') === prevName
+              );
+              return prevSectionQuestions.length === 0; // empty sections are considered complete
+            });
             return (
               <button
                 key={name}
                 type="button"
-                onClick={() => handleSectionChange(name)}
+                onClick={() => !isLocked && handleSectionChange(name)}
+                disabled={isLocked}
                 className={cn(
                   "shrink-0 inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold border transition-colors",
-                  active
-                    ? "bg-indigo-600 text-white border-indigo-600 shadow-sm"
-                    : "bg-white text-gray-600 border-gray-200 hover:border-indigo-300 hover:text-indigo-600",
+                  isLocked
+                    ? "bg-gray-50 text-gray-400 border-gray-200 cursor-not-allowed"
+                    : active
+                      ? "bg-indigo-600 text-white border-indigo-600 shadow-sm"
+                      : "bg-white text-gray-600 border-gray-200 hover:border-indigo-300 hover:text-indigo-600",
                 )}
               >
+                {isLocked ? <span>🔒</span> : null}
                 {name}
                 <span
                   className={cn(

@@ -8,8 +8,11 @@ import com.miniprojects.learnandassessportal.model.CourseLevel;
 import com.miniprojects.learnandassessportal.model.LevelProgress;
 import com.miniprojects.learnandassessportal.model.Lesson;
 import com.miniprojects.learnandassessportal.model.LessonProgress;
+import com.miniprojects.learnandassessportal.model.Module;
 import com.miniprojects.learnandassessportal.model.Quiz;
 import com.miniprojects.learnandassessportal.model.QuizAttempt;
+import com.miniprojects.learnandassessportal.model.QuizAttemptQuestion;
+import com.miniprojects.learnandassessportal.model.Question;
 import com.miniprojects.learnandassessportal.model.ReattemptRequest;
 import com.miniprojects.learnandassessportal.model.User;
 import com.miniprojects.learnandassessportal.repository.AssessmentAttemptRepository;
@@ -22,11 +25,14 @@ import com.miniprojects.learnandassessportal.repository.LessonProgressRepository
 import com.miniprojects.learnandassessportal.repository.LessonRepository;
 import com.miniprojects.learnandassessportal.repository.LevelProgressRepository;
 import com.miniprojects.learnandassessportal.repository.ModuleRepository;
+import com.miniprojects.learnandassessportal.repository.QuizAttemptQuestionRepository;
 import com.miniprojects.learnandassessportal.repository.QuizAttemptRepository;
 import com.miniprojects.learnandassessportal.repository.QuizRepository;
 import com.miniprojects.learnandassessportal.repository.ReattemptRequestRepository;
+import com.miniprojects.learnandassessportal.repository.StudentBookingRepository;
 import com.miniprojects.learnandassessportal.repository.UserRepository;
 import com.miniprojects.learnandassessportal.service.LevelProgressionService;
+import com.miniprojects.learnandassessportal.service.QuizService;
 import com.miniprojects.learnandassessportal.security.AuthorizationPolicyService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
@@ -64,6 +70,9 @@ public class StudentLevelController {
     private final UserRepository userRepository;
     private final AuthorizationPolicyService authorizationPolicyService;
     private final ReattemptRequestRepository reattemptRequestRepository;
+    private final StudentBookingRepository studentBookingRepository;
+    private final QuizService quizService;
+    private final QuizAttemptQuestionRepository quizAttemptQuestionRepository;
 
     // ─── Available Courses ────────────────────────────────────────────
 
@@ -339,11 +348,28 @@ public class StudentLevelController {
             result.put("quizId", quiz.getQuizId());
             result.put("quizTitle", quiz.getTitle());
             result.put("quizDescription", quiz.getDescription());
+            result.put("questionsPerAttempt", quiz.getQuestionsPerAttempt());
+            result.put("poolSize", quiz.getQuestions() == null ? 0 : quiz.getQuestions().size());
 
-            // Return sanitized questions (no correctAnswer) for the student
+            // Server-authoritative per-attempt delivery: draw/persist a random subset
+            // (Questions-Per-Attempt) for this student's in-progress attempt. Re-entry
+            // returns the SAME frozen subset; scoring later uses exactly these questions.
+            QuizAttempt attempt = quizService.beginLevelQuizAttempt(quiz.getQuizId(), student.getUserId());
+            result.put("attemptId", attempt.getAttemptId());
+            result.put("durationMinutes", quiz.getDurationMinutes());
+            result.put("startedAt", attempt.getStartedAt());
+            result.put("deadlineAt", attempt.getDeadlineAt());
+            result.put("submitted", attempt.getSubmittedAt() != null);
+
+            // Draw count = number of questions served for this attempt (frozen subset).
+            List<QuizAttemptQuestion> drawn = quizService.getAttemptQuestions(attempt.getAttemptId());
+            result.put("questionCount", drawn == null ? 0 : drawn.size());
+
+            // Return sanitized questions (no correctAnswer) for the student.
             List<Map<String, Object>> questionList = new ArrayList<>();
-            if (quiz.getQuestions() != null) {
-                for (com.miniprojects.learnandassessportal.model.Question q : quiz.getQuestions()) {
+            if (drawn != null) {
+                for (QuizAttemptQuestion qaq : drawn) {
+                    Question q = qaq.getQuestion();
                     Map<String, Object> qInfo = new LinkedHashMap<>();
                     qInfo.put("questionId", q.getQuestionId());
                     qInfo.put("questionText", q.getQuestionText());
@@ -352,14 +378,16 @@ public class StudentLevelController {
                     qInfo.put("optionB", q.getOptionB());
                     qInfo.put("optionC", q.getOptionC());
                     qInfo.put("optionD", q.getOptionD());
+                    qInfo.put("answer", qaq.getStudentAnswer());
                     questionList.add(qInfo);
                 }
             }
             result.put("questions", questionList);
 
-            // Count attempts
+            // Count completed (scored) attempts for this quiz.
             List<QuizAttempt> attempts = quizAttemptRepository
-                    .findByStudent_UserIdAndQuiz_QuizIdOrderByAttemptDateDesc(student.getUserId(), quiz.getQuizId());
+                    .findByStudent_UserIdAndQuiz_QuizIdAndSubmittedAtIsNotNullOrderByAttemptDateDesc(
+                            student.getUserId(), quiz.getQuizId());
             result.put("attemptsMade", attempts.size());
             if (!attempts.isEmpty()) {
                 result.put("lastScore", attempts.get(0).getPercentage());
@@ -372,9 +400,74 @@ public class StudentLevelController {
     }
 
     /**
-     * POST /api/student/levels/{levelId}/quiz/evaluate
-     * Evaluate a quiz submission for a level and update level progress.
+     * POST /api/student/levels/{levelId}/quiz/submit
+     * Submit an in-progress level-quiz attempt. The attemptId binds the submission
+     * to exactly the persisted question subset that was served to this student.
+     * Scoring + per-question answer persistence happen server-side; the returned
+     * pass/fail already reflects the level's quizPassPercent.
      */
+    @PostMapping("/levels/{levelId}/quiz/submit")
+    public ResponseEntity<Map<String, Object>> submitLevelQuiz(
+            @PathVariable Long levelId,
+            @RequestBody Map<String, Object> body,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        User student = resolveStudent(userDetails);
+        levelProgressionService.assertLevelContentAccessible(student.getUserId(), levelId);
+
+        Long attemptId = body.get("attemptId") != null
+                ? ((Number) body.get("attemptId")).longValue()
+                : null;
+        if (attemptId == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "attemptId is required");
+        }
+
+        // Resolve the quiz for this level server-side (do not trust the client's IDs).
+        CourseLevel level = levelProgressionService.getStudentLevelProgress(student.getUserId(), levelId).getLevel();
+        Module linkedModule = moduleRepository
+                .findByCourse_CourseIdOrderByModuleOrderAsc(level.getCourse().getCourseId())
+                .stream()
+                .filter(m -> m.getLevel() != null && m.getLevel().getLevelId().equals(levelId))
+                .findFirst().orElse(null);
+        List<Quiz> quizzes = quizRepository.findByLevel_LevelId(levelId);
+        if (quizzes.isEmpty() && linkedModule != null) {
+            quizzes = quizRepository.findByModule_ModuleId(linkedModule.getModuleId());
+        }
+        if (quizzes.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "No quiz configured for this level");
+        }
+        Long quizId = quizzes.get(0).getQuizId();
+
+        @SuppressWarnings("unchecked")
+        Map<Long, String> answers = body.get("answers") != null
+                ? parseAnswers((Map<String, Object>) body.get("answers"))
+                : Map.of();
+
+        com.miniprojects.learnandassessportal.dto.QuizResultResponse res =
+                quizService.submitLevelQuizAttempt(attemptId, quizId, student.getUserId(), answers);
+
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("attemptId", attemptId);
+        result.put("score", res.getScore());
+        result.put("totalQuestions", res.getTotalQuestions());
+        result.put("totalAttempted", res.getTotalAttempted());
+        result.put("percentage", res.getPercentage());
+        result.put("passed", res.isPassed());
+        result.put("timeExpired", res.isTimeExpired());
+        return ResponseEntity.ok(result);
+    }
+
+    private Map<Long, String> parseAnswers(Map<String, Object> raw) {
+        Map<Long, String> out = new LinkedHashMap<>();
+        if (raw == null) return out;
+        raw.forEach((k, v) -> {
+            try {
+                out.put(Long.parseLong(k), v != null ? v.toString() : null);
+            } catch (NumberFormatException ignored) {
+                // skip non-numeric keys
+            }
+        });
+        return out;
+    }
     @PostMapping("/levels/{levelId}/quiz/evaluate")
     public ResponseEntity<Map<String, Object>> evaluateLevelQuiz(
             @PathVariable Long levelId,
@@ -421,7 +514,9 @@ public class StudentLevelController {
         User student = resolveStudent(userDetails);
         // CRITICAL: Block access to assessment content for locked levels
         levelProgressionService.assertLevelContentAccessible(student.getUserId(), levelId);
-        LevelProgress progress = levelProgressionService.getStudentLevelProgress(student.getUserId(), levelId);
+        // Reconcile a stale BOOKED status (booking deleted/cancelled/expired) so the student
+        // is not permanently stuck on "Assessment Booked" and can re-book when appropriate.
+        LevelProgress progress = levelProgressionService.reconcileBookedAssessmentStatus(student.getUserId(), levelId);
 
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("levelId", levelId);
@@ -455,21 +550,30 @@ public class StudentLevelController {
             result.put("hasPendingReattemptRequest", hasPendingRequest);
             result.put("requiresApproval", progress.getLevel().getRequiresApproval());
 
-            // Include existing booking info if assessment is booked
+            // Include existing booking info if assessment is booked.
+            // Search the student's active booking across all of this level's assessments
+            // (a level can hold multiple assessments) so the display reflects whatever the
+            // student actually booked, even if the current "first" assessment differs.
             if (progress.getAssessmentStatus() == LevelProgress.AssessmentStatus.BOOKED) {
-                // Find the student's active slot for this assessment
-                var activeSlot = assessmentAttemptRepository
-                        .findByAssessment_AssessmentIdAndStudent_UserIdOrderByAttemptNumberDesc(assessment.getAssessmentId(), student.getUserId())
-                        .stream()
-                        .findFirst();
-                activeSlot.ifPresent(attempt -> {
-                    if (attempt.getSlot() != null) {
-                        result.put("bookingSlotId", attempt.getSlot().getSlotId());
-                        result.put("bookingDate", attempt.getSlot().getSlotDate());
-                        result.put("bookingTime", attempt.getSlot().getSlotTime());
-                        result.put("bookingStatus", attempt.getSlot().getStatus().name());
+                var activeBooking = studentBookingRepository
+                        .findActiveBookingsForLevel(student.getUserId(), levelId,
+                                List.of(
+                                        com.miniprojects.learnandassessportal.model.StudentBooking.BookingStatus.BOOKED,
+                                        com.miniprojects.learnandassessportal.model.StudentBooking.BookingStatus.CONFIRMED,
+                                        com.miniprojects.learnandassessportal.model.StudentBooking.BookingStatus.CHECKED_IN,
+                                        com.miniprojects.learnandassessportal.model.StudentBooking.BookingStatus.IN_PROGRESS))
+                        .stream().findFirst();
+                if (activeBooking.isPresent()) {
+                    var booking = activeBooking.get();
+                    if (booking.getSlot() != null) {
+                        result.put("bookingSlotId", booking.getSlot().getSlotId());
+                        result.put("bookingStartDateTime", booking.getSlot().getStartDateTime());
+                        result.put("bookingEndDateTime", booking.getSlot().getEndDateTime());
+                        result.put("bookingDurationMinutes", booking.getSlot().getDurationMinutes());
+                        result.put("bookingStatus", booking.getStatus().name());
+                        result.put("bookingVenueName", booking.getAllocatedVenueName());
                     }
-                });
+                }
             }
         }
 

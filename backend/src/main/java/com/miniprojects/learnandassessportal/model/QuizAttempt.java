@@ -44,6 +44,19 @@ public class QuizAttempt {
     @Column(nullable = false)
     private Double percentage;
 
+    /** Set when the attempt is scored/completed; NULL while the attempt is in progress. */
+    @Column(name = "submitted_at")
+    private LocalDateTime submittedAt;
+
+    /** When the attempt was first started (timer origin). Persisted so a refresh
+     *  does not reset the timer — re-entry returns the SAME startedAt/deadline. */
+    @Column(name = "started_at")
+    private LocalDateTime startedAt;
+
+    /** When the attempt auto-ends. NULL = no time limit. */
+    @Column(name = "deadline_at")
+    private LocalDateTime deadlineAt;
+
     private LocalDateTime attemptDate = LocalDateTime.now();
 
     public QuizAttempt() {}
@@ -57,6 +70,12 @@ public class QuizAttempt {
     public User getStudent() { return student; }
     public void setStudent(User student) { this.student = student; }
 
+    public CourseLevel getLevel() { return level; }
+    public void setLevel(CourseLevel level) { this.level = level; }
+
+    public Course getCourse() { return course; }
+    public void setCourse(Course course) { this.course = course; }
+
     public Integer getScore() { return score; }
     public void setScore(Integer score) { this.score = score; }
 
@@ -65,6 +84,15 @@ public class QuizAttempt {
 
     public Double getPercentage() { return percentage; }
     public void setPercentage(Double percentage) { this.percentage = percentage; }
+
+    public LocalDateTime getSubmittedAt() { return submittedAt; }
+    public void setSubmittedAt(LocalDateTime submittedAt) { this.submittedAt = submittedAt; }
+
+    public LocalDateTime getStartedAt() { return startedAt; }
+    public void setStartedAt(LocalDateTime startedAt) { this.startedAt = startedAt; }
+
+    public LocalDateTime getDeadlineAt() { return deadlineAt; }
+    public void setDeadlineAt(LocalDateTime deadlineAt) { this.deadlineAt = deadlineAt; }
 
     public LocalDateTime getAttemptDate() { return attemptDate; }
     public void setAttemptDate(LocalDateTime attemptDate) { this.attemptDate = attemptDate; }

@@ -36,16 +36,6 @@ export const deleteAssessment = async (assessmentId) => {
   return response.data;
 };
 
-export const getAssessmentByCourse = async (courseId) => {
-  const response = await api.get(`/assessments/by-course/${courseId}`);
-  return response.data;
-};
-
-export const ensureAssessmentForCourse = async (courseId) => {
-  const response = await api.post(`/assessments/ensure-for-course/${courseId}`);
-  return response.data;
-};
-
 export const updateAssessmentSettings = async (assessmentId, data) => {
   const response = await api.put(`/assessments/${assessmentId}/settings`, data);
   return response.data;
@@ -259,52 +249,6 @@ export const getAssessmentUnlockStatus = async (assessmentId, userId) => {
 };
 
 // ─── Slot Booking ─────────────────────────────────────────────
-
-export const getSlotSchedule = async (assessmentId) => {
-  const response = await api.get(`/assessments/${assessmentId}/slot-schedule`);
-  return response.data;
-};
-
-export const bookSlot = async (assessmentId, userId, slotPayload) => {
-  const response = await api.post(`/assessments/${assessmentId}/book`, slotPayload, {
-    params: { userId },
-  });
-  return response.data;
-};
-
-export const getMySlots = async (userId) => {
-  const response = await api.get('/assessments/my-slots', {
-    params: { userId },
-  });
-  return response.data;
-};
-
-export const getAssessmentSlots = async (assessmentId, filters = {}) => {
-  const response = await api.get(`/assessments/${assessmentId}/slots`, {
-    params: filters,
-  });
-  return response.data;
-};
-
-export const createAssessmentSlot = async (assessmentId, data) => {
-  const response = await api.post(`/assessments/${assessmentId}/slots`, data);
-  return response.data;
-};
-
-export const updateAssessmentSlot = async (slotId, data) => {
-  const response = await api.put(`/assessments/slots/${slotId}`, data);
-  return response.data;
-};
-
-export const deleteAssessmentSlot = async (slotId) => {
-  const response = await api.delete(`/assessments/slots/${slotId}`);
-  return response.data;
-};
-
-export const deleteAllAssessmentSlots = async (assessmentId) => {
-  const response = await api.delete(`/assessments/${assessmentId}/slots`);
-  return response.data;
-};
 
 // ─── Code Execution ───────────────────────────────────────────
 
@@ -742,5 +686,75 @@ export const getLinuxProgress = async (assessmentId) => {
 
 export const evaluateLinuxProgress = async (assessmentId) => {
   const response = await api.post(`/assessments/${assessmentId}/linux-progress/evaluate`);
+  return response.data;
+};
+
+// ─── Booking Slots (Student — slot-based system) ──────────
+
+export const getBookableSlots = async (assessmentId) => {
+  const response = await api.get('/student/bookings/available', { params: { assessmentId } });
+  return response.data;
+};
+
+export const bookBookingSlot = async (slotId, assessmentId) => {
+  const response = await api.post('/student/bookings', { slotId, assessmentId });
+  return response.data;
+};
+
+/** Read-only list of students booked for an assessment (instructor/admin). */
+export const getBookedStudents = async (assessmentId) => {
+  const response = await api.get(`/assessments/${assessmentId}/students`);
+  return response.data;
+};
+
+// ─── Assessment Sections (Multi-Section Architecture) ────────────
+
+/** List all sections for an assessment (admin/instructor). */
+export const getAssessmentSections = async (assessmentId) => {
+  const response = await api.get(`/assessments/${assessmentId}/sections`);
+  return response.data;
+};
+
+/** List only enabled sections for an assessment. */
+export const getEnabledAssessmentSections = async (assessmentId) => {
+  const response = await api.get(`/assessments/${assessmentId}/sections/enabled`);
+  return response.data;
+};
+
+/** Get a single section by ID. */
+export const getAssessmentSection = async (assessmentId, sectionId) => {
+  const response = await api.get(`/assessments/${assessmentId}/sections/${sectionId}`);
+  return response.data;
+};
+
+/** Create a new section within an assessment. */
+export const createAssessmentSection = async (assessmentId, data) => {
+  const response = await api.post(`/assessments/${assessmentId}/sections`, data);
+  return response.data;
+};
+
+/** Update an existing section. */
+export const updateAssessmentSection = async (assessmentId, sectionId, data) => {
+  const response = await api.put(`/assessments/${assessmentId}/sections/${sectionId}`, data);
+  return response.data;
+};
+
+/** Delete a section. Questions are detached, not deleted. */
+export const deleteAssessmentSection = async (assessmentId, sectionId) => {
+  const response = await api.delete(`/assessments/${assessmentId}/sections/${sectionId}`);
+  return response.data;
+};
+
+/** Reorder sections to compact display_order values. */
+export const reorderAssessmentSections = async (assessmentId) => {
+  const response = await api.post(`/assessments/${assessmentId}/sections/reorder`);
+  return response.data;
+};
+
+/** Calculate section availability for the caller's attempt. */
+export const getSectionAvailability = async (assessmentId, sectionId, attemptId) => {
+  const params = {};
+  if (attemptId) params.attemptId = attemptId;
+  const response = await api.get(`/assessments/${assessmentId}/sections/${sectionId}/availability`, { params });
   return response.data;
 };

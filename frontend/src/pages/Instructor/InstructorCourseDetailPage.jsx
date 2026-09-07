@@ -4,7 +4,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'react-hot-toast';
 import {
   BookOpen, Layers, Plus, Pencil, Trash2, ChevronRight,
-  AlertCircle, Settings,
+  AlertCircle, Settings, ListChecks,
 } from 'lucide-react';
 import PageHeader from '../../components/common/PageHeader';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
@@ -12,6 +12,7 @@ import ConfirmDialog from '../../components/common/ConfirmDialog';
 import Button from '../../components/ui/Button';
 import Badge from '../../components/ui/Badge';
 import Modal from '../../components/ui/Modal';
+import ConceptsListEditor from '../../components/common/ConceptsListEditor';
 import {
   getCourse,
   getCourseLevels,
@@ -43,12 +44,17 @@ export default function InstructorCourseDetailPage() {
     queryFn: () => getCourseLevels(courseId),
   });
 
+  const invalidateLevels = () => {
+    queryClient.invalidateQueries({ queryKey: ['instructor-course-levels', courseId] });
+    queryClient.invalidateQueries({ queryKey: ['instructor-courses'] });
+  };
+
   const createLevelMutation = useMutation({
     mutationFn: (data) => createLevel(courseId, data),
     onSuccess: () => {
       toast.success('Level created');
       setLevelModal(null);
-      queryClient.invalidateQueries({ queryKey: ['instructor-course-levels', courseId] });
+      invalidateLevels();
     },
     onError: (err) => toast.error(err.response?.data?.message || 'Failed to create level'),
   });
@@ -58,7 +64,7 @@ export default function InstructorCourseDetailPage() {
     onSuccess: () => {
       toast.success('Level updated');
       setLevelModal(null);
-      queryClient.invalidateQueries({ queryKey: ['instructor-course-levels', courseId] });
+      invalidateLevels();
     },
     onError: (err) => toast.error(err.response?.data?.message || 'Failed to update level'),
   });
@@ -67,7 +73,7 @@ export default function InstructorCourseDetailPage() {
     mutationFn: (levelId) => deleteLevel(levelId),
     onSuccess: () => {
       toast.success('Level deleted');
-      queryClient.invalidateQueries({ queryKey: ['instructor-course-levels', courseId] });
+      invalidateLevels();
     },
     onError: (err) => toast.error(err.response?.data?.message || 'Failed to delete level'),
   });
@@ -76,7 +82,7 @@ export default function InstructorCourseDetailPage() {
     mutationFn: ({ levelId, status }) => updateLevelStatus(levelId, status),
     onSuccess: () => {
       toast.success('Level status updated');
-      queryClient.invalidateQueries({ queryKey: ['instructor-course-levels', courseId] });
+      invalidateLevels();
     },
     onError: (err) => toast.error(err.response?.data?.message || 'Failed to update status'),
   });
@@ -96,22 +102,39 @@ export default function InstructorCourseDetailPage() {
       </div>
 
       {/* Course Header */}
-      <div className="bg-white rounded-2xl border border-gray-200 shadow-sm p-6 mb-6">
-        <div className="flex flex-col sm:flex-row items-start sm:items-center gap-4">
-          <div className="h-12 w-12 rounded-xl bg-indigo-50 flex items-center justify-center shrink-0">
-            <BookOpen className="h-6 w-6 text-indigo-600" />
-          </div>
-          <div className="flex-1 min-w-0">
-            <h1 className="text-2xl font-bold text-gray-900">{course.title}</h1>
-            {course.description && (
-              <p className="text-sm text-gray-500 mt-1 line-clamp-2">{course.description}</p>
-            )}
-            <div className="flex items-center gap-3 mt-2">
-              {course.category && <Badge variant="blue">{course.category}</Badge>}
-              <span className="text-xs text-gray-400">
-                {sortedLevels.length} level{sortedLevels.length !== 1 ? 's' : ''}
-              </span>
+      <div className="bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden mb-6">
+        <div className="flex flex-col-reverse md:flex-row">
+          {/* Course Info — Left Side */}
+          <div className="flex-1 p-6">
+            <div className="flex items-start justify-between gap-4">
+              <div className="flex-1 min-w-0">
+                <h1 className="text-2xl font-bold text-gray-900">{course.title}</h1>
+                {course.description && (
+                  <p className="text-sm text-gray-500 mt-1.5 line-clamp-2">{course.description}</p>
+                )}
+                <div className="flex items-center gap-3 mt-3">
+                  {course.category && <Badge variant="blue">{course.category}</Badge>}
+                  <span className="text-xs text-gray-400">
+                    {sortedLevels.length} level{sortedLevels.length !== 1 ? 's' : ''}
+                  </span>
+                </div>
+              </div>
             </div>
+          </div>
+
+          {/* Course Image — Right Side */}
+          <div className="md:w-[290px] h-44 md:h-auto bg-gradient-to-br from-indigo-50 via-violet-50 to-indigo-100 shrink-0 overflow-hidden">
+            {course.thumbnail ? (
+              <img
+                src={course.thumbnail}
+                alt={course.title}
+                className="w-full h-full object-cover"
+              />
+            ) : (
+              <div className="flex items-center justify-center h-full min-h-[174px]">
+                <BookOpen className="h-16 w-16 text-indigo-200" />
+              </div>
+            )}
           </div>
         </div>
       </div>
@@ -128,7 +151,7 @@ export default function InstructorCourseDetailPage() {
       </div>
 
       {sortedLevels.length === 0 ? (
-        <div className="bg-white rounded-2xl border border-gray-200 p-12 text-center">
+        <div className="bg-white rounded-2xl border border-gray-200 p-10 text-center">
           <Layers className="h-12 w-12 mx-auto text-gray-300 mb-3" />
           <h3 className="text-base font-semibold text-gray-700">No levels configured</h3>
           <p className="text-sm text-gray-500 mt-1 max-w-sm mx-auto">
@@ -139,40 +162,70 @@ export default function InstructorCourseDetailPage() {
           </Button>
         </div>
       ) : (
-        <div className="space-y-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
           {sortedLevels.map((level, index) => {
             const statusConfig = LEVEL_STATUS_CONFIG[level.status] || LEVEL_STATUS_CONFIG.DRAFT;
             return (
               <div
                 key={level.levelId}
-                className="bg-white rounded-2xl border border-gray-200 shadow-sm hover:shadow-md transition-all overflow-hidden"
+                className="bg-white rounded-2xl border border-gray-200 shadow-sm hover:shadow-md transition-all overflow-hidden group flex flex-col"
               >
-                <div className="flex items-center gap-4 p-5">
-                  <div className="h-11 w-11 rounded-xl bg-indigo-50 flex items-center justify-center shrink-0">
-                    <span className="text-sm font-bold text-indigo-600">
-                      {String(level.levelNumber || index + 1).padStart(2, '0')}
-                    </span>
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center gap-2">
-                      <h3 className="text-sm font-semibold text-gray-900">{level.title}</h3>
-                      <Badge variant={statusConfig.variant}>{statusConfig.label}</Badge>
+                <div className="p-5 pb-3 flex-1">
+                  <div className="flex items-start justify-between gap-2 mb-3">
+                    <div className="h-11 w-11 rounded-xl bg-indigo-50 flex items-center justify-center shrink-0">
+                      <span className="text-sm font-bold text-indigo-600">
+                        {String(level.levelNumber || index + 1).padStart(2, '0')}
+                      </span>
                     </div>
-                    {level.description && (
-                      <p className="text-xs text-gray-500 mt-1 truncate max-w-lg">{level.description}</p>
+                    <Badge variant={statusConfig.variant}>{statusConfig.label}</Badge>
+                  </div>
+                  <h3 className="text-sm font-semibold text-gray-900 line-clamp-1">{level.title}</h3>
+                  {level.description && (
+                    <p className="text-xs text-gray-500 mt-1 line-clamp-3">{level.description}</p>
+                  )}
+                  <div className="mt-3 grid grid-cols-2 gap-x-3 gap-y-1.5 text-xs text-gray-500">
+                    <span>Pass: {level.passMarks}%</span>
+                    {level.quizPassPercent != null && <span>Quiz Pass: {level.quizPassPercent}%</span>}
+                    {level.attemptLimit != null && <span>Attempts: {level.attemptLimit}</span>}
+                    {level.requiresApproval && (
+                      <span className="flex items-center gap-1 text-amber-600">
+                        <AlertCircle className="h-3 w-3" /> Approval Required
+                      </span>
                     )}
-                    <div className="flex items-center gap-4 mt-2 text-xs text-gray-500">
-                      <span>Pass: {level.passMarks}%</span>
-                      {level.quizPassPercent != null && <span>Quiz Pass: {level.quizPassPercent}%</span>}
-                      {level.attemptLimit != null && <span>Attempts: {level.attemptLimit}</span>}
-                      {level.requiresApproval && (
-                        <span className="flex items-center gap-1 text-amber-600">
-                          <AlertCircle className="h-3 w-3" /> Approval Required
-                        </span>
-                      )}
-                    </div>
                   </div>
-                  <div className="flex items-center gap-1 shrink-0">
+                  {(() => {
+                    let conceptList = [];
+                    try {
+                      if (level.concepts) {
+                        const parsed = JSON.parse(level.concepts);
+                        conceptList = Array.isArray(parsed) ? parsed.filter(Boolean) : [];
+                      }
+                    } catch { conceptList = []; }
+                    if (!conceptList.length) return null;
+                    return (
+                      <div className="flex flex-wrap items-center gap-1.5 mt-3">
+                        <span className="inline-flex items-center gap-1 text-[11px] font-medium text-indigo-500">
+                          <ListChecks className="h-3.5 w-3.5" /> Concepts:
+                        </span>
+                        {conceptList.slice(0, 4).map((concept, i) => (
+                          <span
+                            key={i}
+                            className="inline-flex items-center rounded-md bg-indigo-50 text-indigo-700 px-2 py-0.5 text-[11px] font-medium"
+                          >
+                            {concept}
+                          </span>
+                        ))}
+                        {conceptList.length > 4 && (
+                          <span className="text-[11px] text-gray-400">+{conceptList.length - 4}</span>
+                        )}
+                      </div>
+                    );
+                  })()}
+                </div>
+
+                {/* Actions */}
+                <div className="mt-auto border-t border-gray-100 px-3 py-2.5 flex items-center justify-between gap-2 bg-gray-50/40">
+                  <div className="shrink-0">
                     {level.status === 'DRAFT' && (
                       <Button
                         variant="success"
@@ -193,6 +246,8 @@ export default function InstructorCourseDetailPage() {
                         Unpublish
                       </Button>
                     )}
+                  </div>
+                  <div className="flex items-center gap-1">
                     <Link
                       to={`/instructor/courses/${courseId}/manage?levelId=${level.levelId}`}
                       className="p-2 rounded-lg text-gray-400 hover:text-indigo-600 hover:bg-indigo-50 transition-colors"
@@ -272,6 +327,7 @@ function LevelFormModal({ mode, level, maxOrder, onSave, onClose, loading }) {
     quizPassPercent: level?.quizPassPercent ?? 60,
     attemptLimit: level?.attemptLimit || '',
     requiresApproval: level?.requiresApproval || false,
+    concepts: level?.concepts || '[]',
   });
 
   const handleSubmit = (e) => {
@@ -390,6 +446,12 @@ function LevelFormModal({ mode, level, maxOrder, onSave, onClose, loading }) {
             />
             <span className="text-sm text-gray-700">Require instructor approval for reattempts</span>
           </label>
+        </div>
+        <div className="border-t border-gray-100 pt-4">
+          <ConceptsListEditor
+            value={form.concepts}
+            onChange={(concepts) => setForm({ ...form, concepts })}
+          />
         </div>
         <div className="flex justify-end gap-3 pt-2">
           <Button type="button" variant="ghost" onClick={onClose}>Cancel</Button>

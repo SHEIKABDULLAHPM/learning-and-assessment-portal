@@ -26,7 +26,7 @@ public class TimeExtension {
 
     @ManyToOne
     @JoinColumn(name = "attempt_id", nullable = false)
-    @JsonIgnoreProperties({"assessment", "student", "slot", "parentAttempt", "result"})
+    @JsonIgnoreProperties({"assessment", "student", "parentAttempt", "result"})
     private AssessmentAttempt attempt;
 
     /** The original deadline before this extension was applied. */
@@ -63,12 +63,6 @@ public class TimeExtension {
     @Column(name = "extension_scope", nullable = false)
     @Builder.Default
     private ExtensionScope extensionScope = ExtensionScope.INDIVIDUAL;
-
-    /** When scope=SLOT, the slot this extension applies to (null for INDIVIDUAL). */
-    @ManyToOne
-    @JoinColumn(name = "slot_id")
-    @JsonIgnoreProperties({"assessment", "student"})
-    private AssessmentSlot slot;
 
     public enum ExtensionScope {
         INDIVIDUAL, SLOT

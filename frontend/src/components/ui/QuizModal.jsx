@@ -1,7 +1,7 @@
 import { useState, useRef, useCallback } from 'react';
 import {
   Loader2, CheckCircle, XCircle, HelpCircle, Save, Upload,
-  FileText, Trash2, AlertCircle, Download, Eye, Code,
+  FileText, Trash2, AlertCircle, Download, Eye, Code, Pencil,
 } from 'lucide-react';
 import api from '../../lib/axios';
 import toast from 'react-hot-toast';
@@ -50,13 +50,15 @@ function CodeBlock({ code }) {
   );
 }
 
-export default function QuizModal({ moduleId, moduleTitle, onClose }) {
+export default function QuizModal({ moduleId, moduleTitle, onClose, onChanged }) {
   const [isUploading, setIsUploading] = useState(false);
   const [isPreviewing, setIsPreviewing] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [title, setTitle] = useState('Module Quiz');
   const [description, setDescription] = useState('Uploaded Quiz');
+  const [questionsPerAttempt, setQuestionsPerAttempt] = useState('');
+  const [durationMinutes, setDurationMinutes] = useState('');
   const [questions, setQuestions] = useState([]);
   const [selectedAnswers, setSelectedAnswers] = useState({});
   const [showResults, setShowResults] = useState(false);
@@ -65,6 +67,12 @@ export default function QuizModal({ moduleId, moduleTitle, onClose }) {
   const [existingQuizzes, setExistingQuizzes] = useState([]);
   const [showExisting, setShowExisting] = useState(false);
   const [confirmDeleteQuizId, setConfirmDeleteQuizId] = useState(null);
+  const [editingQuizId, setEditingQuizId] = useState(null);
+  const [editTitle, setEditTitle] = useState('');
+  const [editDescription, setEditDescription] = useState('');
+  const [editQpa, setEditQpa] = useState('');
+  const [editDuration, setEditDuration] = useState('');
+  const [isEditing, setIsEditing] = useState(false);
   const fileInputRef = useRef(null);
 
   const isOverSizeLimit = uploadedFile && (uploadedFile.size / (1024 * 1024)) > MAX_UPLOAD_SIZE_MB;
@@ -92,6 +100,7 @@ export default function QuizModal({ moduleId, moduleTitle, onClose }) {
     setSaved(false);
     setShowResults(false);
     setSelectedAnswers({});
+    setQuestionsPerAttempt('');
     e.target.value = '';
   }, []);
 
@@ -154,6 +163,12 @@ export default function QuizModal({ moduleId, moduleTitle, onClose }) {
       formData.append('file', uploadedFile);
       formData.append('title', title);
       formData.append('description', description);
+      if (questionsPerAttempt) {
+        formData.append('questionsPerAttempt', questionsPerAttempt);
+      }
+      if (durationMinutes) {
+        formData.append('durationMinutes', durationMinutes);
+      }
 
       const { data } = await api.post(`/modules/${moduleId}/quizzes/upload`, formData, {
         headers: { 'Content-Type': 'multipart/form-data' },
@@ -186,6 +201,8 @@ export default function QuizModal({ moduleId, moduleTitle, onClose }) {
       await api.post(`/modules/${moduleId}/quizzes`, {
         title,
         description,
+        questionsPerAttempt: questionsPerAttempt ? Number(questionsPerAttempt) : null,
+        durationMinutes: durationMinutes ? Number(durationMinutes) : null,
         questions: questions.map((q) => ({
           questionText: q.questionText,
           code: q.code || null,
@@ -227,6 +244,7 @@ export default function QuizModal({ moduleId, moduleTitle, onClose }) {
     setSaved(false);
     setShowResults(false);
     setSelectedAnswers({});
+    setQuestionsPerAttempt('');
     setErrorMessage('');
   };
 
@@ -245,8 +263,46 @@ export default function QuizModal({ moduleId, moduleTitle, onClose }) {
       await api.delete(`/modules/${moduleId}/quizzes/${quizId}`);
       toast.success('Quiz deleted.');
       setExistingQuizzes((prev) => prev.filter((q) => q.quizId !== quizId));
+      onChanged?.();
     } catch {
       toast.error('Failed to delete quiz.');
+    }
+  };
+
+  const startEditingQuiz = (quiz) => {
+    setEditingQuizId(quiz.quizId);
+    setEditTitle(quiz.title || '');
+    setEditDescription(quiz.description || '');
+    setEditQpa(quiz.questionsPerAttempt ? String(quiz.questionsPerAttempt) : '');
+    setEditDuration(quiz.durationMinutes ? String(quiz.durationMinutes) : '');
+    setIsEditing(false);
+  };
+
+  const cancelEditingQuiz = () => {
+    setEditingQuizId(null);
+  };
+
+  const saveQuizEdit = async () => {
+    if (!editingQuizId) return;
+    setIsEditing(true);
+    try {
+      const { data } = await api.put(`/modules/${moduleId}/quizzes/${editingQuizId}`, {
+        title: editTitle,
+        description: editDescription,
+        questionsPerAttempt: editQpa ? Number(editQpa) : null,
+        durationMinutes: editDuration ? Number(editDuration) : null,
+      });
+      setExistingQuizzes((prev) =>
+        prev.map((q) => (q.quizId === editingQuizId ? { ...q, ...data } : q))
+      );
+      toast.success('Quiz settings updated.');
+      setEditingQuizId(null);
+      onChanged?.();
+    } catch (err) {
+      console.error('Update quiz error:', err);
+      toast.error(err.response?.data?.message || 'Failed to update quiz.');
+    } finally {
+      setIsEditing(false);
     }
   };
 
@@ -300,6 +356,47 @@ export default function QuizModal({ moduleId, moduleTitle, onClose }) {
                   className="w-full px-3 py-2.5 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500"
                 />
               </div>
+            </div>
+
+            {/* Questions Per Attempt (QPA) */}
+            <div className="bg-indigo-50 border border-indigo-100 rounded-lg p-4">
+              <label className="block text-sm font-medium text-gray-800 mb-1">
+                Questions Per Attempt
+                <span className="text-gray-400 font-normal ml-1">(optional)</span>
+              </label>
+              <input
+                type="number"
+                min="1"
+                value={questionsPerAttempt}
+                onChange={(e) => setQuestionsPerAttempt(e.target.value)}
+                placeholder="All questions"
+                className="w-full sm:w-56 px-3 py-2.5 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500"
+              />
+              <p className="text-xs text-indigo-600/70 mt-1.5">
+                Leave blank to present all questions. If set, each student attempt draws a random
+                subset of this size from the question pool, and that subset is frozen and persisted
+                for the attempt (survives refresh / navigation).
+              </p>
+            </div>
+
+            {/* Time Limit */}
+            <div className="bg-indigo-50 border border-indigo-100 rounded-lg p-4">
+              <label className="block text-sm font-medium text-gray-800 mb-1">
+                Time Limit (minutes)
+                <span className="text-gray-400 font-normal ml-1">(optional)</span>
+              </label>
+              <input
+                type="number"
+                min="1"
+                value={durationMinutes}
+                onChange={(e) => setDurationMinutes(e.target.value)}
+                placeholder="No limit"
+                className="w-full sm:w-56 px-3 py-2.5 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500"
+              />
+              <p className="text-xs text-indigo-600/70 mt-1.5">
+                Leave blank for no time limit. If set, the quiz auto-submits when the timer reaches
+                zero; the countdown is fixed when the student first opens the quiz.
+              </p>
             </div>
 
             {/* File Upload Area */}
@@ -437,20 +534,125 @@ export default function QuizModal({ moduleId, moduleTitle, onClose }) {
                         {existingQuizzes.length} quiz(zes) · {totalExistingQuestions} total questions in pool
                       </p>
                       {existingQuizzes.map((q) => (
-                        <div key={q.quizId} className="flex items-center justify-between px-3 py-2 bg-gray-50 rounded-lg">
-                          <div>
-                            <span className="text-sm font-medium text-gray-700">{q.title}</span>
-                            <span className="text-xs text-gray-400 ml-2">
-                              ({q.questions?.length || 0} questions)
-                            </span>
+                        <div key={q.quizId} className="px-3 py-2 bg-gray-50 rounded-lg space-y-2">
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <span className="text-sm font-medium text-gray-700">{q.title}</span>
+                                <span className="text-xs text-gray-400">
+                                  ({q.questions?.length || 0} questions)
+                                </span>
+                              </div>
+                              <div className="flex items-center gap-2 mt-1">
+                                {q.questionsPerAttempt ? (
+                                  <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-semibold bg-violet-50 text-violet-700 border border-violet-100">
+                                    {q.questionsPerAttempt} per attempt
+                                  </span>
+                                ) : (
+                                  <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-semibold bg-gray-100 text-gray-500 border border-gray-200">
+                                    All per attempt
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-1 shrink-0">
+                              <button
+                                onClick={() => startEditingQuiz(q)}
+                                className="p-1.5 rounded-lg text-gray-400 hover:text-indigo-600 hover:bg-indigo-50"
+                                title="Edit quiz settings"
+                              >
+                                <Pencil className="h-4 w-4" />
+                              </button>
+                              <button
+                                onClick={() => setConfirmDeleteQuizId(q.quizId)}
+                                className="p-1.5 rounded-lg text-gray-400 hover:text-red-500 hover:bg-red-50"
+                                title="Delete quiz"
+                              >
+                                <Trash2 className="h-4 w-4" />
+                              </button>
+                            </div>
                           </div>
-                          <button
-                            onClick={() => setConfirmDeleteQuizId(q.quizId)}
-                            className="text-gray-400 hover:text-red-500"
-                            title="Delete quiz"
-                          >
-                            <Trash2 className="h-4 w-4" />
-                          </button>
+
+                          {/* Inline edit form */}
+                          {editingQuizId === q.quizId && (
+                            <div className="mt-2 pt-3 border-t border-gray-200 space-y-3">
+                              <div>
+                                <label className="block text-xs font-medium text-gray-600 mb-1">Title</label>
+                                <input
+                                  type="text"
+                                  value={editTitle}
+                                  onChange={(e) => setEditTitle(e.target.value)}
+                                  className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500"
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-xs font-medium text-gray-600 mb-1">Description</label>
+                                <input
+                                  type="text"
+                                  value={editDescription}
+                                  onChange={(e) => setEditDescription(e.target.value)}
+                                  className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500"
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-xs font-medium text-gray-600 mb-1">
+                                  Questions Per Attempt{' '}
+                                  <span className="text-gray-400 font-normal">(blank = all questions)</span>
+                                </label>
+                                <input
+                                  type="number"
+                                  min="1"
+                                  value={editQpa}
+                                  onChange={(e) => setEditQpa(e.target.value)}
+                                  placeholder="All questions"
+                                  className="w-full sm:w-52 px-3 py-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500"
+                                />
+                                <p className="text-[11px] text-gray-400 mt-1">
+                                  Each student attempt draws a random subset of this size, capped at the
+                                  question pool ({q.questions?.length || 0}).
+                                </p>
+                              </div>
+                              <div>
+                                <label className="block text-xs font-medium text-gray-600 mb-1">
+                                  Time Limit (minutes){' '}
+                                  <span className="text-gray-400 font-normal">(blank = no time limit)</span>
+                                </label>
+                                <input
+                                  type="number"
+                                  min="1"
+                                  value={editDuration}
+                                  onChange={(e) => setEditDuration(e.target.value)}
+                                  placeholder="No limit"
+                                  className="w-full sm:w-52 px-3 py-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500"
+                                />
+                                <p className="text-[11px] text-gray-400 mt-1">
+                                  The quiz auto-submits when the timer reaches zero. The timer is fixed when a
+                                  student starts, so a refresh cannot extend it.
+                                </p>
+                              </div>
+                              <div className="flex justify-end gap-2">
+                                <button
+                                  type="button"
+                                  onClick={cancelEditingQuiz}
+                                  className="px-3 py-1.5 text-xs font-medium text-gray-600 bg-gray-100 hover:bg-gray-200 rounded-lg"
+                                >
+                                  Cancel
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={saveQuizEdit}
+                                  disabled={isEditing}
+                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg disabled:opacity-50"
+                                >
+                                  {isEditing ? (
+                                    <><Loader2 className="h-3.5 w-3.5 animate-spin" /> Saving...</>
+                                  ) : (
+                                    <><Save className="h-3.5 w-3.5" /> Save Settings</>
+                                  )}
+                                </button>
+                              </div>
+                            </div>
+                          )}
                         </div>
                       ))}
                     </>

@@ -1,25 +1,35 @@
 import { useState } from 'react';
-import { useParams, Link, useNavigate } from 'react-router-dom';
+import { useParams, Link } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   ClipboardCheck, Lock, CheckCircle2, AlertCircle, Calendar, Clock,
-  ArrowRight, MessageSquare
+  ArrowRight, MessageSquare, Users, FileText, ChevronRight, X, MapPin
 } from 'lucide-react';
 import api from '../../lib/axios';
-import PageHeader from '../../components/common/PageHeader';
+import { getBookableSlots, bookBookingSlot } from '../../features/assessment/assessmentService';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
 import Button from '../../components/ui/Button';
-import { cn } from '../../lib/utils';
+import Modal from '../../components/ui/Modal';
+import { cn, formatISTDateTime } from '../../lib/utils';
 import { toast } from 'react-hot-toast';
+
+function fmtSlotDateTime(iso) {
+  if (!iso) return '—';
+  return formatISTDateTime(iso, {
+    day: '2-digit', month: '2-digit', year: 'numeric',
+    hour: '2-digit', minute: '2-digit', hour12: false,
+  });
+}
 
 export default function LevelAssessmentPage() {
   const { courseId, levelId } = useParams();
-  const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const [showBookingModal, setShowBookingModal] = useState(false);
+  const [selectedSlotId, setSelectedSlotId] = useState('');
   const [showReattemptForm, setShowReattemptForm] = useState(false);
   const [reattemptReason, setReattemptReason] = useState('');
 
-  const { data: assessmentData, isLoading } = useQuery({
+  const { data: assessmentData, isLoading, isError } = useQuery({
     queryKey: ['level-assessment', levelId],
     queryFn: async () => {
       const res = await api.get(`/student/levels/${levelId}/assessment`);
@@ -27,11 +37,30 @@ export default function LevelAssessmentPage() {
     },
   });
 
+  const { data: bookableSlots = [] } = useQuery({
+    queryKey: ['bookable-slots-v2', assessmentData?.assessmentId],
+    queryFn: () => getBookableSlots(assessmentData.assessmentId),
+    enabled: !!assessmentData?.assessmentId,
+    refetchInterval: 15000, // Poll every 15s so slots opening / filling update in real-time.
+  });
+
+  const bookMutation = useMutation({
+    mutationFn: (slotId) => bookBookingSlot(slotId, assessmentData.assessmentId),
+    onSuccess: () => {
+      toast.success('Assessment slot booked');
+      queryClient.invalidateQueries({ queryKey: ['level-assessment', levelId] });
+      queryClient.invalidateQueries({ queryKey: ['level-dashboard', levelId] });
+      queryClient.invalidateQueries({ queryKey: ['bookable-slots-v2', assessmentData?.assessmentId] });
+      queryClient.invalidateQueries({ queryKey: ['admin-booking-slots'] });
+      setShowBookingModal(false);
+      setSelectedSlotId('');
+    },
+    onError: (err) => toast.error(err.response?.data?.message || 'Failed to book slot'),
+  });
+
   const submitReattempt = useMutation({
     mutationFn: async () => {
-      const res = await api.post(`/student/levels/${levelId}/reattempt-request`, {
-        reason: reattemptReason,
-      });
+      const res = await api.post(`/student/levels/${levelId}/reattempt-request`, { reason: reattemptReason });
       return res.data;
     },
     onSuccess: (data) => {
@@ -41,12 +70,16 @@ export default function LevelAssessmentPage() {
       setShowReattemptForm(false);
       setReattemptReason('');
     },
-    onError: (err) => {
-      toast.error(err.response?.data?.message || 'Failed to submit request');
-    },
+    onError: (err) => toast.error(err.response?.data?.message || 'Failed to submit request'),
   });
 
   if (isLoading) return <LoadingSpinner message="Loading assessment..." className="h-64" />;
+  if (isError) return (
+    <div className="p-8 text-center">
+      <div className="text-red-500 font-medium">Unable to load assessment data.</div>
+      <p className="text-sm text-gray-500 mt-1">Please try again later.</p>
+    </div>
+  );
   if (!assessmentData) return <div className="p-8 text-center text-red-500">Assessment not found.</div>;
 
   const isEligible = assessmentData.eligible;
@@ -56,24 +89,33 @@ export default function LevelAssessmentPage() {
   const hasPendingRequest = assessmentData.hasPendingReattemptRequest;
   const requiresApproval = assessmentData.requiresApproval;
   const attemptsExhausted = assessmentData.attemptLimit && assessmentData.attemptsUsed >= assessmentData.attemptLimit;
+  const hasResult = assessmentData.assessmentId && (assessmentData.assessmentStatus === 'PASSED' || assessmentData.assessmentStatus === 'FAILED');
+  const assessmentHref = assessmentData.assessmentId
+    ? `/student/assessment/${assessmentData.assessmentId}/guidelines`
+    : null;
 
   return (
     <div className="animate-fadeIn">
-      <PageHeader
-        variant="hero"
-        eyebrow="Assessment"
-        icon={ClipboardCheck}
-        title="Level Assessment"
-        subtitle={assessmentData.title || 'Complete the assessment to finish this level'}
-        backTo={`/student/courses/${courseId}/levels/${levelId}`}
-        backLabel="Level Dashboard"
-      />
+      {/* Back link */}
+      <Link
+        to={`/student/courses/${courseId}/levels/${levelId}`}
+        className="inline-flex items-center text-sm font-medium text-gray-500 hover:text-indigo-600 mb-4 transition-colors"
+      >
+        <ArrowRight className="h-4 w-4 rotate-180 mr-1.5" /> Level Dashboard
+      </Link>
+
+      {/* Header */}
+      <div className="mb-6">
+        <span className="text-xs font-semibold text-indigo-600 uppercase tracking-wide">Assessment</span>
+        <h1 className="text-xl font-bold text-gray-900 mt-0.5">Level Assessment</h1>
+        <p className="text-sm text-gray-500 mt-0.5">{assessmentData.title || 'Complete the assessment to finish this level'}</p>
+      </div>
 
       <div className="max-w-lg mx-auto">
         {/* Locked state */}
         {isLocked && (
-          <div className="bg-white rounded-2xl border border-gray-200 shadow-sm p-8 text-center">
-            <Lock className="h-12 w-12 mx-auto text-gray-300 mb-3" />
+          <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-8 text-center">
+            <Lock className="h-10 w-10 mx-auto text-gray-300 mb-3" />
             <h3 className="text-lg font-semibold text-gray-700">Assessment Not Available</h3>
             <p className="text-gray-500 mt-2 text-sm">
               {!assessmentData.learningCompleted && 'Complete the learning content first.'}
@@ -81,7 +123,7 @@ export default function LevelAssessmentPage() {
             </p>
             <Link
               to={`/student/courses/${courseId}/levels/${levelId}`}
-              className="mt-4 inline-flex items-center gap-2 text-indigo-600 hover:text-indigo-800 font-medium"
+              className="mt-4 inline-flex items-center gap-2 text-indigo-600 hover:text-indigo-800 font-medium text-sm"
             >
               Back to Level Dashboard
             </Link>
@@ -90,9 +132,9 @@ export default function LevelAssessmentPage() {
 
         {/* Prerequisites checklist */}
         {!isLocked && (
-          <div className="bg-white rounded-2xl border border-gray-200 shadow-sm p-6 mb-6">
-            <h3 className="text-sm font-semibold text-gray-700 mb-4">Prerequisites</h3>
-            <div className="space-y-3">
+          <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-5 mb-5">
+            <h3 className="text-xs font-semibold text-gray-600 uppercase tracking-wide mb-3">Prerequisites</h3>
+            <div className="space-y-2.5">
               <div className="flex items-center gap-3">
                 {assessmentData.learningCompleted ? (
                   <CheckCircle2 className="h-5 w-5 text-emerald-500 shrink-0" />
@@ -119,9 +161,9 @@ export default function LevelAssessmentPage() {
 
         {/* Assessment info */}
         {!isLocked && assessmentData.assessmentId && (
-          <div className="bg-white rounded-2xl border border-gray-200 shadow-sm p-6 mb-6">
-            <h3 className="text-sm font-semibold text-gray-700 mb-4">Assessment Details</h3>
-            <div className="space-y-3">
+          <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-5 mb-5">
+            <h3 className="text-xs font-semibold text-gray-600 uppercase tracking-wide mb-3">Assessment Details</h3>
+            <div className="space-y-2.5">
               <div className="flex items-center gap-3 text-sm">
                 <ClipboardCheck className="h-4 w-4 text-gray-400" />
                 <span className="text-gray-600">Duration:</span>
@@ -131,12 +173,7 @@ export default function LevelAssessmentPage() {
                 <div className="flex items-center gap-3 text-sm">
                   <Calendar className="h-4 w-4 text-gray-400" />
                   <span className="text-gray-600">Scheduled:</span>
-                  <span className="font-medium text-gray-900">
-                    {new Date(assessmentData.scheduledAt).toLocaleDateString('en-US', {
-                      weekday: 'short', month: 'short', day: 'numeric', year: 'numeric',
-                      timeZone: 'Asia/Kolkata'
-                    })}
-                  </span>
+                  <span className="font-medium text-gray-900">{fmtSlotDateTime(assessmentData.scheduledAt)}</span>
                 </div>
               )}
               <div className="flex items-center gap-3 text-sm">
@@ -153,33 +190,38 @@ export default function LevelAssessmentPage() {
 
         {/* Booked state */}
         {isBooked && (
-          <div className="bg-amber-50 border border-amber-200 rounded-2xl p-6 text-center mb-6">
-            <Clock className="h-10 w-10 mx-auto text-amber-500 mb-2" />
+          <div className="bg-amber-50 border border-amber-200 rounded-xl p-5 text-center mb-5">
+            <Clock className="h-8 w-8 mx-auto text-amber-500 mb-2" />
             <h3 className="text-lg font-semibold text-amber-800">Assessment Booked</h3>
             <p className="text-amber-600 mt-1 text-sm">You have a booking for this assessment.</p>
-            {assessmentData.bookingDate && (
+            {assessmentData.bookingStartDateTime && (
               <p className="text-xs text-amber-700 mt-2">
-                Date: {new Date(`${assessmentData.bookingDate}T00:00:00`).toLocaleDateString('en-US', {
-                  weekday: 'short', month: 'short', day: 'numeric', year: 'numeric',
-                  timeZone: 'Asia/Kolkata'
-                })}
-                {assessmentData.bookingTime && ` at ${assessmentData.bookingTime}`}
+                Slot: {fmtSlotDateTime(assessmentData.bookingStartDateTime)}
+                {assessmentData.bookingEndDateTime && ` → ${fmtSlotDateTime(assessmentData.bookingEndDateTime)}`}
+                {assessmentData.bookingDurationMinutes && ` (${assessmentData.bookingDurationMinutes} min)`}
               </p>
             )}
-            <Link
-              to="/student/assessments"
-              className="mt-4 inline-flex items-center gap-2 text-amber-700 hover:text-amber-900 font-medium"
-            >
-              View in Assessments <ArrowRight className="h-4 w-4" />
-            </Link>
+            {assessmentData.bookingVenueName && (
+              <p className="text-xs text-amber-700 mt-1 inline-flex items-center justify-center gap-1">
+                <MapPin className="h-3.5 w-3.5" /> Venue: {assessmentData.bookingVenueName}
+              </p>
+            )}
+            {assessmentHref && (
+              <Link
+                to={assessmentHref}
+                className="mt-4 inline-flex items-center gap-2 text-amber-700 hover:text-amber-900 font-medium text-sm"
+              >
+                Go to Assessment <ArrowRight className="h-4 w-4" />
+              </Link>
+            )}
           </div>
         )}
 
         {/* Failed state */}
         {isFailed && !isBooked && (
-          <div className="bg-white rounded-2xl border border-gray-200 shadow-sm p-6 mb-6">
+          <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-5 mb-5">
             <div className="text-center mb-4">
-              <AlertCircle className="h-10 w-10 mx-auto text-red-500 mb-2" />
+              <AlertCircle className="h-8 w-8 mx-auto text-red-500 mb-2" />
               <h3 className="text-lg font-semibold text-gray-900">Assessment Failed</h3>
               <p className="text-sm text-gray-500 mt-1">
                 Attempts used: {assessmentData.attemptsUsed}
@@ -188,19 +230,13 @@ export default function LevelAssessmentPage() {
             </div>
 
             {attemptsExhausted && !requiresApproval && (
-              <p className="text-sm text-red-600 text-center">
-                You have reached the maximum number of attempts.
-              </p>
+              <p className="text-sm text-red-600 text-center">You have reached the maximum number of attempts.</p>
             )}
 
             {requiresApproval && !hasPendingRequest && !attemptsExhausted && (
               <div className="mt-4">
                 {!showReattemptForm ? (
-                  <Button
-                    variant="warning"
-                    className="w-full"
-                    onClick={() => setShowReattemptForm(true)}
-                  >
+                  <Button variant="warning" className="w-full" onClick={() => setShowReattemptForm(true)}>
                     <MessageSquare className="h-4 w-4" /> Request Reattempt
                   </Button>
                 ) : (
@@ -209,25 +245,14 @@ export default function LevelAssessmentPage() {
                       value={reattemptReason}
                       onChange={(e) => setReattemptReason(e.target.value)}
                       placeholder="Explain why you need a reattempt..."
-                      className="w-full p-3 border border-gray-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/40 resize-none"
+                      className="w-full p-3 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/40 resize-none"
                       rows={3}
                     />
                     <div className="flex gap-2">
-                      <Button
-                        variant="primary"
-                        className="flex-1"
-                        onClick={() => submitReattempt.mutate()}
-                        loading={submitReattempt.isPending}
-                        disabled={!reattemptReason.trim()}
-                      >
+                      <Button variant="primary" className="flex-1" onClick={() => submitReattempt.mutate()} loading={submitReattempt.isPending} disabled={!reattemptReason.trim()}>
                         Submit Request
                       </Button>
-                      <Button
-                        variant="secondary"
-                        onClick={() => { setShowReattemptForm(false); setReattemptReason(''); }}
-                      >
-                        Cancel
-                      </Button>
+                      <Button variant="secondary" onClick={() => { setShowReattemptForm(false); setReattemptReason(''); }}>Cancel</Button>
                     </div>
                   </div>
                 )}
@@ -235,42 +260,117 @@ export default function LevelAssessmentPage() {
             )}
 
             {hasPendingRequest && (
-              <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 mt-4 text-center">
+              <div className="bg-amber-50 border border-amber-200 rounded-lg p-3 mt-4 text-center">
                 <p className="text-sm font-medium text-amber-800">Request Pending</p>
-                <p className="text-xs text-amber-600 mt-1">Awaiting instructor approval.</p>
+                <p className="text-xs text-amber-600 mt-0.5">Awaiting instructor approval.</p>
               </div>
             )}
 
             {!requiresApproval && !attemptsExhausted && (
-              <Link
-                to="/student/assessments"
-                className="mt-4 block"
-              >
-                <Button variant="primary" className="w-full">
-                  Book Reattempt <ArrowRight className="h-4 w-4" />
+              <div className="mt-4">
+                <Button variant="primary" className="w-full" onClick={() => setShowBookingModal(true)}>
+                  Book Reattempt Slot
                 </Button>
-              </Link>
+              </div>
             )}
           </div>
         )}
 
         {/* Book assessment */}
         {isEligible && !isBooked && (
-          <div className="bg-white rounded-2xl border border-gray-200 shadow-sm p-6 text-center">
-            <CheckCircle2 className="h-10 w-10 mx-auto text-emerald-500 mb-2" />
-            <h3 className="text-lg font-semibold text-gray-900">Ready to Book</h3>
-            <p className="text-sm text-gray-500 mt-1">You are eligible to book this assessment.</p>
+          <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-5">
+            <div className="flex items-center gap-2 mb-3">
+              <CheckCircle2 className="h-5 w-5 text-emerald-500" />
+              <h3 className="text-base font-semibold text-gray-900">Book Assessment Slot</h3>
+            </div>
+            <p className="text-sm text-gray-500 mb-4">Choose a bookable time window for this assessment.</p>
+            <Button variant="primary" className="w-full" onClick={() => setShowBookingModal(true)}>
+              Book a Slot <ChevronRight className="h-4 w-4" />
+            </Button>
+          </div>
+        )}
+
+        {/* View result */}
+        {hasResult && (
+          <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-5 text-center">
+            <FileText className="h-8 w-8 mx-auto text-indigo-500 mb-2" />
+            <h3 className="text-base font-semibold text-gray-900">Assessment Result</h3>
+            <p className="text-sm text-gray-500 mt-1">
+              {assessmentData.assessmentStatus === 'PASSED' ? 'You passed this assessment. Review your result below.' : 'Review your result and take the appropriate next step.'}
+            </p>
             <Link
-              to="/student/assessments"
-              className="mt-4 block"
+              to={`/student/assessment/${assessmentData.assessmentId}/result`}
+              className="mt-3 inline-flex items-center gap-2 text-indigo-600 hover:text-indigo-800 font-medium text-sm"
             >
-              <Button variant="primary" className="w-full">
-                Book Assessment Slot <ArrowRight className="h-4 w-4" />
-              </Button>
+              View Result <ArrowRight className="h-4 w-4" />
             </Link>
           </div>
         )}
       </div>
+
+      {/* Booking Modal */}
+      <Modal
+        isOpen={showBookingModal}
+        onClose={() => setShowBookingModal(false)}
+        title="Book Slot"
+        subtitle="Select an available time slot for your assessment"
+        size="md"
+        icon={Calendar}
+      >
+        {bookableSlots.length === 0 ? (
+          <div className="text-center py-6">
+            <Users className="h-10 w-10 mx-auto text-gray-300 mb-3" />
+            <p className="text-sm font-medium text-gray-700">No booking slots available</p>
+            <p className="text-xs text-gray-500 mt-1">Please check back later. The administrator has not configured any booking slots for this assessment.</p>
+          </div>
+        ) : (
+          <div className="space-y-4">
+            {/* Summary line */}
+            <div className="rounded-lg bg-slate-50 border border-slate-200 px-4 py-3 space-y-1">
+              <div className="text-sm text-gray-600">
+                <span className="font-semibold text-gray-800">Assessment:</span> {assessmentData.title}
+              </div>
+              <div className="text-sm text-gray-600">
+                <span className="font-semibold text-gray-800">Assessment Duration:</span> {assessmentData.durationMinutes} minutes
+              </div>
+            </div>
+
+            {/* Single Available Slot dropdown */}
+            <div>
+              <label htmlFor="available-slot" className="block text-sm font-semibold text-gray-800 mb-1.5">
+                Available Slot
+              </label>
+              <select
+                id="available-slot"
+                value={selectedSlotId}
+                onChange={(e) => setSelectedSlotId(e.target.value)}
+                className="w-full rounded-lg border border-gray-300 bg-white py-2.5 px-3 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/40"
+              >
+                <option value="">Select a slot</option>
+                {bookableSlots.map((slot) => (
+                  <option key={slot.slotId} value={slot.slotId}>
+                    {slot.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {/* One Book Slot button */}
+            <Button
+              variant="primary"
+              className="w-full"
+              disabled={!selectedSlotId || bookMutation.isPending}
+              loading={bookMutation.isPending}
+              onClick={() => bookMutation.mutate(Number(selectedSlotId))}
+            >
+              Book Slot <ChevronRight className="h-4 w-4" />
+            </Button>
+            {bookMutation.isError && (
+              <p className="text-sm text-red-600 text-center">{bookMutation.error?.response?.data?.message || 'Failed to book slot'}</p>
+            )}
+          </div>
+        )}
+      </Modal>
     </div>
   );
 }

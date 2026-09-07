@@ -371,6 +371,167 @@ public class SchemaMigrationConfig {
                 ensureIndex(jdbcTemplate, "assessments", "idx_assessments_level", "level_id");
                 ensureIndex(jdbcTemplate, "quizattempts", "idx_qa_level", "level_id");
                 ensureIndex(jdbcTemplate, "quizattempts", "idx_qa_course", "course_id");
+
+                // V041: Concepts list on levels (JSON string; one concept per entry)
+                ensureColumn(jdbcTemplate, "course_levels", "concepts", "TEXT NULL");
+
+                // V042: Course image (thumbnail) for course photo upload feature
+                ensureColumn(jdbcTemplate, "courses", "thumbnail", "VARCHAR(500) NULL");
+
+                // V038: Questions-Per-Attempt (QPA) on quizzes
+                ensureColumn(jdbcTemplate, "quizzes", "questions_per_attempt", "INT NULL");
+                ensureColumn(jdbcTemplate, "quizattempts", "submitted_at", "DATETIME NULL");
+
+                // Quiz timer: instructor-configured duration + per-attempt start/deadline
+                ensureColumn(jdbcTemplate, "quizzes", "duration_minutes", "INT NULL");
+                ensureColumn(jdbcTemplate, "quizattempts", "started_at", "DATETIME NULL");
+                ensureColumn(jdbcTemplate, "quizattempts", "deadline_at", "DATETIME NULL");
+
+                // V038: per-attempt frozen question set
+                jdbcTemplate.execute("CREATE TABLE IF NOT EXISTS quiz_attempt_questions (" +
+                    "id BIGINT NOT NULL AUTO_INCREMENT, " +
+                    "attempt_id BIGINT NOT NULL, " +
+                    "question_id BIGINT NOT NULL, " +
+                    "position INT NOT NULL DEFAULT 0, " +
+                    "student_answer TEXT NULL, " +
+                    "PRIMARY KEY (id), " +
+                    "UNIQUE KEY uq_qa_question (attempt_id, question_id), " +
+                    "KEY idx_qaq_attempt (attempt_id), " +
+                    "KEY idx_qaq_question (question_id), " +
+                    "CONSTRAINT fk_qaq_attempt FOREIGN KEY (attempt_id) REFERENCES quizattempts (attempt_id) ON DELETE CASCADE, " +
+                    "CONSTRAINT fk_qaq_question FOREIGN KEY (question_id) REFERENCES questions (question_id) ON DELETE CASCADE" +
+                    ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+
+                // V042: Venue-capacity and priority-based booking system tables.
+                jdbcTemplate.execute("CREATE TABLE IF NOT EXISTS venues (" +
+                    "venue_id BIGINT NOT NULL AUTO_INCREMENT, " +
+                    "name VARCHAR(100) NOT NULL, " +
+                    "physical_capacity INT NOT NULL, " +
+                    "priority INT NOT NULL DEFAULT 0, " +
+                    "enabled BOOLEAN NOT NULL DEFAULT TRUE, " +
+                    "created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, " +
+                    "updated_at DATETIME NULL, " +
+                    "PRIMARY KEY (venue_id)" +
+                    ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+
+                jdbcTemplate.execute("CREATE TABLE IF NOT EXISTS venue_allocations (" +
+                    "allocation_id BIGINT NOT NULL AUTO_INCREMENT, " +
+                    "venue_id BIGINT NOT NULL, " +
+                    "name VARCHAR(150) NOT NULL, " +
+                    "capacity INT NOT NULL, " +
+                    "priority INT NOT NULL DEFAULT 0, " +
+                    "enabled BOOLEAN NOT NULL DEFAULT TRUE, " +
+                    "created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, " +
+                    "updated_at DATETIME NULL, " +
+                    "PRIMARY KEY (allocation_id), " +
+                    "CONSTRAINT fk_va_venue FOREIGN KEY (venue_id) REFERENCES venues(venue_id) ON DELETE CASCADE" +
+                    ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+
+                jdbcTemplate.execute("CREATE TABLE IF NOT EXISTS allocation_eligibilities (" +
+                    "eligibility_id BIGINT NOT NULL AUTO_INCREMENT, " +
+                    "allocation_id BIGINT NOT NULL, " +
+                    "course_id INT NULL, " +
+                    "level_id BIGINT NULL, " +
+                    "assessment_id BIGINT NULL, " +
+                    "created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, " +
+                    "PRIMARY KEY (eligibility_id), " +
+                    "CONSTRAINT fk_ae_allocation FOREIGN KEY (allocation_id) REFERENCES venue_allocations(allocation_id) ON DELETE CASCADE" +
+                    ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+
+                jdbcTemplate.execute("CREATE TABLE IF NOT EXISTS allocation_schedules (" +
+                    "schedule_id BIGINT NOT NULL AUTO_INCREMENT, " +
+                    "allocation_id BIGINT NOT NULL, " +
+                    "slot_duration_minutes INT NOT NULL, " +
+                    "daily_start_time TIME NOT NULL, " +
+                    "daily_end_time TIME NOT NULL, " +
+                    "start_date DATE NOT NULL, " +
+                    "end_date DATE NOT NULL, " +
+                    "booking_opens_at DATETIME NOT NULL, " +
+                    "enabled BOOLEAN NOT NULL DEFAULT TRUE, " +
+                    "created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, " +
+                    "updated_at DATETIME NULL, " +
+                    "PRIMARY KEY (schedule_id), " +
+                    "CONSTRAINT fk_as_allocation FOREIGN KEY (allocation_id) REFERENCES venue_allocations(allocation_id) ON DELETE CASCADE" +
+                    ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+
+                // V048: Configurable break/interval between consecutive slots.
+                ensureColumn(jdbcTemplate, "allocation_schedules", "slot_interval_minutes", "INT NOT NULL DEFAULT 0");
+
+                // V044: Student bookings table.
+                // The `slot_id`, allocated_venue_name and allocated_allocation_id columns applied
+                // by Hibernate (ddl-auto=update) / V051 migration.
+                jdbcTemplate.execute("CREATE TABLE IF NOT EXISTS student_bookings (" +
+                    "booking_id BIGINT NOT NULL AUTO_INCREMENT, " +
+                    "student_id INT NOT NULL, " +
+                    "assessment_id BIGINT NOT NULL, " +
+                    "course_id INT NOT NULL, " +
+                    "level_id BIGINT NULL, " +
+                    "status VARCHAR(20) NOT NULL DEFAULT 'BOOKED', " +
+                    "booked_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, " +
+                    "created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, " +
+                    "updated_at DATETIME NULL, " +
+                    "PRIMARY KEY (booking_id), " +
+                    "CONSTRAINT fk_sb_student FOREIGN KEY (student_id) REFERENCES users(user_id), " +
+                    "CONSTRAINT fk_sb_assessment FOREIGN KEY (assessment_id) REFERENCES assessments(assessment_id), " +
+                    "CONSTRAINT fk_sb_course FOREIGN KEY (course_id) REFERENCES courses(course_id)" +
+                    ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+
+                // V045: Add booking_id to assessment_attempts.
+                ensureColumn(jdbcTemplate, "assessment_attempts", "booking_id", "BIGINT NULL");
+
+                // V049: DB-level duplicate-active-booking prevention.
+                // Generated column is "STUDENT_ID:ASSESSMENT_ID" for active statuses, NULL otherwise.
+                // NULL values never collide in MySQL unique indexes, so expired/cancelled rows stay
+                // re-bookable while duplicate ACTIVE bookings per (student, assessment) are impossible,
+                // even under concurrent Book Slot requests.
+                ensureGeneratedColumn(jdbcTemplate, "student_bookings", "active_booking_key",
+                        "VARCHAR(64) GENERATED ALWAYS AS (CASE status WHEN 'BOOKED' THEN CONCAT(student_id, ':', assessment_id) "
+                        + "WHEN 'CONFIRMED' THEN CONCAT(student_id, ':', assessment_id) "
+                        + "WHEN 'CHECKED_IN' THEN CONCAT(student_id, ':', assessment_id) "
+                        + "WHEN 'IN_PROGRESS' THEN CONCAT(student_id, ':', assessment_id) ELSE NULL END) STORED");
+                ensureUniqueIndex(jdbcTemplate, "student_bookings", "uq_student_bookings_active", "active_booking_key");
+
+                // ─── V056: Assessment Sections (multi-section architecture) ───────
+                jdbcTemplate.execute("CREATE TABLE IF NOT EXISTS assessment_sections (" +
+                    "section_id BIGINT NOT NULL AUTO_INCREMENT, " +
+                    "assessment_id BIGINT NOT NULL, " +
+                    "title VARCHAR(200) NOT NULL, " +
+                    "description TEXT NULL, " +
+                    "category_id BIGINT NULL, " +
+                    "type_id BIGINT NULL, " +
+                    "display_order INT NOT NULL DEFAULT 1, " +
+                    "navigation_mode VARCHAR(20) NOT NULL DEFAULT 'FREE', " +
+                    "enabled BOOLEAN NOT NULL DEFAULT TRUE, " +
+                    "created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, " +
+                    "updated_at DATETIME NULL, " +
+                    "PRIMARY KEY (section_id), " +
+                    "UNIQUE KEY uq_section_assessment_order (assessment_id, display_order), " +
+                    "KEY idx_section_assessment (assessment_id), " +
+                    "KEY idx_section_category (category_id), " +
+                    "KEY idx_section_type (type_id), " +
+                    "CONSTRAINT fk_section_assessment FOREIGN KEY (assessment_id) REFERENCES assessments(assessment_id) ON DELETE CASCADE, " +
+                    "CONSTRAINT fk_section_category FOREIGN KEY (category_id) REFERENCES assessment_categories(category_id) ON DELETE SET NULL, " +
+                    "CONSTRAINT fk_section_type FOREIGN KEY (type_id) REFERENCES assessment_types(type_id) ON DELETE SET NULL" +
+                    ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+
+                // Add section_id FK to assessment_questions (nullable for backward compat)
+                ensureColumn(jdbcTemplate, "assessment_questions", "section_id", "BIGINT NULL");
+                ensureIndex(jdbcTemplate, "assessment_questions", "idx_aq_section", "section_id");
+                try { jdbcTemplate.execute("ALTER TABLE assessment_questions ADD CONSTRAINT fk_aq_section FOREIGN KEY (section_id) REFERENCES assessment_sections(section_id) ON DELETE SET NULL"); } catch (Exception ex) { log.debug("FK assessment_questions.section_id already exists"); }
+
+                // Auto-create one default section per existing assessment that has questions but no sections.
+                jdbcTemplate.execute("INSERT IGNORE INTO assessment_sections (assessment_id, title, display_order, category_id, type_id, navigation_mode, enabled) " +
+                    "SELECT a.assessment_id, a.title, 1, a.category_id, a.type_id, 'FREE', TRUE " +
+                    "FROM assessments a " +
+                    "WHERE EXISTS (SELECT 1 FROM assessment_questions q WHERE q.assessment_id = a.assessment_id) " +
+                    "AND NOT EXISTS (SELECT 1 FROM assessment_sections s WHERE s.assessment_id = a.assessment_id)");
+
+                // Migrate existing questions to the default section
+                jdbcTemplate.execute("UPDATE assessment_questions q " +
+                    "JOIN assessment_sections s ON s.assessment_id = q.assessment_id AND s.display_order = 1 " +
+                    "SET q.section_id = s.section_id " +
+                    "WHERE q.section_id IS NULL");
+
             } catch (Exception ex) {
                 log.warn("Schema migration guard skipped or partially applied: {}", ex.getMessage());
             }
@@ -418,6 +579,19 @@ public class SchemaMigrationConfig {
         String sql = "ALTER TABLE " + table + " ADD COLUMN " + column + " " + sqlType;
         jdbcTemplate.execute(sql);
         log.info("Added missing column {}.{}", table, column);
+    }
+
+    /**
+     * V049: Add a stored generated column if absent (used for the active-booking
+     * uniqueness guard). The DDL string includes the GENERATED ALWAYS AS expression.
+     */
+    private void ensureGeneratedColumn(JdbcTemplate jdbcTemplate, String table, String column, String generatedDdl) {
+        if (columnExists(jdbcTemplate, table, column)) {
+            return;
+        }
+        String sql = "ALTER TABLE " + table + " ADD COLUMN " + column + " " + generatedDdl;
+        jdbcTemplate.execute(sql);
+        log.info("Added missing generated column {}.{}", table, column);
     }
 
     private boolean columnExists(JdbcTemplate jdbcTemplate, String table, String column) {
@@ -493,5 +667,27 @@ public class SchemaMigrationConfig {
             }
         };
         return Boolean.TRUE.equals(jdbcTemplate.execute(callback));
+    }
+
+    /**
+     * V050: drop an obsolete column if present. When {@code withLegacyCourseFk} is true,
+     * also drops the legacy FK (fk_bs_course) and index (idx_bs_course) that reference it.
+     */
+    private void dropColumnIfExists(JdbcTemplate jdbcTemplate, String table, String column, boolean withLegacyCourseFk) {
+        if (!columnExists(jdbcTemplate, table, column)) {
+            return;
+        }
+        try {
+            if (withLegacyCourseFk) {
+                jdbcTemplate.execute("ALTER TABLE " + table + " DROP FOREIGN KEY IF EXISTS fk_bs_course");
+                if (indexExists(jdbcTemplate, table, "idx_bs_course")) {
+                    jdbcTemplate.execute("ALTER TABLE " + table + " DROP INDEX idx_bs_course");
+                }
+            }
+            jdbcTemplate.execute("ALTER TABLE " + table + " DROP COLUMN " + column);
+            log.info("Dropped obsolete column {}.{}", table, column);
+        } catch (Exception ex) {
+            log.warn("Could not drop column {}.{}: {}", table, column, ex.getMessage());
+        }
     }
 }

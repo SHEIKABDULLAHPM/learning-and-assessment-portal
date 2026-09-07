@@ -10,6 +10,7 @@ public class QuizResultResponse {
     private double percentage;
     private boolean passed;
     private Long attemptId;
+    private boolean timeExpired;
     private List<QuestionResult> questionResults;
 
     public QuizResultResponse() {}
@@ -40,6 +41,9 @@ public class QuizResultResponse {
 
     public Long getAttemptId() { return attemptId; }
     public void setAttemptId(Long attemptId) { this.attemptId = attemptId; }
+
+    public boolean isTimeExpired() { return timeExpired; }
+    public void setTimeExpired(boolean timeExpired) { this.timeExpired = timeExpired; }
 
     public List<QuestionResult> getQuestionResults() { return questionResults; }
     public void setQuestionResults(List<QuestionResult> questionResults) { this.questionResults = questionResults; }

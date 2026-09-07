@@ -30,6 +30,16 @@ public class Quiz {
     @JsonIgnoreProperties({"course"})
     private CourseLevel level;
 
+    @Column(name = "questions_per_attempt")
+    private Integer questionsPerAttempt;
+
+    /** Quiz time limit in minutes. NULL/0 = no time limit. */
+    @Column(name = "duration_minutes")
+    private Integer durationMinutes;
+
+    @Transient
+    private Integer poolSize;
+
     @OneToMany(mappedBy = "quiz", cascade = CascadeType.ALL, orphanRemoval = true)
     private List<Question> questions;
 
@@ -49,6 +59,15 @@ public class Quiz {
 
     public CourseLevel getLevel() { return level; }
     public void setLevel(CourseLevel level) { this.level = level; }
+
+    public Integer getQuestionsPerAttempt() { return questionsPerAttempt; }
+    public void setQuestionsPerAttempt(Integer questionsPerAttempt) { this.questionsPerAttempt = questionsPerAttempt; }
+
+    public Integer getDurationMinutes() { return durationMinutes; }
+    public void setDurationMinutes(Integer durationMinutes) { this.durationMinutes = durationMinutes; }
+
+    public Integer getPoolSize() { return poolSize; }
+    public void setPoolSize(Integer poolSize) { this.poolSize = poolSize; }
 
     public List<Question> getQuestions() { return questions; }
     public void setQuestions(List<Question> questions) {

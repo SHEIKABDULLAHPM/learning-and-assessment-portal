@@ -32,7 +32,7 @@ export default function LoginPage() {
     } else if (role === 'INSTRUCTOR') {
       navigate('/instructor/dashboard');
     } else {
-      navigate('/student/dashboard');
+      navigate('/student/courses');
     }
   };
 
@@ -51,7 +51,7 @@ export default function LoginPage() {
         redirectByRole(role);
       } else {
         toast.success('Welcome back!');
-        navigate('/student/dashboard');
+        navigate('/student/courses');
       }
     } catch (error) {
       const apiMessage = error.response?.data?.message || 'Invalid credentials';
@@ -71,7 +71,7 @@ export default function LoginPage() {
       if (role) {
         redirectByRole(role);
       } else {
-        navigate('/student/dashboard');
+        navigate('/student/courses');
       }
       toast.success(message || 'Google Login Successful!');
       

@@ -10,7 +10,6 @@ import com.miniprojects.learnandassessportal.dto.AssessmentReportResponse;
 import com.miniprojects.learnandassessportal.dto.AssessmentResultResponse;
 import com.miniprojects.learnandassessportal.dto.AssessmentResultSettingsRequest;
 import com.miniprojects.learnandassessportal.dto.AssessmentResultSettingsResponse;
-import com.miniprojects.learnandassessportal.dto.AssessmentSlotRequest;
 import com.miniprojects.learnandassessportal.dto.CodeExecutionRequest;
 import com.miniprojects.learnandassessportal.dto.CodeExecutionResponse;
 import com.miniprojects.learnandassessportal.dto.CreateAssessmentRequest;
@@ -23,7 +22,8 @@ import com.miniprojects.learnandassessportal.model.AssessmentAttempt;
 import com.miniprojects.learnandassessportal.model.AssessmentCategory;
 import com.miniprojects.learnandassessportal.model.AssessmentQuestion;
 import com.miniprojects.learnandassessportal.model.AssessmentResult;
-import com.miniprojects.learnandassessportal.model.AssessmentSlot;
+import com.miniprojects.learnandassessportal.model.BookingSlot;
+import com.miniprojects.learnandassessportal.model.StudentBooking;
 import com.miniprojects.learnandassessportal.model.AssessmentSubmission;
 import com.miniprojects.learnandassessportal.model.AssessmentTestCase;
 import com.miniprojects.learnandassessportal.model.AssessmentType;
@@ -35,12 +35,16 @@ import com.miniprojects.learnandassessportal.model.ProctoringPolicy;
 import com.miniprojects.learnandassessportal.model.ProctoringSession;
 import com.miniprojects.learnandassessportal.model.Quiz;
 import com.miniprojects.learnandassessportal.model.User;
+import com.miniprojects.learnandassessportal.repository.AllocationEligibilityRepository;
 import com.miniprojects.learnandassessportal.repository.AssessmentAttemptRepository;
 import com.miniprojects.learnandassessportal.repository.AssessmentCategoryRepository;
 import com.miniprojects.learnandassessportal.repository.AssessmentQuestionRepository;
 import com.miniprojects.learnandassessportal.repository.AssessmentRepository;
 import com.miniprojects.learnandassessportal.repository.AssessmentResultRepository;
-import com.miniprojects.learnandassessportal.repository.AssessmentSlotRepository;
+import com.miniprojects.learnandassessportal.repository.AssessmentSectionRepository;
+import com.miniprojects.learnandassessportal.repository.BookingSlotEligibilityRepository;
+import com.miniprojects.learnandassessportal.model.AssessmentSection;
+import com.miniprojects.learnandassessportal.repository.StudentBookingRepository;
 import com.miniprojects.learnandassessportal.repository.AssessmentSubmissionRepository;
 import com.miniprojects.learnandassessportal.repository.AssessmentTestCaseRepository;
 import com.miniprojects.learnandassessportal.repository.AssessmentTypeRepository;
@@ -170,7 +174,9 @@ public class AssessmentService {
     private static final String KEY_CONTINUOUS_IDENTITY_VERIFICATION = "continuousIdentityVerification";
     private static final String KEY_CAPTURE_EVIDENCE_ON_VIOLATION = "captureEvidenceOnViolation";
     private static final String KEY_ASSESSMENT_MONITORING_ENABLED = "assessmentMonitoringEnabled";
-    private static final List<AssessmentSlot.SlotStatus> ACTIVE_SLOT_STATUSES = List.of(AssessmentSlot.SlotStatus.BOOKED, AssessmentSlot.SlotStatus.CONFIRMED, AssessmentSlot.SlotStatus.CHECKED_IN, AssessmentSlot.SlotStatus.IN_PROGRESS);
+    private static final Set<StudentBooking.BookingStatus> ACTIVE_BOOKING_STATUSES = Set.of(
+            StudentBooking.BookingStatus.BOOKED, StudentBooking.BookingStatus.CONFIRMED,
+            StudentBooking.BookingStatus.CHECKED_IN, StudentBooking.BookingStatus.IN_PROGRESS);
     /** Matches marked-sheet outcome lines: "Q1 Passed", "Q2 Failed", "Q3 Partial" (with or without emoji). */
     private static final Pattern MARKED_SHEET_QUESTION_PATTERN = Pattern.compile("Q(\\d+)\\s+(Passed|Failed|Partial)");
     /** Matches structured per-question verifier lines: "CHECK|id|PASS|message". */
@@ -180,7 +186,7 @@ public class AssessmentService {
     private final AssessmentRepository assessmentRepository;
     private final AssessmentQuestionRepository questionRepository;
     private final AssessmentTestCaseRepository testCaseRepository;
-    private final AssessmentSlotRepository slotRepository;
+    private final StudentBookingRepository studentBookingRepository;
     private final AssessmentSubmissionRepository submissionRepository;
     private final AssessmentResultRepository resultRepository;
     private final AssessmentAttemptRepository attemptRepository;
@@ -222,6 +228,9 @@ public class AssessmentService {
     @Autowired
     @Lazy
     private TransactionTemplate transactionTemplate;
+    private final AssessmentSectionRepository assessmentSectionRepository;
+    private final AllocationEligibilityRepository allocationEligibilityRepository;
+    private final BookingSlotEligibilityRepository bookingSlotEligibilityRepository;
     private final Map<String, Object> resultFinalizationLocks = new ConcurrentHashMap<String, Object>();
     private static final List<ProctoringSession.SessionStatus> POLICY_LOCK_STATUSES = List.of(ProctoringSession.SessionStatus.PENDING_APPROVAL, ProctoringSession.SessionStatus.APPROVED, ProctoringSession.SessionStatus.IN_PROGRESS, ProctoringSession.SessionStatus.RECONNECTED);
 
@@ -255,12 +264,7 @@ public class AssessmentService {
         if (request.getDurationMinutes() == null || request.getDurationMinutes() <= 0) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "durationMinutes must be a positive number");
         }
-        if (request.getTotalSlots() == null || request.getTotalSlots() <= 0) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "totalSlots must be a positive number");
-        }
-        if (request.getCapacityPerSlot() != null && request.getCapacityPerSlot() <= 0) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "capacityPerSlot, when set, must be a positive number");
-        }
+        // Legacy totalSlots/capacityPerSlot validation removed — booking capacity is now managed by venue allocations.
         // Validate scoring/config ranges at creation time, mirroring the update path
         // (updateResultSettings) so invalid state cannot be persisted through create.
         if (request.getPassMarks() != null && (request.getPassMarks() < 0 || request.getPassMarks() > 100)) {
@@ -324,7 +328,7 @@ public class AssessmentService {
         } else {
             assessmentInstructor = instructor;
         }
-        Assessment assessment = Assessment.builder().title(request.getTitle()).description(request.getDescription()).course(course).instructor(assessmentInstructor).category(category).type(type).allowedCompilers(allowedCompilers).scheduledAt(request.getScheduledAt()).durationMinutes(request.getDurationMinutes()).venue(VENUE_ONLINE).totalSlots(request.getTotalSlots()).capacityPerSlot(request.getCapacityPerSlot()).slotStartDate(request.getSlotStartDate() != null ? request.getSlotStartDate() : request.getScheduledAt().toLocalDate()).slotEndDate(request.getSlotEndDate() != null ? request.getSlotEndDate() : request.getScheduledAt().toLocalDate()).slotStartHour(request.getSlotStartHour() != null ? request.getSlotStartHour() : 9).slotEndHour(request.getSlotEndHour() != null ? request.getSlotEndHour() : 18).passMarks(request.getPassMarks() != null ? request.getPassMarks() : 100).negativeMarking(request.getNegativeMarking() != null ? request.getNegativeMarking() : 0).questionCount(request.getQuestionCount()).attemptLimit(request.getAttemptLimit()).resultVisibility(this.parseResultVisibility(request.getResultVisibility())).showProctoringInfo(request.getShowProctoringInfo() != null ? request.getShowProctoringInfo() : true).showDetailedResult(request.getShowDetailedResult() != null ? request.getShowDetailedResult() : true).marksPerQuestion(request.getMarksPerQuestion()).partialCredit(request.getPartialCredit()).level(level).status(Assessment.AssessmentStatus.SCHEDULED).build();
+        Assessment assessment = Assessment.builder().title(request.getTitle()).description(request.getDescription()).course(course).instructor(assessmentInstructor).category(category).type(type).allowedCompilers(allowedCompilers).scheduledAt(request.getScheduledAt()).durationMinutes(request.getDurationMinutes()).venue(VENUE_ONLINE).passMarks(request.getPassMarks() != null ? request.getPassMarks() : 100).negativeMarking(request.getNegativeMarking() != null ? request.getNegativeMarking() : 0).questionCount(request.getQuestionCount()).attemptLimit(request.getAttemptLimit()).resultVisibility(this.parseResultVisibility(request.getResultVisibility())).showProctoringInfo(request.getShowProctoringInfo() != null ? request.getShowProctoringInfo() : true).showDetailedResult(request.getShowDetailedResult() != null ? request.getShowDetailedResult() : true).marksPerQuestion(request.getMarksPerQuestion()).partialCredit(request.getPartialCredit()).level(level).status(Assessment.AssessmentStatus.SCHEDULED).build();
         assessment = (Assessment)this.assessmentRepository.save(assessment);
         this.applyPolicyRequest(this.ensureDefaultProctoringPolicy(assessment), request.getProctoringPolicy());
         if (request.getQuestions() != null) {
@@ -332,7 +336,26 @@ public class AssessmentService {
                 this.addQuestionToAssessment(assessment, qReq);
             }
         }
+        // Ensure a default section exists for every new assessment (multi-section architecture).
+        ensureDefaultSection(assessment);
         return this.assessmentRepository.findById(assessment.getAssessmentId()).orElse(assessment);
+    }
+
+    /**
+     * Ensure an assessment has at least one default section.
+     * Creates one if none exist (backward compat for existing single-section assessments).
+     */
+    private void ensureDefaultSection(Assessment assessment) {
+        if (!assessmentSectionRepository.existsByAssessment_AssessmentId(assessment.getAssessmentId())) {
+            AssessmentSection defaultSection = AssessmentSection.builder()
+                    .assessment(assessment)
+                    .title(assessment.getTitle())
+                    .displayOrder(1)
+                    .navigationMode(AssessmentSection.NavigationMode.FREE)
+                    .enabled(true)
+                    .build();
+            assessmentSectionRepository.save(defaultSection);
+        }
     }
 
     @Transactional(readOnly=true)
@@ -368,6 +391,8 @@ public class AssessmentService {
         // Force-initialise lazy associations while the session is still open,
         // so Jackson can serialize the response after the transaction ends.
         Hibernate.initialize(assessment.getLevel());
+        if (assessment.getCategory() != null) Hibernate.initialize(assessment.getCategory());
+        if (assessment.getType() != null) Hibernate.initialize(assessment.getType());
         return assessment;
     }
 
@@ -385,6 +410,8 @@ public class AssessmentService {
         Assessment assessment = this.assessmentRepository.findFirstByCourse_CourseIdOrderByCreatedAtDesc(courseId).orElse(null);
         if (assessment != null) {
             Hibernate.initialize(assessment.getLevel());
+            if (assessment.getCategory() != null) Hibernate.initialize(assessment.getCategory());
+            if (assessment.getType() != null) Hibernate.initialize(assessment.getType());
         }
         return assessment;
     }
@@ -394,6 +421,8 @@ public class AssessmentService {
         Assessment assessment = this.assessmentRepository.findFirstByLevel_LevelIdOrderByCreatedAtDesc(levelId).orElse(null);
         if (assessment != null) {
             Hibernate.initialize(assessment.getLevel());
+            if (assessment.getCategory() != null) Hibernate.initialize(assessment.getCategory());
+            if (assessment.getType() != null) Hibernate.initialize(assessment.getType());
         }
         return assessment;
     }
@@ -439,7 +468,31 @@ public class AssessmentService {
                 sanitized.add(copy);
             }
         }
-        Assessment copy = Assessment.builder().assessmentId(a.getAssessmentId()).title(a.getTitle()).description(a.getDescription()).course(a.getCourse()).instructor(a.getInstructor()).category(a.getCategory()).type(a.getType()).allowedCompilers(a.getAllowedCompilers()).scheduledAt(a.getScheduledAt()).durationMinutes(a.getDurationMinutes()).venue(a.getVenue()).totalSlots(a.getTotalSlots()).capacityPerSlot(a.getCapacityPerSlot()).slotStartDate(a.getSlotStartDate()).slotEndDate(a.getSlotEndDate()).slotStartHour(a.getSlotStartHour()).slotEndHour(a.getSlotEndHour()).bookedSlots(a.getBookedSlots()).status(a.getStatus()).createdAt(a.getCreatedAt()).proctoringPolicy(a.getProctoringPolicy()).passMarks(a.getPassMarks()).negativeMarking(a.getNegativeMarking()).questionCount(a.getQuestionCount()).attemptLimit(a.getAttemptLimit()).resultVisibility(a.getResultVisibility()).showProctoringInfo(a.getShowProctoringInfo()).showDetailedResult(a.getShowDetailedResult()).marksPerQuestion(a.getMarksPerQuestion()).partialCredit(a.getPartialCredit()).questions(sanitized).build();
+        // Force-initialise lazy associations before the copy so the detached
+        // Assessment carries all required data for Jackson after the session closes.
+        if (a.getCategory() != null) Hibernate.initialize(a.getCategory());
+        if (a.getType() != null) Hibernate.initialize(a.getType());
+        Hibernate.initialize(a.getLevel());
+        // Force-initialise sections if loaded.
+        List<AssessmentSection> sectionsCopy = new ArrayList<>();
+        if (a.getSections() != null) {
+            for (AssessmentSection s : a.getSections()) {
+                sectionsCopy.add(AssessmentSection.builder()
+                        .sectionId(s.getSectionId())
+                        .assessment(null) // avoid circular ref
+                        .title(s.getTitle())
+                        .description(s.getDescription())
+                        .category(s.getCategory())
+                        .type(s.getType())
+                        .displayOrder(s.getDisplayOrder())
+                        .navigationMode(s.getNavigationMode())
+                        .enabled(s.getEnabled())
+                        .createdAt(s.getCreatedAt())
+                        .updatedAt(s.getUpdatedAt())
+                        .build());
+            }
+        }
+        Assessment copy = Assessment.builder().assessmentId(a.getAssessmentId()).title(a.getTitle()).description(a.getDescription()).course(a.getCourse()).level(a.getLevel()).instructor(a.getInstructor()).category(a.getCategory()).type(a.getType()).allowedCompilers(a.getAllowedCompilers()).scheduledAt(a.getScheduledAt()).durationMinutes(a.getDurationMinutes()).venue(a.getVenue()).status(a.getStatus()).createdAt(a.getCreatedAt()).proctoringPolicy(a.getProctoringPolicy()).passMarks(a.getPassMarks()).negativeMarking(a.getNegativeMarking()).questionCount(a.getQuestionCount()).attemptLimit(a.getAttemptLimit()).resultVisibility(a.getResultVisibility()).showProctoringInfo(a.getShowProctoringInfo()).showDetailedResult(a.getShowDetailedResult()).marksPerQuestion(a.getMarksPerQuestion()).partialCredit(a.getPartialCredit()).questions(sanitized).sections(sectionsCopy).build();
         return copy;
     }
 
@@ -465,9 +518,10 @@ public class AssessmentService {
         } else {
             assessmentInstructor = caller;
         }
-        Assessment assessment = Assessment.builder().title(course.getTitle() + " Assessment").description("Assessment for " + course.getTitle()).course(course).instructor(assessmentInstructor).scheduledAt(LocalDateTime.now().plusDays(7L)).durationMinutes(60).venue(VENUE_ONLINE).totalSlots(30).slotStartDate(AssessmentSlotTimeUtil.today().plusDays(7L)).slotEndDate(AssessmentSlotTimeUtil.today().plusDays(7L)).slotStartHour(9).slotEndHour(18).status(Assessment.AssessmentStatus.DRAFT).passMarks(100).negativeMarking(0.0).resultVisibility(Assessment.ResultVisibility.IMMEDIATE).showProctoringInfo(true).showDetailedResult(true).build();
+        Assessment assessment = Assessment.builder().title(course.getTitle() + " Assessment").description("Assessment for " + course.getTitle()).course(course).instructor(assessmentInstructor).scheduledAt(AssessmentSlotTimeUtil.nowDateTime().plusDays(7L)).durationMinutes(60).venue(VENUE_ONLINE).status(Assessment.AssessmentStatus.DRAFT).passMarks(100).negativeMarking(0.0).resultVisibility(Assessment.ResultVisibility.IMMEDIATE).showProctoringInfo(true).showDetailedResult(true).build();
         assessment = (Assessment)this.assessmentRepository.save(assessment);
         this.ensureDefaultProctoringPolicy(assessment);
+        ensureDefaultSection(assessment);
         return assessment;
     }
 
@@ -476,14 +530,21 @@ public class AssessmentService {
     public void deleteAssessment(Long assessmentId, String instructorEmail) {
         this.authorizationPolicyService.assertAssessmentOwner(assessmentId, instructorEmail);
         Assessment assessment = this.getAssessmentById(assessmentId);
+        // Delete children in FK-safe order so no parent-row constraint blocks the
+        // assessment delete (all referenced tables use NO ACTION without cascade).
         this.executionJobRepository.deleteByAssessment_AssessmentId(assessmentId);
-        this.timeExtensionRepository.deleteBySlot_Assessment_AssessmentId(assessmentId);
         this.timeExtensionRepository.deleteByAttempt_Assessment_AssessmentId(assessmentId);
         this.proctoringViolationRepository.deleteBySession_Assessment_AssessmentId(assessmentId);
         this.proctoringSessionRepository.deleteByAssessment_AssessmentId(assessmentId);
+        this.testCaseRepository.deleteByQuestion_Assessment_AssessmentId(assessmentId);
         this.submissionRepository.deleteByAssessment_AssessmentId(assessmentId);
+        this.questionRepository.deleteByAssessment_AssessmentId(assessmentId);
+        this.assessmentSectionRepository.deleteByAssessment_AssessmentId(assessmentId);
+        this.allocationEligibilityRepository.deleteByAssessment_AssessmentId(assessmentId);
+        this.bookingSlotEligibilityRepository.deleteByAssessment_AssessmentId(assessmentId);
+        this.proctoringPolicyRepository.deleteByAssessment_AssessmentId(assessmentId);
         this.resultRepository.deleteByAssessment_AssessmentId(assessmentId);
-        this.slotRepository.deleteByAssessment_AssessmentId(assessmentId);
+        this.studentBookingRepository.deleteByAssessment_AssessmentId(assessmentId);
         this.assessmentRepository.delete(assessment);
     }
 
@@ -558,21 +619,7 @@ public class AssessmentService {
             assessment.setDurationMinutes(request.getDurationMinutes());
         }
         assessment.setVenue(VENUE_ONLINE);
-        if (request.getTotalSlots() != null) {
-            assessment.setTotalSlots(request.getTotalSlots());
-        }
-        if (request.getSlotStartDate() != null) {
-            assessment.setSlotStartDate(request.getSlotStartDate());
-        }
-        if (request.getSlotEndDate() != null) {
-            assessment.setSlotEndDate(request.getSlotEndDate());
-        }
-        if (request.getSlotStartHour() != null) {
-            assessment.setSlotStartHour(request.getSlotStartHour());
-        }
-        if (request.getSlotEndHour() != null) {
-            assessment.setSlotEndHour(request.getSlotEndHour());
-        }
+        // Legacy slot scheduling fields removed — booking slots are now managed by venue allocations.
         if (request.getPassMarks() != null) {
             assessment.setPassMarks(request.getPassMarks());
         }
@@ -600,22 +647,7 @@ public class AssessmentService {
         if (request.getShowDetailedResult() != null) {
             assessment.setShowDetailedResult(request.getShowDetailedResult());
         }
-        if (assessment.getSlotStartDate() == null && assessment.getScheduledAt() != null) {
-            assessment.setSlotStartDate(assessment.getScheduledAt().toLocalDate());
-        }
-        if (assessment.getSlotEndDate() == null && assessment.getScheduledAt() != null) {
-            assessment.setSlotEndDate(assessment.getScheduledAt().toLocalDate());
-        }
-        if (assessment.getSlotStartHour() == null) {
-            assessment.setSlotStartHour(9);
-        }
-        if (assessment.getSlotEndHour() == null) {
-            assessment.setSlotEndHour(18);
-        }
-        if (assessment.getSlotEndDate() != null && assessment.getSlotStartDate() != null && assessment.getSlotEndDate().isBefore(assessment.getSlotStartDate())) {
-            throw new ResponseStatusException((HttpStatusCode)HttpStatus.BAD_REQUEST, "Slot end date cannot be before slot start date");
-        }
-        if (assessment.getStatus() == Assessment.AssessmentStatus.DRAFT && assessment.getScheduledAt() != null && assessment.getDurationMinutes() != null && assessment.getTotalSlots() != null) {
+        if (assessment.getStatus() == Assessment.AssessmentStatus.DRAFT && assessment.getScheduledAt() != null && assessment.getDurationMinutes() != null) {
             assessment.setStatus(Assessment.AssessmentStatus.SCHEDULED);
         }
         return (Assessment)this.assessmentRepository.save(assessment);
@@ -694,7 +726,8 @@ public class AssessmentService {
         // consistent no matter how the question is created (modal, CSV, or API).
         Integer defaultMarks = qReq.getMarks() != null ? qReq.getMarks()
                 : (assessment.getMarksPerQuestion() != null ? assessment.getMarksPerQuestion() : 1);
-        AssessmentQuestion question = AssessmentQuestion.builder().title(qReq.getTitle()).description(qReq.getDescription()).difficulty(AssessmentQuestion.Difficulty.valueOf(qReq.getDifficulty().toUpperCase())).inputFormat(qReq.getInputFormat()).outputFormat(qReq.getOutputFormat()).constraints(qReq.getConstraints()).sampleInput(qReq.getSampleInput()).sampleOutput(qReq.getSampleOutput()).starterCode(qReq.getStarterCode()).optionsJson(optionsJson).correctAnswer(qReq.getCorrectAnswer()).sectionName(qReq.getSectionName()).multipleAnswer(qReq.getMultipleAnswer() != null ? qReq.getMultipleAnswer() : false).questionType(resolvedType).marks(defaultMarks).verificationScript(qReq.getVerificationScript() != null && !qReq.getVerificationScript().isBlank() ? qReq.getVerificationScript() : null).assessment(assessment).build();
+        AssessmentSection linkedSection = this.resolveSectionForQuestion(assessment, qReq.getSectionName());
+        AssessmentQuestion question = AssessmentQuestion.builder().title(qReq.getTitle()).description(qReq.getDescription()).difficulty(AssessmentQuestion.Difficulty.valueOf(qReq.getDifficulty().toUpperCase())).inputFormat(qReq.getInputFormat()).outputFormat(qReq.getOutputFormat()).constraints(qReq.getConstraints()).sampleInput(qReq.getSampleInput()).sampleOutput(qReq.getSampleOutput()).starterCode(qReq.getStarterCode()).optionsJson(optionsJson).correctAnswer(qReq.getCorrectAnswer()).sectionName(qReq.getSectionName()).section(linkedSection).multipleAnswer(qReq.getMultipleAnswer() != null ? qReq.getMultipleAnswer() : false).questionType(resolvedType).marks(defaultMarks).verificationScript(qReq.getVerificationScript() != null && !qReq.getVerificationScript().isBlank() ? qReq.getVerificationScript() : null).assessment(assessment).build();
         question = (AssessmentQuestion)this.questionRepository.save(question);
         // Linux (script) questions carry no test cases — the assessment's marked
         // sheet evaluates the final container state at finish time instead.
@@ -707,6 +740,22 @@ public class AssessmentService {
             }
         }
         return question;
+    }
+
+    /**
+     * Resolve the AssessmentSection a question belongs to by the legacy
+     * {@code sectionName} string, so the FK-backed section-completion/SEQUENTIAL
+     * locking logic (which queries {@code section_id}) has a real question set to
+     * judge. A blank/unmatched name leaves the FK null (legacy behaviour — the
+     * question still groups by its {@code sectionName} string).
+     */
+    private AssessmentSection resolveSectionForQuestion(Assessment assessment, String sectionName) {
+        if (sectionName == null || sectionName.isBlank()) {
+            return null;
+        }
+        return this.assessmentSectionRepository
+                .findByAssessment_AssessmentIdAndTitleIgnoreCase(assessment.getAssessmentId(), sectionName.trim())
+                .orElse(null);
     }
 
     @Transactional
@@ -921,6 +970,7 @@ public class AssessmentService {
         }
         if (request.getSectionName() != null) {
             question.setSectionName(request.getSectionName());
+            question.setSection(this.resolveSectionForQuestion(question.getAssessment(), request.getSectionName()));
         }
         if (request.getMultipleAnswer() != null) {
             question.setMultipleAnswer(request.getMultipleAnswer());
@@ -1063,9 +1113,8 @@ public class AssessmentService {
      * also excluded — the student cannot modify a closed attempt.
      */
     public AssessmentAttempt resolveStartableAttempt(Long assessmentId, Integer userId, Long slotId) {
-        AssessmentAttempt attempt = slotId != null
-                ? this.attemptRepository.findTopBySlot_SlotIdOrderByAttemptNumberDesc(slotId).orElse(null)
-                : this.attemptRepository.findTopByAssessment_AssessmentIdAndStudent_UserIdOrderByAttemptNumberDesc(
+        AssessmentAttempt attempt = this.attemptRepository
+                .findTopByAssessment_AssessmentIdAndStudent_UserIdOrderByAttemptNumberDesc(
                         assessmentId, userId).orElse(null);
         if (attempt == null) {
             return null;
@@ -1115,14 +1164,17 @@ public class AssessmentService {
      * slot-window/eligibility checks.
      */
     public AssessmentAttempt bindAttemptAtStart(Long assessmentId, Integer userId, Long slotId, String deviceHash) {
-        AssessmentAttempt attempt = this.resolveStartableAttempt(assessmentId, userId, slotId);
-        if (attempt == null && slotId != null) {
-            AssessmentSlot slot = this.slotRepository.findById(slotId).orElse(null);
-            if (slot != null && ACTIVE_SLOT_STATUSES.contains(slot.getStatus())) {
+        AssessmentAttempt attempt = this.resolveStartableAttempt(assessmentId, userId, null);
+        if (attempt == null) {
+            // No existing attempt — create one from the active student booking.
+            StudentBooking booking = this.studentBookingRepository
+                    .findActiveBooking(userId, assessmentId)
+                    .stream().findFirst().orElse(null);
+            if (booking != null && ACTIVE_BOOKING_STATUSES.contains(booking.getStatus())) {
                 User student = this.userRepository.findById(userId).orElse(null);
                 Assessment assessment = this.assessmentRepository.findById(assessmentId).orElse(null);
                 if (student != null && assessment != null) {
-                    attempt = this.createAttemptForBooking(assessment, student, slot);
+                    attempt = this.createAttemptFromBooking(assessment, student, booking);
                 }
             }
         }
@@ -1130,14 +1182,15 @@ public class AssessmentService {
             return null;
         }
         // A pre-start attempt (CREATED/ELIGIBLE) whose booking was swept to a
-        // terminal status (EXPIRED no-show / COMPLETED) can no longer be started —
-        // refusing here keeps the attempt roster honest even if the sweep ran after
-        // the client grabbed its stale "answer" screen.
-        if (attempt.getSlot() != null
-                && (attempt.getStatus() == AssessmentAttempt.AttemptStatus.CREATED
-                    || attempt.getStatus() == AssessmentAttempt.AttemptStatus.ELIGIBLE)
-                && !ACTIVE_SLOT_STATUSES.contains(attempt.getSlot().getStatus())) {
-            return null;
+        // terminal status (EXPIRED no-show / COMPLETED) can no longer be started.
+        if (attempt.getStatus() == AssessmentAttempt.AttemptStatus.CREATED
+                || attempt.getStatus() == AssessmentAttempt.AttemptStatus.ELIGIBLE) {
+            StudentBooking booking = this.studentBookingRepository
+                    .findActiveBooking(userId, assessmentId)
+                    .stream().findFirst().orElse(null);
+            if (booking != null && !ACTIVE_BOOKING_STATUSES.contains(booking.getStatus())) {
+                return null;
+            }
         }
         if (attempt.getStatus() == AssessmentAttempt.AttemptStatus.CREATED) {
             attempt.setStatus(AssessmentAttempt.AttemptStatus.ELIGIBLE);
@@ -1146,7 +1199,7 @@ public class AssessmentService {
             attempt.setDeviceHash(deviceHash);
         }
         if (attempt.getStartedAt() == null) {
-            attempt.setStartedAt(LocalDateTime.now());
+            attempt.setStartedAt(AssessmentSlotTimeUtil.nowDateTime());
         }
         return this.attemptRepository.save(attempt);
     }
@@ -1467,181 +1520,23 @@ public class AssessmentService {
     // simultaneous bookings (surfaced as raw 500s before the lock guard below).
     // The pessimistic write lock alone serializes bookers; the capacity counts
     // run after it, so they always see committed state.
-    @Transactional
-    public AssessmentSlot bookSlot(Long assessmentId, Integer userId, AssessmentSlotRequest request) {
-        int capacity;
-        Assessment assessment = this.getAssessmentById(assessmentId);
-        if (request == null || request.getSlotDate() == null || request.getSlotIndex() == null) {
-            throw new ResponseStatusException((HttpStatusCode)HttpStatus.BAD_REQUEST, "slotDate and slotIndex are required");
-        }
-        // ── Read-only pre-checks (no assessment lock needed) ────────────────────
-        // These validations depend only on committed state, never on mutual
-        // exclusion between concurrent bookings, so they run BEFORE the
-        // pessimistic lock below. That shrinks the serialized critical section
-        // to the capacity/duplicate checks and the INSERT — the lock is the
-        // capacity-enforcement bottleneck by design, and holding it for fewer
-        // queries keeps hundreds of concurrent bookings of the same slot window
-        // fast (e.g. 500 students booking at exam start).
-        // Lazily auto-expire this student's own stale bookings whose exam window has
-        // ended without attendance BEFORE the capacity / active-booking checks, so a
-        // missed slot is closed on the spot and can never block a fresh booking — the
-        // hourly sweep is only the backstop for students who never rebook.
-        this.expireStaleBookings(assessment, userId);
-        Map<String, Object> unlockStatus = this.checkAssessmentUnlock(assessmentId, userId);
-        if (!Boolean.TRUE.equals(unlockStatus.get("unlocked"))) {
-            throw new ResponseStatusException((HttpStatusCode)HttpStatus.FORBIDDEN, "Assessment is locked. " + String.valueOf(unlockStatus.get("reason")));
-        }
-        User student = (User)this.userRepository.findById(userId).orElseThrow(() -> new ResponseStatusException((HttpStatusCode)HttpStatus.NOT_FOUND, STUDENT_NOT_FOUND));
-        LocalDate slotDate = request.getSlotDate();
-        Integer slotIndex = request.getSlotIndex();
-        LocalTime slotTime = this.resolveSlotTime(assessment, slotIndex);
-        // ── Serialized critical section ─────────────────────────────────────────
-        // Take a pessimistic write lock on the assessment row so concurrent
-        // bookings for the same assessment are serialized — the capacity and
-        // window checks then run against committed state. Residual lock
-        // conflicts are converted to a clean 409 by the guards below.
-        try {
-            this.assessmentRepository.findByIdForUpdate(assessmentId).orElseThrow(() -> new ResponseStatusException((HttpStatusCode)HttpStatus.NOT_FOUND, "Assessment not found"));
-        } catch (org.springframework.dao.CannotAcquireLockException | org.springframework.dao.DeadlockLoserDataAccessException ex) {
-            // A transient lock conflict / deadlock between concurrent bookings.
-            // The student can simply retry; surface a clean 409 instead of a 500.
-            throw new ResponseStatusException((HttpStatusCode)HttpStatus.CONFLICT, "This slot is temporarily busy. Please try again.");
-        }
-        // Global capacity applies only in legacy mode (capacity_per_slot NULL):
-        // with a per-slot cap the constraint is per window, so the global count
-        // check is skipped here (the window check below enforces the cap).
-        if (assessment.getCapacityPerSlot() == null) {
-            capacity = assessment.getTotalSlots() != null ? assessment.getTotalSlots() : Integer.MAX_VALUE;
-            if (this.slotRepository.countByAssessment_AssessmentIdAndStatusIn(assessmentId, ACTIVE_SLOT_STATUSES) >= (long)capacity) {
-                throw new ResponseStatusException((HttpStatusCode)HttpStatus.CONFLICT, "All slots are full");
-            }
-        }
-        // An unattended (expired) booking consumes an attempt just like a finished one,
-        // so a student may only rebook when the instructor has enabled reattempts
-        // (attemptLimit > 1, or unlimited when null). Only COMPLETED attempts and
-        // EXPIRED no-shows count — an instructor ALLOW_REATTEMPT override marks the
-        // prior attempt INVALIDATED/ABANDONED, which reopens the booking gate while
-        // preserving the old attempt's history.
-        Integer attemptLimit = assessment.getAttemptLimit();
-        long attemptsUsed = this.attemptsUsedForLimit(assessmentId, userId);
-        if (attemptLimit != null && attemptLimit >= 1 && attemptsUsed >= (long)attemptLimit.intValue()) {
-            throw new ResponseStatusException((HttpStatusCode)HttpStatus.CONFLICT, "Attempt limit reached. You have used all " + attemptLimit + " allowed attempt(s).");
-        }
-        if (this.slotRepository.existsByAssessment_AssessmentIdAndStudent_UserIdAndStatusIn(assessmentId, userId, ACTIVE_SLOT_STATUSES)) {
-            throw new ResponseStatusException((HttpStatusCode)HttpStatus.CONFLICT, "You already have an active booking for this assessment");
-        }
-        // ── Cross-assessment time-overlap validation ──────────────────────────────
-        // Prevent conflicting bookings across DIFFERENT assessments/courses when the
-        // actual exam windows overlap. Two bookings conflict when:
-        //   existingStart < newEnd AND existingEnd > newStart
-        // Same-assessment active-booking check above already blocks duplicate bookings
-        // for the same assessment; this catches conflicts across different assessments.
-        this.validateNoTimeOverlap(assessment, userId, slotDate, slotTime);
-        this.validateSlotSelection(assessment, slotDate, slotIndex);
-        int windowCapacity = this.effectiveWindowCapacity(assessment);
-        long windowActiveCount = this.slotRepository.countByAssessment_AssessmentIdAndSlotDateAndSlotIndexAndStatusIn(assessmentId, slotDate, slotIndex, ACTIVE_SLOT_STATUSES);
-        if (windowActiveCount >= (long)windowCapacity) {
-            throw new ResponseStatusException((HttpStatusCode)HttpStatus.CONFLICT, "This time slot is full");
-        }
-        // The unique key uq_slot_student_window (assessment, student, date, index)
-        // permits only ONE slot row per window for a student. A finished
-        // (COMPLETED) or unattended (EXPIRED/CANCELLED) booking from an earlier
-        // attempt already occupies that row — reactivate it in place instead of
-        // INSERTing a duplicate. The old flow let the INSERT fail on the unique
-        // constraint and then recover, which corrupted the persistence context
-        // (HHH000099 assertion -> raw 500) on every same-window rebooking.
-        Optional<AssessmentSlot> existingRow = this.slotRepository
-                .findTopByAssessment_AssessmentIdAndStudent_UserIdAndSlotDateAndSlotIndex(assessmentId, userId, slotDate, slotIndex);
-        if (existingRow.isPresent()) {
-            AssessmentSlot existing = existingRow.get();
-            if (ACTIVE_SLOT_STATUSES.contains(existing.getStatus())) {
-                throw new ResponseStatusException((HttpStatusCode)HttpStatus.CONFLICT, "You already have an active booking for this assessment");
-            }
-            existing.setStatus(AssessmentSlot.SlotStatus.BOOKED);
-            existing.setBookedAt(LocalDateTime.now());
-            existing.setSlotTime(slotTime);
-            AssessmentSlot reactivated = this.slotRepository.save(existing);
-            try {
-                assessment.setBookedSlots((int)this.slotRepository.countByAssessment_AssessmentIdAndStatusIn(assessmentId, ACTIVE_SLOT_STATUSES));
-                this.assessmentRepository.save(assessment);
-            } catch (org.springframework.dao.CannotAcquireLockException | org.springframework.dao.DeadlockLoserDataAccessException ex) {
-                throw new ResponseStatusException((HttpStatusCode)HttpStatus.CONFLICT, "This slot is temporarily busy. Please try again.");
-            }
-            this.createAttemptForBooking(assessment, student, reactivated);
-            return reactivated;
-        }
-        AssessmentSlot slot = AssessmentSlot.builder().assessment(assessment).student(student).status(AssessmentSlot.SlotStatus.BOOKED).slotDate(slotDate).slotIndex(slotIndex).slotTime(slotTime).build();
-        try {
-            slot = (AssessmentSlot)this.slotRepository.save(slot);
-        }
-        catch (DataIntegrityViolationException ex) {
-            // Safety net for a concurrent same-window booking that slipped past
-            // the lookup above — reactivate the row that won the race.
-            AssessmentSlot existing = this.slotRepository.findTopByAssessment_AssessmentIdAndStudent_UserIdAndSlotDateAndSlotIndex(assessmentId, userId, slotDate, slotIndex).orElseThrow(() -> new ResponseStatusException((HttpStatusCode)HttpStatus.CONFLICT, "This slot is no longer available. Please refresh and try again."));
-            if (!ACTIVE_SLOT_STATUSES.contains((Object)existing.getStatus())) {
-                existing.setStatus(AssessmentSlot.SlotStatus.BOOKED);
-                existing.setBookedAt(LocalDateTime.now());
-                existing = (AssessmentSlot)this.slotRepository.save(existing);
-            }
-            return existing;
-        }
-        catch (org.springframework.dao.CannotAcquireLockException | org.springframework.dao.DeadlockLoserDataAccessException ex) {
-            // A transient lock conflict / deadlock between concurrent bookings.
-            // The student can simply retry; surface a clean 409 instead of a 500.
-            throw new ResponseStatusException((HttpStatusCode)HttpStatus.CONFLICT, "This slot is temporarily busy. Please try again.");
-        }
-        this.createAttemptForBooking(assessment, student, slot);
-        try {
-            assessment.setBookedSlots((int)this.slotRepository.countByAssessment_AssessmentIdAndStatusIn(assessmentId, ACTIVE_SLOT_STATUSES));
-            this.assessmentRepository.save(assessment);
-        } catch (org.springframework.dao.CannotAcquireLockException | org.springframework.dao.DeadlockLoserDataAccessException ex) {
-            // The booked_slots counter update can also hit a gap-lock deadlock
-            // between concurrent bookers — same graceful 409, never a 500.
-            throw new ResponseStatusException((HttpStatusCode)HttpStatus.CONFLICT, "This slot is temporarily busy. Please try again.");
-        }
-        return slot;
-    }
-
     /**
-     * The per-window (slotDate + slotIndex) capacity for an assessment.
-     * When {@code capacityPerSlot} is set (V035) it overrides the legacy global
-     * {@code totalSlots}; when both are unset there is effectively no limit.
+     * Creates an attempt from a student booking (new booking system).
      */
-    private int effectiveWindowCapacity(Assessment assessment) {
-        if (assessment.getCapacityPerSlot() != null) {
-            return Math.max(0, assessment.getCapacityPerSlot());
-        }
-        return assessment.getTotalSlots() != null ? assessment.getTotalSlots() : Integer.MAX_VALUE;
-    }
-
-    /**
-     * Creates the immutable per-attempt lifecycle row for a (assessment, student,
-     * slot) booking. attemptNumber is 1-based and mirrored by the attempt limit —
-     * every booking (including an ALLOW_REATTEMPT override) creates one attempt
-     * row, so the sequence never collides with the unique uq_attempt constraint.
-     * When a slot row is reopened for a reattempt, the existing attempt on that
-     * slot is chained via parentAttempt so the full history is preserved — never
-     * deleted. The deadline is pinned to the slot window end so auto-submit/expiry
-     * stay deterministic per attempt.
-     */
-    private AssessmentAttempt createAttemptForBooking(Assessment assessment, User student, AssessmentSlot slot) {
+    private AssessmentAttempt createAttemptFromBooking(Assessment assessment, User student, StudentBooking booking) {
         long used = this.attemptRepository.countByAssessment_AssessmentIdAndStudent_UserId(
                 assessment.getAssessmentId(), student.getUserId());
-        AssessmentAttempt previous = slot != null
-                ? this.attemptRepository.findTopBySlot_SlotIdOrderByAttemptNumberDesc(slot.getSlotId()).orElse(null)
-                : null;
-        LocalDateTime deadline = null;
-        if (slot != null && slot.getSlotDate() != null && slot.getSlotTime() != null) {
-            deadline = slot.getSlotDate().atTime(slot.getSlotTime()).plusMinutes(this.effectiveSlotMinutes(assessment));
-        }
+        AssessmentAttempt previous = this.attemptRepository
+                .findTopByAssessment_AssessmentIdAndStudent_UserIdOrderByAttemptNumberDesc(
+                        assessment.getAssessmentId(), student.getUserId()).orElse(null);
+        LocalDateTime deadline = (booking.getSlot() != null) ? booking.getSlot().getEndDateTime() : null;
         AssessmentAttempt attempt = AssessmentAttempt.builder()
                 .assessment(assessment)
                 .student(student)
-                .slot(slot)
                 .parentAttempt(previous)
                 .attemptNumber((int) used + 1)
                 .status(AssessmentAttempt.AttemptStatus.CREATED)
-                .bookedAt(LocalDateTime.now())
+                .bookedAt(AssessmentSlotTimeUtil.nowDateTime())
                 .deadlineAt(deadline)
                 .effectiveDeadlineAt(deadline)
                 .totalExtensionMinutes(0)
@@ -1651,15 +1546,14 @@ public class AssessmentService {
 
     /**
      * Attempts that count against the student's attempt limit: finished attempts
-     * (COMPLETED — never counts an INVALIDATED/ABANDONED/TERMINATED attempt, so an
-     * instructor's ALLOW_REATTEMPT override genuinely reopens the gate) plus
-     * unattended (EXPIRED) no-show bookings.
+     * (COMPLETED) plus unattended (EXPIRED) no-show bookings from the new booking system.
      */
     public long attemptsUsedForLimit(Long assessmentId, Integer userId) {
         long finished = this.attemptRepository.countByAssessment_AssessmentIdAndStudent_UserIdAndStatus(
                 assessmentId, userId, AssessmentAttempt.AttemptStatus.COMPLETED);
-        long noShows = this.slotRepository.countByAssessment_AssessmentIdAndStudent_UserIdAndStatus(
-                assessmentId, userId, AssessmentSlot.SlotStatus.EXPIRED);
+        long noShows = this.studentBookingRepository
+                .countByStudent_UserIdAndAssessment_AssessmentIdAndStatus(
+                        userId, assessmentId, StudentBooking.BookingStatus.EXPIRED);
         return finished + noShows;
     }
 
@@ -1688,18 +1582,15 @@ public class AssessmentService {
                 && current != AssessmentAttempt.AttemptStatus.EXPIRED) {
             attempt.setStatus(AssessmentAttempt.AttemptStatus.ABANDONED);
         }
-        // Reset the slot so the student can rebook for a fresh attempt.
-        // Without this, the old active slot blocks rebooking in bookSlot().
-        AssessmentSlot slot = attempt.getSlot();
-        if (slot != null && slot.getStatus() != AssessmentSlot.SlotStatus.CANCELLED) {
-            slot.setStatus(AssessmentSlot.SlotStatus.CANCELLED);
-            this.slotRepository.save(slot);
-            Assessment assessment = this.assessmentRepository.findById(assessmentId).orElse(null);
-            if (assessment != null) {
-                assessment.setBookedSlots((int) this.slotRepository.countByAssessment_AssessmentIdAndStatusIn(
-                        assessmentId, ACTIVE_SLOT_STATUSES));
-                this.assessmentRepository.save(assessment);
-            }
+        // Cancel the active student booking so the student can rebook for a fresh attempt.
+        StudentBooking booking = this.studentBookingRepository
+                .findByStudent_UserIdAndAssessment_AssessmentIdAndStatusIn(
+                        attempt.getStudent().getUserId(), assessmentId, ACTIVE_BOOKING_STATUSES)
+                .stream().findFirst().orElse(null);
+        if (booking != null && booking.getStatus() != StudentBooking.BookingStatus.CANCELLED) {
+            booking.setStatus(StudentBooking.BookingStatus.CANCELLED);
+            booking.setUpdatedAt(AssessmentSlotTimeUtil.nowDateTime());
+            this.studentBookingRepository.save(booking);
         }
         return this.attemptRepository.save(attempt);
     }
@@ -1815,7 +1706,7 @@ public class AssessmentService {
                 .newDeadline(newDeadline)
                 .reason(reason)
                 .grantedBy(grantedBy)
-                .grantedAt(LocalDateTime.now())
+                .grantedAt(AssessmentSlotTimeUtil.nowDateTime())
                 .isLatest(true)
                 .build();
         extension = this.timeExtensionRepository.save(extension);
@@ -1853,7 +1744,7 @@ public class AssessmentService {
                             assessmentId, userId, activeSessionStatuses)
                     .ifPresent(session -> {
                         long remainingMinutes = java.time.Duration.between(
-                                LocalDateTime.now(), newDeadline).toMinutes();
+                                AssessmentSlotTimeUtil.nowDateTime(), newDeadline).toMinutes();
                         Map<String, Object> payload = new java.util.HashMap<>();
                         payload.put("event", "TIME_EXTENSION_GRANTED");
                         payload.put("eventType", "TIME_EXTENSION_GRANTED");
@@ -1927,21 +1818,26 @@ public class AssessmentService {
         // Verify the grantor has access to this assessment
         this.authorizationPolicyService.assertAssessmentOwner(assessmentId, grantedBy);
 
-        // Verify the slot exists and belongs to this assessment
-        AssessmentSlot slot = this.slotRepository.findById(slotId)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Slot not found"));
-        if (!slot.getAssessment().getAssessmentId().equals(assessmentId)) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Slot does not belong to this assessment");
-        }
-
-        // Find all active (non-terminal) attempts in this slot
+        // Find all active attempts for this assessment that are linked to bookings in this slot
         List<AssessmentAttempt.AttemptStatus> activeAttemptStatuses = List.of(
                 AssessmentAttempt.AttemptStatus.CREATED,
                 AssessmentAttempt.AttemptStatus.ELIGIBLE,
                 AssessmentAttempt.AttemptStatus.STARTED,
                 AssessmentAttempt.AttemptStatus.IN_PROGRESS);
-        List<AssessmentAttempt> activeAttempts = this.attemptRepository
-                .findBySlot_SlotIdAndStatusIn(slotId, activeAttemptStatuses);
+        List<AssessmentAttempt> activeAttempts = new ArrayList<>();
+        // Find active bookings for this slot
+        List<StudentBooking> slotBookings = this.studentBookingRepository.findBySlot_SlotIdAndStatusIn(slotId, ACTIVE_BOOKING_STATUSES);
+        if (slotBookings.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "No active bookings found in this slot to extend");
+        }
+        for (StudentBooking sb : slotBookings) {
+            this.attemptRepository
+                    .findTopByAssessment_AssessmentIdAndStudent_UserIdOrderByAttemptNumberDesc(
+                            assessmentId, sb.getStudent().getUserId())
+                    .filter(a -> activeAttemptStatuses.contains(a.getStatus()))
+                    .ifPresent(activeAttempts::add);
+        }
 
         if (activeAttempts.isEmpty()) {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
@@ -1981,10 +1877,9 @@ public class AssessmentService {
                     .newDeadline(newDeadline)
                     .reason(reason)
                     .grantedBy(grantedBy)
-                    .grantedAt(LocalDateTime.now())
+                    .grantedAt(AssessmentSlotTimeUtil.nowDateTime())
                     .isLatest(true)
                     .extensionScope(TimeExtension.ExtensionScope.SLOT)
-                    .slot(slot)
                     .build();
             extension = this.timeExtensionRepository.save(extension);
             createdExtensions.add(extension);
@@ -2008,7 +1903,7 @@ public class AssessmentService {
                                 assessmentId, attempt.getStudent().getUserId(), activeSessionStatuses)
                         .ifPresent(session -> {
                             long remainingMinutes = java.time.Duration.between(
-                                    LocalDateTime.now(), newDeadline).toMinutes();
+                                    AssessmentSlotTimeUtil.nowDateTime(), newDeadline).toMinutes();
                             Map<String, Object> payload = new java.util.HashMap<>();
                             payload.put("event", "TIME_EXTENSION_GRANTED");
                             payload.put("eventType", "TIME_EXTENSION_GRANTED");
@@ -2053,316 +1948,14 @@ public class AssessmentService {
      */
     @Transactional(readOnly = true)
     public List<TimeExtension> getSlotTimeExtensions(Long slotId) {
-        return this.timeExtensionRepository.findBySlot_SlotIdOrderByGrantedAtDesc(slotId);
+        // Slot-level extensions are no longer supported; return empty.
+        return java.util.Collections.emptyList();
     }
 
-    /**
-     * Auto-expires this student's bookings whose exam window has ended without a
-     * finished attempt (no-show). The booking is closed as EXPIRED (locked) — or
-     * COMPLETED when a result already exists — so it can never be started and is
-     * excluded from the active-booking checks that would otherwise block a new
-     * booking. Mirrors the rules of the hourly sweep (cleanupExpiredSlotBookings),
-     * including the finish grace period and the midnight-wrapping guard; this is
-     * the lazy, on-demand path so a stale slot cannot hold a rebooking hostage
-     * between sweeps.
-     */
-    private void expireStaleBookings(Assessment assessment, Integer userId) {
-        LocalDate today = AssessmentSlotTimeUtil.today();
-        LocalTime now = AssessmentSlotTimeUtil.now();
-        for (AssessmentSlot slot : this.slotRepository.findByAssessment_AssessmentIdAndStudent_UserIdOrderByBookedAtDesc(assessment.getAssessmentId(), userId)) {
-            if (!ACTIVE_SLOT_STATUSES.contains((Object)slot.getStatus())) {
-                continue;
-            }
-            if (slot.getSlotDate() == null || slot.getSlotTime() == null) {
-                continue;
-            }
-            boolean windowEnded;
-            if (slot.getSlotDate().isBefore(today)) {
-                // Previous-day active bookings are unconditionally stale.
-                windowEnded = true;
-            } else if (slot.getSlotDate().isAfter(today)) {
-                windowEnded = false;
-            } else {
-                LocalTime slotEnd = slot.getSlotTime().plusMinutes(this.effectiveSlotMinutes(assessment));
-                // Midnight-wrapping windows (e.g. 23:00 + 60 min = 00:00) must NOT be
-                // expired the instant the window OPENS — slotEnd wraps to 00:00, so
-                // "now isAfter slotEnd" is true immediately. The next-day branch above
-                // cleans these up once the date rolls.
-                boolean wrapsMidnight = slotEnd.isBefore(slot.getSlotTime()) || slotEnd.equals(slot.getSlotTime());
-                windowEnded = !wrapsMidnight && now.isAfter(slotEnd.plusSeconds(FINISH_GRACE_SECONDS));
-                // If the attempt has a time extension, the effective deadline may
-                // push beyond the slot window — respect it.
-                if (windowEnded) {
-                    AssessmentAttempt slotAttempt = this.attemptRepository
-                            .findTopBySlot_SlotIdOrderByAttemptNumberDesc(slot.getSlotId())
-                            .orElse(null);
-                    if (slotAttempt != null && slotAttempt.getEffectiveDeadlineAt() != null
-                            && AssessmentSlotTimeUtil.nowDateTime().isBefore(slotAttempt.getEffectiveDeadlineAt().plusSeconds(FINISH_GRACE_SECONDS))) {
-                        windowEnded = false;
-                    }
-                }
-            }
-            if (!windowEnded) {
-                continue;
-            }
-            boolean hasResult = this.resultRepository.findTopByAssessment_AssessmentIdAndStudent_UserIdOrderByAttemptNumberDesc(assessment.getAssessmentId(), userId).isPresent();
-            slot.setStatus(hasResult ? AssessmentSlot.SlotStatus.COMPLETED : AssessmentSlot.SlotStatus.EXPIRED);
-            this.slotRepository.save(slot);
-            // Keep the slot-bound attempt in sync with the slot status so
-            // resolveStartableAttempt does not return a stale attempt for an
-            // expired booking. Without this, a student who rebooks after expiry
-            // could still start the old attempt (the slot is EXPIRED but the
-            // attempt was still IN_PROGRESS). The hourly cleanupExpiredSlotBookings
-            // sweep catches these too, but this early sync prevents the gap.
-            AssessmentAttempt slotAttempt = this.attemptRepository
-                    .findTopBySlot_SlotIdOrderByAttemptNumberDesc(slot.getSlotId())
-                    .orElse(null);
-            if (slotAttempt != null
-                    && slotAttempt.getStatus() != AssessmentAttempt.AttemptStatus.COMPLETED
-                    && slotAttempt.getStatus() != AssessmentAttempt.AttemptStatus.EXPIRED
-                    && slotAttempt.getStatus() != AssessmentAttempt.AttemptStatus.TERMINATED
-                    && slotAttempt.getStatus() != AssessmentAttempt.AttemptStatus.INVALIDATED
-                    && slotAttempt.getStatus() != AssessmentAttempt.AttemptStatus.ABANDONED) {
-                if (hasResult) {
-                    slotAttempt.setStatus(AssessmentAttempt.AttemptStatus.COMPLETED);
-                } else {
-                    slotAttempt.setStatus(AssessmentAttempt.AttemptStatus.EXPIRED);
-                }
-                this.attemptRepository.save(slotAttempt);
-                // Cancel any active execution jobs for the expired attempt
-                try {
-                    this.executionSchedulerService.cancelJobsForAttempt(slotAttempt.getAttemptId());
-                } catch (Exception ex) {
-                    log.debug("Failed to cancel execution jobs for expired attempt {}: {}", slotAttempt.getAttemptId(), ex.getMessage());
-                }
-            }
-        }
-    }
 
-    public List<AssessmentSlot> getStudentSlots(Integer userId) {
-        return this.slotRepository.findByStudent_UserIdOrderByBookedAtDesc(userId);
-    }
 
-    public List<AssessmentSlot> getAssessmentSlots(Long assessmentId) {
-        List<AssessmentSlot> slots = this.slotRepository.findByAssessment_AssessmentIdOrderByBookedAtDesc(assessmentId);
-        this.populateAttemptCounts(assessmentId, slots);
-        return slots;
-    }
 
-    public List<AssessmentSlot> getAssessmentSlots(Long assessmentId, String search, String status, LocalDate slotDate, String instructorEmail) {
-        this.authorizationPolicyService.assertAssessmentOwner(assessmentId, instructorEmail);
-        List<AssessmentSlot> slots = this.slotRepository.findByAssessment_AssessmentIdOrderByBookedAtDesc(assessmentId);
-        this.populateAttemptCounts(assessmentId, slots);
-        return slots.stream().filter(slot -> {
-            if (search == null || search.isBlank()) {
-                return true;
-            }
-            String q = search.toLowerCase();
-            String name = slot.getStudent() != null && slot.getStudent().getFullName() != null ? slot.getStudent().getFullName().toLowerCase() : "";
-            String email = slot.getStudent() != null && slot.getStudent().getEmail() != null ? slot.getStudent().getEmail().toLowerCase() : "";
-            return name.contains(q) || email.contains(q);
-        }).filter(slot -> {
-            if (status == null || status.isBlank()) {
-                return true;
-            }
-            return slot.getStatus().name().equalsIgnoreCase(status);
-        }).filter(slot -> slotDate == null || slotDate.equals(slot.getSlotDate())).toList();
-    }
 
-    private void populateAttemptCounts(Long assessmentId, List<AssessmentSlot> slots) {
-        if (slots.isEmpty()) {
-            return;
-        }
-        Map<Integer, Long> counts = this.resultRepository.countByStudentForAssessment(assessmentId).stream().collect(Collectors.toMap(row -> ((Number)row[0]).intValue(), row -> ((Number)row[1]).longValue()));
-        for (AssessmentSlot slot : slots) {
-            if (slot.getStudent() == null) continue;
-            // Attempts used = finished results + expired (no-show) bookings, so the
-            // instructor sees that a missed slot consumed one of the attempts.
-            long used = counts.getOrDefault(slot.getStudent().getUserId(), 0L);
-            used += this.slotRepository.countByAssessment_AssessmentIdAndStudent_UserIdAndStatus(assessmentId, slot.getStudent().getUserId(), AssessmentSlot.SlotStatus.EXPIRED);
-            slot.setAttemptCount(used);
-        }
-    }
-
-    public List<Map<String, Object>> getSlotSchedule(Long assessmentId) {
-        int windowCapacity;
-        LocalDate effectiveStart;
-        Assessment assessment = this.getAssessmentById(assessmentId);
-        ArrayList<Map<String, Object>> days = new ArrayList<Map<String, Object>>();
-        LocalDate startDate = assessment.getSlotStartDate() != null ? assessment.getSlotStartDate() : assessment.getScheduledAt().toLocalDate();
-        LocalDate endDate = assessment.getSlotEndDate() != null ? assessment.getSlotEndDate() : startDate;
-        LocalDate today = AssessmentSlotTimeUtil.today();
-        LocalDate localDate = effectiveStart = startDate.isBefore(today) ? today : startDate;
-        if (effectiveStart.isAfter(endDate)) {
-            return days;
-        }
-        LocalDate dateCursor = effectiveStart;
-        int slotMinutes = this.effectiveSlotMinutes(assessment);
-        Map<String, Long> windowCounts = this.slotRepository.findByAssessment_AssessmentIdAndStatusIn(assessmentId, ACTIVE_SLOT_STATUSES).stream().collect(Collectors.groupingBy(slot -> String.valueOf(slot.getSlotDate()) + "|" + slot.getSlotIndex(), Collectors.counting()));
-        int n = windowCapacity = this.effectiveWindowCapacity(assessment);
-        while (!dateCursor.isAfter(endDate)) {
-            ArrayList slots = new ArrayList();
-            for (int idx = 1; idx <= this.effectiveSlotCount(assessment); ++idx) {
-                LocalTime slotTime = this.resolveSlotTime(assessment, idx);
-                LocalTime slotEnd = slotTime.plusMinutes(slotMinutes);
-                if (slotEnd.isBefore(slotTime) || slotEnd.equals(slotTime)) continue;
-                long bookedCount = windowCounts.getOrDefault(String.valueOf(dateCursor) + "|" + idx, 0L);
-                boolean slotIsPast = dateCursor.equals(today) && slotEnd.isBefore(AssessmentSlotTimeUtil.now());
-                boolean available = bookedCount < (long)windowCapacity && !slotIsPast;
-                LinkedHashMap<String, Object> slot2 = new LinkedHashMap<String, Object>();
-                slot2.put("slotIndex", idx);
-                slot2.put("slotTime", slotTime.toString());
-                slot2.put("label", String.valueOf(slotTime) + " - " + String.valueOf(slotEnd));
-                slot2.put("bookedCount", bookedCount);
-                slot2.put("capacity", windowCapacity);
-                slot2.put("available", available);
-                slots.add(slot2);
-            }
-            LinkedHashMap<String, Object> day = new LinkedHashMap<String, Object>();
-            day.put("date", dateCursor.toString());
-            day.put("slots", slots);
-            days.add(day);
-            dateCursor = dateCursor.plusDays(1L);
-        }
-        return days;
-    }
-
-    @Transactional
-    public AssessmentSlot createSlotBookingByInstructor(Long assessmentId, AssessmentSlotRequest request, String instructorEmail) {
-        this.authorizationPolicyService.assertAssessmentOwner(assessmentId, instructorEmail);
-        if (request == null || request.getSlotDate() == null || request.getSlotIndex() == null) {
-            throw new ResponseStatusException((HttpStatusCode)HttpStatus.BAD_REQUEST, "slotDate and slotIndex are required");
-        }
-        Integer userId = request.getUserId();
-        if (userId == null && request.getStudentEmail() != null && !request.getStudentEmail().isBlank()) {
-            userId = this.userRepository.findByEmail(request.getStudentEmail()).orElseThrow(() -> new ResponseStatusException((HttpStatusCode)HttpStatus.NOT_FOUND, STUDENT_NOT_FOUND)).getUserId();
-        }
-        if (userId == null) {
-            throw new ResponseStatusException((HttpStatusCode)HttpStatus.BAD_REQUEST, "userId or studentEmail is required");
-        }
-        return this.bookSlot(assessmentId, userId, request);
-    }
-
-    @Transactional
-    public AssessmentSlot updateAssessmentSlot(Long slotId, AssessmentSlotRequest request, String instructorEmail) {
-        AssessmentSlot slot = (AssessmentSlot)this.slotRepository.findById(slotId).orElseThrow(() -> new ResponseStatusException((HttpStatusCode)HttpStatus.NOT_FOUND, "Slot booking not found"));
-        this.authorizationPolicyService.assertAssessmentOwner(slot.getAssessment().getAssessmentId(), instructorEmail);
-        Assessment assessment = slot.getAssessment();
-        if (request.getSlotDate() != null || request.getSlotIndex() != null) {
-            boolean sameSlot;
-            LocalDate targetDate = request.getSlotDate() != null ? request.getSlotDate() : slot.getSlotDate();
-            Integer targetIndex = request.getSlotIndex() != null ? request.getSlotIndex() : slot.getSlotIndex();
-            this.validateSlotSelection(assessment, targetDate, targetIndex);
-            boolean bl = sameSlot = targetDate.equals(slot.getSlotDate()) && targetIndex.equals(slot.getSlotIndex());
-            if (!sameSlot) {
-                int cap = this.effectiveWindowCapacity(assessment);
-                long occ = this.slotRepository.countByAssessment_AssessmentIdAndSlotDateAndSlotIndexAndStatusIn(assessment.getAssessmentId(), targetDate, targetIndex, ACTIVE_SLOT_STATUSES);
-                if (occ >= (long)cap) {
-                    throw new ResponseStatusException((HttpStatusCode)HttpStatus.CONFLICT, "This time slot is full");
-                }
-            }
-            slot.setSlotDate(targetDate);
-            slot.setSlotIndex(targetIndex);
-            slot.setSlotTime(this.resolveSlotTime(assessment, targetIndex));
-        }
-        AssessmentSlot.SlotStatus previousStatus = slot.getStatus();
-        if (request.getStatus() != null && !request.getStatus().isBlank()) {
-            try {
-                slot.setStatus(AssessmentSlot.SlotStatus.valueOf(request.getStatus().trim().toUpperCase()));
-            } catch (IllegalArgumentException ex) {
-                throw new ResponseStatusException((HttpStatusCode)HttpStatus.BAD_REQUEST, "Invalid slot status: " + request.getStatus() + ". Expected one of " + java.util.Arrays.toString(AssessmentSlot.SlotStatus.values()));
-            }
-        }
-        AssessmentSlot saved = (AssessmentSlot)this.slotRepository.save(slot);
-        assessment.setBookedSlots((int)this.slotRepository.countByAssessment_AssessmentIdAndStatusIn(assessment.getAssessmentId(), ACTIVE_SLOT_STATUSES));
-        this.assessmentRepository.save(assessment);
-        if (slot.getStatus() != previousStatus) {
-            this.auditLogService.logEvent(instructorEmail, this.actorRoleFor(instructorEmail), "ASSESSMENT_SLOT", String.valueOf(slot.getSlotId()), "SLOT_STATUS_CHANGED", Map.of("status", previousStatus.name(), "studentId", saved.getStudent().getUserId()), Map.of("status", slot.getStatus().name(), "studentId", saved.getStudent().getUserId()), null, null, "Instructor changed slot status on the Student Allocations page");
-            this.proctoringService.syncActiveSessionToSlotStatus(assessment.getAssessmentId(), saved.getStudent().getUserId(), slot.getStatus());
-            if (slot.getStatus() == AssessmentSlot.SlotStatus.COMPLETED) {
-                this.finalizeResultFromSubmissions(assessment, saved.getStudent());
-            }
-        }
-        return saved;
-    }
-
-    @Transactional
-    public void deleteAssessmentSlot(Long slotId, String instructorEmail) {
-        AssessmentSlot slot = (AssessmentSlot)this.slotRepository.findById(slotId).orElseThrow(() -> new ResponseStatusException((HttpStatusCode)HttpStatus.NOT_FOUND, "Slot booking not found"));
-        this.authorizationPolicyService.assertAssessmentOwner(slot.getAssessment().getAssessmentId(), instructorEmail);
-        Long assessmentId = slot.getAssessment().getAssessmentId();
-        Integer studentId = slot.getStudent().getUserId();
-        AssessmentSlot.SlotStatus statusBeforeDelete = slot.getStatus();
-        if (ACTIVE_SLOT_STATUSES.contains((Object)statusBeforeDelete)) {
-            try {
-                this.proctoringService.syncActiveSessionToSlotStatus(assessmentId, studentId, AssessmentSlot.SlotStatus.CANCELLED);
-            } catch (Exception ex) {
-                // Best-effort proctoring teardown — never block slot deletion
-                org.slf4j.LoggerFactory.getLogger(AssessmentService.class)
-                    .warn("Failed to sync proctoring session for slot {} deletion: {}", slotId, ex.getMessage());
-            }
-        }
-        this.timeExtensionRepository.deleteBySlot_SlotId(slotId);
-        this.executionJobRepository.deleteBySubmission_Assessment_AssessmentIdAndSubmission_Student_UserId(assessmentId, studentId);
-        this.proctoringViolationRepository.deleteBySession_Assessment_AssessmentIdAndSession_Student_UserId(assessmentId, studentId);
-        this.proctoringSessionRepository.deleteByAssessment_AssessmentIdAndStudent_UserId(assessmentId, studentId);
-        this.submissionRepository.deleteByAssessment_AssessmentIdAndStudent_UserId(assessmentId, studentId);
-        this.resultRepository.deleteByAssessment_AssessmentIdAndStudent_UserId(assessmentId, studentId);
-        this.slotRepository.delete(slot);
-        Assessment assessment = this.getAssessmentById(assessmentId);
-        assessment.setBookedSlots((int)this.slotRepository.countByAssessment_AssessmentIdAndStatusIn(assessmentId, ACTIVE_SLOT_STATUSES));
-        this.assessmentRepository.save(assessment);
-        this.auditLogService.logEvent(instructorEmail, this.actorRoleFor(instructorEmail), "ASSESSMENT_SLOT", String.valueOf(slot.getSlotId()), "SLOT_DELETED", Map.of("status", statusBeforeDelete.name(), "studentId", studentId, "cascade", "submissions, results, violations, sessions"), null, null, null, "Instructor deleted an assessment slot booking and its related attempt data");
-    }
-
-    /**
-     * Deletes every booking for an assessment (owner-gated). Each active session
-     * is torn down first (releasing AI engine sessions, tokens, cached frames),
-     * then all attempt-related records for the booked students are cascade-deleted
-     * and the assessment's {@code bookedSlots} counter is resynced to zero — the
-     * same rules {@link #deleteAssessmentSlot} applies per slot.
-     */
-    @Transactional
-    public int deleteAllAssessmentSlots(Long assessmentId, String instructorEmail) {
-        this.authorizationPolicyService.assertAssessmentOwner(assessmentId, instructorEmail);
-        List<AssessmentSlot> slots = this.slotRepository.findByAssessment_AssessmentIdOrderByBookedAtDesc(assessmentId);
-        if (slots.isEmpty()) {
-            return 0;
-        }
-        Map<Integer, AssessmentSlot.SlotStatus> studentStatusBefore = new HashMap<Integer, AssessmentSlot.SlotStatus>();
-        for (AssessmentSlot slot : slots) {
-            Integer studentId = slot.getStudent() != null ? slot.getStudent().getUserId() : null;
-            if (studentId == null) {
-                continue;
-            }
-            // First active slot wins for the session teardown decision.
-            studentStatusBefore.putIfAbsent(studentId, slot.getStatus());
-        }
-        for (Map.Entry<Integer, AssessmentSlot.SlotStatus> entry : studentStatusBefore.entrySet()) {
-            if (ACTIVE_SLOT_STATUSES.contains((Object)entry.getValue())) {
-                try {
-                    this.proctoringService.syncActiveSessionToSlotStatus(assessmentId, entry.getKey(), AssessmentSlot.SlotStatus.CANCELLED);
-                } catch (Exception ex) {
-                    org.slf4j.LoggerFactory.getLogger(AssessmentService.class)
-                        .warn("Failed to sync proctoring session for student {} during slot cleanup: {}", entry.getKey(), ex.getMessage());
-                }
-            }
-            this.timeExtensionRepository.deleteByAttempt_Assessment_AssessmentIdAndAttempt_Student_UserId(assessmentId, entry.getKey());
-            this.executionJobRepository.deleteBySubmission_Assessment_AssessmentIdAndSubmission_Student_UserId(assessmentId, entry.getKey());
-            this.proctoringViolationRepository.deleteBySession_Assessment_AssessmentIdAndSession_Student_UserId(assessmentId, entry.getKey());
-            this.proctoringSessionRepository.deleteByAssessment_AssessmentIdAndStudent_UserId(assessmentId, entry.getKey());
-            this.submissionRepository.deleteByAssessment_AssessmentIdAndStudent_UserId(assessmentId, entry.getKey());
-            this.resultRepository.deleteByAssessment_AssessmentIdAndStudent_UserId(assessmentId, entry.getKey());
-        }
-        this.timeExtensionRepository.deleteBySlot_Assessment_AssessmentId(assessmentId);
-        this.timeExtensionRepository.deleteByAttempt_Assessment_AssessmentId(assessmentId);
-        this.slotRepository.deleteAll(slots);
-        Assessment assessment = this.getAssessmentById(assessmentId);
-        assessment.setBookedSlots(0);
-        this.assessmentRepository.save(assessment);
-        this.auditLogService.logEvent(instructorEmail, this.actorRoleFor(instructorEmail), "ASSESSMENT_SLOT", String.valueOf(assessmentId), "ALL_SLOTS_DELETED", Map.of("deleted", slots.size(), "cascade", "submissions, results, violations, sessions"), null, null, null, "Instructor deleted all assessment slot bookings and their related attempt data");
-        return slots.size();
-    }
 
     /*
      * WARNING - Removed try catching itself - possible behaviour change.
@@ -2407,7 +2000,7 @@ public class AssessmentService {
             if (attempt != null) {
                 attempt.setResult(result);
                 attempt.setStatus(AssessmentAttempt.AttemptStatus.COMPLETED);
-                attempt.setCompletedAt(LocalDateTime.now());
+                attempt.setCompletedAt(AssessmentSlotTimeUtil.nowDateTime());
                 this.attemptRepository.save(attempt);
             }
         }
@@ -2834,148 +2427,6 @@ public class AssessmentService {
         ScoredSubmissions(double totalScore, double scorable) {
             this.totalScore = totalScore;
             this.scorable = scorable;
-        }
-    }
-
-    @Scheduled(cron="0 0 * * * *")
-    @Transactional
-    public void cleanupExpiredSlotBookings() {
-        LocalDate today = AssessmentSlotTimeUtil.today();
-        LocalTime now = AssessmentSlotTimeUtil.now();
-        HashSet<Long> affectedAssessmentIds = new HashSet<Long>();
-        // Previous-day active slots are unconditionally stale.
-        List<AssessmentSlot> overdueActive = new java.util.ArrayList<>(this.slotRepository.findByStatusInAndSlotDateBefore(ACTIVE_SLOT_STATUSES, today));
-        // Today's slots are stale only once their exam WINDOW has ended — start
-        // time plus the assessment duration — not merely once they have started.
-        // Expiring by start time deleted an in-progress slot the moment the clock
-        // crossed the top of the hour (even mid-exam) and raced the timer-based
-        // auto-submit at the window end, turning its finish into a 403 and leaving
-        // the student stuck on the exam screen. The grace window keeps the final
-        // submission (which lands at/just after the window end) safe.
-        for (AssessmentSlot slot : this.slotRepository.findByStatusInAndSlotDateAndSlotTimeBefore(ACTIVE_SLOT_STATUSES, today, now)) {
-            Assessment slotAssessment = slot.getAssessment();
-            LocalTime slotEnd = slot.getSlotTime().plusMinutes(this.effectiveSlotMinutes(slotAssessment));
-            // Midnight-wrapping windows (e.g. 23:00 + 60 min = 00:00) must NOT be
-            // swept at 23:00 — slotEnd wraps to 00:00, so "now is after slotEnd" is
-            // true the instant the window OPENS. The next-day query above (slotDate
-            // before today) cleans these up once the date rolls, matching the
-            // wrapsMidnight guard in enforceSlotTimeOrProctoring.
-            boolean wrapsMidnight = slotEnd.isBefore(slot.getSlotTime()) || slotEnd.equals(slot.getSlotTime());
-            if (wrapsMidnight) {
-                continue;
-            }
-            if (AssessmentSlotTimeUtil.now().isAfter(slotEnd.plusSeconds(FINISH_GRACE_SECONDS))) {
-                // Check if the attempt has a time extension that pushes the
-                // effective deadline beyond the slot window. If so, do NOT
-                // expire the slot yet — the student still has valid time.
-                AssessmentAttempt slotAttempt = this.attemptRepository
-                        .findTopBySlot_SlotIdOrderByAttemptNumberDesc(slot.getSlotId())
-                        .orElse(null);
-                if (slotAttempt != null && slotAttempt.getEffectiveDeadlineAt() != null
-                        && AssessmentSlotTimeUtil.nowDateTime().isBefore(slotAttempt.getEffectiveDeadlineAt().plusSeconds(FINISH_GRACE_SECONDS))) {
-                    continue;
-                }
-                overdueActive.add(slot);
-            }
-        }
-        for (AssessmentSlot slot : overdueActive) {
-            Long assessmentId = slot.getAssessment().getAssessmentId();
-            Integer studentId = slot.getStudent().getUserId();
-            affectedAssessmentIds.add(assessmentId);
-            // Keep the slot-bound attempt in sync so no pre-start/in-flight attempt
-            // survives a swept booking: a no-show slot EXPIRES its attempt (counts
-            // against the limit), a finished slot COMPLETES it. Terminal attempts
-            // (ABANDONED/INVALIDATED/TERMINATED/EXPIRED/COMPLETED) are never
-            // overwritten — their history stays immutable.
-            AssessmentAttempt attempt = this.attemptRepository
-                    .findTopBySlot_SlotIdOrderByAttemptNumberDesc(slot.getSlotId())
-                    .filter(a -> a.getStatus() == AssessmentAttempt.AttemptStatus.CREATED
-                            || a.getStatus() == AssessmentAttempt.AttemptStatus.ELIGIBLE
-                            || a.getStatus() == AssessmentAttempt.AttemptStatus.STARTED
-                            || a.getStatus() == AssessmentAttempt.AttemptStatus.IN_PROGRESS
-                            || a.getStatus() == AssessmentAttempt.AttemptStatus.SUBMITTED
-                            || a.getStatus() == AssessmentAttempt.AttemptStatus.EVALUATING)
-                    .orElse(null);
-            boolean hasResult = this.resultRepository.findTopByAssessment_AssessmentIdAndStudent_UserIdOrderByAttemptNumberDesc(assessmentId, studentId).isPresent();
-            if (hasResult) {
-                slot.setStatus(AssessmentSlot.SlotStatus.COMPLETED);
-                this.slotRepository.save(slot);
-                if (attempt != null) {
-                    attempt.setStatus(AssessmentAttempt.AttemptStatus.COMPLETED);
-                    this.attemptRepository.save(attempt);
-                }
-                continue;
-            }
-            // No-show / unattended booking: close it as EXPIRED (locked) instead of
-            // deleting it. The closed booking is kept as an audit record, can never
-            // be started, is excluded from every active-booking/capacity count, and
-            // counts against the attempt limit so rebooking is only possible when
-            // the instructor has enabled reattempts.
-            slot.setStatus(AssessmentSlot.SlotStatus.EXPIRED);
-            this.slotRepository.save(slot);
-            if (attempt != null) {
-                attempt.setStatus(AssessmentAttempt.AttemptStatus.EXPIRED);
-                this.attemptRepository.save(attempt);
-                // Cancel any active execution jobs for this expired attempt
-                // to free pool resources (Section 19: Failure Recovery)
-                try {
-                    this.executionSchedulerService.cancelJobsForAttempt(attempt.getAttemptId());
-                } catch (Exception ex) {
-                    log.debug("Failed to cancel execution jobs for expired attempt {}: {}", attempt.getAttemptId(), ex.getMessage());
-                }
-            }
-        }
-        List<AssessmentSlot> staleCancelled = this.slotRepository.findByStatusInAndSlotDateBefore(List.of(AssessmentSlot.SlotStatus.CANCELLED), today);
-        staleCancelled.addAll(this.slotRepository.findByStatusInAndSlotDateAndSlotTimeBefore(List.of(AssessmentSlot.SlotStatus.CANCELLED), today, now));
-        if (!staleCancelled.isEmpty()) {
-            staleCancelled.forEach(s -> affectedAssessmentIds.add(s.getAssessment().getAssessmentId()));
-            this.slotRepository.deleteAll(staleCancelled);
-        }
-        for (Long assessmentId : affectedAssessmentIds) {
-            Assessment assessment = this.getAssessmentById(assessmentId);
-            assessment.setBookedSlots((int)this.slotRepository.countByAssessment_AssessmentIdAndStatusIn(assessmentId, ACTIVE_SLOT_STATUSES));
-            this.assessmentRepository.save(assessment);
-        }
-    }
-
-    /**
-     * Production lifecycle sweep: assessments that are fully past their last booking
-     * window — with no residual active bookings — are auto-promoted to CLOSED
-     * (terminal). Runs inside the hourly cleanup so CLOSED rows appear within an
-     * hour of the final window's end. Start/booking gates already check
-     * {@link Assessment#isOpenForBooking()}, so a CLOSED assessment can no longer
-     * be booked or started. Legacy LIVE statuses (SCHEDULED/OPEN/PUBLISHED/
-     * IN_PROGRESS) are all swept; historical COMPLETED/CANCELLED/ARCHIVED rows are
-     * untouched.
-     */
-    @Scheduled(cron = "0 15 * * * *")
-    @Transactional
-    public void closeExpiredAssessments() {
-        LocalDateTime nowIst = LocalDateTime.now(AssessmentSlotTimeUtil.SLOT_ZONE);
-        LocalDate today = AssessmentSlotTimeUtil.today();
-        List<Assessment> open = this.assessmentRepository.findAll().stream()
-                .filter(a -> a.getStatus() != null && a.isOpenForBooking())
-                .filter(a -> a.getSlotEndDate() != null && a.getSlotStartDate() != null)
-                .toList();
-        for (Assessment assessment : open) {
-            LocalDateTime lastWindowStart = assessment.getSlotEndDate()
-                    .atTime(Math.min(assessment.getSlotEndHour() == null ? 0 : assessment.getSlotEndHour(), 23), 0);
-            LocalDateTime lastWindowEnd = lastWindowStart.plusMinutes(this.effectiveSlotMinutes(assessment));
-            // Midnight-wrapping last windows (e.g. 23:00 + 60 min = 00:00) are not
-            // "past" on their own date — they are cleaned once slotEndDate is before
-            // today (a head-drop computed here from wall-clock time would close the
-            // assessment the moment the window opened).
-            boolean fullyPast = assessment.getSlotEndDate().isBefore(today)
-                    || (!lastWindowEnd.toLocalDate().isAfter(assessment.getSlotEndDate())
-                        && nowIst.isAfter(lastWindowEnd.plusSeconds(FINISH_GRACE_SECONDS)));
-            if (fullyPast) {
-                long active = this.slotRepository.countByAssessment_AssessmentIdAndStatusIn(
-                        assessment.getAssessmentId(), ACTIVE_SLOT_STATUSES);
-                if (active == 0) {
-                    assessment.setStatus(Assessment.AssessmentStatus.CLOSED);
-                    this.assessmentRepository.save(assessment);
-                }
-            }
         }
     }
 
@@ -3450,7 +2901,7 @@ public class AssessmentService {
         Object finishLock = FINISH_LOCKS.computeIfAbsent(assessmentId + ":" + userId, k -> new Object());
         synchronized (finishLock) {
             AssessmentResult existingResult = (AssessmentResult)this.resultRepository.findTopByAssessment_AssessmentIdAndStudent_UserIdOrderByAttemptNumberDesc(assessmentId, userId).orElse(null);
-            boolean alreadyFinished = existingResult != null && this.slotRepository.findTopByAssessment_AssessmentIdAndStudent_UserIdOrderByBookedAtDesc(assessmentId, userId).filter(slot -> slot.getStatus() == AssessmentSlot.SlotStatus.COMPLETED).isPresent();
+            boolean alreadyFinished = existingResult != null && !this.studentBookingRepository.findByStudent_UserIdAndAssessment_AssessmentIdAndStatusIn(userId, assessmentId, ACTIVE_BOOKING_STATUSES).isEmpty();
             if (alreadyFinished) {
                 return this.buildResultResponse(existingResult, assessment, this.buildQuestionDetails(assessmentId, userId, existingResult.getAttempt() != null ? existingResult.getAttempt().getAttemptId() : null));
             }
@@ -3513,7 +2964,7 @@ public class AssessmentService {
             if (attempt != null && attempt.getStatus() != AssessmentAttempt.AttemptStatus.SUBMITTED
                     && attempt.getStatus() != AssessmentAttempt.AttemptStatus.EVALUATING) {
                 attempt.setStatus(AssessmentAttempt.AttemptStatus.SUBMITTED);
-                attempt.setSubmittedAt(LocalDateTime.now());
+                attempt.setSubmittedAt(AssessmentSlotTimeUtil.nowDateTime());
                 this.attemptRepository.save(attempt);
             }
             // Phase A — auto-score Linux script answers from the assessment's
@@ -3549,12 +3000,12 @@ public class AssessmentService {
                 if (attemptLimit != null && this.resultRepository.countByAssessment_AssessmentIdAndStudent_UserId(assessmentId, userId) >= (long)attemptLimit.intValue()) {
                     throw new ResponseStatusException((HttpStatusCode)HttpStatus.FORBIDDEN, "Attempt limit reached. You have used all " + attemptLimit + " allowed attempt(s).");
                 }
-                this.slotRepository.findTopByAssessment_AssessmentIdAndStudent_UserIdOrderByBookedAtDesc(assessmentId, userId).ifPresent(slot -> {
-                    slot.setStatus(AssessmentSlot.SlotStatus.COMPLETED);
-                    this.slotRepository.save(slot);
-                    assessment.setBookedSlots((int)this.slotRepository.countByAssessment_AssessmentIdAndStatusIn(assessmentId, ACTIVE_SLOT_STATUSES));
+                this.studentBookingRepository.findActiveBooking(userId, assessmentId).stream().findFirst().ifPresent(booking -> {
+                    booking.setStatus(StudentBooking.BookingStatus.COMPLETED);
+                    booking.setUpdatedAt(AssessmentSlotTimeUtil.nowDateTime());
+                    this.studentBookingRepository.save(booking);
                 });
-                this.proctoringService.syncActiveSessionToSlotStatus(assessmentId, userId, AssessmentSlot.SlotStatus.COMPLETED);
+                
                 AssessmentAttempt finalAttempt = attemptId != null
                         ? this.attemptRepository.findById(attemptId).orElse(null)
                         : null;
@@ -3572,7 +3023,7 @@ public class AssessmentService {
                     if (finalAttempt != null) {
                         finalAttempt.setResult(result);
                         finalAttempt.setStatus(AssessmentAttempt.AttemptStatus.COMPLETED);
-                        finalAttempt.setCompletedAt(LocalDateTime.now());
+                        finalAttempt.setCompletedAt(AssessmentSlotTimeUtil.nowDateTime());
                         this.attemptRepository.save(finalAttempt);
                     }
                 }
@@ -3581,7 +3032,7 @@ public class AssessmentService {
                     this.courseEnrollmentRepository.findByCourse_CourseIdAndStudent_UserId(assessment.getCourse().getCourseId(), userId).ifPresent(enrollment -> {
                         if (!Boolean.TRUE.equals(enrollment.getCompleted())) {
                             enrollment.setCompleted(true);
-                            enrollment.setCompletedAt(LocalDateTime.now());
+                            enrollment.setCompletedAt(AssessmentSlotTimeUtil.nowDateTime());
                             this.courseEnrollmentRepository.save(enrollment);
                         }
                     });
@@ -3834,13 +3285,13 @@ public class AssessmentService {
         // the submission time is when the student finished.
         LocalDateTime slotStartAt = null;
         LocalDateTime slotEndAt = null;
-        AssessmentSlot slot = this.slotRepository.findTopByAssessment_AssessmentIdAndStudent_UserIdOrderByBookedAtDesc(assessmentId, studentId).orElse(null);
-        if (slot != null && slot.getSlotDate() != null && slot.getSlotTime() != null) {
-            slotStartAt = LocalDateTime.of(slot.getSlotDate(), slot.getSlotTime());
-            slotEndAt = slotStartAt.plusMinutes(this.effectiveSlotMinutes(assessment));
+        StudentBooking reportBooking = this.studentBookingRepository.findTopByStudent_UserIdAndAssessment_AssessmentIdOrderByBookedAtDesc(studentId, assessmentId).orElse(null);
+        if (reportBooking != null && reportBooking.getSlot() != null) {
+            slotStartAt = reportBooking.getSlot().getStartDateTime();
+            slotEndAt = reportBooking.getSlot().getEndDateTime();
         } else if (assessment.getScheduledAt() != null) {
             slotStartAt = assessment.getScheduledAt();
-            slotEndAt = slotStartAt.plusMinutes(this.effectiveSlotMinutes(assessment));
+            slotEndAt = slotStartAt.plusMinutes(assessment.getDurationMinutes() != null ? assessment.getDurationMinutes() : 60);
         }
         LocalDateTime submittedAt = result != null ? result.getCompletedAt() : null;
         AssessmentResultResponse resultResponse = null;
@@ -3873,6 +3324,51 @@ public class AssessmentService {
     public List<AssessmentResult> getAssessmentResults(Long assessmentId, String instructorEmail) {
         this.authorizationPolicyService.assertAssessmentOwner(assessmentId, instructorEmail);
         return this.resultRepository.findByAssessment_AssessmentIdOrderByPercentageDesc(assessmentId);
+    }
+
+    /**
+     * Read-only list of students who have booked this assessment (per-student
+     * {@code assessment_slots} rows), with course/level context and each student's
+     * window + booking lifecycle status. Owner-gated (instructor/admin); booking
+     * management itself is admin-only, so this is purely a viewing concern.
+     */
+    @Transactional(readOnly = true)
+    public Map<String, Object> getBookedStudents(Long assessmentId, String instructorEmail) {
+        this.authorizationPolicyService.assertAssessmentOwner(assessmentId, instructorEmail);
+        Assessment assessment = this.getAssessmentById(assessmentId);
+
+        Map<String, Object> context = new LinkedHashMap<>();
+        context.put("assessmentId", assessmentId);
+        context.put("assessmentTitle", assessment.getTitle());
+        context.put("courseId", assessment.getCourse() != null ? assessment.getCourse().getCourseId() : null);
+        context.put("courseTitle", assessment.getCourse() != null ? assessment.getCourse().getTitle() : null);
+        context.put("levelId", assessment.getLevel() != null ? assessment.getLevel().getLevelId() : null);
+        context.put("levelNumber", assessment.getLevel() != null ? assessment.getLevel().getLevelNumber() : null);
+        context.put("levelTitle", assessment.getLevel() != null ? assessment.getLevel().getTitle() : null);
+
+        List<Map<String, Object>> bookingEntries = new ArrayList<>();
+        List<StudentBooking> studentBookings = this.studentBookingRepository.findByAssessment_AssessmentIdOrderByBookedAtDesc(assessmentId);
+        for (StudentBooking sb : studentBookings) {
+            Map<String, Object> entry = new LinkedHashMap<>();
+            User student = sb.getStudent();
+            entry.put("bookingId", sb.getBookingId());
+            entry.put("studentId", student != null ? student.getUserId() : null);
+            entry.put("studentName", student != null ? student.getFullName() : null);
+            entry.put("studentEmail", student != null ? student.getEmail() : null);
+            if (sb.getSlot() != null) {
+                entry.put("slotStartDateTime", sb.getSlot().getStartDateTime());
+                entry.put("slotEndDateTime", sb.getSlot().getEndDateTime());
+                entry.put("slotDurationMinutes", sb.getSlot().getDurationMinutes());
+            }
+            entry.put("status", sb.getStatus());
+            entry.put("bookedAt", sb.getBookedAt());
+            bookingEntries.add(entry);
+        }
+
+        Map<String, Object> response = new LinkedHashMap<>();
+        response.put("context", context);
+        response.put("bookings", bookingEntries);
+        return response;
     }
 
     /**
@@ -4710,91 +4206,9 @@ public class AssessmentService {
         return AssessmentSubmission.SubmissionStatus.FAILED;
     }
 
-    private void validateSlotSelection(Assessment assessment, LocalDate slotDate, Integer slotIndex) {
-        LocalDate endDate;
-        LocalDate startDate = assessment.getSlotStartDate() != null ? assessment.getSlotStartDate() : assessment.getScheduledAt().toLocalDate();
-        LocalDate localDate = endDate = assessment.getSlotEndDate() != null ? assessment.getSlotEndDate() : startDate;
-        if (slotDate.isBefore(startDate) || slotDate.isAfter(endDate)) {
-            throw new ResponseStatusException((HttpStatusCode)HttpStatus.BAD_REQUEST, "Selected date is outside allowed slot schedule");
-        }
-        int slotCount = this.effectiveSlotCount(assessment);
-        if (slotIndex < 1 || slotIndex > slotCount) {
-            throw new ResponseStatusException((HttpStatusCode)HttpStatus.BAD_REQUEST, "slotIndex must be between 1 and " + slotCount);
-        }
-        LocalTime slotTime = this.resolveSlotTime(assessment, slotIndex);
-        LocalTime slotEnd = slotTime.plusMinutes(this.effectiveSlotMinutes(assessment));
-        if (slotEnd.isBefore(slotTime) || slotEnd.equals(slotTime)) {
-            throw new ResponseStatusException((HttpStatusCode)HttpStatus.BAD_REQUEST, "Selected slot crosses midnight and is not available");
-        }
-        LocalDate today = AssessmentSlotTimeUtil.today();
-        if (slotDate.isBefore(today)) {
-            throw new ResponseStatusException((HttpStatusCode)HttpStatus.BAD_REQUEST, "Cannot book a slot in the past");
-        }
-        if (slotDate.equals(today) && slotEnd.isBefore(AssessmentSlotTimeUtil.now())) {
-            throw new ResponseStatusException((HttpStatusCode)HttpStatus.BAD_REQUEST, "Selected slot time has already passed");
-        }
-    }
 
-    /**
-     * Server-side cross-assessment time-overlap validation for the same student.
-     * Prevents a new booking whose exam window overlaps an existing active booking
-     * for a DIFFERENT assessment on the same date.
-     *
-     * Overlap rule: existingStart < newEnd AND existingEnd > newStart
-     *
-     * Different assessments with non-overlapping times (e.g. 10:00–11:00 vs
-     * 11:00–12:00) remain bookable. Only true time conflicts are rejected.
-     * Same-assessment duplicate bookings are already blocked by the caller.
-     */
-    private void validateNoTimeOverlap(Assessment newAssessment, Integer studentId,
-                                       LocalDate slotDate, LocalTime newSlotTime) {
-        int newDuration = this.effectiveSlotMinutes(newAssessment);
-        LocalTime newStart = newSlotTime;
-        LocalTime newEnd = newSlotTime.plusMinutes(newDuration);
-        // Midnight-wrapping slots (e.g. 23:00 + 60 = 00:00): skip overlap check
-        // because the wrap guard in the caller already blocks these.
-        if (newEnd.isBefore(newStart) || newEnd.equals(newStart)) {
-            return;
-        }
-        // Fetch ALL active slots for this student on the requested date.
-        List<AssessmentSlot> existingSlots = this.slotRepository
-                .findByStudent_UserIdAndSlotDateAndStatusIn(studentId, slotDate, ACTIVE_SLOT_STATUSES);
-        for (AssessmentSlot existing : existingSlots) {
-            // Skip same-assessment slots — already blocked by the active-booking check above.
-            if (existing.getAssessment().getAssessmentId().equals(newAssessment.getAssessmentId())) {
-                continue;
-            }
-            Assessment existingAssessment = existing.getAssessment();
-            int existingDuration = this.effectiveSlotMinutes(existingAssessment);
-            LocalTime existingStart = existing.getSlotTime();
-            if (existingStart == null) continue;
-            LocalTime existingEnd = existingStart.plusMinutes(existingDuration);
-            // Midnight-wrapping existing slots: cannot overlap a non-wrapping new slot
-            // because the existing window starts in one day and ends in the next.
-            if (existingEnd.isBefore(existingStart) || existingEnd.equals(existingStart)) {
-                continue;
-            }
-            // Standard interval overlap: existingStart < newEnd AND existingEnd > newStart
-            if (existingStart.isBefore(newEnd) && existingEnd.isAfter(newStart)) {
-                throw new ResponseStatusException((HttpStatusCode)HttpStatus.CONFLICT,
-                    "You already have another assessment scheduled during this time ("
-                        + existingStart + " - " + existingEnd + " on "
-                        + (existingAssessment.getTitle() != null ? existingAssessment.getTitle() : "another assessment")
-                        + "). Please choose a non-overlapping slot.");
-            }
-        }
-    }
 
-    private LocalTime resolveSlotTime(Assessment assessment, Integer slotIndex) {
-        int startHour = assessment.getSlotStartHour() != null ? assessment.getSlotStartHour() : 9;
-        return LocalTime.of(startHour, 0).plusHours((long)slotIndex.intValue() - 1L);
-    }
 
-    private int effectiveSlotCount(Assessment assessment) {
-        int start = assessment.getSlotStartHour() != null ? assessment.getSlotStartHour() : 9;
-        int end = assessment.getSlotEndHour() != null ? assessment.getSlotEndHour() : 18;
-        return Math.max(1, end - start);
-    }
 
     private int effectiveSlotMinutes(Assessment assessment) {
         return assessment.getDurationMinutes() != null && assessment.getDurationMinutes() > 0 ? assessment.getDurationMinutes() : 60;
@@ -4805,41 +4219,47 @@ public class AssessmentService {
     }
 
     private void enforceSlotTimeOrProctoring(Assessment assessment, Integer userId, long graceSeconds) {
-        boolean wrapsMidnight;
-        List<AssessmentSlot.SlotStatus> activeStatuses = ACTIVE_SLOT_STATUSES;
-        AssessmentSlot slot = this.slotRepository.findTopByAssessment_AssessmentIdAndStudent_UserIdAndSlotDateAndStatusIn(assessment.getAssessmentId(), userId, AssessmentSlotTimeUtil.today(), activeStatuses).orElse(null);
-        if (assessment.getSlotStartHour() == null) {
-            // Non-slot-scheduled assessments have no exam window to enforce.
-            return;
-        }
-        if (slot == null) {
-            // Slot-scheduled assessments require an active booking for TODAY. A missing
-            // slot means the student is outside their exam window — previously this
-            // returned silently, letting an enrolled student pull the full question set
-            // and run/submit code on any day outside their slot.
-            throw new ResponseStatusException((HttpStatusCode)HttpStatus.FORBIDDEN, "No active slot booking for today. Please book a slot first.");
+        // Find the active student booking for this assessment via the new booking system.
+        StudentBooking booking = this.studentBookingRepository
+                .findActiveBooking(userId, assessment.getAssessmentId())
+                .stream().findFirst().orElse(null);
+
+        if (booking == null || booking.getSlot() == null) {
+            throw new ResponseStatusException((HttpStatusCode)HttpStatus.FORBIDDEN,
+                    "No active booking for this assessment. Please book a slot first.");
         }
 
-        // Determine the effective deadline for this attempt
-        // First, try to find the active attempt and use its effective deadline (which includes extensions)
-        AssessmentAttempt attempt = this.resolveStartableAttempt(assessment.getAssessmentId(), userId, slot.getSlotId());
+        BookingSlot slot = booking.getSlot();
+
+        // Assessment must not begin before its permitted start time (server-authoritative, IST).
+        // Mirrors ProctoringService.startProctoringSession so no content/operation can be
+        // opened inside a future booking window.
+        LocalDateTime slotStart = slot.getStartDateTime();
+        if (AssessmentSlotTimeUtil.nowDateTime().isBefore(slotStart)) {
+            throw new ResponseStatusException((HttpStatusCode)HttpStatus.FORBIDDEN,
+                    "You can only start the exam after the booking window opens at " + slotStart
+                            + ". Current time: " + AssessmentSlotTimeUtil.nowDateTime());
+        }
+
+        // Determine the effective deadline for this attempt.
+        AssessmentAttempt attempt = this.resolveStartableAttempt(assessment.getAssessmentId(), userId, null);
         LocalDateTime effectiveDeadline = null;
         if (attempt != null && attempt.getEffectiveDeadlineAt() != null) {
             effectiveDeadline = attempt.getEffectiveDeadlineAt();
         }
 
-        // Fall back to slot end time if no extended deadline
+        // Fall back to booking slot end time if no extended deadline.
         if (effectiveDeadline == null) {
-            effectiveDeadline = slot.getSlotDate().atTime(slot.getSlotTime()).plusMinutes(this.effectiveSlotMinutes(assessment));
+            effectiveDeadline = slot.getEndDateTime();
         }
 
-        // Check if the effective deadline has passed (with grace period)
-        if (AssessmentSlotTimeUtil.nowDateTime().isAfter(effectiveDeadline.plusSeconds(graceSeconds))) {
-            // Only mark slot as COMPLETED if we're using the original slot deadline
-            // (not an extended one) to avoid confusing slot status with attempt deadline
+        // Check if the effective deadline has passed (with grace period).
+        if (effectiveDeadline != null && AssessmentSlotTimeUtil.nowDateTime().isAfter(effectiveDeadline.plusSeconds(graceSeconds))) {
+            // Mark booking as COMPLETED only when using the original slot deadline.
             if (attempt == null || attempt.getEffectiveDeadlineAt() == null) {
-                slot.setStatus(AssessmentSlot.SlotStatus.COMPLETED);
-                this.slotRepository.save(slot);
+                booking.setStatus(StudentBooking.BookingStatus.COMPLETED);
+                booking.setUpdatedAt(AssessmentSlotTimeUtil.nowDateTime());
+                this.studentBookingRepository.save(booking);
             }
             throw new ResponseStatusException((HttpStatusCode)HttpStatus.FORBIDDEN, "Exam time has ended. Submission is closed.");
         }

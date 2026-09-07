@@ -13,6 +13,7 @@ import Button from '../../components/ui/Button';
 import Badge from '../../components/ui/Badge';
 import Modal from '../../components/ui/Modal';
 import ConfirmDialog from '../../components/common/ConfirmDialog';
+import ConceptsListEditor from '../../components/common/ConceptsListEditor';
 import {
   getCourse,
   getCourseLevels,
@@ -57,12 +58,17 @@ export default function InstructorLevelDetailPage() {
 
   const level = levels.find((l) => String(l.levelId) === String(levelId));
 
+  const invalidateLevels = () => {
+    queryClient.invalidateQueries({ queryKey: ['instructor-course-levels', courseId] });
+    queryClient.invalidateQueries({ queryKey: ['instructor-courses'] });
+  };
+
   const updateLevelMutation = useMutation({
     mutationFn: (data) => updateLevel(levelId, data),
     onSuccess: () => {
       toast.success('Level updated');
       setEditModal(false);
-      queryClient.invalidateQueries({ queryKey: ['instructor-course-levels', courseId] });
+      invalidateLevels();
     },
     onError: (err) => toast.error(err.response?.data?.message || 'Failed to update level'),
   });
@@ -71,7 +77,7 @@ export default function InstructorLevelDetailPage() {
     mutationFn: ({ status }) => updateLevelStatus(levelId, status),
     onSuccess: () => {
       toast.success('Level status updated');
-      queryClient.invalidateQueries({ queryKey: ['instructor-course-levels', courseId] });
+      invalidateLevels();
     },
     onError: (err) => toast.error(err.response?.data?.message || 'Failed to update status'),
   });
@@ -82,6 +88,8 @@ export default function InstructorLevelDetailPage() {
       toast.success(data.message);
       setReviewDialog(null);
       queryClient.invalidateQueries({ queryKey: ['instructor-reattempt-requests', courseId] });
+      queryClient.invalidateQueries({ queryKey: ['level-assessment', levelId] });
+      queryClient.invalidateQueries({ queryKey: ['level-dashboard', levelId] });
     },
     onError: (err) => toast.error(err.response?.data?.message || 'Failed to review request'),
   });
@@ -181,7 +189,7 @@ export default function InstructorLevelDetailPage() {
       </div>
 
       {/* Navigation to Course Manager */}
-      <div className="bg-white rounded-2xl border border-gray-200 shadow-sm p-6 mb-8">
+      <div className="bg-white rounded-2xl border border-gray-200 shadow-sm p-5 mb-6">
         <div className="flex items-center gap-4">
           <div className="h-12 w-12 rounded-xl bg-indigo-50 flex items-center justify-center shrink-0">
             <Settings className="h-6 w-6 text-indigo-600" />
@@ -201,7 +209,7 @@ export default function InstructorLevelDetailPage() {
 
       {/* Student Progress Summary */}
       {levelStudents.length > 0 && (
-        <div className="bg-white rounded-2xl border border-gray-200 shadow-sm p-6 mb-6">
+        <div className="bg-white rounded-2xl border border-gray-200 shadow-sm p-5 mb-6">
           <div className="flex items-center gap-2 mb-4">
             <Users className="h-5 w-5 text-indigo-600" />
             <h2 className="text-base font-semibold text-gray-900">Student Progress</h2>
@@ -249,7 +257,7 @@ export default function InstructorLevelDetailPage() {
 
       {/* Pending Reattempt Requests */}
       {levelReattempts.length > 0 && (
-        <div className="bg-white rounded-2xl border border-gray-200 shadow-sm p-6">
+        <div className="bg-white rounded-2xl border border-gray-200 shadow-sm p-5 mb-6">
           <div className="flex items-center gap-2 mb-4">
             <MessageSquare className="h-5 w-5 text-amber-600" />
             <h2 className="text-base font-semibold text-gray-900">Pending Reattempt Requests</h2>
@@ -325,6 +333,7 @@ function EditLevelModal({ level, onSave, onClose, loading }) {
     quizPassPercent: level?.quizPassPercent ?? 60,
     attemptLimit: level?.attemptLimit || '',
     requiresApproval: level?.requiresApproval || false,
+    concepts: level?.concepts || '[]',
   });
 
   const handleSubmit = (e) => {
@@ -416,6 +425,12 @@ function EditLevelModal({ level, onSave, onClose, loading }) {
           />
           <span className="text-sm text-gray-700">Require instructor approval for reattempts</span>
         </label>
+        <div className="border-t border-gray-100 pt-4">
+          <ConceptsListEditor
+            value={form.concepts}
+            onChange={(concepts) => setForm({ ...form, concepts })}
+          />
+        </div>
         <div className="flex justify-end gap-3 pt-2">
           <Button type="button" variant="ghost" onClick={onClose}>Cancel</Button>
           <Button type="submit" loading={loading}>Save Changes</Button>

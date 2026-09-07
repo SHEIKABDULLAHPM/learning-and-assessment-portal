@@ -363,10 +363,10 @@ export default function ProblemSidebar({
       {/* Footer */}
       <div className="p-3 border-t border-gray-100 shrink-0 bg-gray-50/60">
         <Link
-          to="/student/dashboard"
+          to="/student/courses"
           className="inline-flex items-center text-xs font-medium text-gray-500 hover:text-indigo-600 transition-colors"
         >
-          <ArrowLeft className="h-3.5 w-3.5 mr-1.5" /> Back to Dashboard
+          <ArrowLeft className="h-3.5 w-3.5 mr-1.5" /> Back to Courses
         </Link>
       </div>
     </aside>

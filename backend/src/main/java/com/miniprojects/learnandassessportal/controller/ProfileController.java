@@ -57,7 +57,7 @@ public class ProfileController {
     @Autowired
     private CodingProfileRepository codingProfileRepository;
     @Autowired
-    private AssessmentSlotRepository assessmentSlotRepository;
+    private StudentBookingRepository studentBookingRepository;
     @Autowired
     private ProctoringSessionRepository proctoringSessionRepository;
     @Autowired
@@ -424,14 +424,16 @@ public class ProfileController {
         double passRate = totalTaken > 0 ? (passed * 100.0 / totalTaken) : 0;
         int totalAttempts = results.stream().mapToInt(AssessmentResult::getAttemptNumber).sum();
 
-        List<AssessmentSlot> upcomingSlots = assessmentSlotRepository.findByStudent_UserIdOrderByBookedAtDesc(user.getUserId())
+        List<StudentBooking> upcomingBookings = studentBookingRepository.findByStudent_UserIdAndStatusIn(
+                user.getUserId(), java.util.Set.of(StudentBooking.BookingStatus.BOOKED, StudentBooking.BookingStatus.CONFIRMED))
                 .stream()
-                .filter(s -> s.getSlotDate() != null && s.getSlotDate().isAfter(AssessmentSlotTimeUtil.today()))
+                .filter(b -> b.getSlot() != null && b.getSlot().getStartDateTime() != null 
+                        && b.getSlot().getStartDateTime().toLocalDate().isAfter(AssessmentSlotTimeUtil.today()))
                 .collect(Collectors.toList());
 
         return ResponseEntity.ok(Map.of(
                 "assessmentsTaken", totalTaken,
-                "upcomingAssessments", (long) upcomingSlots.size(),
+                "upcomingAssessments", (long) upcomingBookings.size(),
                 "averageScore", Math.round(avgScore * 10.0) / 10.0,
                 "highestScore", Math.round(highestScore * 10.0) / 10.0,
                 "passRate", Math.round(passRate * 10.0) / 10.0,

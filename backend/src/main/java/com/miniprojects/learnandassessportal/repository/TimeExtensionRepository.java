@@ -12,15 +12,6 @@ public interface TimeExtensionRepository extends JpaRepository<TimeExtension, Lo
 
     List<TimeExtension> findByAttempt_AttemptIdOrderByGrantedAtDesc(Long attemptId);
 
-    /** Find extensions granted at the slot level for a specific slot. */
-    List<TimeExtension> findBySlot_SlotIdOrderByGrantedAtDesc(Long slotId);
-
-    /** Delete all extensions linked to a specific slot. */
-    void deleteBySlot_SlotId(Long slotId);
-
-    /** Delete all extensions whose slot belongs to a given assessment. */
-    void deleteBySlot_Assessment_AssessmentId(Long assessmentId);
-
     /** Delete all extensions linked to a specific attempt. */
     void deleteByAttempt_AttemptId(Long attemptId);
 

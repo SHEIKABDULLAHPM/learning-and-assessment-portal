@@ -3,6 +3,7 @@ package com.miniprojects.learnandassessportal.model;
 import jakarta.persistence.*;
 import lombok.*;
 import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -54,9 +55,15 @@ public class AssessmentQuestion {
     @JsonIgnore
     private String correctAnswer;
 
-    /** Name of the section this question belongs to (e.g. "Section 1", "MCQ Part A"). */
+    /** Name of the section this question belongs to (e.g. "Section 1", "MCQ Part A"). Kept for backward compat. */
     @Column(name = "section_name")
     private String sectionName;
+
+    /** The assessment section this question belongs to. Nullable for legacy questions. */
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "section_id")
+    @JsonIgnoreProperties({"assessment"})
+    private AssessmentSection section;
 
     /** True for "Multiple Answer" questions where several options can be correct. */
     @Column(name = "multiple_answer", nullable = false)
@@ -89,6 +96,17 @@ public class AssessmentQuestion {
     @JoinColumn(name = "assessment_id", nullable = false)
     @JsonIgnore
     private Assessment assessment;
+
+    /**
+     * Get the effective section name: prefer the linked section's title, fall back to the legacy string field.
+     */
+    @jakarta.persistence.Transient
+    public String getEffectiveSectionName() {
+        if (section != null && section.getTitle() != null) {
+            return section.getTitle();
+        }
+        return sectionName;
+    }
 
     @OneToMany(mappedBy = "question", cascade = CascadeType.ALL, orphanRemoval = true)
     @Builder.Default

@@ -16,20 +16,37 @@ import java.time.ZoneId;
  */
 public final class AssessmentSlotTimeUtil {
 
-    public static final ZoneId SLOT_ZONE = ZoneId.of("Asia/Kolkata");
+    /**
+     * Authoritative business timezone for assessment slot windows. Defaults to IST.
+     * Overridable at startup via {@code app.assessment.timezone} (e.g. through the
+     * container TZ env). Every "now"/"today" comparison must run through this util so
+     * the configured business timezone is explicitly respected, not the JVM default.
+     */
+    private static volatile ZoneId slotZone = ZoneId.of("Asia/Kolkata");
+
+    public static ZoneId slotZone() {
+        return slotZone;
+    }
+
+    /** Called once at Spring startup from the configured {@code app.assessment.timezone}. */
+    public static void configure(ZoneId zone) {
+        if (zone != null) {
+            slotZone = zone;
+        }
+    }
 
     private AssessmentSlotTimeUtil() {
     }
 
     public static LocalTime now() {
-        return LocalTime.now(SLOT_ZONE);
+        return LocalTime.now(slotZone);
     }
 
     public static LocalDate today() {
-        return LocalDate.now(SLOT_ZONE);
+        return LocalDate.now(slotZone);
     }
 
     public static LocalDateTime nowDateTime() {
-        return LocalDateTime.now(SLOT_ZONE);
+        return LocalDateTime.now(slotZone);
     }
 }
