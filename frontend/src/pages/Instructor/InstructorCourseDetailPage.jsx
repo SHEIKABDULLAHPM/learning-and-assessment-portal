@@ -13,6 +13,7 @@ import Button from '../../components/ui/Button';
 import Badge from '../../components/ui/Badge';
 import Modal from '../../components/ui/Modal';
 import ConceptsListEditor from '../../components/common/ConceptsListEditor';
+import { getCourseThumbnail } from '../../lib/courseImages';
 import {
   getCourse,
   getCourseLevels,
@@ -124,10 +125,14 @@ export default function InstructorCourseDetailPage() {
 
           {/* Course Image — Right Side */}
           <div className="md:w-[290px] h-44 md:h-auto bg-gradient-to-br from-indigo-50 via-violet-50 to-indigo-100 shrink-0 overflow-hidden">
-            {course.thumbnail ? (
+            {getCourseThumbnail(course) ? (
               <img
-                src={course.thumbnail}
+                src={getCourseThumbnail(course)}
                 alt={course.title}
+                onError={(e) => {
+                  e.currentTarget.onerror = null;
+                  e.currentTarget.src = '/courses/backend-architecture.svg';
+                }}
                 className="w-full h-full object-cover"
               />
             ) : (

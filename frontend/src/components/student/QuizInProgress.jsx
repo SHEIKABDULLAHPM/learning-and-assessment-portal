@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { useEffect, useState, useRef } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
-  CheckCircle2, ArrowLeft, Loader2, Clock, ChevronLeft, ChevronRight, Code,
+  CheckCircle2, ArrowLeft, Clock, ChevronLeft, ChevronRight, Code,
+  AlertTriangle, Maximize2, ShieldAlert
 } from 'lucide-react';
-import { formatTime, cn } from '../../lib/utils';
+import { formatTime, cn, enterFullscreen, exitFullscreen, isFullscreenActive } from '../../lib/utils';
 import Button from '../ui/Button';
 
 /** Code block component for displaying code snippets in questions */
@@ -23,20 +24,7 @@ function CodeBlock({ code }) {
 }
 
 /**
- * Active quiz view – shows one question at a time with navigation.
- *
- * @param {{
- *   courseId: string,
- *   quiz: { title?: string, questions: object[], questionsPerAttempt?: number },
- *   selectedAnswers: Record<string,string>,
- *   onSelect: (questionId: string, option: string) => void,
- *   onSubmit: () => void,
- *   submitting: boolean,
- *   deadlineAt?: string|null,
- *   onTimeExpire?: () => void,
- *   currentQuestionIndex: number,
- *   setCurrentQuestionIndex: (i: number | ((prev: number) => number)) => void,
- * }} props
+ * Active quiz view – full screen secure test environment with exit confirmation.
  */
 export default function QuizInProgress({
   courseId,
@@ -49,9 +37,96 @@ export default function QuizInProgress({
   onTimeExpire,
   currentQuestionIndex,
   setCurrentQuestionIndex,
+  onExit,
 }) {
+  const navigate = useNavigate();
   const questions = quiz?.questions || [];
   const [remaining, setRemaining] = useState(null);
+  const [showExitModal, setShowExitModal] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(isFullscreenActive());
+  const isExitingRef = useRef(false);
+
+  // Request full screen on mount if not already active
+  useEffect(() => {
+    if (!isFullscreenActive()) {
+      enterFullscreen();
+    }
+  }, []);
+
+  // Monitor fullscreen change: if student exits fullscreen mode, prompt warning modal
+  useEffect(() => {
+    const handleFullscreenChange = () => {
+      const active = isFullscreenActive();
+      setIsFullscreen(active);
+      if (!active && !submitting && !isExitingRef.current) {
+        setShowExitModal(true);
+      }
+    };
+
+    document.addEventListener('fullscreenchange', handleFullscreenChange);
+    document.addEventListener('webkitfullscreenchange', handleFullscreenChange);
+    document.addEventListener('mozfullscreenchange', handleFullscreenChange);
+    document.addEventListener('MSFullscreenChange', handleFullscreenChange);
+
+    return () => {
+      document.removeEventListener('fullscreenchange', handleFullscreenChange);
+      document.removeEventListener('webkitfullscreenchange', handleFullscreenChange);
+      document.removeEventListener('mozfullscreenchange', handleFullscreenChange);
+      document.removeEventListener('MSFullscreenChange', handleFullscreenChange);
+    };
+  }, [submitting]);
+
+  // Intercept window close / page reload
+  useEffect(() => {
+    const handleBeforeUnload = (e) => {
+      if (!submitting && !isExitingRef.current) {
+        e.preventDefault();
+        e.returnValue = '';
+        return '';
+      }
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => {
+      window.removeEventListener('beforeunload', handleBeforeUnload);
+    };
+  }, [submitting]);
+
+  // Intercept browser back navigation
+  useEffect(() => {
+    window.history.pushState({ inQuiz: true }, '');
+    const handlePopState = () => {
+      if (!submitting && !isExitingRef.current) {
+        window.history.pushState({ inQuiz: true }, '');
+        setShowExitModal(true);
+      }
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => {
+      window.removeEventListener('popstate', handlePopState);
+    };
+  }, [submitting]);
+
+  const handleResumeQuiz = async () => {
+    setShowExitModal(false);
+    await enterFullscreen();
+  };
+
+  const handleConfirmExit = async () => {
+    isExitingRef.current = true;
+    setShowExitModal(false);
+    await exitFullscreen();
+    if (onExit) {
+      onExit();
+    } else {
+      navigate(`/student/courses/${courseId}/learn`);
+    }
+  };
+
+  const handleSafeSubmit = async () => {
+    isExitingRef.current = true;
+    await exitFullscreen();
+    onSubmit();
+  };
 
   // Server-authoritative countdown derived from deadlineAt (frozen on first start).
   useEffect(() => {
@@ -67,7 +142,11 @@ export default function QuizInProgress({
 
   // Auto-submit once the timer hits zero.
   useEffect(() => {
-    if (remaining === 0) onTimeExpire?.();
+    if (remaining === 0) {
+      isExitingRef.current = true;
+      exitFullscreen();
+      onTimeExpire?.();
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [remaining]);
 
@@ -92,17 +171,19 @@ export default function QuizInProgress({
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 flex flex-col">
+    <div className="min-h-screen bg-slate-50 flex flex-col select-none">
       {/* Sticky top bar */}
       <div className="bg-white border-b border-gray-200 px-4 sm:px-6 py-3 sticky top-0 z-10 shadow-sm">
-        <div className="max-w-2xl mx-auto flex items-center justify-between">
+        <div className="max-w-3xl mx-auto flex items-center justify-between">
           <div className="flex items-center gap-3">
-            <Link
-              to={`/student/courses/${courseId}/learn`}
-              className="p-1.5 rounded-lg text-gray-400 hover:text-gray-700 hover:bg-gray-100 transition-colors"
+            <button
+              type="button"
+              onClick={() => setShowExitModal(true)}
+              className="p-1.5 rounded-lg text-gray-400 hover:text-gray-700 hover:bg-gray-100 transition-colors cursor-pointer"
+              title="Exit Quiz"
             >
               <ArrowLeft className="h-5 w-5" />
-            </Link>
+            </button>
             <div>
               <h1 className="text-sm font-bold text-gray-800">{quiz.title || 'Module Quiz'}</h1>
               <p className="text-xs text-gray-400">
@@ -110,12 +191,21 @@ export default function QuizInProgress({
               </p>
             </div>
           </div>
-          <div className="flex items-center gap-3">
-            {quiz.questionsPerAttempt ? (
-              <span className="hidden sm:inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-1 rounded-full bg-violet-50 text-violet-700 border border-violet-100" title="Questions per attempt">
-                {quiz.questionsPerAttempt} per attempt
-              </span>
-            ) : null}
+          <div className="flex items-center gap-2 sm:gap-3">
+            <button
+              type="button"
+              onClick={enterFullscreen}
+              className={cn(
+                'inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1 rounded-full border transition-all cursor-pointer',
+                isFullscreen
+                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                  : 'bg-amber-50 text-amber-700 border-amber-300 animate-pulse hover:bg-amber-100'
+              )}
+              title={isFullscreen ? 'Fullscreen active' : 'Click to enter fullscreen'}
+            >
+              <Maximize2 className="h-3 w-3" />
+              <span className="hidden sm:inline">{isFullscreen ? 'Fullscreen' : 'Enter Fullscreen'}</span>
+            </button>
             <span className={cn(
               'text-xs font-semibold px-2.5 py-1 rounded-full',
               answeredCount === questions.length ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-gray-600'
@@ -132,7 +222,7 @@ export default function QuizInProgress({
           </div>
         </div>
         {/* Progress bar */}
-        <div className="max-w-2xl mx-auto mt-2">
+        <div className="max-w-3xl mx-auto mt-2">
           <div className="h-1.5 bg-gray-100 rounded-full overflow-hidden">
             <div
               className="h-full bg-gradient-to-r from-indigo-500 to-violet-600 rounded-full transition-all duration-500 ease-out"
@@ -244,7 +334,7 @@ export default function QuizInProgress({
 
           {isLastQuestion ? (
             <Button
-              onClick={onSubmit}
+              onClick={handleSafeSubmit}
               disabled={answeredCount === 0 || submitting}
               loading={submitting}
             >
@@ -261,6 +351,41 @@ export default function QuizInProgress({
           )}
         </div>
       </div>
+
+      {/* Exit Confirmation Warning Modal */}
+      {showExitModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/70 backdrop-blur-xs animate-fadeIn">
+          <div className="bg-white rounded-2xl shadow-2xl border border-gray-200 max-w-md w-full p-6 text-center animate-scaleUp">
+            <div className="w-14 h-14 rounded-2xl bg-amber-50 border border-amber-200 text-amber-600 flex items-center justify-center mx-auto mb-4">
+              <AlertTriangle className="h-7 w-7" />
+            </div>
+            <h3 className="text-lg font-bold text-gray-900 mb-2">
+              Exit Quiz Confirmation
+            </h3>
+            <p className="text-sm text-gray-600 mb-6 leading-relaxed">
+              You are currently taking an active quiz in full screen mode.
+              Exiting or leaving full screen mode will interrupt your test attempt.
+              Are you sure you want to exit?
+            </p>
+            <div className="flex flex-col sm:flex-row gap-3">
+              <Button
+                variant="secondary"
+                className="flex-1 order-2 sm:order-1 border-red-200 text-red-600 hover:bg-red-50 hover:border-red-300"
+                onClick={handleConfirmExit}
+              >
+                Yes, Exit Quiz
+              </Button>
+              <Button
+                variant="primary"
+                className="flex-1 order-1 sm:order-2 shadow-md shadow-indigo-600/20"
+                onClick={handleResumeQuiz}
+              >
+                Resume Quiz
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

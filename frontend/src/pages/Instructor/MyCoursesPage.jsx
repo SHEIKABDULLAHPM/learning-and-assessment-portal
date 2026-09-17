@@ -12,6 +12,7 @@ import api from '../../lib/axios';
 import EmptyState from '../../components/ui/EmptyState';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
 import PageHeader from '../../components/common/PageHeader';
+import { getCourseThumbnail } from '../../lib/courseImages';
 
 export default function MyCoursesPage() {
   const {
@@ -105,204 +106,48 @@ export default function MyCoursesPage() {
               <Link
                 key={course.courseId}
                 to={`/instructor/courses/${course.courseId}`}
-                className="
-                  group
-                  overflow-hidden
-                  rounded-xl
-                  border
-                  border-gray-200
-                  bg-white
-                  shadow-sm
-                  transition-all
-                  duration-300
-                  hover:-translate-y-0.5
-                  hover:border-indigo-200
-                  hover:shadow-lg
-                  hover:shadow-gray-200/50
-                  focus:outline-none
-                  focus-visible:ring-2
-                  focus-visible:ring-indigo-500
-                  focus-visible:ring-offset-2
-                "
+                className="group bg-white rounded-2xl border border-gray-200 p-3 shadow-sm hover:shadow-lg hover:shadow-gray-200/50 hover:-translate-y-0.5 transition-all duration-300 flex flex-col justify-between"
               >
-                {/* IMAGE */}
-                <div
-                  className="
-                    relative
-                    h-[160px]
-                    w-full
-                    overflow-hidden
-                    bg-gradient-to-br
-                    from-indigo-50
-                    via-violet-50
-                    to-indigo-100
-                  "
-                >
-                  {course.thumbnail ? (
-                    <img
-                      src={course.thumbnail}
-                      alt={course.title}
-                      className="
-                        block
-                        h-full
-                        w-full
-                        object-cover
-                        transition-transform
-                        duration-300
-                        group-hover:scale-105
-                      "
-                    />
-                  ) : (
-                    <div className="flex h-full w-full items-center justify-center">
-                      <GraduationCap className="h-11 w-11 text-indigo-200" />
-                    </div>
-                  )}
-
-                  {course.category && (
-                    <div className="absolute right-3 top-3">
-                      <span
-                        className="
-                          inline-flex
-                          max-w-[130px]
-                          truncate
-                          rounded-full
-                          border
-                          border-white/80
-                          bg-white/95
-                          px-2.5
-                          py-1
-                          text-[10px]
-                          font-semibold
-                          leading-none
-                          text-indigo-700
-                          shadow-sm
-                        "
-                      >
-                        {course.category}
-                      </span>
-                    </div>
-                  )}
-                </div>
-
-                {/* CONTENT */}
-                <div className="px-4 pt-3.5 pb-4">
-                  {/* TITLE */}
-                  <h3
-                    className="
-                      text-[15px]
-                      font-semibold
-                      leading-tight
-                      text-gray-900
-                      transition-colors
-                      line-clamp-1
-                      group-hover:text-indigo-700
-                    "
-                    title={course.title}
-                  >
-                    {course.title}
-                  </h3>
-
-                  {/* DESCRIPTION */}
-                  <div className="mt-1 h-[32px]">
-                    {course.description ? (
-                      <p
-                        className="
-                          line-clamp-2
-                          text-[11px]
-                          leading-4
-                          text-gray-500
-                        "
-                      >
-                        {course.description}
-                      </p>
+                <div>
+                  {/* Photo & Frame */}
+                  <div className="relative h-[250px] w-full bg-slate-100 rounded-xl overflow-hidden mb-3 border border-gray-100/80">
+                    {getCourseThumbnail(course) ? (
+                      <img
+                        src={getCourseThumbnail(course)}
+                        alt={course.title}
+                        onError={(e) => {
+                          e.currentTarget.onerror = null;
+                          e.currentTarget.src = '/courses/backend-architecture.svg';
+                        }}
+                        className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500 rounded-xl"
+                      />
                     ) : (
-                      <span className="block h-4" />
+                      <div className="flex items-center justify-center h-full w-full bg-gradient-to-br from-indigo-50 via-slate-50 to-indigo-100 rounded-xl">
+                        <GraduationCap className="h-16 w-16 text-indigo-300" />
+                      </div>
+                    )}
+                    {course.category && (
+                      <div className="absolute top-2.5 right-2.5 z-10">
+                        <span className="inline-flex max-w-[130px] truncate rounded-full border border-white/80 bg-white/90 px-2 py-0.5 text-[10px] font-semibold text-indigo-700 backdrop-blur-sm shadow-sm">
+                          {course.category}
+                        </span>
+                      </div>
                     )}
                   </div>
 
-                  {/* META */}
-                  <div
-                    className="
-                      mt-2.5
-                      flex
-                      items-center
-                      justify-between
-                      border-t
-                      border-gray-100
-                      pt-2.5
-                    "
-                  >
-                    <span
-                      className="
-                        flex
-                        min-w-0
-                        items-center
-                        gap-1.5
-                        truncate
-                        text-[11px]
-                        font-medium
-                        text-gray-600
-                      "
-                    >
-                      <Layers
-                        className="
-                          h-3.5
-                          w-3.5
-                          shrink-0
-                          text-indigo-500
-                        "
-                      />
-                      <span className="truncate">
-                        Levels: {levelCount}
-                      </span>
-                    </span>
+                  {/* Course Title */}
+                  <h3 className="text-[15px] font-bold text-gray-900 line-clamp-1 group-hover:text-indigo-600 transition-colors mb-2">
+                    {course.title}
+                  </h3>
 
-                    <span
-                      className="
-                        ml-2
-                        shrink-0
-                        text-[10px]
-                        font-medium
-                        text-gray-400
-                      "
-                    >
-                      {course.createdAt
-                        ? new Date(course.createdAt).toLocaleDateString(
-                            'en-US',
-                            {
-                              month: 'short',
-                              day: 'numeric',
-                              year: 'numeric',
-                              timeZone: 'Asia/Kolkata',
-                            }
-                          )
-                        : '—'}
+                  {/* Stats Row */}
+                  <div className="flex items-center justify-between text-xs text-gray-600 mb-2 font-medium">
+                    <span className="flex items-center gap-1.5 text-gray-700 font-semibold">
+                      <BookOpen className="h-3.5 w-3.5 text-gray-400" /> Levels: {levelCount}
                     </span>
-                  </div>
-
-                  {/* ACTION */}
-                  <div
-                    className="
-                      mt-3
-                      flex
-                      w-full
-                      items-center
-                      justify-center
-                      gap-2
-                      rounded-lg
-                      bg-indigo-50
-                      px-4
-                      py-2
-                      text-[11px]
-                      font-semibold
-                      text-indigo-700
-                      transition-colors
-                      group-hover:bg-indigo-100
-                    "
-                  >
-                    <Settings className="h-3.5 w-3.5" />
-                    Manage Course
-                    <ArrowRight className="h-3.5 w-3.5 opacity-0 -translate-x-1 group-hover:opacity-100 group-hover:translate-x-0 transition-all duration-200" />
+                    <span className="flex items-center gap-1 text-[10px] font-bold text-gray-500 bg-gray-100/80 px-2 py-0.5 rounded-full uppercase tracking-wider">
+                      {course.category || 'General Skill'}
+                    </span>
                   </div>
                 </div>
               </Link>

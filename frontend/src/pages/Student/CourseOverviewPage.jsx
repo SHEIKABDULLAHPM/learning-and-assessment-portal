@@ -1,8 +1,8 @@
-import { useParams, Link } from 'react-router-dom';
+import { useParams, Link, useLocation } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   BookOpen, ChevronRight, Lock, CheckCircle2, Circle, PlayCircle,
-  ArrowRight, Layers, Tag, HelpCircle, ClipboardCheck, GraduationCap
+  ArrowRight, Layers, Tag, HelpCircle, ClipboardCheck, GraduationCap, Award
 } from 'lucide-react';
 import api from '../../lib/axios';
 import { toast } from 'react-hot-toast';
@@ -11,6 +11,7 @@ import EmptyState from '../../components/ui/EmptyState';
 import Button from '../../components/ui/Button';
 import Badge from '../../components/ui/Badge';
 import { cn } from '../../lib/utils';
+import { getCourseThumbnail } from '../../lib/courseImages';
 
 const STATUS = {
   COMPLETED: { icon: CheckCircle2, color: 'text-emerald-500', bg: 'bg-emerald-50', label: 'Completed', badge: 'green' },
@@ -22,6 +23,10 @@ const STATUS = {
 
 export default function CourseOverviewPage() {
   const { courseId } = useParams();
+  const location = useLocation();
+  const isMyCourses = location.pathname.includes('/my-courses');
+  const backPath = isMyCourses ? '/student/my-courses' : '/student/courses';
+  const backLabel = isMyCourses ? 'My Courses' : 'Available Courses';
   const qc = useQueryClient();
 
   const { data: dash, isLoading, isError } = useQuery({
@@ -42,6 +47,7 @@ export default function CourseOverviewPage() {
       qc.invalidateQueries({ queryKey: ['available-courses'] });
       qc.invalidateQueries({ queryKey: ['my-courses'] });
       qc.invalidateQueries({ queryKey: ['my-enrollments'] });
+      qc.invalidateQueries({ queryKey: ['course-levels', courseId] });
       toast.success('Registered successfully!');
     },
     onError: (e) => toast.error(e.response?.data?.message || 'Registration failed'),
@@ -62,64 +68,51 @@ export default function CourseOverviewPage() {
 
   return (
     <div className="animate-fadeIn">
-      <Link to="/student/courses" className="inline-flex items-center text-sm font-medium text-gray-500 hover:text-indigo-600 mb-4 transition-colors">
-        <ArrowRight className="h-4 w-4 rotate-180 mr-1.5" /> Available Courses
+      <Link to={backPath} className="inline-flex items-center text-sm font-medium text-gray-500 hover:text-indigo-600 mb-4 transition-colors">
+        <ArrowRight className="h-4 w-4 rotate-180 mr-1.5" /> Back to {backLabel}
       </Link>
 
-      {/* Hero Card */}
-      <div className="bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden mb-6">
-        <div className="flex flex-col-reverse md:flex-row">
+      {/* Hero Card - Styled to match reference portal design */}
+      <div className="bg-white rounded-2xl border border-gray-100/90 shadow-sm p-6 sm:p-7 mb-6">
+        <div className="flex flex-col-reverse sm:flex-row items-start sm:items-center justify-between gap-6">
           {/* Course Info — Left Side */}
-          <div className="flex-1 p-6">
-            <div className="flex items-start justify-between gap-4">
-              <div className="min-w-0 flex-1">
-                <h1 className="text-xl font-bold text-gray-900">{dash.title || 'Course'}</h1>
-                {dash.description && <p className="text-sm text-gray-500 mt-1.5 line-clamp-2">{dash.description}</p>}
-                <div className="flex items-center gap-3 mt-3">
-                  <span className="inline-flex items-center gap-1 text-xs text-gray-600">
-                    <Layers className="h-3.5 w-3.5 text-gray-400" /> Levels: {total}
-                  </span>
-                  {dash.category && (
-                    <span className="inline-flex items-center gap-1 text-xs text-gray-600">
-                      <Tag className="h-3.5 w-3.5 text-gray-400" /> {dash.category}
-                    </span>
-                  )}
-                </div>
-              </div>
-              {!enrolled ? (
-                <Button variant="primary" onClick={() => register.mutate()} loading={register.isPending} className="shrink-0">
-                  Register
-                </Button>
-              ) : (
-                <Link to="/student/my-courses" className="shrink-0 inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium bg-emerald-50 text-emerald-700 hover:bg-emerald-100 transition-colors">
-                  <CheckCircle2 className="h-4 w-4" /> Go to My Courses
-                </Link>
-              )}
+          <div className="flex-1 min-w-0 flex flex-col justify-between self-stretch">
+            <div>
+              <h1 className="text-xl sm:text-2xl font-bold text-gray-900 tracking-tight truncate">
+                {dash.title || 'Course'}
+              </h1>
+              <p className="text-sm text-gray-400 font-medium mt-1 line-clamp-2">
+                {dash.description || dash.title || 'Course Description'}
+              </p>
             </div>
-            {enrolled && (
-              <div className="mt-5 pt-4 border-t border-gray-100">
-                <div className="flex items-center justify-between mb-2">
-                  <span className="text-sm font-medium text-gray-600">Overall Progress</span>
-                  <span className="text-sm font-bold text-indigo-600">{pct}%</span>
-                </div>
-                <div className="h-2 bg-gray-100 rounded-full overflow-hidden">
-                  <div className="h-full bg-gradient-to-r from-indigo-500 to-violet-500 rounded-full transition-all duration-700" style={{ width: `${pct}%` }} />
-                </div>
-                <p className="text-xs text-gray-500 mt-1.5">{done} of {total} levels completed</p>
-              </div>
-            )}
+
+            {/* Bottom metadata matching reference: [icon] Levels: 2    [icon] Beginner */}
+            <div className="flex items-center gap-6 mt-6 sm:mt-10">
+              <span className="inline-flex items-center gap-2 text-sm font-semibold text-gray-800">
+                <BookOpen className="h-4 w-4 text-gray-400 shrink-0" />
+                Levels: {total}
+              </span>
+              <span className="inline-flex items-center gap-2 text-sm font-semibold text-gray-800">
+                <Award className="h-4 w-4 text-gray-400 shrink-0" />
+                {dash.category || 'Beginner'}
+              </span>
+            </div>
           </div>
 
-          {/* Course Image — Right Side */}
-          <div className="md:w-[290px] h-44 md:h-auto bg-gradient-to-br from-indigo-50 via-violet-50 to-indigo-100 shrink-0 overflow-hidden">
-            {dash.thumbnail ? (
+          {/* Course Thumbnail Image — Right Side with rounded container inside card */}
+          <div className="w-full sm:w-[380px] md:w-[420px] h-[165px] sm:h-[185px] rounded-2xl overflow-hidden shrink-0 shadow-xs border border-gray-100 bg-slate-900 relative">
+            {getCourseThumbnail(dash) ? (
               <img
-                src={dash.thumbnail}
+                src={getCourseThumbnail(dash)}
                 alt={dash.title}
+                onError={(e) => {
+                  e.currentTarget.onerror = null;
+                  e.currentTarget.src = '/courses/backend-architecture.svg';
+                }}
                 className="w-full h-full object-cover"
               />
             ) : (
-              <div className="flex items-center justify-center h-full min-h-[174px]">
+              <div className="flex items-center justify-center h-full w-full bg-gradient-to-br from-indigo-50 via-violet-50 to-indigo-100">
                 <GraduationCap className="h-16 w-16 text-indigo-200" />
               </div>
             )}
@@ -143,64 +136,140 @@ export default function CourseOverviewPage() {
           <p className="text-gray-500 font-medium">No levels configured yet.</p>
         </div>
       ) : (
-        <div className="space-y-3">
+        <div className="space-y-6">
           {levels.map((lv, i) => {
+            const isFirstLevel = i === 0;
+            const prevLevel = i > 0 ? levels[i - 1] : null;
+            const isPrevCompleted = isFirstLevel || prevLevel?.levelStatus === 'COMPLETED';
+            const locked = !isPrevCompleted;
+            const completed = isPrevCompleted && lv.levelStatus === 'COMPLETED';
+            const inProgress = isPrevCompleted && lv.levelStatus === 'IN_PROGRESS';
+            const isAvailable = isPrevCompleted && !completed && !inProgress;
+            const current = inProgress || (isAvailable && enrolled && isFirstLevel);
             const s = STATUS[lv.levelStatus] || STATUS.LOCKED;
-            const Icon = s.icon;
-            const locked = lv.levelStatus === 'LOCKED';
-            const current = lv.levelStatus === 'AVAILABLE' || lv.levelStatus === 'IN_PROGRESS';
-            const completed = lv.levelStatus === 'COMPLETED';
+            
+            // Try to parse concepts if available
+            let conceptsList = [];
+            if (lv.concepts) {
+              try {
+                conceptsList = JSON.parse(lv.concepts);
+              } catch (e) {
+                conceptsList = lv.concepts.split(',').map(c => c.trim()).filter(Boolean);
+              }
+            }
 
             return (
-              <div key={lv.levelId} className={cn(
-                'bg-white rounded-xl border overflow-hidden transition-all',
-                current ? 'border-indigo-200 shadow-sm' : completed ? 'border-emerald-200' : 'border-gray-100'
-              )}>
-                <div className="flex items-center gap-4 p-4">
-                  <div className={cn('h-10 w-10 rounded-xl flex items-center justify-center shrink-0 font-bold text-sm', s.bg, s.color)}>
-                    {i + 1}
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center gap-2">
-                      <p className="text-sm font-semibold text-gray-900">{lv.title}</p>
-                      <Badge variant={s.badge} className="text-[10px]">{s.label}</Badge>
+              <div key={lv.levelId} className="bg-white rounded-2xl p-6 transition-all border border-gray-100 shadow-sm hover:shadow-md">
+                
+                {/* Header Section */}
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
+                  <div className="flex items-center gap-4">
+                    <div className="h-10 w-10 rounded-full bg-indigo-500 text-white flex items-center justify-center font-bold text-sm shrink-0">
+                      {i + 1}
                     </div>
-                    <div className="flex items-center gap-3 mt-1.5 text-xs text-gray-500">
-                      <span className={cn(lv.learningStatus === 'COMPLETED' ? 'text-emerald-600 font-medium' : '')}>
-                        <BookOpen className="h-3 w-3 inline mr-1" />
-                        Learning: {lv.learningStatus === 'COMPLETED' ? '✓ Done' : lv.learningStatus === 'IN_PROGRESS' ? '● In Progress' : '○ Pending'}
-                      </span>
-                      <span className={cn(lv.quizStatus === 'PASSED' ? 'text-emerald-600 font-medium' : '')}>
-                        <HelpCircle className="h-3 w-3 inline mr-1" />
-                        Quiz: {lv.quizStatus === 'PASSED' ? '✓ Passed' : lv.quizStatus === 'FAILED' ? '✕ Failed' : lv.quizStatus === 'AVAILABLE' ? '→ Ready' : '○ Pending'}
-                      </span>
-                      <span className={cn(lv.assessmentStatus === 'PASSED' ? 'text-emerald-600 font-medium' : '')}>
-                        <ClipboardCheck className="h-3 w-3 inline mr-1" />
-                        Assessment: {lv.assessmentStatus === 'PASSED' ? '✓ Passed' : lv.assessmentStatus === 'FAILED' ? '✕ Failed' : lv.assessmentStatus === 'ELIGIBLE' ? '→ Ready' : '○ Pending'}
-                      </span>
-                    </div>
+                    <h3 className="text-base font-semibold text-gray-900">{lv.title}</h3>
                   </div>
-                  {lv.attemptsUsed != null && lv.attemptsUsed > 0 && (
-                    <span className="text-xs text-gray-400 font-medium shrink-0">Attempts: {lv.attemptsUsed}</span>
-                  )}
-                  {!locked && lv.nextAction ? (
-                    <Link to={`/student/courses/${courseId}/levels/${lv.levelId}`} className="shrink-0">
-                      <Button variant={current ? 'primary' : 'secondary'} size="sm">
-                        {lv.nextAction === 'CONTINUE_LEARNING' && 'Continue'}
-                        {lv.nextAction === 'TAKE_QUIZ' && 'Take Quiz'}
-                        {lv.nextAction === 'RETAKE_QUIZ' && 'Retake Quiz'}
-                        {lv.nextAction === 'BOOK_ASSESSMENT' && 'Book'}
-                        {lv.nextAction === 'VIEW_BOOKING' && 'View'}
-                        {lv.nextAction === 'REQUEST_REATTEMPT' && 'Request'}
-                        {lv.nextAction === 'BOOK_REATTEMPT' && 'Reattempt'}
-                        {lv.nextAction === 'CONTINUE_TO_NEXT_LEVEL' && 'Continue'}
-                        {!['CONTINUE_LEARNING','TAKE_QUIZ','RETAKE_QUIZ','BOOK_ASSESSMENT','VIEW_BOOKING','REQUEST_REATTEMPT','BOOK_REATTEMPT','CONTINUE_TO_NEXT_LEVEL'].includes(lv.nextAction) && 'View'}
-                        <ChevronRight className="h-3.5 w-3.5" />
-                      </Button>
-                    </Link>
-                  ) : locked ? (
-                    <div className="shrink-0 text-gray-400"><Lock className="h-5 w-5" /></div>
-                  ) : null}
+                  
+                  <div className="flex flex-wrap items-center gap-2 pl-14 sm:pl-0">
+                    {locked ? (
+                      <span className="p-1.5 text-gray-400 flex items-center justify-center" title="Locked">
+                        <Lock className="h-5 w-5" />
+                      </span>
+                    ) : (
+                      <>
+                        {enrolled && (
+                          <span className="px-3 py-1 rounded-full text-xs font-medium bg-indigo-50 text-indigo-500 border border-indigo-100">
+                            Attempts: {lv.attemptsUsed || 0}
+                          </span>
+                        )}
+                        <span className={cn("px-3 py-1 rounded-full text-xs font-medium", 
+                          completed ? "bg-emerald-100 text-emerald-700" : 
+                          current ? "bg-blue-50 text-blue-600" : 
+                          "bg-indigo-50 text-indigo-600"
+                        )}>
+                          {completed ? 'Completed' : current ? 'Ongoing' : 'Available'}
+                        </span>
+                      </>
+                    )}
+                  </div>
+                </div>
+
+                {/* Body Section */}
+                <div className="flex flex-col md:flex-row gap-8 pl-0 sm:pl-14">
+                  
+                  {/* Left Column: Concepts or default sub-items */}
+                  <div className="flex-1 space-y-2.5">
+                    {conceptsList.length > 0 ? (
+                      conceptsList.map((concept, idx) => {
+                        return (
+                          <div key={idx} className="bg-gray-50/80 rounded-lg px-4 py-3 text-sm text-gray-700 flex justify-between items-center">
+                            <span className="flex items-center gap-2">
+                              <BookOpen className="h-4 w-4 text-gray-400" />
+                              {idx + 1}. {concept}
+                            </span>
+                          </div>
+                        );
+                      })
+                    ) : (
+                      <div className="bg-gray-50/80 rounded-lg px-4 py-3 text-sm text-gray-500 italic flex items-center justify-center h-full min-h-[44px]">
+                        No concepts added yet.
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Right Column: Details & Action */}
+                  <div className="md:w-64 shrink-0 flex flex-col justify-between gap-4">
+                    <div className="space-y-4">
+                      <div>
+                        <p className="text-xs font-semibold text-gray-900 mb-0.5">Assessment Type</p>
+                        <p className="text-xs text-gray-500">
+                          Programming / MCQ
+                        </p>
+                      </div>
+                    </div>
+
+                    {/* Actions: No locked button shown for locked levels; sequential register/view buttons */}
+                    {!locked && (
+                      <div className="mt-auto pt-4">
+                        {!enrolled ? (
+                          // Unenrolled student on Level 1
+                          <Button 
+                            variant="primary" 
+                            onClick={() => register.mutate()} 
+                            loading={register.isPending} 
+                            className="w-full justify-center bg-indigo-600 hover:bg-indigo-700 shadow-sm"
+                          >
+                            Register
+                          </Button>
+                        ) : isAvailable && !isFirstLevel ? (
+                          // Student completed previous level -> Register button enabled for this level
+                          <Link 
+                            to={`/student/my-courses/${courseId}/learn`} 
+                            className="block"
+                            onClick={() => toast.success(`Registered for ${lv.title}!`)}
+                          >
+                            <Button 
+                              variant="primary" 
+                              className="w-full justify-center bg-indigo-600 hover:bg-indigo-700 shadow-sm"
+                            >
+                              Register
+                            </Button>
+                          </Link>
+                        ) : (
+                          // Ongoing/completed levels
+                          <Link to={`/student/my-courses/${courseId}/learn`} className="block">
+                            <Button 
+                              variant="primary" 
+                              className="w-full justify-center bg-indigo-600 hover:bg-indigo-700 shadow-sm"
+                            >
+                              View Course
+                            </Button>
+                          </Link>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                  
                 </div>
               </div>
             );

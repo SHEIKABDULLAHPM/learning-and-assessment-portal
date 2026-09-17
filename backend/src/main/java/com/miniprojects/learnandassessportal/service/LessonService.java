@@ -53,6 +53,15 @@ public class LessonService {
             lesson.setPdfPath(pdfUrl);
         } else if (contentType == Lesson.ContentType.TEXT) {
             lesson.setTextContent(textContent);
+        } else if (contentType == Lesson.ContentType.SLIDE) {
+            if (pdfUrl != null && !pdfUrl.isBlank()) {
+                lesson.setPdfPath(pdfUrl);
+            } else if (videoUrl != null && !videoUrl.isBlank()) {
+                lesson.setVideoPath(videoUrl);
+            }
+            if (textContent != null) {
+                lesson.setTextContent(textContent);
+            }
         }
 
         List<Lesson> existing = lessonRepository.findByModule_ModuleIdOrderByLessonOrderAsc(Math.toIntExact(moduleId));

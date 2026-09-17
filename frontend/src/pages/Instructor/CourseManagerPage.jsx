@@ -5,6 +5,7 @@ import {
   Plus, File, Download, ChevronRight, BookOpen,
   HelpCircle, ClipboardCheck, Layers, Settings, Upload,
   FileText, Shield, ExternalLink, GraduationCap, Users, Settings2,
+  Globe, EyeOff,
 } from 'lucide-react';
 import api from '../../lib/axios';
 import toast from 'react-hot-toast';
@@ -46,6 +47,7 @@ export default function CourseManagerPage() {
   const [deletingLesson, setDeletingLesson] = useState(null);
   const [previewLesson, setPreviewLesson] = useState(null);
   const [quizModule, setQuizModule] = useState(null);
+  const [quizVersion, setQuizVersion] = useState(0);
 
   // URL search params drive the initial level + tab so deep links (e.g. "My Assessments"
   // → course → level) land on the correct course-level view.
@@ -315,11 +317,16 @@ export default function CourseManagerPage() {
 
       {effectiveLevelId && activeTab === 'quiz' && (
         <QuizTab
+          key={quizVersion}
           levelModules={levelModules}
           courseId={courseId}
           levelId={effectiveLevelId}
           selectedLevel={selectedLevel}
           onQuiz={(module) => setQuizModule(module)}
+          onQuizUpdated={() => {
+            invalidate();
+            setQuizVersion((v) => v + 1);
+          }}
         />
       )}
 
@@ -391,7 +398,10 @@ export default function CourseManagerPage() {
           moduleId={quizModule.moduleId}
           moduleTitle={quizModule.title}
           onClose={() => setQuizModule(null)}
-          onChanged={invalidate}
+          onChanged={() => {
+            invalidate();
+            setQuizVersion((v) => v + 1);
+          }}
         />
       )}
     </div>
@@ -474,7 +484,8 @@ function LearningTab({
 
 // ─── Quiz Tab ──────────────────────────────────────────────────────────────
 
-function QuizTab({ levelModules, courseId, levelId, selectedLevel, onQuiz }) {
+function QuizTab({ levelModules, courseId, levelId, selectedLevel, onQuiz, onQuizUpdated }) {
+  const queryClient = useQueryClient();
   const [moduleQuizData, setModuleQuizData] = useState({});
   const [loadingQuizId, setLoadingQuizId] = useState(null);
 
@@ -491,13 +502,33 @@ function QuizTab({ levelModules, courseId, levelId, selectedLevel, onQuiz }) {
     }
   };
 
+  const togglePublishQuiz = async (moduleId, quiz) => {
+    try {
+      const newStatus = !(quiz.published !== false);
+      await api.patch(`/modules/${moduleId}/quizzes/${quiz.quizId}/publish`, null, {
+        params: { published: newStatus },
+      });
+      toast.success(newStatus ? 'Quiz published! Visible in Student Portal.' : 'Quiz unpublished (draft mode).');
+      // Invalidate queries so student portal and cache get instant sync
+      queryClient.invalidateQueries({ queryKey: ['module-quizzes'] });
+      queryClient.invalidateQueries({ queryKey: ['course-player'] });
+      queryClient.invalidateQueries({ queryKey: ['student-quiz-start'] });
+      queryClient.invalidateQueries({ queryKey: ['quiz-attempts'] });
+      queryClient.invalidateQueries({ queryKey: ['course-module-attempts'] });
+      queryClient.invalidateQueries({ queryKey: ['quiz-pass-status'] });
+      fetchModuleQuizzes(moduleId);
+      onQuizUpdated?.();
+    } catch (err) {
+      console.error('Failed to toggle publish:', err);
+      toast.error('Failed to update quiz publish status.');
+    }
+  };
+
   // Auto-fetch quizzes for all level modules on mount
   useMemo(() => {
     if (levelModules.length > 0) {
       levelModules.forEach((m) => {
-        if (!moduleQuizData[m.moduleId]) {
-          fetchModuleQuizzes(m.moduleId);
-        }
+        fetchModuleQuizzes(m.moduleId);
       });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -545,28 +576,65 @@ function QuizTab({ levelModules, courseId, levelId, selectedLevel, onQuiz }) {
                 <div className="px-5 py-6 text-center text-sm text-gray-400">Loading quizzes...</div>
               ) : quizzes.length > 0 ? (
                 <div className="divide-y divide-gray-50">
-                  {quizzes.map((quiz) => (
-                    <div key={quiz.quizId} className="px-5 py-3.5 flex items-center gap-3 hover:bg-gray-50/50 transition-colors">
-                      <div className="h-8 w-8 rounded-lg bg-violet-50 flex items-center justify-center shrink-0">
-                        <HelpCircle className="h-4 w-4 text-violet-600" />
+                  {quizzes.map((quiz) => {
+                    const isPub = quiz.published !== false;
+                    return (
+                      <div key={quiz.quizId} className="px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 hover:bg-gray-50/50 transition-colors">
+                        <div className="flex items-center gap-3 min-w-[200px] flex-1">
+                          <div className="h-8 w-8 rounded-lg bg-violet-50 flex items-center justify-center shrink-0">
+                            <HelpCircle className="h-4 w-4 text-violet-600" />
+                          </div>
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2">
+                              <p className="text-sm font-semibold text-gray-900">{quiz.title}</p>
+                              <span
+                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold border ${
+                                  isPub
+                                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                    : 'bg-amber-50 text-amber-700 border-amber-200'
+                                }`}
+                              >
+                                {isPub ? (
+                                  <><Globe className="h-3 w-3" /> Published</>
+                                ) : (
+                                  <><EyeOff className="h-3 w-3" /> Draft (Hidden)</>
+                                )}
+                              </span>
+                            </div>
+                            {quiz.description && (
+                              <p className="text-xs text-gray-500 mt-0.5 truncate">{quiz.description}</p>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <Badge variant="indigo">{quiz.questions?.length || 0} questions</Badge>
+                          <Badge variant="gray">{quiz.marksPerQuestion || 1} mark/q</Badge>
+                          <Badge variant="purple">{quiz.passingPercentage || 50}% pass</Badge>
+                          {quiz.questionsPerAttempt ? (
+                            <Badge variant="purple">{quiz.questionsPerAttempt} per attempt</Badge>
+                          ) : (
+                            <Badge variant="gray">All per attempt</Badge>
+                          )}
+                          {quiz.durationMinutes > 0 && (
+                            <Badge variant="yellow">{quiz.durationMinutes} min</Badge>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => togglePublishQuiz(module.moduleId, quiz)}
+                            className={`ml-2 px-2.5 py-1 text-xs font-semibold rounded-lg border transition-colors ${
+                              isPub
+                                ? 'text-amber-700 bg-amber-50 hover:bg-amber-100 border-amber-200'
+                                : 'text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border-emerald-200'
+                            }`}
+                            title={isPub ? 'Unpublish quiz (hide from students)' : 'Publish quiz (visible to students)'}
+                          >
+                            {isPub ? 'Unpublish' : 'Publish'}
+                          </button>
+                        </div>
                       </div>
-                      <div className="flex-1 min-w-0">
-                        <p className="text-sm font-medium text-gray-900">{quiz.title}</p>
-                        {quiz.description && (
-                          <p className="text-xs text-gray-500 mt-0.5 truncate">{quiz.description}</p>
-                        )}
-                      </div>
-                      <Badge variant="indigo">{quiz.questions?.length || 0} questions</Badge>
-                      {quiz.questionsPerAttempt ? (
-                        <Badge variant="purple">{quiz.questionsPerAttempt} per attempt</Badge>
-                      ) : (
-                        <Badge variant="gray">All per attempt</Badge>
-                      )}
-                      {quiz.durationMinutes > 0 && (
-                        <Badge variant="yellow">{quiz.durationMinutes} min</Badge>
-                      )}
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               ) : (
                 <div className="px-5 py-6 text-center">
@@ -587,7 +655,7 @@ function QuizTab({ levelModules, courseId, levelId, selectedLevel, onQuiz }) {
       {/* Info Banner */}
       <div className="bg-violet-50 border border-violet-100 rounded-xl p-4">
         <p className="text-sm text-violet-800">
-          <strong>Note:</strong> Quiz pass mark ({selectedLevel?.quizPassPercent ?? '—'}%) and attempt limit ({selectedLevel?.attemptLimit ?? '∞'}) are configured in the level settings.
+          <strong>Note:</strong> Quiz questions, timing, marks, and passing criteria are saved directly in the quiz and synchronized with the Student Portal.
         </p>
       </div>
     </div>

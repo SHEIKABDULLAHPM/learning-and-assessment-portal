@@ -1,16 +1,36 @@
-import { File, FileText } from 'lucide-react';
+import { File, FileText, Presentation, Maximize2, Minimize2 } from 'lucide-react';
 import YouTubeEmbed from '../ui/YouTubeEmbed';
 import { getGoogleDriveEmbedUrl } from '../../lib/utils';
 
 /**
- * Renders lesson content based on type (VIDEO / PDF / TEXT).
- * @param {{ lesson: { contentType: string, videoPath?: string, pdfPath?: string, textContent?: string, title: string } }} props
+ * Renders lesson content based on type (VIDEO / PDF / TEXT / SLIDE).
+ * Supports Fullscreen mode overlay toggle.
  */
-export default function ContentRenderer({ lesson }) {
+export default function ContentRenderer({ lesson, isFullscreen = false, onToggleFullscreen }) {
   if (lesson.contentType === 'VIDEO') {
     return (
-      <div className="flex items-center justify-center h-full w-full bg-black">
+      <div className="relative flex items-center justify-center h-full w-full bg-black group">
         <YouTubeEmbed url={lesson.videoPath} title={lesson.title} className="w-full h-full" />
+        {onToggleFullscreen && (
+          <button
+            type="button"
+            onClick={onToggleFullscreen}
+            className="absolute top-4 right-4 z-40 p-2.5 rounded-xl bg-slate-900/85 hover:bg-slate-900 text-white backdrop-blur-md border border-slate-700/60 shadow-xl transition-all hover:scale-105 opacity-90 hover:opacity-100 flex items-center gap-1.5 text-xs font-semibold"
+            title={isFullscreen ? "Exit Fullscreen (Esc)" : "Fullscreen Video Mode"}
+          >
+            {isFullscreen ? (
+              <>
+                <Minimize2 className="h-4 w-4 text-indigo-400" />
+                <span className="hidden sm:inline">Exit Fullscreen</span>
+              </>
+            ) : (
+              <>
+                <Maximize2 className="h-4 w-4 text-indigo-400" />
+                <span className="hidden sm:inline">Fullscreen Video</span>
+              </>
+            )}
+          </button>
+        )}
       </div>
     );
   }
@@ -18,7 +38,21 @@ export default function ContentRenderer({ lesson }) {
   if (lesson.contentType === 'PDF') {
     const embedUrl = getGoogleDriveEmbedUrl(lesson.pdfPath);
     if (embedUrl) {
-      return <iframe src={embedUrl} className="w-full h-full bg-white" title="PDF Viewer" allow="autoplay" />;
+      return (
+        <div className="relative w-full h-full bg-white group">
+          <iframe src={embedUrl} className="w-full h-full bg-white border-0" title="PDF Viewer" allow="autoplay; fullscreen" allowFullScreen />
+          {onToggleFullscreen && (
+            <button
+              type="button"
+              onClick={onToggleFullscreen}
+              className="absolute top-4 right-4 z-40 p-2.5 rounded-xl bg-slate-900/85 hover:bg-slate-900 text-white backdrop-blur-md border border-slate-700/60 shadow-xl transition-all hover:scale-105 opacity-90 hover:opacity-100 flex items-center gap-1.5 text-xs font-semibold"
+              title={isFullscreen ? "Exit Fullscreen (Esc)" : "Fullscreen Mode"}
+            >
+              {isFullscreen ? <Minimize2 className="h-4 w-4 text-indigo-400" /> : <Maximize2 className="h-4 w-4 text-indigo-400" />}
+            </button>
+          )}
+        </div>
+      );
     }
     return (
       <div className="flex flex-col items-center justify-center h-full text-slate-300 gap-4">
@@ -40,20 +74,87 @@ export default function ContentRenderer({ lesson }) {
 
   if (lesson.contentType === 'TEXT') {
     return (
-      <div className="h-full overflow-y-auto bg-slate-50 p-6 sm:p-10">
-        <div className="bg-white shadow-sm border border-gray-200 rounded-2xl max-w-4xl mx-auto p-8 sm:p-10 min-h-[60vh] animate-fadeIn">
-          <div className="flex items-center gap-3 mb-6 pb-5 border-b border-gray-100">
-            <div className="h-10 w-10 rounded-xl bg-indigo-50 flex items-center justify-center shrink-0">
-              <FileText className="h-5 w-5 text-indigo-600" />
+      <div className="relative h-full overflow-y-auto bg-slate-950 p-6 sm:p-10">
+        {onToggleFullscreen && (
+          <button
+            type="button"
+            onClick={onToggleFullscreen}
+            className="absolute top-4 right-4 z-40 p-2.5 rounded-xl bg-slate-900/85 hover:bg-slate-900 text-white backdrop-blur-md border border-slate-700/60 shadow-xl transition-all hover:scale-105 opacity-90 hover:opacity-100 flex items-center gap-1.5 text-xs font-semibold"
+            title={isFullscreen ? "Exit Fullscreen (Esc)" : "Fullscreen Reader Mode"}
+          >
+            {isFullscreen ? <Minimize2 className="h-4 w-4 text-indigo-400" /> : <Maximize2 className="h-4 w-4 text-indigo-400" />}
+          </button>
+        )}
+        <div className="bg-slate-900 border border-slate-800 shadow-2xl rounded-2xl max-w-4xl mx-auto p-8 sm:p-10 min-h-[60vh] animate-fadeIn text-slate-200">
+          <div className="flex items-center gap-3 mb-6 pb-5 border-b border-slate-800">
+            <div className="h-10 w-10 rounded-xl bg-indigo-500/10 border border-indigo-500/20 flex items-center justify-center shrink-0">
+              <FileText className="h-5 w-5 text-indigo-400" />
             </div>
             <div>
-              <h1 className="text-2xl font-bold text-gray-900 leading-tight">{lesson.title}</h1>
-              <p className="text-sm text-gray-400 mt-0.5">Lesson Notes</p>
+              <h1 className="text-2xl font-bold text-white leading-tight">{lesson.title}</h1>
+              <p className="text-sm text-slate-400 mt-0.5">Lesson Notes</p>
             </div>
           </div>
-          <div className="prose max-w-none text-gray-700 leading-relaxed whitespace-pre-wrap text-[15px]">
+          <div className="prose prose-invert max-w-none text-slate-300 leading-relaxed whitespace-pre-wrap text-[15px]">
             {lesson.textContent}
           </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (lesson.contentType === 'SLIDE' || lesson.contentType === 'SLIDES') {
+    const slideUrl = lesson.pdfPath || lesson.videoPath;
+    const embedUrl = slideUrl ? getGoogleDriveEmbedUrl(slideUrl) : null;
+
+    if (embedUrl) {
+      return (
+        <div className="relative w-full h-full bg-slate-900 border-0 group">
+          <iframe src={embedUrl} className="w-full h-full bg-slate-900 border-0" title="Slide Presentation" allow="autoplay; fullscreen" allowFullScreen />
+          {onToggleFullscreen && (
+            <button
+              type="button"
+              onClick={onToggleFullscreen}
+              className="absolute top-4 right-4 z-40 p-2.5 rounded-xl bg-slate-900/85 hover:bg-slate-900 text-white backdrop-blur-md border border-slate-700/60 shadow-xl transition-all hover:scale-105 opacity-90 hover:opacity-100 flex items-center gap-1.5 text-xs font-semibold"
+              title={isFullscreen ? "Exit Fullscreen (Esc)" : "Fullscreen Presentation Mode"}
+            >
+              {isFullscreen ? <Minimize2 className="h-4 w-4 text-amber-400" /> : <Maximize2 className="h-4 w-4 text-amber-400" />}
+            </button>
+          )}
+        </div>
+      );
+    }
+
+    return (
+      <div className="relative h-full overflow-y-auto bg-slate-950 p-6 sm:p-10 flex flex-col items-center justify-center">
+        {onToggleFullscreen && (
+          <button
+            type="button"
+            onClick={onToggleFullscreen}
+            className="absolute top-4 right-4 z-40 p-2.5 rounded-xl bg-slate-900/85 hover:bg-slate-900 text-white backdrop-blur-md border border-slate-700/60 shadow-xl transition-all hover:scale-105 opacity-90 hover:opacity-100 flex items-center gap-1.5 text-xs font-semibold"
+            title={isFullscreen ? "Exit Fullscreen (Esc)" : "Fullscreen Presentation Mode"}
+          >
+            {isFullscreen ? <Minimize2 className="h-4 w-4 text-amber-400" /> : <Maximize2 className="h-4 w-4 text-amber-400" />}
+          </button>
+        )}
+        <div className="bg-slate-900 border border-slate-800 rounded-2xl max-w-4xl w-full p-8 sm:p-12 text-center shadow-2xl animate-fadeIn">
+          <div className="h-16 w-16 rounded-2xl bg-amber-500/10 border border-amber-500/20 flex items-center justify-center mx-auto mb-6 text-amber-400">
+            <Presentation className="h-8 w-8" />
+          </div>
+          <h1 className="text-2xl font-bold text-white mb-3">{lesson.title}</h1>
+          <p className="text-sm text-slate-400 mb-8 max-w-xl mx-auto">
+            {lesson.textContent || 'Interactive Slide Deck / Presentation Material'}
+          </p>
+          {slideUrl && (
+            <a
+              href={slideUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center px-6 py-3 bg-amber-600 hover:bg-amber-500 text-white rounded-xl text-sm font-bold shadow-lg shadow-amber-600/20 transition-all gap-2"
+            >
+              Open Presentation Slides →
+            </a>
+          )}
         </div>
       </div>
     );

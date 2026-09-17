@@ -1,6 +1,6 @@
 import { useState, useMemo } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import {
   BookOpen, Search, Filter, ChevronRight, Layers, Tag,
   CheckCircle2, ArrowRight, List, GraduationCap
@@ -11,6 +11,7 @@ import EmptyState from '../../components/ui/EmptyState';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
 import Button from '../../components/ui/Button';
 import { cn } from '../../lib/utils';
+import { getCourseThumbnail } from '../../lib/courseImages';
 
 export default function CourseListPage() {
   const queryClient = useQueryClient();
@@ -172,82 +173,79 @@ function CourseCard({ course, onEnroll, loading }) {
   const total = course.totalLevels || 0;
   const done = course.completedLevels || 0;
   const pct = total > 0 ? Math.round((done / total) * 100) : 0;
+  const navigate = useNavigate();
+  const thumbnail = getCourseThumbnail(course);
 
   return (
-    <div className="group bg-white rounded-xl border border-gray-200 overflow-hidden hover:shadow-lg hover:shadow-gray-200/50 hover:-translate-y-0.5 transition-all duration-300">
-      {/* Thumb */}
-      <div className="relative h-36 bg-gradient-to-br from-indigo-50 via-violet-50 to-indigo-100 overflow-hidden">
-        {course.thumbnail ? (
-          <img
-            src={course.thumbnail}
-            alt={course.title}
-            className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
-          />
-        ) : (
-          <div className="flex items-center justify-center h-full">
-            <GraduationCap className="h-12 w-12 text-indigo-200" />
-          </div>
-        )}
-        {enrolled && (
-          <div className="absolute top-2.5 right-2.5">
-            <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-100 px-2 py-0.5 rounded-full backdrop-blur-sm">
-              <CheckCircle2 className="h-3 w-3" /> Enrolled
-            </span>
-          </div>
-        )}
-      </div>
-
-      {/* Body */}
-      <div className="p-4">
-        <h3 className="text-sm font-semibold text-gray-900 line-clamp-1 group-hover:text-indigo-700 transition-colors">
-          {course.title}
-        </h3>
-        <div className="flex items-center justify-between mt-2 text-xs text-gray-500">
-          <span className="flex items-center gap-1">
-            <Layers className="h-3.5 w-3.5 text-gray-400" />
-            Levels: {total}
-          </span>
-          {course.category && (
-            <span className="flex items-center gap-1">
-              <Tag className="h-3.5 w-3.5 text-gray-400" />
-              {course.category}
-            </span>
+    <div 
+      onClick={() => navigate(`/student/courses/${course.courseId}`)}
+      className={cn(
+        "group bg-white rounded-2xl border border-gray-200 p-3 shadow-sm hover:shadow-lg hover:shadow-gray-200/50 hover:-translate-y-0.5 transition-all duration-300 cursor-pointer flex flex-col justify-between",
+        loading && "opacity-70 pointer-events-none"
+      )}
+    >
+      <div>
+        {/* Photo & Frame */}
+        <div className="relative h-[250px] w-full bg-slate-100 rounded-xl overflow-hidden mb-3 border border-gray-100/80">
+          {thumbnail ? (
+            <img
+              src={thumbnail}
+              alt={course.title}
+              onError={(e) => {
+                e.currentTarget.onerror = null;
+                e.currentTarget.src = '/courses/backend-architecture.svg';
+              }}
+              className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500 rounded-xl"
+            />
+          ) : (
+            <div className="flex items-center justify-center h-full w-full bg-gradient-to-br from-indigo-50 via-slate-50 to-indigo-100 rounded-xl">
+              <GraduationCap className="h-16 w-16 text-indigo-300" />
+            </div>
+          )}
+          {enrolled && (
+            <div className="absolute top-2.5 right-2.5 z-10">
+              <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-700 bg-white/90 border border-emerald-100 px-2 py-0.5 rounded-full backdrop-blur-sm shadow-sm">
+                <CheckCircle2 className="h-3 w-3" /> Enrolled
+              </span>
+            </div>
           )}
         </div>
 
-        {/* Progress */}
-        {total > 0 && (
-          <div className="mt-3">
-            <div className="flex gap-0.5 mb-1.5">
-              {Array.from({ length: Math.min(total, 20) }, (_, i) => (
-                <div
-                  key={i}
-                  className={cn('h-1.5 flex-1 rounded-full', i < done ? 'bg-indigo-500' : 'bg-gray-200')}
-                />
-              ))}
-            </div>
-            <p className="text-[11px] text-gray-400 font-medium text-center">
-              Progress: {done}/{total} levels ({pct}%)
-            </p>
-          </div>
-        )}
+        {/* Course Title */}
+        <h3 className="text-[15px] font-bold text-gray-900 line-clamp-1 group-hover:text-indigo-600 transition-colors mb-2">
+          {course.title}
+        </h3>
+
+        {/* Stats Row */}
+        <div className="flex items-center justify-between text-xs text-gray-600 mb-3 font-medium">
+          <span className="flex items-center gap-1.5 text-gray-700 font-semibold">
+            <BookOpen className="h-3.5 w-3.5 text-gray-400" /> Levels: {total}
+          </span>
+          <span className="flex items-center gap-1 text-[10px] font-bold text-gray-500 bg-gray-100/80 px-2 py-0.5 rounded-full uppercase tracking-wider">
+            {course.category || 'General Skill'}
+          </span>
+        </div>
       </div>
 
-      {/* Footer */}
-      <div className="px-4 pb-4">
-        {enrolled ? (
-          <Link
-            to={`/student/courses/${course.courseId}`}
-            className="flex items-center justify-center gap-2 w-full px-4 py-2 rounded-lg text-sm font-medium bg-indigo-50 text-indigo-700 hover:bg-indigo-100 transition-all"
-          >
-            View Course <ChevronRight className="h-4 w-4" />
-          </Link>
-        ) : (
-          <Button variant="primary" className="w-full" size="sm" onClick={onEnroll} loading={loading}>
-            Register <ArrowRight className="h-3.5 w-3.5" />
-          </Button>
-        )}
-      </div>
+      {/* Segmented Progress Bar */}
+      {total > 0 && (
+        <div className="mt-1">
+          <div className="flex gap-1 mb-1.5">
+            {Array.from({ length: Math.min(total, 20) }, (_, i) => (
+              <div
+                key={i}
+                className={cn(
+                  'h-2 flex-1 rounded-full transition-all duration-300',
+                  i < done ? 'bg-indigo-600' : 'bg-gray-200/80'
+                )}
+              />
+            ))}
+          </div>
+          <p className="text-[11px] text-gray-500 font-medium text-center">
+            Progress: {done}/{total} levels ({pct}%)
+          </p>
+        </div>
+      )}
     </div>
   );
 }

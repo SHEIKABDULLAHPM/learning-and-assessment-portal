@@ -180,17 +180,18 @@ public class SecurityConfig {
                     .requestMatchers("/api/profile/**").authenticated()
                     .requestMatchers("/actuator/health").permitAll()
                     .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
-                        // ── Hidden-answer data (test cases / quiz answers) is instructor-only ──
-                        // Student-accessible quiz GETs must be listed first (specific beats wildcard).
+                        // ── Hidden-answer data (assessment test cases) is instructor-only ──
+                        // Student-accessible quiz GETs (QuizService sanitizes questions and strips correctOption for students)
                         .requestMatchers(HttpMethod.GET,
                             "/api/modules/*/quizzes/random",
                             "/api/modules/*/quizzes/start",
                             "/api/modules/*/quizzes/attempts",
                             "/api/modules/*/quizzes/pass-status").hasRole("STUDENT")
                         .requestMatchers(HttpMethod.GET,
-                            "/api/assessments/*/questions",
                             "/api/modules/*/quizzes",
-                            "/api/modules/*/quizzes/*").hasAnyRole("INSTRUCTOR", "ADMIN")
+                            "/api/modules/*/quizzes/*").hasAnyRole("STUDENT", "INSTRUCTOR", "ADMIN")
+                        .requestMatchers(HttpMethod.GET,
+                            "/api/assessments/*/questions").hasAnyRole("INSTRUCTOR", "ADMIN")
                         .requestMatchers(HttpMethod.GET, "/api/courses/**", "/api/modules/**").authenticated()
 .requestMatchers(HttpMethod.GET, "/api/code/languages").permitAll()
                     .requestMatchers(HttpMethod.GET, "/api/assessments").hasAnyRole("INSTRUCTOR", "ADMIN")

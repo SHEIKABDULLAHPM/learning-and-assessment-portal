@@ -3,13 +3,13 @@ import { useParams, Link, useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   HelpCircle, CheckCircle2, XCircle, ArrowRight, ArrowLeft, Shuffle, Layers,
-  Clock, AlertTriangle, ListChecks,
+  Clock, AlertTriangle, ListChecks, Maximize2,
 } from 'lucide-react';
 import api from '../../lib/axios';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
 import Button from '../../components/ui/Button';
 import Badge from '../../components/ui/Badge';
-import { formatTime, cn } from '../../lib/utils';
+import { formatTime, cn, enterFullscreen, exitFullscreen, isFullscreenActive } from '../../lib/utils';
 import { toast } from 'react-hot-toast';
 
 function CountdownTimer({ deadlineAt, onExpire }) {
@@ -111,7 +111,60 @@ export default function LevelQuizPage() {
   const [answers, setAnswers] = useState({});
   const [result, setResult] = useState(null);
   const [timeExpiredNotice, setTimeExpiredNotice] = useState(false);
+  const [showExitModal, setShowExitModal] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(isFullscreenActive());
+  const isExitingRef = useRef(false);
   const autoSubmitRef = useRef(false);
+
+  useEffect(() => {
+    if (phase === 'attempt' && !isFullscreenActive()) {
+      enterFullscreen();
+    }
+  }, [phase]);
+
+  useEffect(() => {
+    if (phase !== 'attempt') return;
+
+    const handleFullscreenChange = () => {
+      const active = isFullscreenActive();
+      setIsFullscreen(active);
+      if (!active && !submitQuiz.isPending && !isExitingRef.current) {
+        setShowExitModal(true);
+      }
+    };
+
+    document.addEventListener('fullscreenchange', handleFullscreenChange);
+    document.addEventListener('webkitfullscreenchange', handleFullscreenChange);
+    document.addEventListener('mozfullscreenchange', handleFullscreenChange);
+    document.addEventListener('MSFullscreenChange', handleFullscreenChange);
+
+    const handleBeforeUnload = (e) => {
+      if (!submitQuiz.isPending && !isExitingRef.current) {
+        e.preventDefault();
+        e.returnValue = '';
+        return '';
+      }
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+
+    window.history.pushState({ inLevelQuiz: true }, '');
+    const handlePopState = () => {
+      if (!submitQuiz.isPending && !isExitingRef.current) {
+        window.history.pushState({ inLevelQuiz: true }, '');
+        setShowExitModal(true);
+      }
+    };
+    window.addEventListener('popstate', handlePopState);
+
+    return () => {
+      document.removeEventListener('fullscreenchange', handleFullscreenChange);
+      document.removeEventListener('webkitfullscreenchange', handleFullscreenChange);
+      document.removeEventListener('mozfullscreenchange', handleFullscreenChange);
+      document.removeEventListener('MSFullscreenChange', handleFullscreenChange);
+      window.removeEventListener('beforeunload', handleBeforeUnload);
+      window.removeEventListener('popstate', handlePopState);
+    };
+  }, [phase, submitQuiz.isPending]);
 
   const { data: quizData, isLoading, isError, refetch } = useQuery({
     queryKey: ['level-quiz', levelId],
@@ -170,9 +223,11 @@ export default function LevelQuizPage() {
     },
   });
 
-  const submitNow = (opts = {}) => {
+  const submitNow = async (opts = {}) => {
     if (autoSubmitRef.current) return;
     autoSubmitRef.current = true;
+    isExitingRef.current = true;
+    await exitFullscreen();
     if (opts.timeExpired) setTimeExpiredNotice(true);
     submitQuiz.mutate();
   };
@@ -209,8 +264,8 @@ export default function LevelQuizPage() {
     return (
       <div className="animate-fadeIn">
         <div className="mb-6">
-          <Link to={`/student/courses/${courseId}/levels/${levelId}`} className="inline-flex items-center text-sm font-medium text-gray-500 hover:text-indigo-600 mb-4 transition-colors">
-            <ArrowLeft className="h-4 w-4 mr-1.5" /> Level Dashboard
+          <Link to={`/student/courses/${courseId}`} className="inline-flex items-center text-sm font-medium text-gray-500 hover:text-indigo-600 mb-4 transition-colors">
+            <ArrowLeft className="h-4 w-4 mr-1.5" /> Back to Course
           </Link>
           <h1 className="text-xl font-bold text-gray-900">Level Quiz</h1>
         </div>
@@ -225,8 +280,8 @@ export default function LevelQuizPage() {
   if (!quizData || !quizData.hasQuiz) {
     return (
       <div className="animate-fadeIn">
-        <Link to={`/student/courses/${courseId}/levels/${levelId}`} className="inline-flex items-center text-sm font-medium text-gray-500 hover:text-indigo-600 mb-4 transition-colors">
-          <ArrowLeft className="h-4 w-4 mr-1.5" /> Level Dashboard
+        <Link to={`/student/courses/${courseId}`} className="inline-flex items-center text-sm font-medium text-gray-500 hover:text-indigo-600 mb-4 transition-colors">
+          <ArrowLeft className="h-4 w-4 mr-1.5" /> Back to Course
         </Link>
         <div className="mb-6">
           <h1 className="text-xl font-bold text-gray-900">Level Quiz</h1>
@@ -252,8 +307,8 @@ export default function LevelQuizPage() {
   if (phase === 'start') {
     return (
       <div className="animate-fadeIn">
-        <Link to={`/student/courses/${courseId}/levels/${levelId}`} className="inline-flex items-center text-sm font-medium text-gray-500 hover:text-indigo-600 mb-4 transition-colors">
-          <ArrowLeft className="h-4 w-4 mr-1.5" /> Level Dashboard
+        <Link to={`/student/courses/${courseId}`} className="inline-flex items-center text-sm font-medium text-gray-500 hover:text-indigo-600 mb-4 transition-colors">
+          <ArrowLeft className="h-4 w-4 mr-1.5" /> Back to Course
         </Link>
         <div className="mb-6">
           <h1 className="text-xl font-bold text-gray-900">{quizData.quizTitle || 'Level Quiz'}</h1>
@@ -268,11 +323,6 @@ export default function LevelQuizPage() {
               <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/15 text-xs font-semibold">
                 <ListChecks className="h-3.5 w-3.5" /> {totalQuestions} question{totalQuestions !== 1 ? 's' : ''}
               </span>
-              {qpa && poolSize > totalQuestions && (
-                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/15 text-xs font-semibold">
-                  <Shuffle className="h-3.5 w-3.5" /> {qpa} drawn from a pool of {poolSize}
-                </span>
-              )}
               {duration > 0 && (
                 <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/15 text-xs font-semibold">
                   <Clock className="h-3.5 w-3.5" /> {duration} minutes
@@ -296,9 +346,7 @@ export default function LevelQuizPage() {
                   <li>• The quiz <strong>auto-submits when the timer reaches zero</strong> — answers are graded at that point.</li>
                 )}
                 <li>• Your attempt is saved as you go; a refresh or navigation returns you to the <strong>same questions</strong>.</li>
-                {qpa && poolSize > totalQuestions && (
-                  <li>• Each attempt draws a <strong>random subset of {qpa}</strong> questions from a pool of {poolSize}.</li>
-                )}
+                <li>• Each attempt presents a <strong>randomized set of {totalQuestions}</strong> questions.</li>
                 <li>• Pass this quiz to unlock the assessment for this level.</li>
               </ul>
             </div>
@@ -319,14 +367,17 @@ export default function LevelQuizPage() {
 
             <div className="flex flex-wrap gap-3 pt-2 border-t border-gray-100">
               <Link
-                to={`/student/courses/${courseId}/levels/${levelId}`}
+                to={`/student/courses/${courseId}`}
                 className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg text-sm font-medium text-gray-700 bg-white border border-gray-200 hover:bg-gray-50"
               >
-                <ArrowLeft className="h-4 w-4" /> Level Dashboard
+                <ArrowLeft className="h-4 w-4" /> Back to Course
               </Link>
               <Button
                 className="flex-1"
-                onClick={() => setPhase('attempt')}
+                onClick={async () => {
+                  await enterFullscreen();
+                  setPhase('attempt');
+                }}
                 size="lg"
               >
                 {quizData.attemptsMade > 0 ? 'Start Next Attempt' : 'Start Quiz'} <ArrowRight className="h-4 w-4" />
@@ -343,8 +394,8 @@ export default function LevelQuizPage() {
     const passed = result?.passed;
     return (
       <div className="animate-fadeIn">
-        <Link to={`/student/courses/${courseId}/levels/${levelId}`} className="inline-flex items-center text-sm font-medium text-gray-500 hover:text-indigo-600 mb-4 transition-colors">
-          <ArrowLeft className="h-4 w-4 mr-1.5" /> Level Dashboard
+        <Link to={`/student/courses/${courseId}`} className="inline-flex items-center text-sm font-medium text-gray-500 hover:text-indigo-600 mb-4 transition-colors">
+          <ArrowLeft className="h-4 w-4 mr-1.5" /> Back to Course
         </Link>
         <div className="mb-6">
           <h1 className="text-xl font-bold text-gray-900">Quiz Complete</h1>
@@ -363,29 +414,19 @@ export default function LevelQuizPage() {
             </>
           ) : (
             <>
-              <XCircle className="h-16 w-16 mx-auto text-red-500 mb-4" />
-              <h2 className="text-2xl font-bold text-red-700">Quiz Not Passed</h2>
+              <XCircle className="h-16 w-16 mx-auto text-amber-500 mb-4" />
+              <h2 className="text-2xl font-bold text-gray-800">Quiz Completed</h2>
             </>
           )}
-          <div className="mt-6 space-y-3">
-            <div className="flex justify-between text-sm">
-              <span className="text-gray-500">Score</span>
-              <span className="font-semibold">{result.score}/{result.totalQuestions}</span>
-            </div>
-            <div className="flex justify-between text-sm">
-              <span className="text-gray-500">Answered</span>
-              <span className="font-semibold">{result.totalAttempted}/{result.totalQuestions}</span>
-            </div>
-            <div className="flex justify-between text-sm">
-              <span className="text-gray-500">Percentage</span>
-              <span className={cn('font-semibold', passed ? 'text-emerald-600' : 'text-red-600')}>
-                {result.percentage}%
-              </span>
-            </div>
-            <div className="flex justify-between text-sm">
-              <span className="text-gray-500">Pass Mark</span>
-              <span className="font-semibold">{quizData.quizPassPercent}%</span>
-            </div>
+
+          <div className="my-6">
+            <p className="text-xs font-semibold text-gray-400 uppercase tracking-wider mb-1">Final Score</p>
+            <p className={cn('text-5xl font-black tracking-tight', passed ? 'text-emerald-600' : 'text-amber-600')}>
+              {result.percentage}%
+            </p>
+            <p className="text-xs text-gray-500 mt-2">
+              Pass requirement: <strong>{quizData.quizPassPercent}%</strong>
+            </p>
           </div>
 
           {/* Progress bar */}
@@ -403,8 +444,15 @@ export default function LevelQuizPage() {
               <Button
                 variant="primary"
                 onClick={async () => {
+                  try {
+                    const res = await api.get(`/student/levels/${levelId}/quiz`, { params: { reattempt: true } });
+                    if (res.data) {
+                      queryClient.setQueryData(['level-quiz', levelId], res.data);
+                    }
+                  } catch (e) {
+                    console.error('Failed to start new attempt', e);
+                  }
                   await queryClient.invalidateQueries({ queryKey: ['level-quiz', levelId] });
-                  await refetch();
                   setPhase('start');
                   setResult(null);
                   setAnswers({});
@@ -417,9 +465,9 @@ export default function LevelQuizPage() {
                 Retake Quiz
               </Button>
             )}
-            <Link to={`/student/courses/${courseId}/levels/${levelId}`}>
+            <Link to={passed ? `/student/courses/${courseId}/levels/${levelId}/assessment` : `/student/courses/${courseId}`}>
               <Button variant={passed ? 'success' : 'secondary'}>
-                {passed ? 'Continue to Assessment' : 'Back to Level'}
+                {passed ? 'Continue to Assessment' : 'Back to Course'}
                 <ArrowRight className="h-4 w-4" />
               </Button>
             </Link>
@@ -433,8 +481,8 @@ export default function LevelQuizPage() {
   if (totalQuestions === 0) {
     return (
       <div className="animate-fadeIn">
-        <Link to={`/student/courses/${courseId}/levels/${levelId}`} className="inline-flex items-center text-sm font-medium text-gray-500 hover:text-indigo-600 mb-4 transition-colors">
-          <ArrowLeft className="h-4 w-4 mr-1.5" /> Level Dashboard
+        <Link to={`/student/courses/${courseId}`} className="inline-flex items-center text-sm font-medium text-gray-500 hover:text-indigo-600 mb-4 transition-colors">
+          <ArrowLeft className="h-4 w-4 mr-1.5" /> Back to Course
         </Link>
         <div className="mb-6">
           <h1 className="text-xl font-bold text-gray-900">{quizData.quizTitle || 'Level Quiz'}</h1>
@@ -456,19 +504,40 @@ export default function LevelQuizPage() {
       {/* Sticky header with timer */}
       <div className="max-w-3xl mx-auto mt-2 mb-6 rounded-2xl border border-gray-200 bg-white shadow-sm px-6 py-4 sticky top-4 z-20">
         <div className="flex flex-wrap items-center justify-between gap-4">
-          <div className="min-w-0">
-            <h1 className="text-sm font-bold text-gray-800 truncate">{quizData.quizTitle || 'Level Quiz'}</h1>
-            <div className="flex flex-wrap items-center gap-2 mt-1">
-              <span className="text-xs text-gray-400 font-medium">Question {currentQ + 1} of {totalQuestions}</span>
-              {qpa && poolSize > totalQuestions && (
-                <Badge variant="purple">
-                  <Shuffle className="h-3 w-3 mr-1" /> {qpa} per attempt
-                </Badge>
-              )}
-              <Badge variant="green">Pass: {quizData.quizPassPercent}%</Badge>
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => setShowExitModal(true)}
+              className="p-1.5 rounded-lg text-gray-400 hover:text-gray-700 hover:bg-gray-100 transition-colors cursor-pointer"
+              title="Exit Quiz"
+            >
+              <ArrowLeft className="h-5 w-5" />
+            </button>
+            <div className="min-w-0">
+              <h1 className="text-sm font-bold text-gray-800 truncate">{quizData.quizTitle || 'Level Quiz'}</h1>
+              <div className="flex flex-wrap items-center gap-2 mt-1">
+                <span className="text-xs text-gray-400 font-medium">Question {currentQ + 1} of {totalQuestions}</span>
+                <Badge variant="green">Pass: {quizData.quizPassPercent}%</Badge>
+              </div>
             </div>
           </div>
-          <CountdownTimer deadlineAt={quizData.deadlineAt} onExpire={() => submitNow({ timeExpired: true })} />
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={enterFullscreen}
+              className={cn(
+                'inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1 rounded-full border transition-all cursor-pointer',
+                isFullscreen
+                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                  : 'bg-amber-50 text-amber-700 border-amber-300 animate-pulse hover:bg-amber-100'
+              )}
+              title={isFullscreen ? 'Fullscreen active' : 'Click to enter fullscreen'}
+            >
+              <Maximize2 className="h-3 w-3" />
+              <span className="hidden sm:inline">{isFullscreen ? 'Fullscreen' : 'Enter Fullscreen'}</span>
+            </button>
+            <CountdownTimer deadlineAt={quizData.deadlineAt} onExpire={() => submitNow({ timeExpired: true })} />
+          </div>
         </div>
         <div className="mt-3">
           <div className="h-2 bg-gray-100 rounded-full overflow-hidden">
@@ -530,6 +599,49 @@ export default function LevelQuizPage() {
           )}
         </div>
       </div>
+
+      {/* Exit Confirmation Warning Modal */}
+      {showExitModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/70 backdrop-blur-xs animate-fadeIn">
+          <div className="bg-white rounded-2xl shadow-2xl border border-gray-200 max-w-md w-full p-6 text-center animate-scaleUp">
+            <div className="w-14 h-14 rounded-2xl bg-amber-50 border border-amber-200 text-amber-600 flex items-center justify-center mx-auto mb-4">
+              <AlertTriangle className="h-7 w-7" />
+            </div>
+            <h3 className="text-lg font-bold text-gray-900 mb-2">
+              Exit Quiz Confirmation
+            </h3>
+            <p className="text-sm text-gray-600 mb-6 leading-relaxed">
+              You are currently taking an active quiz in full screen mode.
+              Exiting or leaving full screen mode will interrupt your test attempt.
+              Are you sure you want to exit?
+            </p>
+            <div className="flex flex-col sm:flex-row gap-3">
+              <Button
+                variant="secondary"
+                className="flex-1 order-2 sm:order-1 border-red-200 text-red-600 hover:bg-red-50 hover:border-red-300"
+                onClick={async () => {
+                  isExitingRef.current = true;
+                  setShowExitModal(false);
+                  await exitFullscreen();
+                  setPhase('start');
+                }}
+              >
+                Yes, Exit Quiz
+              </Button>
+              <Button
+                variant="primary"
+                className="flex-1 order-1 sm:order-2 shadow-md shadow-indigo-600/20"
+                onClick={async () => {
+                  setShowExitModal(false);
+                  await enterFullscreen();
+                }}
+              >
+                Resume Quiz
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

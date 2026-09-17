@@ -191,6 +191,8 @@ public class QuizController {
     @GetMapping("/start")
     public ResponseEntity<?> startQuizAttempt(
             @PathVariable Integer moduleId,
+            @RequestParam(value = "quizId", required = false) Long quizId,
+            @RequestParam(value = "reattempt", defaultValue = "false") boolean reattempt,
             @AuthenticationPrincipal UserDetails userDetails) {
         if (userDetails == null) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
@@ -198,7 +200,7 @@ public class QuizController {
         Integer studentId = resolveStudentId(userDetails, null);
         authorizationPolicyService.assertModuleAccess(moduleId, userDetails.getUsername());
 
-        QuizAttempt attempt = quizService.beginModuleQuizAttempt(moduleId, studentId);
+        QuizAttempt attempt = quizService.beginModuleQuizAttempt(moduleId, studentId, quizId, reattempt);
         if (attempt == null) {
             return ResponseEntity.ok(Map.of("error", "No quiz questions available for this module."));
         }
@@ -216,6 +218,7 @@ public class QuizController {
                 qInfo.put("optionB", q.getOptionB());
                 qInfo.put("optionC", q.getOptionC());
                 qInfo.put("optionD", q.getOptionD());
+                qInfo.put("marks", q.getMarks());
                 qInfo.put("answer", qaq.getStudentAnswer());
                 questionList.add(qInfo);
             }
@@ -229,9 +232,13 @@ public class QuizController {
         result.put("moduleId", moduleId);
         result.put("attemptId", attempt.getAttemptId());
         result.put("questions", questionList);
-        result.put("questionsPerAttempt", quiz.getQuestionsPerAttempt());
-        result.put("poolSize", quiz.getQuestions() == null ? 0 : quiz.getQuestions().size());
+        result.put("questionsPerAttempt", questionList.size());
+        result.put("poolSize", questionList.size());
+        result.put("totalMarks", attempt.getTotalMarks());
         result.put("durationMinutes", quiz.getDurationMinutes());
+        result.put("published", quiz.getPublished());
+        result.put("marksPerQuestion", quiz.getMarksPerQuestion());
+        result.put("passingPercentage", quiz.getPassingPercentage());
         result.put("startedAt", attempt.getStartedAt());
         result.put("deadlineAt", attempt.getDeadlineAt());
         result.put("submitted", attempt.getSubmittedAt() != null);
@@ -324,6 +331,16 @@ public class QuizController {
         if (userDetails == null) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
         }
+        Boolean published = body.get("published") != null
+                ? Boolean.valueOf(body.get("published").toString())
+                : null;
+        Integer marksPerQuestion = body.get("marksPerQuestion") != null
+                ? ((Number) body.get("marksPerQuestion")).intValue()
+                : null;
+        Double passingPercentage = body.get("passingPercentage") != null
+                ? ((Number) body.get("passingPercentage")).doubleValue()
+                : null;
+
         Quiz updated = quizService.updateQuizSettings(
                 moduleId,
                 quizId,
@@ -335,7 +352,23 @@ public class QuizController {
                 body.get("durationMinutes") != null
                         ? ((Number) body.get("durationMinutes")).intValue()
                         : null,
+                published,
+                marksPerQuestion,
+                passingPercentage,
                 userDetails.getUsername());
+        return ResponseEntity.ok(updated);
+    }
+
+    @PatchMapping("/{quizId}/publish")
+    public ResponseEntity<Quiz> toggleQuizPublish(
+            @PathVariable Integer moduleId,
+            @PathVariable Long quizId,
+            @RequestParam boolean published,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        if (userDetails == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        }
+        Quiz updated = quizService.toggleQuizPublish(moduleId, quizId, published, userDetails.getUsername());
         return ResponseEntity.ok(updated);
     }
 

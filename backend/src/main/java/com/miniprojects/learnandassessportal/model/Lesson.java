@@ -32,6 +32,6 @@ public class Lesson {
     private Module module;
 
     public enum ContentType {
-        VIDEO, PDF, TEXT
+        VIDEO, PDF, TEXT, SLIDE
     }
-}
+}

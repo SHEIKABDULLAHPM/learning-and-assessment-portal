@@ -38,6 +38,12 @@ public class SchemaMigrationConfig {
                 ensureColumn(jdbcTemplate, "assessments", "marks_per_question", "INT NULL");
                 ensureColumn(jdbcTemplate, "assessments", "partial_credit", "INT NULL");
 
+                // Quiz enhancements: publish status, marks, and passing percentage
+                ensureColumn(jdbcTemplate, "quizzes", "published", "BOOLEAN NOT NULL DEFAULT TRUE");
+                ensureColumn(jdbcTemplate, "quizzes", "marks_per_question", "INT NOT NULL DEFAULT 1");
+                ensureColumn(jdbcTemplate, "quizzes", "passing_percentage", "DOUBLE NOT NULL DEFAULT 50.0");
+                ensureColumn(jdbcTemplate, "questions", "marks", "INT NOT NULL DEFAULT 1");
+
                 // Deleting assessment questions must preserve submitted answers:
                 // submissions are DETACHED (question_id -> NULL) and the question's
                 // display data is snapshotted into question_snapshot so historical
@@ -377,6 +383,7 @@ public class SchemaMigrationConfig {
 
                 // V042: Course image (thumbnail) for course photo upload feature
                 ensureColumn(jdbcTemplate, "courses", "thumbnail", "VARCHAR(500) NULL");
+                jdbcTemplate.update("UPDATE courses SET thumbnail = '/courses/backend-architecture.svg' WHERE title LIKE '%Backend Architecture%'");
 
                 // V038: Questions-Per-Attempt (QPA) on quizzes
                 ensureColumn(jdbcTemplate, "quizzes", "questions_per_attempt", "INT NULL");

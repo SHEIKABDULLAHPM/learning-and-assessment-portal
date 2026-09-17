@@ -1,13 +1,13 @@
 import { useNavigate } from 'react-router-dom';
-import { BookOpen, GraduationCap, Code2, FileCheck } from 'lucide-react';
+import { LayoutGrid, PlaySquare, Code2, ClipboardCheck } from 'lucide-react';
 import { useAuth } from '../../hooks/useAuth';
 import AppLayout from '../../components/layout/AppLayout';
 
 const navItems = [
-  { icon: BookOpen, label: 'Available Courses', path: '/student/courses' },
-  { icon: GraduationCap, label: 'My Courses', path: '/student/my-courses' },
+  { icon: LayoutGrid, label: 'Available Courses', path: '/student/courses' },
+  { icon: PlaySquare, label: 'My Course', path: '/student/my-courses' },
   { icon: Code2, label: 'Practice', path: '/student/practice' },
-  { icon: FileCheck, label: 'Assessment Review', path: '/student/review' },
+  { icon: ClipboardCheck, label: 'Assessment Review', path: '/student/review' },
 ];
 
 export default function StudentLayout() {
