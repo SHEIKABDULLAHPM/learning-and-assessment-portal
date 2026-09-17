@@ -1,6 +1,7 @@
 package com.miniprojects.learnandassessportal.service;
 
 import com.miniprojects.learnandassessportal.model.*;
+import com.miniprojects.learnandassessportal.model.Module;
 import com.miniprojects.learnandassessportal.repository.*;
 import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
@@ -304,10 +305,39 @@ public class LevelProgressionService {
         LevelProgress progress = levelProgressRepository.findByLevel_LevelIdAndStudent_UserId(levelId, studentId).orElse(null);
         if (progress == null) return false;
         if (progress.getLevelStatus() == LevelProgress.LevelOverallStatus.LOCKED) return false;
-        return progress.getLearningStatus() == LevelProgress.LearningStatus.COMPLETED
+        boolean levelStatusOk = progress.getLearningStatus() == LevelProgress.LearningStatus.COMPLETED
                 && progress.getQuizStatus() == LevelProgress.QuizStatus.PASSED
                 && (progress.getAssessmentStatus() == LevelProgress.AssessmentStatus.ELIGIBLE
                     || progress.getAssessmentStatus() == LevelProgress.AssessmentStatus.BOOKING_REQUIRED);
+        if (!levelStatusOk) {
+            return false;
+        }
+
+        // Verify that all modules and quizzes are completed for this course
+        Integer courseId = progress.getLevel().getCourse().getCourseId();
+        List<Module> courseModules = moduleRepository.findByCourse_CourseIdOrderByModuleOrderAsc(courseId);
+        if (!courseModules.isEmpty()) {
+            for (Module mod : courseModules) {
+                if (mod.getLessons() != null && !mod.getLessons().isEmpty()) {
+                    for (Lesson l : mod.getLessons()) {
+                        if (!lessonProgressRepository.existsByStudent_UserIdAndLesson_LessonId(studentId, l.getLessonId())) {
+                            return false;
+                        }
+                    }
+                }
+                List<Quiz> quizzes = quizRepository.findByModule_ModuleId(mod.getModuleId()).stream()
+                        .filter(q -> Boolean.TRUE.equals(q.getPublished()))
+                        .toList();
+                if (!quizzes.isEmpty()) {
+                    boolean passed = quizAttemptRepository.existsByStudent_UserIdAndQuiz_Module_ModuleIdAndPercentageGreaterThanEqual(studentId, mod.getModuleId(), 50.0);
+                    if (!passed) {
+                        return false;
+                    }
+                }
+            }
+        }
+
+        return true;
     }
 
     /**
@@ -558,76 +588,11 @@ public class LevelProgressionService {
     // Full Level Dashboard DTO
     // ────────────────────────────────────────────────────────────────
 
-    @Transactional(readOnly = true)
-    public Map<String, Object> getLevelDashboard(Integer studentId, Long levelId) {
-        LevelProgress progress = levelProgressRepository.findByLevel_LevelIdAndStudent_UserId(levelId, studentId).orElse(null);
-        if (progress == null) {
-            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "You are not enrolled in this level");
-        }
-
-        // Verify enrollment
-        if (!courseEnrollmentRepository.existsByCourse_CourseIdAndStudent_UserId(
-                progress.getCourse().getCourseId(), studentId)) {
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "You are not enrolled in this course");
-        }
-
-        CourseLevel level = progress.getLevel();
-        Map<String, Object> dashboard = new LinkedHashMap<>();
-        dashboard.put("levelId", level.getLevelId());
-        dashboard.put("levelNumber", level.getLevelNumber());
-        dashboard.put("title", level.getTitle());
-        dashboard.put("description", level.getDescription());
-        dashboard.put("concepts", level.getConcepts());
-        dashboard.put("levelStatus", progress.getLevelStatus().name());
-        dashboard.put("learningStatus", progress.getLearningStatus().name());
-        dashboard.put("quizStatus", progress.getQuizStatus().name());
-        dashboard.put("assessmentStatus", progress.getAssessmentStatus().name());
-        dashboard.put("overallStatus", progress.getOverallStatus().name());
-
-        String nextAction = determineNextAction(progress);
-        dashboard.put("nextAction", nextAction);
-
-        dashboard.put("passMarks", level.getPassMarks());
-        dashboard.put("attemptLimit", level.getAttemptLimit());
-        dashboard.put("requiresApproval", level.getRequiresApproval());
-        dashboard.put("quizPassPercent", level.getQuizPassPercent());
-
-        if (level.getAttemptLimit() != null) {
-            int used = countAssessmentAttempts(studentId, levelId);
-            dashboard.put("assessmentAttemptsUsed", used);
-            dashboard.put("assessmentAttemptsRemaining", level.getAttemptLimit() - used);
-        }
-
-        // Include last quiz score if quiz has been taken
-        if (progress.getQuizStatus() == LevelProgress.QuizStatus.PASSED
-                || progress.getQuizStatus() == LevelProgress.QuizStatus.FAILED) {
-            quizRepository.findByLevel_LevelId(levelId).stream().findFirst().ifPresent(quiz -> {
-                quizAttemptRepository.findByStudent_UserIdAndQuiz_QuizIdOrderByAttemptDateDesc(studentId, quiz.getQuizId())
-                        .stream().findFirst().ifPresent(attempt -> {
-                            dashboard.put("lastScore", attempt.getPercentage());
-                        });
-            });
-        }
-
-        // Include assessment ID if one exists for this level
-        assessmentRepository.findFirstByLevel_LevelIdOrderByCreatedAtDesc(levelId).ifPresent(a ->
-            dashboard.put("assessmentId", a.getAssessmentId())
-        );
-
-        // Include pending reattempt request status
-        boolean hasPendingRequest = reattemptRequestRepository
-                .existsByStudent_UserIdAndLevel_LevelIdAndStatus(studentId, levelId, ReattemptRequest.RequestStatus.PENDING);
-        dashboard.put("hasPendingReattemptRequest", hasPendingRequest);
-
-        return dashboard;
-    }
 
     @Transactional(readOnly = true)
     public Map<String, Object> getCourseDashboard(Integer studentId, Integer courseId) {
-        // Verify enrollment first
-        if (!courseEnrollmentRepository.existsByCourse_CourseIdAndStudent_UserId(courseId, studentId)) {
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "You are not enrolled in this course");
-        }
+        com.miniprojects.learnandassessportal.model.Course course = courseRepository.findById(courseId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Course not found"));
 
         List<CourseLevel> levels = courseLevelRepository.findByCourse_CourseIdOrderByLevelNumberAsc(courseId);
         List<LevelProgress> progressList = levelProgressRepository.findByStudent_UserIdAndCourse_CourseIdOrderByLevel_LevelNumberAsc(studentId, courseId);
@@ -649,6 +614,7 @@ public class LevelProgressionService {
             levelInfo.put("levelNumber", level.getLevelNumber());
             levelInfo.put("title", level.getTitle());
             levelInfo.put("description", level.getDescription());
+            levelInfo.put("concepts", level.getConcepts());
 
             if (progress != null) {
                 levelInfo.put("levelStatus", progress.getLevelStatus().name());
@@ -675,6 +641,10 @@ public class LevelProgressionService {
 
         Map<String, Object> dashboard = new LinkedHashMap<>();
         dashboard.put("courseId", courseId);
+        dashboard.put("title", course.getTitle());
+        dashboard.put("description", course.getDescription());
+        dashboard.put("category", course.getCategory());
+        dashboard.put("thumbnail", course.getThumbnail());
         dashboard.put("totalLevels", totalLevels);
         dashboard.put("completedLevels", completedCount);
         dashboard.put("progressPercent", progressPercent);

@@ -16,7 +16,7 @@ export default function YouTubeEmbed({ url, title = 'Video', className = '' }) {
       src={embedUrl}
       title={title}
       className={`w-full border-0 ${className}`}
-      allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+      allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share; fullscreen"
       allowFullScreen
     />
   );

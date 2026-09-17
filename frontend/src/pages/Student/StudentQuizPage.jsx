@@ -3,7 +3,7 @@ import { useParams, Link } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Loader2, AlertCircle, ArrowLeft } from 'lucide-react';
 import { buttonVariants } from '../../components/ui/Button';
-import { cn } from '../../lib/utils';
+import { cn, enterFullscreen, exitFullscreen } from '../../lib/utils';
 import api from '../../lib/axios';
 import toast from 'react-hot-toast';
 import { useAuth } from '../../hooks/useAuth';
@@ -54,23 +54,69 @@ export default function StudentQuizPage() {
   });
   const alreadyPassed = passStatus?.passed ?? false;
 
-  // Server-authoritative attempt: persisted QPA-aware frozen subset + timer.
-  const { data: quiz, isLoading, isError, refetch } = useQuery({
-    queryKey: ['student-quiz-start', moduleId],
+  // Fetch course details (category/subject, title)
+  const { data: course } = useQuery({
+    queryKey: ['course-header', courseId],
     queryFn: async () => {
-      const res = await api.get(`/modules/${moduleId}/quizzes/start`);
-      if (res.data?.error) return null;
+      const res = await api.get(`/courses/${courseId}`);
       return res.data;
+    },
+    enabled: !!courseId,
+  });
+
+  // Fetch quizzes for this module directly from the single source of truth
+  const { data: moduleQuizzes = [], isLoading: loadingQuizzes } = useQuery({
+    queryKey: ['module-quizzes', moduleId],
+    queryFn: async () => {
+      const res = await api.get(`/modules/${moduleId}/quizzes`);
+      return res.data || [];
     },
     retry: false,
     refetchOnWindowFocus: false,
   });
 
+  const publishedQuiz = moduleQuizzes.find((q) => q.published !== false);
+
+  // Server-authoritative attempt: persisted QPA-aware frozen subset + timer.
+  const { data: quiz, isLoading: loadingAttempt, isError, refetch } = useQuery({
+    queryKey: ['student-quiz-start', moduleId, publishedQuiz?.quizId],
+    queryFn: async () => {
+      if (!publishedQuiz) return null;
+      const res = await api.get(`/modules/${moduleId}/quizzes/start`, {
+        params: { quizId: publishedQuiz.quizId },
+      });
+      if (res.data?.error) return null;
+      return res.data;
+    },
+    enabled: !!publishedQuiz,
+    retry: false,
+    refetchOnWindowFocus: false,
+  });
+
+  const isLoading = loadingQuizzes || (Boolean(publishedQuiz) && loadingAttempt);
   const questions = quiz?.questions || [];
-  const hasQuiz = questions.length > 0;
+  const hasQuiz = Boolean(publishedQuiz) && questions.length > 0;
   const attemptId = quiz?.attemptId;
 
-  const startQuiz = () => {
+  const submittedAttempts = (previousAttempts || []).filter(a => a.submittedAt != null);
+
+  const startQuiz = async () => {
+    // Enter fullscreen upon student starting the quiz
+    await enterFullscreen();
+
+    // If student has previous attempts, ensure a fresh randomized set of questions is drawn
+    if (submittedAttempts.length > 0 && publishedQuiz?.quizId) {
+      try {
+        const res = await api.get(`/modules/${moduleId}/quizzes/start`, {
+          params: { quizId: publishedQuiz.quizId, reattempt: true },
+        });
+        if (res.data && !res.data.error) {
+          queryClient.setQueryData(['student-quiz-start', moduleId, publishedQuiz.quizId], res.data);
+        }
+      } catch (err) {
+        console.error('Failed to draw new attempt for retake', err);
+      }
+    }
     setQuizStarted(true);
     setSelectedAnswers({});
     setSubmitted(false);
@@ -111,12 +157,14 @@ export default function StudentQuizPage() {
         }
       );
 
+      await exitFullscreen();
       if (data?.timeExpired) setTimeExpiredNotice(true);
       setResult(data);
       setSubmitted(true);
       refetchAttempts();
       await queryClient.invalidateQueries({ queryKey: ['quiz-pass-status', moduleId, userId] });
       await queryClient.invalidateQueries({ queryKey: ['course-module-attempts', courseId, userId] });
+      await queryClient.invalidateQueries({ queryKey: ['course-module-quizzes', courseId] });
       await queryClient.invalidateQueries({ queryKey: ['assessment-unlock'] });
       await queryClient.invalidateQueries({ queryKey: ['course-player', courseId] });
 
@@ -139,14 +187,28 @@ export default function StudentQuizPage() {
     }
   };
 
-  const handleRetry = () => {
+  const handleRetry = async () => {
     setSelectedAnswers({});
     setSubmitted(false);
     setResult(null);
     setCurrentQuestionIndex(0);
     setTimeExpiredNotice(false);
     startedRef.current = false;
-    refetch();
+    if (publishedQuiz?.quizId) {
+      try {
+        const res = await api.get(`/modules/${moduleId}/quizzes/start`, {
+          params: { quizId: publishedQuiz.quizId, reattempt: true },
+        });
+        if (res.data && !res.data.error) {
+          queryClient.setQueryData(['student-quiz-start', moduleId, publishedQuiz.quizId], res.data);
+        }
+      } catch (err) {
+        console.error('Failed to draw new attempt for retry', err);
+        refetch();
+      }
+    } else {
+      refetch();
+    }
   };
 
   // Loading
@@ -186,15 +248,24 @@ export default function StudentQuizPage() {
 
   // Quiz Intro (or locked if already passed)
   if (!quizStarted) {
+    const attemptQCount = quiz?.questionsPerAttempt || publishedQuiz?.questionsPerAttempt || questions.length;
     return (
       <QuizIntro
         courseId={courseId}
+        course={course}
+        user={user}
         quiz={{
           ...quiz,
+          title: quiz?.title || publishedQuiz?.title,
+          description: quiz?.description || publishedQuiz?.description,
           questions,
-          durationMinutes: quiz.durationMinutes,
+          questionsPerAttempt: attemptQCount,
+          durationMinutes: quiz?.durationMinutes ?? publishedQuiz?.durationMinutes,
+          marksPerQuestion: quiz?.marksPerQuestion ?? publishedQuiz?.marksPerQuestion,
+          passingPercentage: quiz?.passingPercentage ?? publishedQuiz?.passingPercentage,
+          totalMarks: quiz?.totalMarks,
         }}
-        previousAttempts={previousAttempts}
+        previousAttempts={submittedAttempts}
         onStart={startQuiz}
         alreadyPassed={alreadyPassed}
       />
@@ -206,14 +277,11 @@ export default function StudentQuizPage() {
     return (
       <QuizResults
         courseId={courseId}
-        questions={questions}
         result={result}
-        previousAttempts={previousAttempts}
-        timeElapsed={0}
         onRetry={handleRetry}
         alreadyPassed={alreadyPassed || result?.passed}
         timeExpired={timeExpiredNotice}
-        durationMinutes={quiz.durationMinutes}
+        passingPercentage={quiz?.passingPercentage || publishedQuiz?.passingPercentage || 50}
       />
     );
   }
@@ -231,6 +299,7 @@ export default function StudentQuizPage() {
       onTimeExpire={() => handleSubmit()}
       currentQuestionIndex={currentQuestionIndex}
       setCurrentQuestionIndex={setCurrentQuestionIndex}
+      onExit={() => setQuizStarted(false)}
     />
   );
 }

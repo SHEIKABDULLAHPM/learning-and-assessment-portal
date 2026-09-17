@@ -21,6 +21,8 @@ public interface QuizAttemptRepository extends JpaRepository<QuizAttempt, Long> 
 
     List<QuizAttempt> findByStudent_UserIdAndQuiz_Module_ModuleIdOrderByAttemptDateDesc(Integer userId, Integer moduleId);
 
+    List<QuizAttempt> findByStudent_UserIdAndQuiz_Module_ModuleIdAndSubmittedAtIsNotNullOrderByAttemptDateDesc(Integer userId, Integer moduleId);
+
     boolean existsByStudent_UserIdAndQuiz_Module_ModuleIdAndPercentageGreaterThanEqual(Integer userId, Integer moduleId, Double percentage);
 
     void deleteByQuiz_Module_ModuleId(Integer moduleId);

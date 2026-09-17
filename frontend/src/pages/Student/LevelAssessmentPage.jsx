@@ -82,8 +82,8 @@ export default function LevelAssessmentPage() {
   );
   if (!assessmentData) return <div className="p-8 text-center text-red-500">Assessment not found.</div>;
 
-  const isEligible = assessmentData.eligible;
-  const isLocked = !isEligible && assessmentData.assessmentStatus === 'LOCKED';
+  const isEligible = assessmentData.eligible && assessmentData.allModulesCompleted !== false && assessmentData.allQuizzesPassed !== false;
+  const isLocked = !isEligible && (assessmentData.assessmentStatus === 'LOCKED' || !assessmentData.eligible);
   const isFailed = assessmentData.assessmentStatus === 'FAILED';
   const isBooked = assessmentData.assessmentStatus === 'BOOKED';
   const hasPendingRequest = assessmentData.hasPendingReattemptRequest;
@@ -98,10 +98,10 @@ export default function LevelAssessmentPage() {
     <div className="animate-fadeIn">
       {/* Back link */}
       <Link
-        to={`/student/courses/${courseId}/levels/${levelId}`}
+        to={`/student/courses/${courseId}`}
         className="inline-flex items-center text-sm font-medium text-gray-500 hover:text-indigo-600 mb-4 transition-colors"
       >
-        <ArrowRight className="h-4 w-4 rotate-180 mr-1.5" /> Level Dashboard
+        <ArrowRight className="h-4 w-4 rotate-180 mr-1.5" /> Back to Course
       </Link>
 
       {/* Header */}
@@ -118,14 +118,16 @@ export default function LevelAssessmentPage() {
             <Lock className="h-10 w-10 mx-auto text-gray-300 mb-3" />
             <h3 className="text-lg font-semibold text-gray-700">Assessment Not Available</h3>
             <p className="text-gray-500 mt-2 text-sm">
-              {!assessmentData.learningCompleted && 'Complete the learning content first.'}
-              {assessmentData.learningCompleted && !assessmentData.quizPassed && 'Pass the level quiz to unlock the assessment.'}
+              {assessmentData.allModulesCompleted === false && 'Complete all modules and lessons first.'}
+              {assessmentData.allModulesCompleted !== false && assessmentData.allQuizzesPassed === false && 'Pass all module quizzes to unlock the assessment.'}
+              {assessmentData.allModulesCompleted === undefined && !assessmentData.learningCompleted && 'Complete the learning content first.'}
+              {assessmentData.allModulesCompleted === undefined && assessmentData.learningCompleted && !assessmentData.quizPassed && 'Pass the level quiz to unlock the assessment.'}
             </p>
             <Link
-              to={`/student/courses/${courseId}/levels/${levelId}`}
+              to={courseId ? `/student/courses/${courseId}/learn` : '/student/my-courses'}
               className="mt-4 inline-flex items-center gap-2 text-indigo-600 hover:text-indigo-800 font-medium text-sm"
             >
-              Back to Level Dashboard
+              Back to Course Learning
             </Link>
           </div>
         )}
@@ -136,23 +138,23 @@ export default function LevelAssessmentPage() {
             <h3 className="text-xs font-semibold text-gray-600 uppercase tracking-wide mb-3">Prerequisites</h3>
             <div className="space-y-2.5">
               <div className="flex items-center gap-3">
-                {assessmentData.learningCompleted ? (
+                {(assessmentData.allModulesCompleted ?? assessmentData.learningCompleted) ? (
                   <CheckCircle2 className="h-5 w-5 text-emerald-500 shrink-0" />
                 ) : (
                   <AlertCircle className="h-5 w-5 text-gray-300 shrink-0" />
                 )}
-                <span className={cn('text-sm', assessmentData.learningCompleted ? 'text-emerald-700' : 'text-gray-500')}>
-                  Learning Content Completed
+                <span className={cn('text-sm', (assessmentData.allModulesCompleted ?? assessmentData.learningCompleted) ? 'text-emerald-700' : 'text-gray-500')}>
+                  {assessmentData.allModulesCompleted !== undefined ? 'All Modules & Lessons Completed' : 'Learning Content Completed'}
                 </span>
               </div>
               <div className="flex items-center gap-3">
-                {assessmentData.quizPassed ? (
+                {(assessmentData.allQuizzesPassed ?? assessmentData.quizPassed) ? (
                   <CheckCircle2 className="h-5 w-5 text-emerald-500 shrink-0" />
                 ) : (
                   <AlertCircle className="h-5 w-5 text-gray-300 shrink-0" />
                 )}
-                <span className={cn('text-sm', assessmentData.quizPassed ? 'text-emerald-700' : 'text-gray-500')}>
-                  Level Quiz Passed
+                <span className={cn('text-sm', (assessmentData.allQuizzesPassed ?? assessmentData.quizPassed) ? 'text-emerald-700' : 'text-gray-500')}>
+                  {assessmentData.allQuizzesPassed !== undefined ? 'All Module Quizzes Passed' : 'Level Quiz Passed'}
                 </span>
               </div>
             </div>

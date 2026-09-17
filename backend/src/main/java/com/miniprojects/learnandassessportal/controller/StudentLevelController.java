@@ -207,99 +207,9 @@ public class StudentLevelController {
             @PathVariable Integer courseId,
             @AuthenticationPrincipal UserDetails userDetails) {
         User student = resolveStudent(userDetails);
-        authorizationPolicyService.assertCourseAccess(courseId, userDetails.getUsername());
 
         Map<String, Object> dashboard = levelProgressionService.getCourseDashboard(student.getUserId(), courseId);
         return ResponseEntity.ok(dashboard);
-    }
-
-    // ─── Level Dashboard ─────────────────────────────────────────────
-
-    /**
-     * GET /api/student/levels/{levelId}/dashboard
-     * Get the detailed dashboard for a specific level.
-     */
-    @GetMapping("/levels/{levelId}/dashboard")
-    public ResponseEntity<Map<String, Object>> getLevelDashboard(
-            @PathVariable Long levelId,
-            @AuthenticationPrincipal UserDetails userDetails) {
-        User student = resolveStudent(userDetails);
-        Map<String, Object> dashboard = levelProgressionService.getLevelDashboard(student.getUserId(), levelId);
-        return ResponseEntity.ok(dashboard);
-    }
-
-    // ─── Learning Content ────────────────────────────────────────────
-
-    /**
-     * GET /api/student/levels/{levelId}/learning
-     * Get learning content (modules/lessons) for a level.
-     */
-    @GetMapping("/levels/{levelId}/learning")
-    public ResponseEntity<Map<String, Object>> getLevelLearning(
-            @PathVariable Long levelId,
-            @AuthenticationPrincipal UserDetails userDetails) {
-        User student = resolveStudent(userDetails);
-        // CRITICAL: Block access to learning content for locked levels
-        levelProgressionService.assertLevelContentAccessible(student.getUserId(), levelId);
-        LevelProgress progress = levelProgressionService.getStudentLevelProgress(student.getUserId(), levelId);
-
-        // Get the module linked to this level
-        CourseLevel level = progress.getLevel();
-        com.miniprojects.learnandassessportal.model.Module module = moduleRepository.findByCourse_CourseIdOrderByModuleOrderAsc(level.getCourse().getCourseId())
-                .stream()
-                .filter(m -> m.getLevel() != null && m.getLevel().getLevelId().equals(levelId))
-                .findFirst()
-                .orElse(null);
-
-        Map<String, Object> result = new LinkedHashMap<>();
-        result.put("levelId", levelId);
-        result.put("learningStatus", progress.getLearningStatus().name());
-
-        if (module != null) {
-            List<Lesson> lessons = lessonRepository.findByModule_ModuleIdOrderByLessonOrderAsc(module.getModuleId());
-            List<Map<String, Object>> lessonDetails = new ArrayList<>();
-            for (Lesson lesson : lessons) {
-                boolean completed = lessonProgressRepository
-                        .existsByStudent_UserIdAndLesson_LessonId(student.getUserId(), lesson.getLessonId());
-                Map<String, Object> lessonInfo = new LinkedHashMap<>();
-                lessonInfo.put("lessonId", lesson.getLessonId());
-                lessonInfo.put("title", lesson.getTitle());
-                lessonInfo.put("contentType", lesson.getContentType() != null ? lesson.getContentType().name() : null);
-                lessonInfo.put("completed", completed);
-                lessonInfo.put("lessonOrder", lesson.getLessonOrder());
-                lessonDetails.add(lessonInfo);
-            }
-            result.put("moduleId", module.getModuleId());
-            result.put("lessons", lessonDetails);
-            result.put("totalLessons", lessons.size());
-            long completedLessons = lessonDetails.stream().filter(l -> Boolean.TRUE.equals(l.get("completed"))).count();
-            result.put("completedLessons", completedLessons);
-        } else {
-            result.put("lessons", List.of());
-            result.put("totalLessons", 0);
-            result.put("completedLessons", 0);
-        }
-
-        return ResponseEntity.ok(result);
-    }
-
-    /**
-     * POST /api/student/levels/{levelId}/learning/complete
-     * Mark learning as completed for a level.
-     */
-    @PostMapping("/levels/{levelId}/learning/complete")
-    public ResponseEntity<Map<String, Object>> completeLevelLearning(
-            @PathVariable Long levelId,
-            @AuthenticationPrincipal UserDetails userDetails) {
-        User student = resolveStudent(userDetails);
-        LevelProgress progress = levelProgressionService.completeLearning(student.getUserId(), levelId);
-
-        Map<String, Object> result = new LinkedHashMap<>();
-        result.put("learningStatus", progress.getLearningStatus().name());
-        result.put("quizStatus", progress.getQuizStatus().name());
-        result.put("levelStatus", progress.getLevelStatus().name());
-        result.put("message", "Learning completed. Quiz is now available.");
-        return ResponseEntity.ok(result);
     }
 
     // ─── Level Quiz ──────────────────────────────────────────────────
@@ -311,6 +221,7 @@ public class StudentLevelController {
     @GetMapping("/levels/{levelId}/quiz")
     public ResponseEntity<Map<String, Object>> getLevelQuiz(
             @PathVariable Long levelId,
+            @RequestParam(value = "reattempt", defaultValue = "false") boolean reattempt,
             @AuthenticationPrincipal UserDetails userDetails) {
         User student = resolveStudent(userDetails);
         // CRITICAL: Block access to quiz content for locked levels
@@ -328,10 +239,14 @@ public class StudentLevelController {
                 .filter(m -> m.getLevel() != null && m.getLevel().getLevelId().equals(levelId))
                 .findFirst().orElse(null);
 
-        // Find quiz: first by level, then by module
-        List<Quiz> quizzes = quizRepository.findByLevel_LevelId(levelId);
+        // Find quiz: first by level, then by module (only published quizzes for students)
+        List<Quiz> quizzes = quizRepository.findByLevel_LevelId(levelId).stream()
+                .filter(q -> Boolean.TRUE.equals(q.getPublished()))
+                .toList();
         if (quizzes.isEmpty() && linkedModule != null) {
-            quizzes = quizRepository.findByModule_ModuleId(linkedModule.getModuleId());
+            quizzes = quizRepository.findByModule_ModuleId(linkedModule.getModuleId()).stream()
+                    .filter(q -> Boolean.TRUE.equals(q.getPublished()))
+                    .toList();
         }
 
         Map<String, Object> result = new LinkedHashMap<>();
@@ -348,14 +263,13 @@ public class StudentLevelController {
             result.put("quizId", quiz.getQuizId());
             result.put("quizTitle", quiz.getTitle());
             result.put("quizDescription", quiz.getDescription());
-            result.put("questionsPerAttempt", quiz.getQuestionsPerAttempt());
-            result.put("poolSize", quiz.getQuestions() == null ? 0 : quiz.getQuestions().size());
 
             // Server-authoritative per-attempt delivery: draw/persist a random subset
             // (Questions-Per-Attempt) for this student's in-progress attempt. Re-entry
             // returns the SAME frozen subset; scoring later uses exactly these questions.
-            QuizAttempt attempt = quizService.beginLevelQuizAttempt(quiz.getQuizId(), student.getUserId());
+            QuizAttempt attempt = quizService.beginLevelQuizAttempt(quiz.getQuizId(), student.getUserId(), reattempt);
             result.put("attemptId", attempt.getAttemptId());
+            result.put("totalMarks", attempt.getTotalMarks());
             result.put("durationMinutes", quiz.getDurationMinutes());
             result.put("startedAt", attempt.getStartedAt());
             result.put("deadlineAt", attempt.getDeadlineAt());
@@ -363,7 +277,10 @@ public class StudentLevelController {
 
             // Draw count = number of questions served for this attempt (frozen subset).
             List<QuizAttemptQuestion> drawn = quizService.getAttemptQuestions(attempt.getAttemptId());
-            result.put("questionCount", drawn == null ? 0 : drawn.size());
+            int drawnCount = drawn == null ? 0 : drawn.size();
+            result.put("questionsPerAttempt", drawnCount);
+            result.put("poolSize", drawnCount);
+            result.put("questionCount", drawnCount);
 
             // Return sanitized questions (no correctAnswer) for the student.
             List<Map<String, Object>> questionList = new ArrayList<>();
@@ -521,8 +438,40 @@ public class StudentLevelController {
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("levelId", levelId);
         result.put("assessmentStatus", progress.getAssessmentStatus().name());
-        result.put("eligible", progress.getAssessmentStatus() == LevelProgress.AssessmentStatus.ELIGIBLE
+
+        // Check if all modules and quizzes are completed for this course
+        Integer courseId = progress.getLevel().getCourse().getCourseId();
+        List<Module> courseModules = moduleRepository.findByCourse_CourseIdOrderByModuleOrderAsc(courseId);
+        boolean allModulesCompleted = true;
+        boolean allQuizzesPassed = true;
+        if (!courseModules.isEmpty()) {
+            for (Module mod : courseModules) {
+                if (mod.getLessons() != null && !mod.getLessons().isEmpty()) {
+                    for (Lesson l : mod.getLessons()) {
+                        if (!lessonProgressRepository.existsByStudent_UserIdAndLesson_LessonId(student.getUserId(), l.getLessonId())) {
+                            allModulesCompleted = false;
+                            break;
+                        }
+                    }
+                }
+                List<Quiz> quizzes = quizRepository.findByModule_ModuleId(mod.getModuleId()).stream()
+                        .filter(q -> Boolean.TRUE.equals(q.getPublished()))
+                        .toList();
+                if (!quizzes.isEmpty()) {
+                    boolean passed = quizAttemptRepository.existsByStudent_UserIdAndQuiz_Module_ModuleIdAndPercentageGreaterThanEqual(student.getUserId(), mod.getModuleId(), 50.0);
+                    if (!passed) {
+                        allQuizzesPassed = false;
+                    }
+                }
+            }
+        }
+        boolean levelEligible = (progress.getAssessmentStatus() == LevelProgress.AssessmentStatus.ELIGIBLE
                 || progress.getAssessmentStatus() == LevelProgress.AssessmentStatus.BOOKING_REQUIRED);
+        boolean isEligible = levelEligible && allModulesCompleted && allQuizzesPassed;
+
+        result.put("eligible", isEligible);
+        result.put("allModulesCompleted", allModulesCompleted);
+        result.put("allQuizzesPassed", allQuizzesPassed);
         result.put("quizPassed", progress.getQuizStatus() == LevelProgress.QuizStatus.PASSED);
         result.put("learningCompleted", progress.getLearningStatus() == LevelProgress.LearningStatus.COMPLETED);
 

@@ -13,6 +13,7 @@ import ConfirmDialog from '../../components/common/ConfirmDialog';
 import Button from '../../components/ui/Button';
 import Badge from '../../components/ui/Badge';
 import Modal from '../../components/ui/Modal';
+import { getCourseThumbnail } from '../../lib/courseImages';
 import {
   getAdminCourses,
   createCourse,
@@ -168,9 +169,17 @@ export default function AdminCourseListPage() {
                       to={`/admin/courses/${course.courseId}`}
                       className="group flex items-center gap-3 min-w-0"
                     >
-                      {course.thumbnail ? (
+                      {getCourseThumbnail(course) ? (
                         <div className="h-10 w-10 rounded-xl overflow-hidden bg-gray-100 shrink-0">
-                          <img src={course.thumbnail} alt="" className="w-full h-full object-cover" />
+                          <img
+                            src={getCourseThumbnail(course)}
+                            alt=""
+                            onError={(e) => {
+                              e.currentTarget.onerror = null;
+                              e.currentTarget.src = '/courses/backend-architecture.svg';
+                            }}
+                            className="w-full h-full object-cover"
+                          />
                         </div>
                       ) : (
                         <div className="h-10 w-10 rounded-xl bg-indigo-50 flex items-center justify-center shrink-0 group-hover:bg-indigo-100 transition-colors">

@@ -25,6 +25,9 @@ public class Question {
     @Column(nullable = false)
     private String correctOption;
 
+    @Column(nullable = false)
+    private Integer marks = 1;
+
     @ManyToOne
     @JoinColumn(name = "quiz_id", nullable = false)
     @JsonIgnore
@@ -53,6 +56,9 @@ public class Question {
 
     public String getCorrectOption() { return correctOption; }
     public void setCorrectOption(String correctOption) { this.correctOption = correctOption; }
+
+    public Integer getMarks() { return marks != null && marks > 0 ? marks : 1; }
+    public void setMarks(Integer marks) { this.marks = marks; }
 
     public Quiz getQuiz() { return quiz; }
     public void setQuiz(Quiz quiz) { this.quiz = quiz; }

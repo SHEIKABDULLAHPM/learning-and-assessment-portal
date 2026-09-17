@@ -60,24 +60,65 @@ public class QuizService {
         return quizRepository.save(quiz);
     }
 
-    public List<Quiz> getQuizzesByModule(Integer moduleId, String instructorEmail) {
-        authorizationPolicyService.assertModuleOwner(moduleId, instructorEmail);
-        return quizRepository.findByModule_ModuleId(moduleId);
+    public List<Quiz> getQuizzesByModule(Integer moduleId, String userEmail) {
+        authorizationPolicyService.assertModuleAccess(moduleId, userEmail);
+        User user = authorizationPolicyService.requireUser(userEmail);
+        List<Quiz> quizzes = quizRepository.findByModule_ModuleId(moduleId);
+        if (user.getRole() == User.Role.STUDENT) {
+            return quizzes.stream()
+                    .filter(q -> Boolean.TRUE.equals(q.getPublished()))
+                    .map(this::sanitizeQuizForStudent)
+                    .collect(java.util.stream.Collectors.toList());
+        }
+        return quizzes;
     }
 
-    public Quiz getQuizById(Long quizId, String instructorEmail) {
-        authorizationPolicyService.assertQuizOwner(quizId, instructorEmail);
-        return findQuiz(quizId);
+    public Quiz getQuizById(Long quizId, String userEmail) {
+        Quiz quiz = findQuiz(quizId);
+        if (quiz.getModule() != null) {
+            authorizationPolicyService.assertModuleAccess(quiz.getModule().getModuleId(), userEmail);
+        }
+        User user = authorizationPolicyService.requireUser(userEmail);
+        if (user.getRole() == User.Role.STUDENT) {
+            if (!Boolean.TRUE.equals(quiz.getPublished())) {
+                throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Quiz not found or not published");
+            }
+            return sanitizeQuizForStudent(quiz);
+        }
+        return quiz;
+    }
+
+    public Quiz sanitizeQuizForStudent(Quiz quiz) {
+        if (quiz == null) return null;
+        Quiz copy = new Quiz();
+        copy.setQuizId(quiz.getQuizId());
+        copy.setTitle(quiz.getTitle());
+        copy.setDescription(quiz.getDescription());
+        copy.setModule(quiz.getModule());
+        copy.setLevel(quiz.getLevel());
+        copy.setQuestionsPerAttempt(quiz.getQuestionsPerAttempt());
+        copy.setDurationMinutes(quiz.getDurationMinutes());
+        copy.setPublished(quiz.getPublished());
+        copy.setMarksPerQuestion(quiz.getMarksPerQuestion());
+        copy.setPassingPercentage(quiz.getPassingPercentage());
+        int poolSize = quiz.getQuestions() == null ? 0 : quiz.getQuestions().size();
+        copy.setPoolSize(poolSize);
+        // Never send the full question pool to students in quiz list/metadata.
+        // Students only receive their drawn attempt questions via /start.
+        copy.setQuestions(Collections.emptyList());
+        return copy;
     }
 
     /**
-     * Updates an existing quiz's title / description / Questions-Per-Attempt.
+     * Updates an existing quiz's title / description / Questions-Per-Attempt / Duration / Published / Marks / Passing %.
      * QPA is clamped to the pool size so it can never exceed the available questions.
      */
     @Transactional
     @PreAuthorize("hasAuthority('MODULE_EDIT')")
     public Quiz updateQuizSettings(Integer moduleId, Long quizId, String title, String description,
-                                   Integer questionsPerAttempt, Integer durationMinutes, String instructorEmail) {
+                                   Integer questionsPerAttempt, Integer durationMinutes,
+                                   Boolean published, Integer marksPerQuestion, Double passingPercentage,
+                                   String instructorEmail) {
         authorizationPolicyService.assertQuizOwner(quizId, instructorEmail);
         Quiz quiz = findQuiz(quizId);
 
@@ -107,7 +148,31 @@ public class QuizService {
                 quiz.setDurationMinutes(durationMinutes);
             }
         }
+        if (published != null) {
+            quiz.setPublished(published);
+        }
+        if (marksPerQuestion != null && marksPerQuestion > 0) {
+            quiz.setMarksPerQuestion(marksPerQuestion);
+        }
+        if (passingPercentage != null && passingPercentage >= 0 && passingPercentage <= 100) {
+            quiz.setPassingPercentage(passingPercentage);
+        }
 
+        return quizRepository.save(quiz);
+    }
+
+    @Transactional
+    @PreAuthorize("hasAuthority('MODULE_EDIT')")
+    public Quiz toggleQuizPublish(Integer moduleId, Long quizId, boolean published, String instructorEmail) {
+        authorizationPolicyService.assertQuizOwner(quizId, instructorEmail);
+        Quiz quiz = findQuiz(quizId);
+
+        if (quiz.getModule() == null || !moduleId.equals(quiz.getModule().getModuleId())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                "Quiz " + quizId + " does not belong to module " + moduleId);
+        }
+
+        quiz.setPublished(published);
         return quizRepository.save(quiz);
     }
 
@@ -320,7 +385,7 @@ public class QuizService {
         boolean passed = percentage >= 50;
 
         return new QuizResultResponse(correctCount, totalQuestions, attemptedCount, percentage, passed,
-                questionResults);
+                Collections.emptyList());
     }
 
     private String getOptionText(Question question, String optionKey) {
@@ -443,8 +508,11 @@ public class QuizService {
      * @return the in-progress (or newly created) attempt with its persisted subset
      */
     @Transactional
-    public QuizAttempt beginLevelQuizAttempt(Long quizId, Integer studentId) {
+    public QuizAttempt beginLevelQuizAttempt(Long quizId, Integer studentId, boolean forceNewAttempt) {
         Quiz quiz = findQuiz(quizId);
+        if (!Boolean.TRUE.equals(quiz.getPublished())) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "This quiz is not currently published.");
+        }
         User student = userRepository.findById(studentId)
             .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
                 "User not found with id: " + studentId));
@@ -452,22 +520,48 @@ public class QuizService {
         List<Question> pool = quiz.getQuestions() == null ? List.of() : quiz.getQuestions();
         int drawCount = resolveDrawCount(quiz, pool.size());
 
-        // Re-entry: reuse an existing in-progress attempt that already has a frozen subset.
-        List<QuizAttempt> inProgress = quizAttemptRepository
-            .findByStudent_UserIdAndQuiz_QuizIdAndSubmittedAtIsNullOrderByAttemptDateDesc(studentId, quizId);
-        for (QuizAttempt a : inProgress) {
-            if (!quizAttemptQuestionRepository.findByAttempt_AttemptIdOrderByPositionAsc(a.getAttemptId()).isEmpty()) {
-                return a;
+        // Re-entry: reuse an existing in-progress attempt ONLY IF:
+        // 1. Not an explicit reattempt (forceNewAttempt == false)
+        // 2. The deadline has not passed (not expired)
+        // 3. The question count in the attempt matches current drawCount
+        if (!forceNewAttempt) {
+            List<QuizAttempt> inProgress = quizAttemptRepository
+                .findByStudent_UserIdAndQuiz_QuizIdAndSubmittedAtIsNullOrderByAttemptDateDesc(studentId, quizId);
+            for (QuizAttempt a : inProgress) {
+                // If deadline has passed, finalize/close the attempt so it does not linger as active
+                if (a.getDeadlineAt() != null && LocalDateTime.now().isAfter(a.getDeadlineAt())) {
+                    a.setSubmittedAt(a.getDeadlineAt());
+                    quizAttemptRepository.save(a);
+                    continue;
+                }
+                List<QuizAttemptQuestion> existingQuestions = quizAttemptQuestionRepository
+                    .findByAttempt_AttemptIdOrderByPositionAsc(a.getAttemptId());
+                if (!existingQuestions.isEmpty() && existingQuestions.size() == drawCount) {
+                    return a;
+                } else if (!existingQuestions.isEmpty()) {
+                    // Stale question count (e.g. QPA changed); close previous attempt
+                    a.setSubmittedAt(LocalDateTime.now());
+                    quizAttemptRepository.save(a);
+                }
+            }
+        } else {
+            // Reattempt requested: close any existing unsubmitted attempts
+            List<QuizAttempt> inProgress = quizAttemptRepository
+                .findByStudent_UserIdAndQuiz_QuizIdAndSubmittedAtIsNullOrderByAttemptDateDesc(studentId, quizId);
+            for (QuizAttempt a : inProgress) {
+                a.setSubmittedAt(LocalDateTime.now());
+                quizAttemptRepository.save(a);
             }
         }
 
+        int marksPerQ = quiz.getMarksPerQuestion() != null ? quiz.getMarksPerQuestion() : 1;
         QuizAttempt attempt = new QuizAttempt();
         attempt.setQuiz(quiz);
         attempt.setStudent(student);
         attempt.setLevel(quiz.getLevel());
         attempt.setCourse(quiz.getLevel() != null ? quiz.getLevel().getCourse() : null);
         attempt.setScore(0);
-        attempt.setTotalMarks(drawCount);
+        attempt.setTotalMarks(drawCount * marksPerQ);
         attempt.setPercentage(0.0);
         attempt.setSubmittedAt(null);
         attempt.setAttemptDate(LocalDateTime.now());
@@ -477,7 +571,7 @@ public class QuizService {
         attempt.setDeadlineAt(duration != null && duration > 0 ? startedAt.plusMinutes(duration) : null);
         QuizAttempt saved = quizAttemptRepository.save(attempt);
 
-        // Random subset, shuffled order.
+        // Random subset, freshly shuffled order on every attempt / reattempt
         List<Question> shuffled = new ArrayList<>(pool);
         Collections.shuffle(shuffled, RANDOM);
         int count = Math.min(drawCount, shuffled.size());
@@ -492,21 +586,49 @@ public class QuizService {
         return saved;
     }
 
+    @Transactional
+    public QuizAttempt beginLevelQuizAttempt(Long quizId, Integer studentId) {
+        return beginLevelQuizAttempt(quizId, studentId, false);
+    }
+
     /**
      * Begins (or resumes) a module-quiz attempt for a student. Mirrors the
      * level-quiz flow so the legacy module path is equally QPA-aware,
-     * refresh-stable, and timer-enforced. The first quiz in the module is used
-     * as the pool (legacy behaviour aggregated all module quizzes).
+     * refresh-stable, and timer-enforced.
      *
      * @return the in-progress (or newly created) attempt with its frozen subset,
-     *         or null when the module has no quiz
+     *         or null when the module has no published quiz
      */
     @Transactional
+    public QuizAttempt beginModuleQuizAttempt(Integer moduleId, Integer studentId, Long quizId, boolean reattempt) {
+        Quiz quiz = null;
+        if (quizId != null) {
+            quiz = quizRepository.findById(quizId).orElse(null);
+            if (quiz != null && (quiz.getModule() == null || !moduleId.equals(quiz.getModule().getModuleId()))) {
+                quiz = null;
+            }
+        }
+        if (quiz == null) {
+            List<Quiz> quizzes = quizRepository.findByModule_ModuleId(moduleId);
+            quiz = quizzes.stream()
+                    .filter(q -> Boolean.TRUE.equals(q.getPublished()))
+                    .findFirst()
+                    .orElse(null);
+        }
+        if (quiz == null || !Boolean.TRUE.equals(quiz.getPublished())) {
+            return null;
+        }
+        return beginLevelQuizAttempt(quiz.getQuizId(), studentId, reattempt);
+    }
+
+    @Transactional
+    public QuizAttempt beginModuleQuizAttempt(Integer moduleId, Integer studentId, Long quizId) {
+        return beginModuleQuizAttempt(moduleId, studentId, quizId, false);
+    }
+
+    @Transactional
     public QuizAttempt beginModuleQuizAttempt(Integer moduleId, Integer studentId) {
-        List<Quiz> quizzes = quizRepository.findByModule_ModuleId(moduleId);
-        if (quizzes.isEmpty()) return null;
-        Quiz quiz = quizzes.get(0);
-        return beginLevelQuizAttempt(quiz.getQuizId(), studentId);
+        return beginModuleQuizAttempt(moduleId, studentId, null, false);
     }
 
     /** The frozen question set (in drawn order) for an attempt. */
@@ -600,17 +722,25 @@ public class QuizService {
                 : 0;
         double passPercent = (attempt.getLevel() != null && attempt.getLevel().getQuizPassPercent() != null)
                 ? attempt.getLevel().getQuizPassPercent()
-                : 50.0;
+                : (attempt.getQuiz() != null && attempt.getQuiz().getPassingPercentage() != null
+                    ? attempt.getQuiz().getPassingPercentage()
+                    : 50.0);
         boolean passed = percentage >= passPercent;
 
-        attempt.setScore(correctCount);
-        attempt.setTotalMarks(totalQuestions);
+        int marksPerQ = (attempt.getQuiz() != null && attempt.getQuiz().getMarksPerQuestion() != null)
+                ? attempt.getQuiz().getMarksPerQuestion()
+                : 1;
+        int totalMarks = totalQuestions * marksPerQ;
+        int earnedScore = correctCount * marksPerQ;
+
+        attempt.setScore(earnedScore);
+        attempt.setTotalMarks(totalMarks);
         attempt.setPercentage(percentage);
         attempt.setSubmittedAt(LocalDateTime.now());
         quizAttemptRepository.save(attempt);
 
         QuizResultResponse response =
-                new QuizResultResponse(correctCount, totalQuestions, attemptedCount, percentage, passed, results);
+                new QuizResultResponse(correctCount, totalQuestions, attemptedCount, percentage, passed, Collections.emptyList());
         response.setAttemptId(attempt.getAttemptId());
         response.setTimeExpired(timeExpired);
         return response;
@@ -682,7 +812,7 @@ public class QuizService {
 
     public List<QuizAttempt> getAttemptsByStudentAndModule(Integer userId, Integer moduleId) {
         return quizAttemptRepository
-                .findByStudent_UserIdAndQuiz_Module_ModuleIdOrderByAttemptDateDesc(userId, moduleId);
+                .findByStudent_UserIdAndQuiz_Module_ModuleIdAndSubmittedAtIsNotNullOrderByAttemptDateDesc(userId, moduleId);
     }
 
     public List<QuizAttempt> getAttemptsByQuiz(Long quizId) {

@@ -37,6 +37,15 @@ public class Quiz {
     @Column(name = "duration_minutes")
     private Integer durationMinutes;
 
+    @Column(nullable = false)
+    private Boolean published = true;
+
+    @Column(name = "marks_per_question", nullable = false)
+    private Integer marksPerQuestion = 1;
+
+    @Column(name = "passing_percentage", nullable = false)
+    private Double passingPercentage = 50.0;
+
     @Transient
     private Integer poolSize;
 
@@ -68,6 +77,23 @@ public class Quiz {
 
     public Integer getPoolSize() { return poolSize; }
     public void setPoolSize(Integer poolSize) { this.poolSize = poolSize; }
+
+    public Boolean getPublished() { return published != null ? published : true; }
+    public void setPublished(Boolean published) { this.published = published != null ? published : true; }
+
+    public Integer getMarksPerQuestion() { return marksPerQuestion != null && marksPerQuestion > 0 ? marksPerQuestion : 1; }
+    public void setMarksPerQuestion(Integer marksPerQuestion) { this.marksPerQuestion = marksPerQuestion; }
+
+    public Double getPassingPercentage() { return passingPercentage != null ? passingPercentage : 50.0; }
+    public void setPassingPercentage(Double passingPercentage) { this.passingPercentage = passingPercentage; }
+
+    @Transient
+    public Integer getTotalMarks() {
+        int count = questionsPerAttempt != null && questionsPerAttempt > 0
+                ? questionsPerAttempt
+                : (questions != null ? questions.size() : 0);
+        return count * getMarksPerQuestion();
+    }
 
     public List<Question> getQuestions() { return questions; }
     public void setQuestions(List<Question> questions) {

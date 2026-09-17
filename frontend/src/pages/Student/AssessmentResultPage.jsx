@@ -165,11 +165,7 @@ export default function AssessmentResultPage() {
         ? `${result.attemptNumber}${result.attemptLimit ? ` / ${result.attemptLimit}` : ''}`
         : '—',
     },
-    {
-      icon: Target,
-      label: 'Pass Marks',
-      value: result.passMarks != null ? `${result.passMarks}%` : '—',
-    },
+
     ...(timeExtensions.length > 0 ? [{
       icon: Timer,
       label: 'Time Extension',

@@ -88,9 +88,7 @@ function ResultRow({ result }) {
         <div className={cn('text-sm font-bold', passed ? 'text-emerald-600' : 'text-red-500')}>
           {result.percentage != null ? `${result.percentage.toFixed(0)}%` : '—'}
         </div>
-        <div className="text-[11px] text-gray-400">
-          Pass: {result.passMarks != null ? `${result.passMarks}%` : '—'}
-        </div>
+
       </td>
       <td className="px-4 py-3 text-center">
         <Badge variant={statusVariant}>{statusLabel}</Badge>
@@ -228,12 +226,7 @@ export default function StudentReviewPage() {
                         {result.totalScore != null ? result.totalScore.toFixed(1) : '—'} / {result.maxScore != null ? result.maxScore.toFixed(1) : '—'}
                       </p>
                     </div>
-                    <div>
-                      <span className="text-gray-400">Pass %</span>
-                      <p className="font-medium text-gray-700">
-                        {result.passMarks != null ? `${result.passMarks}%` : '—'}
-                      </p>
-                    </div>
+
                   </div>
                   <Link
                     to={`/student/assessment/${result.assessmentId}/result`}

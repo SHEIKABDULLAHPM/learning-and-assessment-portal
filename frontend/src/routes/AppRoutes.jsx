@@ -15,8 +15,6 @@ const CourseListPage = lazy(() => import('../pages/Student/CourseListPage'));
 const CoursePlayerPage = lazy(() => import('../pages/Student/CoursePlayerPage'));
 const StudentMyCoursesPage = lazy(() => import('../pages/Student/StudentMyCoursesPage'));
 const CourseOverviewPage = lazy(() => import('../pages/Student/CourseOverviewPage'));
-const LevelDashboardPage = lazy(() => import('../pages/Student/LevelDashboardPage'));
-const LevelLearningPage = lazy(() => import('../pages/Student/LevelLearningPage'));
 const LevelQuizPage = lazy(() => import('../pages/Student/LevelQuizPage'));
 const LevelAssessmentPage = lazy(() => import('../pages/Student/LevelAssessmentPage'));
 const InstructorLayout = lazy(() => import('../features/instructor/InstructorLayout'));
@@ -131,19 +129,24 @@ export default function AppRoutes() {
             <Route path="profile" element={<ProfilePage />} />
             {/* Course & level routes — inside layout for sidebar */}
             <Route path="courses/:courseId" element={<CourseOverviewPage />} />
-            <Route path="courses/:courseId/levels/:levelId" element={<LevelDashboardPage />} />
-            <Route path="courses/:courseId/levels/:levelId/learning" element={<LevelLearningPage />} />
             <Route path="courses/:courseId/levels/:levelId/quiz" element={<LevelQuizPage />} />
             <Route path="courses/:courseId/levels/:levelId/assessment" element={<LevelAssessmentPage />} />
+            {/* Alias routes for My Courses to keep sidebar active */}
+            <Route path="my-courses/:courseId" element={<CourseOverviewPage />} />
+            <Route path="my-courses/:courseId/levels/:levelId/quiz" element={<LevelQuizPage />} />
+            <Route path="my-courses/:courseId/levels/:levelId/assessment" element={<LevelAssessmentPage />} />
             {/* Assessment sub-pages — inside layout for sidebar */}
             <Route path="assessment/:assessmentId/guidelines" element={<AssessmentGuidelinesPage />} />
             <Route path="assessment/:assessmentId/proctoring" element={<ProctoringSetupPage />} />
+            {/* Course player (Learning Phase) — inside layout so main sidebar displays */}
+            <Route path="courses/:courseId/learn" element={<CoursePlayerPage />} />
+            <Route path="my-courses/:courseId/learn" element={<CoursePlayerPage />} />
             {/* Practice — inside layout so the compact sidebar stays accessible */}
             <Route path="practice" element={<PracticePage />} />
           </Route>
           {/* Full-screen pages — NO sidebar (intentionally immersive) */}
-          <Route path="/student/courses/:courseId/learn" element={<CoursePlayerPage />} />
           <Route path="/student/courses/:courseId/modules/:moduleId/quiz" element={<StudentQuizPage />} />
+          <Route path="/student/my-courses/:courseId/modules/:moduleId/quiz" element={<StudentQuizPage />} />
           <Route path="/student/assessment/:assessmentId/exam" element={<SecureAssessmentPage />} />
         </Route>
 
