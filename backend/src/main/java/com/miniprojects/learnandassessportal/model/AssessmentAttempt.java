@@ -49,6 +49,13 @@ public class AssessmentAttempt {
     @Column(name = "attempt_number", nullable = false)
     private Integer attemptNumber;
 
+    /** 1-based reattempt cycle this attempt belongs to (V062). Set from
+     *  {@code LevelProgressionService.registerAssessmentAttempt} at booking/attempt
+     *  creation; cycle 1 unless the level's learning + quiz were reset by the
+     *  per-cycle cap. NULL for level-less (legacy) attempts. */
+    @Column(name = "attempt_cycle")
+    private Integer attemptCycle;
+
     @Enumerated(EnumType.STRING)
     @Column(nullable = false)
     @Builder.Default

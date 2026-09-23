@@ -13,7 +13,6 @@ import com.miniprojects.learnandassessportal.model.Quiz;
 import com.miniprojects.learnandassessportal.model.QuizAttempt;
 import com.miniprojects.learnandassessportal.model.QuizAttemptQuestion;
 import com.miniprojects.learnandassessportal.model.Question;
-import com.miniprojects.learnandassessportal.model.ReattemptRequest;
 import com.miniprojects.learnandassessportal.model.User;
 import com.miniprojects.learnandassessportal.repository.AssessmentAttemptRepository;
 import com.miniprojects.learnandassessportal.repository.AssessmentRepository;
@@ -28,7 +27,6 @@ import com.miniprojects.learnandassessportal.repository.ModuleRepository;
 import com.miniprojects.learnandassessportal.repository.QuizAttemptQuestionRepository;
 import com.miniprojects.learnandassessportal.repository.QuizAttemptRepository;
 import com.miniprojects.learnandassessportal.repository.QuizRepository;
-import com.miniprojects.learnandassessportal.repository.ReattemptRequestRepository;
 import com.miniprojects.learnandassessportal.repository.StudentBookingRepository;
 import com.miniprojects.learnandassessportal.repository.UserRepository;
 import com.miniprojects.learnandassessportal.service.LevelProgressionService;
@@ -69,7 +67,6 @@ public class StudentLevelController {
     private final AssessmentResultRepository assessmentResultRepository;
     private final UserRepository userRepository;
     private final AuthorizationPolicyService authorizationPolicyService;
-    private final ReattemptRequestRepository reattemptRequestRepository;
     private final StudentBookingRepository studentBookingRepository;
     private final QuizService quizService;
     private final QuizAttemptQuestionRepository quizAttemptQuestionRepository;
@@ -484,20 +481,22 @@ public class StudentLevelController {
             result.put("durationMinutes", assessment.getDurationMinutes());
             result.put("scheduledAt", assessment.getScheduledAt());
 
-            // Attempt info
+            // Attempt info — per-cycle model (V062): course_levels.attempt_limit is
+            // the per-cycle cap (NOT a total); the counters are persisted on
+            // level_progress and incremented at booking time by registerAssessmentAttempt.
             long attemptsUsed = assessmentAttemptRepository
                     .countByAssessment_AssessmentIdAndStudent_UserId(assessment.getAssessmentId(), student.getUserId());
+            Integer cycleLimit = progress.getLevel().getAttemptLimit();
+            int cycleUsed = progress.getCurrentCycleAttemptCount() == null ? 0 : progress.getCurrentCycleAttemptCount();
             result.put("attemptsUsed", attemptsUsed);
-            if (progress.getLevel().getAttemptLimit() != null) {
-                result.put("attemptLimit", progress.getLevel().getAttemptLimit());
-                result.put("attemptsRemaining", progress.getLevel().getAttemptLimit() - attemptsUsed);
+            result.put("attemptLimit", cycleLimit);
+            result.put("cycleAttemptLimit", cycleLimit);
+            result.put("attemptCycle", progress.getCurrentAttemptCycle() == null ? 1 : progress.getCurrentAttemptCycle());
+            result.put("cycleAttemptsUsed", cycleUsed);
+            result.put("totalAttemptsUsed", progress.getTotalAttemptCount() == null ? 0 : progress.getTotalAttemptCount());
+            if (cycleLimit != null) {
+                result.put("attemptsRemaining", Math.max(0L, (long) cycleLimit - cycleUsed));
             }
-
-            // Check for pending reattempt request
-            boolean hasPendingRequest = reattemptRequestRepository
-                    .existsByStudent_UserIdAndLevel_LevelIdAndStatus(student.getUserId(), levelId, ReattemptRequest.RequestStatus.PENDING);
-            result.put("hasPendingReattemptRequest", hasPendingRequest);
-            result.put("requiresApproval", progress.getLevel().getRequiresApproval());
 
             // Include existing booking info if assessment is booked.
             // Search the student's active booking across all of this level's assessments
@@ -527,54 +526,6 @@ public class StudentLevelController {
         }
 
         return ResponseEntity.ok(result);
-    }
-
-    // ─── Reattempt Requests ──────────────────────────────────────────
-
-    /**
-     * POST /api/student/levels/{levelId}/reattempt-request
-     * Submit a reattempt request for a failed assessment.
-     */
-    @PostMapping("/levels/{levelId}/reattempt-request")
-    public ResponseEntity<Map<String, Object>> submitReattemptRequest(
-            @PathVariable Long levelId,
-            @RequestBody Map<String, String> body,
-            @AuthenticationPrincipal UserDetails userDetails) {
-        User student = resolveStudent(userDetails);
-        // CRITICAL: Validate eligibility before allowing reattempt request
-        levelProgressionService.assertLevelContentAccessible(student.getUserId(), levelId);
-        String reason = body.get("reason");
-        if (reason == null || reason.isBlank()) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Reason is required");
-        }
-
-        ReattemptRequest request = levelProgressionService.createReattemptRequest(student.getUserId(), levelId, reason);
-
-        Map<String, Object> result = new LinkedHashMap<>();
-        result.put("requestId", request.getRequestId());
-        result.put("status", request.getStatus().name());
-        result.put("message", "Reattempt request submitted. Awaiting instructor approval.");
-        return ResponseEntity.status(HttpStatus.CREATED).body(result);
-    }
-
-    /**
-     * GET /api/student/my-reattempt-requests
-     * Get student's reattempt request history.
-     */
-    @GetMapping("/my-reattempt-requests")
-    public ResponseEntity<List<ReattemptRequest>> getMyReattemptRequests(
-            @RequestParam(required = false) Integer courseId,
-            @AuthenticationPrincipal UserDetails userDetails) {
-        User student = resolveStudent(userDetails);
-        List<ReattemptRequest> requests;
-        if (courseId != null) {
-            requests = reattemptRequestRepository.findByStudent_UserIdAndCourse_CourseIdOrderByCreatedAtDesc(student.getUserId(), courseId);
-        } else {
-            requests = courseEnrollmentRepository.findByStudent_UserId(student.getUserId()).stream()
-                    .flatMap(e -> reattemptRequestRepository.findByStudent_UserIdAndCourse_CourseIdOrderByCreatedAtDesc(student.getUserId(), e.getCourse().getCourseId()).stream())
-                    .collect(Collectors.toList());
-        }
-        return ResponseEntity.ok(requests);
     }
 
     // ─── Helpers ─────────────────────────────────────────────────────

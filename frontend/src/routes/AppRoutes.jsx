@@ -27,7 +27,6 @@ const EditCoursePage = lazy(() => import('../pages/Instructor/EditCoursePage'));
 const StudentQuizPage = lazy(() => import('../pages/Student/StudentQuizPage'));
 const PracticePage = lazy(() => import('../pages/Student/PracticePage'));
 const PracticeProblemsPage = lazy(() => import('../pages/Instructor/PracticeProblemsPage'));
-const StudentReviewPage = lazy(() => import('../pages/Student/StudentReviewPage'));
 
 // Assessment pages - Student
 const AssessmentGuidelinesPage = lazy(() => import('../pages/Student/AssessmentGuidelinesPage'));
@@ -49,9 +48,11 @@ const ReviewSubmissionsPage = lazy(() => import('../pages/Instructor/ReviewSubmi
 // Proctoring pages
 const ProctoringSetupPage = lazy(() => import('../pages/Student/ProctoringSetupPage'));
 const InstructorMonitorDashboard = lazy(() => import('../pages/Instructor/InstructorMonitorDashboard'));
+const LiveMonitoringHub = lazy(() => import('../pages/Instructor/LiveMonitoringHub'));
 const AssessmentAttendancesPage = lazy(() => import('../pages/Instructor/monitoring/AssessmentAttendancesPage'));
 const ReattemptOverridePage = lazy(() => import('../pages/Instructor/monitoring/ReattemptOverridePage'));
 const ViolationLogsPage = lazy(() => import('../pages/Instructor/monitoring/ViolationLogsPage'));
+const StudentsReportPage = lazy(() => import('../pages/Instructor/monitoring/StudentsReportPage'));
 
 // Admin pages
 const AdminLayout = lazy(() => import('../features/admin/AdminLayout'));
@@ -63,7 +64,7 @@ const AdminLevelDetailPage = lazy(() => import('../pages/Admin/AdminLevelDetailP
 const AdminLevelLearningPage = lazy(() => import('../pages/Admin/AdminLevelLearningPage'));
 const AdminLevelQuizPage = lazy(() => import('../pages/Admin/AdminLevelQuizPage'));
 const AdminLevelAssessmentPage = lazy(() => import('../pages/Admin/AdminLevelAssessmentPage'));
-const EnrollmentManagementPage = lazy(() => import('../pages/Admin/EnrollmentManagementPage'));
+const StudentManagementPage = lazy(() => import('../pages/Admin/StudentManagementPage'));
 const SystemSettingsPage = lazy(() => import('../pages/Admin/SystemSettingsPage'));
 const AssessmentCategoriesPage = lazy(() => import('../pages/Admin/AssessmentCategoriesPage'));
 const AdminVenuesPage = lazy(() => import('../pages/Admin/AdminVenuesPage'));
@@ -109,7 +110,11 @@ export default function AppRoutes() {
             <Route path="assessment-categories" element={<AssessmentCategoriesPage />} />
             <Route path="booking-slots" element={<AdminBookingSlotsPage />} />
             <Route path="venues" element={<AdminVenuesPage />} />
-            <Route path="enrollments" element={<EnrollmentManagementPage />} />
+            <Route path="student-management" element={<StudentManagementPage />} />
+            <Route path="student-management/:studentId" element={<StudentManagementPage />} />
+            <Route path="student-management/:studentId/courses/:courseId" element={<StudentManagementPage />} />
+            {/* Legacy route redirect */}
+            <Route path="enrollments" element={<Navigate to="/admin/student-management" replace />} />
             <Route path="settings" element={<SystemSettingsPage />} />
             <Route path="profile" element={<ProfilePage />} />
             {/* Legacy route redirect */}
@@ -124,7 +129,6 @@ export default function AppRoutes() {
             <Route path="dashboard" element={<Navigate to="/student/courses" replace />} />
             <Route path="courses" element={<CourseListPage />} />
             <Route path="my-courses" element={<StudentMyCoursesPage />} />
-            <Route path="review" element={<StudentReviewPage />} />
             <Route path="assessment/:assessmentId/result" element={<AssessmentResultPage />} />
             <Route path="profile" element={<ProfilePage />} />
             {/* Course & level routes — inside layout for sidebar */}
@@ -175,10 +179,12 @@ export default function AppRoutes() {
             <Route path="assessments/:assessmentId/results" element={<AssessmentResultsPage />} />
             <Route path="assessments/:assessmentId/report/:userId" element={<AssessmentReportPage />} />
             <Route path="assessments/reviews" element={<ReviewSubmissionsPage />} />
-            <Route path="monitoring" element={<InstructorMonitorDashboard />} />
+            <Route path="monitoring" element={<LiveMonitoringHub />} />
+            <Route path="monitoring/streams" element={<InstructorMonitorDashboard />} />
             <Route path="monitoring/attendances" element={<AssessmentAttendancesPage />} />
             <Route path="monitoring/reattempt" element={<ReattemptOverridePage />} />
             <Route path="monitoring/logs" element={<ViolationLogsPage />} />
+            <Route path="monitoring/students" element={<StudentsReportPage />} />
             <Route path="monitoring/:assessmentId" element={<InstructorMonitorDashboard />} />
             <Route path="profile" element={<ProfilePage />} />
           </Route>

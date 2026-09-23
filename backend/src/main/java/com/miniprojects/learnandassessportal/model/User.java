@@ -27,6 +27,7 @@ public class User {
     private String email;
 
     @Column(unique = true)
+    @JsonIgnore
     private String authId;
 
     // Per-user single-session epoch. Persisted so single-session enforcement is
@@ -55,9 +56,11 @@ public class User {
     private LocalDateTime createdAt = LocalDateTime.now();
 
     @Column
+    @JsonIgnore
     private String phone;
 
     @Column(length = 500)
+    @JsonIgnore
     private String bio;
 
     @Column
@@ -67,23 +70,29 @@ public class User {
     private String avatarUrl;
 
     @Column
+    @JsonIgnore
     private String rollNumber;
 
     @Column
+    @JsonIgnore
     private String employeeId;
 
     @Column
+    @JsonIgnore
     private String program;
 
     // Quoted: `year` is a reserved word in H2 (and a keyword in MySQL); the
     // backtick keeps the H2 test context (create-drop) and MySQL validate happy.
     @Column(name = "`year`")
+    @JsonIgnore
     private String year;
 
     @Column
+    @JsonIgnore
     private String semester;
 
     @Column
+    @JsonIgnore
     private String designation;
 
     @Column(nullable = false)

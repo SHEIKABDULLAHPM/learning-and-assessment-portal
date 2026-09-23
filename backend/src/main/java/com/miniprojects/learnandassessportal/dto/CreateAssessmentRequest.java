@@ -35,8 +35,6 @@ public class CreateAssessmentRequest {
     private Integer partialCredit;
     private Integer attemptLimit;
     private String resultVisibility;
-    private Boolean showProctoringInfo;
-    private Boolean showDetailedResult;
     private List<AssessmentQuestionRequest> questions;
     private ProctoringPolicyRequest proctoringPolicy;
 }

@@ -1,20 +1,23 @@
-import { useState } from 'react';
+import { useState, useMemo } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   Calendar, Clock, Users, Plus, Pencil, Trash2, ChevronDown, ChevronRight,
   MapPin, BookOpen, GraduationCap, Filter, RefreshCw, AlertCircle, CheckCircle2,
-  BarChart3, Zap,
+  BarChart3, Zap, X, Layers,
 } from 'lucide-react';
 import {
   getAdminBookingSlots, createBookingSlot, updateBookingSlot, deleteBookingSlot,
   bulkGenerateBookingSlots, getBookingSlotStats, getAdminCourses,
+  getAllocations, getCourseLevels,
 } from '../../features/admin/adminService';
+import { getAllAssessments } from '../../features/assessment/assessmentService';
 import PageHeader from '../../components/common/PageHeader';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
 import EmptyState from '../../components/ui/EmptyState';
 import Button from '../../components/ui/Button';
 import Modal from '../../components/ui/Modal';
 import Badge from '../../components/ui/Badge';
+import ConfirmDialog from '../../components/common/ConfirmDialog';
 import { toast } from 'react-hot-toast';
 import { formatISTDateTime } from '../../lib/utils';
 
@@ -171,6 +174,93 @@ function SlotCard({ slot, onEdit, onDelete }) {
   );
 }
 
+// ─── Eligibility Row Picker (Course → Level → Assessment cascade) ───
+function EligibilityRowPicker({ value, onRemove, courses, onChange }) {
+  const val = value || { courseId: '', levelId: '', assessmentId: '' };
+  const courseId = val.courseId ? Number(val.courseId) : null;
+
+  const { data: levelsRaw = [] } = useQuery({
+    queryKey: ['admin-course-levels', courseId],
+    queryFn: () => getCourseLevels(courseId),
+    enabled: !!courseId,
+  });
+  const { data: allAssessmentsRaw = [] } = useQuery({
+    queryKey: ['admin-all-assessments'],
+    queryFn: getAllAssessments,
+    enabled: !!courseId,
+  });
+
+  const levels = Array.isArray(levelsRaw) ? levelsRaw : [];
+  const allAssessments = Array.isArray(allAssessmentsRaw) ? allAssessmentsRaw : [];
+
+  const cascadeAssessments = useMemo(() => {
+    if (!courseId || !val.levelId) return [];
+    const seen = new Set();
+    const out = [];
+    for (const a of allAssessments) {
+      if (seen.has(a.assessmentId)) continue;
+      if (Number(a?.course?.courseId) === courseId && Number(a?.level?.levelId) === Number(val.levelId)) {
+        seen.add(a.assessmentId);
+        out.push(a);
+      }
+    }
+    return out;
+  }, [allAssessments, courseId, val.levelId]);
+
+  return (
+    <div className="border border-gray-200 rounded-lg p-3 bg-gray-50/60 space-y-2">
+      <div className="grid grid-cols-1 sm:grid-cols-4 gap-2 items-end">
+        <div className="sm:col-span-3">
+          <label className="block text-xs font-medium text-gray-600 mb-1">Course (optional)</label>
+          <select
+            value={val.courseId}
+            onChange={(e) => onChange({ courseId: e.target.value, levelId: '', assessmentId: '' })}
+            className="w-full rounded-lg border border-gray-300 bg-white py-2 px-3 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
+          >
+            <option value="">All courses</option>
+            {courses.map((c) => (
+              <option key={c.courseId} value={c.courseId}>{c.title}</option>
+            ))}
+          </select>
+        </div>
+        <div>
+          <label className="block text-xs font-medium text-gray-600 mb-1">Level (optional)</label>
+          <select
+            value={val.levelId}
+            disabled={!courseId}
+            onChange={(e) => onChange({ ...val, levelId: e.target.value, assessmentId: '' })}
+            className="w-full rounded-lg border border-gray-300 bg-white py-2 px-3 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/30 disabled:bg-gray-100 disabled:text-gray-400"
+          >
+            <option value="">All levels</option>
+            {levels.map((l) => (
+              <option key={l.levelId} value={l.levelId}>Level {l.levelNumber} — {l.title}</option>
+            ))}
+          </select>
+        </div>
+        <div>
+          <label className="block text-xs font-medium text-gray-600 mb-1">Assessment (optional)</label>
+          <select
+            value={val.assessmentId}
+            disabled={!val.levelId}
+            onChange={(e) => onChange({ ...val, assessmentId: e.target.value })}
+            className="w-full rounded-lg border border-gray-300 bg-white py-2 px-3 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/30 disabled:bg-gray-100 disabled:text-gray-400"
+          >
+            <option value="">All assessments</option>
+            {cascadeAssessments.map((a) => (
+              <option key={a.assessmentId} value={a.assessmentId}>{a.title}</option>
+            ))}
+          </select>
+        </div>
+      </div>
+      <div className="flex justify-end">
+        <button type="button" onClick={onRemove} className="inline-flex items-center gap-1 text-xs text-red-600 hover:text-red-700">
+          <X className="h-3 w-3" /> Remove
+        </button>
+      </div>
+    </div>
+  );
+}
+
 // ─── Main Page ────────────────────────────────────────────────
 export default function AdminBookingSlotsPage() {
   const queryClient = useQueryClient();
@@ -189,10 +279,15 @@ export default function AdminBookingSlotsPage() {
     maxCapacity: 100,
     opensAt: '',
     closesAt: '',
+    allocationIds: [],
+    eligibilities: [],
   });
 
   // Bulk generate modal
   const [bulkModal, setBulkModal] = useState(false);
+  const [bulkSelectedDates, setBulkSelectedDates] = useState([]);
+  const [bulkDateInput, setBulkDateInput] = useState('');
+  const [confirmDeleteSlot, setConfirmDeleteSlot] = useState(null);
 
   // ─── Queries ────────────────────────────────────────────────
   const { data: slots = [], isLoading } = useQuery({
@@ -209,6 +304,13 @@ export default function AdminBookingSlotsPage() {
   });
   const courses = Array.isArray(coursesRaw) ? coursesRaw : [];
 
+  const { data: allocationsRaw } = useQuery({
+    queryKey: ['admin-allocations'],
+    queryFn: () => getAllocations(),
+  });
+  const allAllocations = Array.isArray(allocationsRaw) ? allocationsRaw : [];
+  const enabledAllocations = allAllocations.filter((a) => a.enabled !== false);
+
   const { data: stats } = useQuery({
     queryKey: ['admin-booking-stats-v2'],
     queryFn: getBookingSlotStats,
@@ -222,19 +324,27 @@ export default function AdminBookingSlotsPage() {
     queryClient.invalidateQueries({ queryKey: ['bookable-slots-v2'] });
   };
 
+  const cleanSlotPayload = (form) => {
+    const payload = { ...form };
+    if (!payload.eligibilities || payload.eligibilities.length === 0) {
+      delete payload.eligibilities;
+    }
+    return payload;
+  };
+
   const createSlotMutation = useMutation({
-    mutationFn: (data) => createBookingSlot(data),
+    mutationFn: (data) => createBookingSlot(cleanSlotPayload(data)),
     onSuccess: () => {
       toast.success('Booking slot created');
       setCreateModal(false);
-      setSlotForm({ startDateTime: '', durationMinutes: 60, maxCapacity: 100, opensAt: '', closesAt: '' });
+      setSlotForm({ startDateTime: '', durationMinutes: 60, maxCapacity: 100, opensAt: '', closesAt: '', allocationIds: [], eligibilities: [] });
       invalidateSlots();
     },
     onError: (err) => toast.error(err.response?.data?.message || 'Failed to create slot'),
   });
 
   const updateSlotMutation = useMutation({
-    mutationFn: ({ id, data }) => updateBookingSlot(id, data),
+    mutationFn: ({ id, data }) => updateBookingSlot(id, cleanSlotPayload(data)),
     onSuccess: () => {
       toast.success('Booking slot updated');
       setEditModal(false);
@@ -254,10 +364,12 @@ export default function AdminBookingSlotsPage() {
   });
 
   const bulkGenerateMutation = useMutation({
-    mutationFn: () => bulkGenerateBookingSlots(null),
+    mutationFn: (selectedDates) => bulkGenerateBookingSlots(null, selectedDates.length > 0 ? selectedDates : null),
     onSuccess: (result) => {
       toast.success(`Generated ${result.totalGenerated || 0} booking slots`);
       setBulkModal(false);
+      setBulkSelectedDates([]);
+      setBulkDateInput('');
       invalidateSlots();
     },
     onError: (err) => toast.error(err.response?.data?.message || 'Failed to generate slots'),
@@ -265,7 +377,7 @@ export default function AdminBookingSlotsPage() {
 
   // ─── Handlers ───────────────────────────────────────────────
   const openCreateModal = () => {
-    setSlotForm({ startDateTime: '', durationMinutes: 60, maxCapacity: 100, opensAt: '', closesAt: '' });
+    setSlotForm({ startDateTime: '', durationMinutes: 60, maxCapacity: 100, opensAt: '', closesAt: '', allocationIds: [], eligibilities: [] });
     setCreateModal(true);
   };
 
@@ -277,15 +389,17 @@ export default function AdminBookingSlotsPage() {
       maxCapacity: slot.maxCapacity || 100,
       opensAt: slot.opensAt ? slot.opensAt.slice(0, 16) : '',
       closesAt: slot.closesAt ? slot.closesAt.slice(0, 16) : '',
+      allocationIds: (slot.venueAllocations || []).map((a) => a.allocationId),
+      eligibilities: (slot.eligibilities || []).map((e) => ({
+        courseId: e.courseId != null ? String(e.courseId) : '',
+        levelId: e.levelId != null ? String(e.levelId) : '',
+        assessmentId: e.assessmentId != null ? String(e.assessmentId) : '',
+      })),
     });
     setEditModal(true);
   };
 
-  const handleDelete = (slotId) => {
-    if (confirm('Delete this booking slot? This cannot be undone.')) {
-      deleteSlotMutation.mutate(slotId);
-    }
-  };
+  const handleDelete = (slotId) => setConfirmDeleteSlot(slotId);
 
   if (isLoading) return <LoadingSpinner message="Loading booking slots..." className="h-64" />;
 
@@ -426,6 +540,77 @@ export default function AdminBookingSlotsPage() {
               onChange={(e) => setSlotForm({ ...slotForm, maxCapacity: Number(e.target.value) })}
               className="w-full rounded-lg border border-gray-300 bg-white py-2 px-3 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
             />
+            <p className="text-xs text-gray-500 mt-1">
+              This is the booking limit for this time window. Venue allocation capacity remains a separate internal pool.
+            </p>
+          </div>
+
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-1">
+              <Layers className="h-3.5 w-3.5 inline mr-1" /> Venue Allocations (capacity pools)
+            </label>
+            {enabledAllocations.length > 0 ? (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-48 overflow-y-auto rounded-lg border border-gray-200 p-2">
+                {enabledAllocations.map((a) => {
+                  const checked = (slotForm.allocationIds || []).includes(a.allocationId);
+                  return (
+                    <label key={a.allocationId} className={`flex items-start gap-2 rounded-lg border px-2.5 py-2 cursor-pointer text-sm ${checked ? 'border-indigo-300 bg-indigo-50' : 'border-gray-200 bg-white hover:border-gray-300'}`}>
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={(e) => {
+                          const cur = slotForm.allocationIds || [];
+                          const next = e.target.checked ? [...cur, a.allocationId] : cur.filter((id) => id !== a.allocationId);
+                          setSlotForm({ ...slotForm, allocationIds: next });
+                        }}
+                        className="mt-0.5"
+                      />
+                      <span>
+                        <span className="flex items-center gap-1 font-medium text-gray-800">
+                          <MapPin className="h-3 w-3 text-gray-400" /> {a.venue?.name || 'Venue'} — {a.name || 'Allocation'}
+                        </span>
+                        <span className="text-xs text-gray-500">{a.capacity} seats • priority {a.priority}</span>
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
+            ) : (
+              <p className="text-xs text-gray-500">No venue allocations configured.</p>
+            )}
+          </div>
+
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-2">Eligibility (Course / Level / Assessment — optional)</label>
+            {(slotForm.eligibilities || []).map((el, idx) => (
+              <div key={idx} className="mb-2">
+                <EligibilityRowPicker
+                  value={el}
+                  courses={courses}
+                  onChange={(next) => {
+                    const nextList = [...(slotForm.eligibilities || [])];
+                    nextList[idx] = next;
+                    setSlotForm({ ...slotForm, eligibilities: nextList });
+                  }}
+                  onRemove={() => {
+                    const nextList = [...(slotForm.eligibilities || [])];
+                    nextList.splice(idx, 1);
+                    setSlotForm({ ...slotForm, eligibilities: nextList });
+                  }}
+                />
+              </div>
+            ))}
+            <button
+              type="button"
+              onClick={() => setSlotForm({ ...slotForm, eligibilities: [...(slotForm.eligibilities || []), { courseId: '', levelId: '', assessmentId: '' }] })}
+              className="inline-flex items-center gap-1 text-sm text-indigo-600 hover:text-indigo-700 font-medium"
+            >
+              <Plus className="h-3.5 w-3.5" /> Add eligibility
+            </button>
+            <p className="text-xs text-gray-500 mt-1">
+              Leave course empty for all courses, level empty for all levels, and assessment empty for all assessments of the level.
+              If left empty entirely, eligibility is derived from the selected allocations.
+            </p>
           </div>
 
           <div className="grid grid-cols-2 gap-4">
@@ -506,6 +691,77 @@ export default function AdminBookingSlotsPage() {
               onChange={(e) => setSlotForm({ ...slotForm, maxCapacity: Number(e.target.value) })}
               className="w-full rounded-lg border border-gray-300 bg-white py-2 px-3 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
             />
+            <p className="text-xs text-gray-500 mt-1">
+              This is the booking limit for this time window. Venue allocation capacity remains a separate internal pool.
+            </p>
+          </div>
+
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-1">
+              <Layers className="h-3.5 w-3.5 inline mr-1" /> Venue Allocations (capacity pools)
+            </label>
+            {enabledAllocations.length > 0 ? (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-48 overflow-y-auto rounded-lg border border-gray-200 p-2">
+                {enabledAllocations.map((a) => {
+                  const checked = (slotForm.allocationIds || []).includes(a.allocationId);
+                  return (
+                    <label key={a.allocationId} className={`flex items-start gap-2 rounded-lg border px-2.5 py-2 cursor-pointer text-sm ${checked ? 'border-indigo-300 bg-indigo-50' : 'border-gray-200 bg-white hover:border-gray-300'}`}>
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={(e) => {
+                          const cur = slotForm.allocationIds || [];
+                          const next = e.target.checked ? [...cur, a.allocationId] : cur.filter((id) => id !== a.allocationId);
+                          setSlotForm({ ...slotForm, allocationIds: next });
+                        }}
+                        className="mt-0.5"
+                      />
+                      <span>
+                        <span className="flex items-center gap-1 font-medium text-gray-800">
+                          <MapPin className="h-3 w-3 text-gray-400" /> {a.venue?.name || 'Venue'} — {a.name || 'Allocation'}
+                        </span>
+                        <span className="text-xs text-gray-500">{a.capacity} seats • priority {a.priority}</span>
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
+            ) : (
+              <p className="text-xs text-gray-500">No venue allocations configured.</p>
+            )}
+          </div>
+
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-2">Eligibility (Course / Level / Assessment — optional)</label>
+            {(slotForm.eligibilities || []).map((el, idx) => (
+              <div key={idx} className="mb-2">
+                <EligibilityRowPicker
+                  value={el}
+                  courses={courses}
+                  onChange={(next) => {
+                    const nextList = [...(slotForm.eligibilities || [])];
+                    nextList[idx] = next;
+                    setSlotForm({ ...slotForm, eligibilities: nextList });
+                  }}
+                  onRemove={() => {
+                    const nextList = [...(slotForm.eligibilities || [])];
+                    nextList.splice(idx, 1);
+                    setSlotForm({ ...slotForm, eligibilities: nextList });
+                  }}
+                />
+              </div>
+            ))}
+            <button
+              type="button"
+              onClick={() => setSlotForm({ ...slotForm, eligibilities: [...(slotForm.eligibilities || []), { courseId: '', levelId: '', assessmentId: '' }] })}
+              className="inline-flex items-center gap-1 text-sm text-indigo-600 hover:text-indigo-700 font-medium"
+            >
+              <Plus className="h-3.5 w-3.5" /> Add eligibility
+            </button>
+            <p className="text-xs text-gray-500 mt-1">
+              Leave course empty for all courses, level empty for all levels, and assessment empty for all assessments of the level.
+              If left empty entirely, eligibility is derived from the selected allocations.
+            </p>
           </div>
 
           <div className="grid grid-cols-2 gap-4">
@@ -556,33 +812,93 @@ export default function AdminBookingSlotsPage() {
       {/* ─── Bulk Generate Modal ─── */}
       <Modal
         isOpen={bulkModal}
-        onClose={() => setBulkModal(false)}
+        onClose={() => { setBulkModal(false); setBulkSelectedDates([]); setBulkDateInput(''); }}
         title="Bulk Generate Slots"
-        subtitle="Generate booking slots from allocation schedules."
-        size="md"
+        subtitle="Generate booking slots from allocation schedules for selected dates."
+        size="lg"
         icon={Zap}
       >
         <div className="space-y-4">
           <div className="bg-amber-50 border border-amber-200 rounded-lg p-3">
             <p className="text-sm text-amber-800">
               <AlertCircle className="h-4 w-4 inline mr-1" />
-              This will generate booking slots for all active allocation schedules.
+              Add specific dates to generate slots for, or leave the list empty to generate for all scheduled dates.
               Existing slots will not be duplicated.
             </p>
           </div>
 
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-2">Select Booking Date(s)</label>
+            <div className="flex items-start gap-2">
+              <input
+                type="date"
+                value={bulkDateInput}
+                onChange={(e) => setBulkDateInput(e.target.value)}
+                className="w-full rounded-lg border border-gray-300 bg-white py-2 px-3 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
+              />
+              <Button
+                variant="secondary"
+                type="button"
+                disabled={!bulkDateInput || bulkSelectedDates.includes(bulkDateInput)}
+                onClick={() => {
+                  if (bulkDateInput && !bulkSelectedDates.includes(bulkDateInput)) {
+                    setBulkSelectedDates([...bulkSelectedDates, bulkDateInput].sort());
+                    setBulkDateInput('');
+                  }
+                }}
+              >
+                <Plus className="h-4 w-4" /> Add
+              </Button>
+            </div>
+
+            {bulkSelectedDates.length > 0 && (
+              <div className="flex flex-wrap gap-1 mt-2">
+                {bulkSelectedDates.map((d) => (
+                  <span key={d} className="inline-flex items-center gap-1 px-2 py-1 bg-indigo-50 text-indigo-700 rounded-full text-xs">
+                    <Calendar className="h-3 w-3" />
+                    {new Date(d + 'T00:00:00').toLocaleDateString('en-GB', { day: '2-digit', month: '2-digit', year: 'numeric' })}
+                    <button
+                      type="button"
+                      onClick={() => setBulkSelectedDates(bulkSelectedDates.filter((x) => x !== d))}
+                      className="text-indigo-400 hover:text-indigo-700"
+                      aria-label={`Remove ${d}`}
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  </span>
+                ))}
+              </div>
+            )}
+
+            <p className="text-xs text-gray-500 mt-1">
+              Leave the list empty to generate for all scheduled dates. Existing slots will not be duplicated.
+            </p>
+          </div>
+
           <div className="flex justify-end gap-2">
-            <Button variant="secondary" onClick={() => setBulkModal(false)}>Cancel</Button>
+            <Button variant="secondary" onClick={() => { setBulkModal(false); setBulkSelectedDates([]); setBulkDateInput(''); }}>Cancel</Button>
             <Button
               variant="primary"
               loading={bulkGenerateMutation.isPending}
-              onClick={() => bulkGenerateMutation.mutate()}
+              onClick={() => bulkGenerateMutation.mutate(bulkSelectedDates)}
             >
               <RefreshCw className="h-4 w-4" /> Generate Slots
             </Button>
           </div>
         </div>
       </Modal>
+
+      <ConfirmDialog
+        isOpen={!!confirmDeleteSlot}
+        onClose={() => setConfirmDeleteSlot(null)}
+        title="Delete Booking Slot"
+        message="Delete this booking slot? This cannot be undone."
+        confirmLabel="Delete"
+        onConfirm={() => {
+          if (confirmDeleteSlot) deleteSlotMutation.mutate(confirmDeleteSlot);
+          setConfirmDeleteSlot(null);
+        }}
+      />
     </div>
   );
 }

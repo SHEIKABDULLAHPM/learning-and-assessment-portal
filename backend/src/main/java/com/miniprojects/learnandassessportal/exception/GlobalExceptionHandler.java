@@ -17,6 +17,7 @@ import org.springframework.web.servlet.resource.NoResourceFoundException;
 import org.springframework.web.HttpMediaTypeNotSupportedException;
 import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.security.access.AccessDeniedException;
+import org.springframework.dao.DataIntegrityViolationException;
 
 import java.util.Map;
 import java.util.stream.Collectors;
@@ -35,6 +36,16 @@ public class GlobalExceptionHandler {
     public ResponseEntity<Map<String, String>> handleIllegalArgumentException(IllegalArgumentException ex) {
         log.warn("Bad request: {}", ex.getMessage());
         return errorResponse(HttpStatus.BAD_REQUEST, ex.getMessage());
+    }
+
+    // Client-side data violations (e.g. a course title longer than its varchar
+    // column, an FK/check constraint the caller bypassed) are the caller's fault,
+    // not a server failure — previously these surfaced as 500 "Unexpected server error".
+    @ExceptionHandler(DataIntegrityViolationException.class)
+    public ResponseEntity<Map<String, String>> handleDataIntegrityViolation(DataIntegrityViolationException ex) {
+        log.warn("Data integrity violation: {}", ex.getMessage());
+        return errorResponse(HttpStatus.BAD_REQUEST,
+                "Invalid data — a value is too long or violates a data constraint");
     }
 
     @ExceptionHandler(AccessDeniedException.class)

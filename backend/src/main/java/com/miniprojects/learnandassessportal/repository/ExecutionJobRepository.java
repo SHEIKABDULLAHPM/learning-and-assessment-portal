@@ -2,6 +2,7 @@ package com.miniprojects.learnandassessportal.repository;
 
 import com.miniprojects.learnandassessportal.model.ExecutionJob;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
@@ -63,8 +64,11 @@ public interface ExecutionJobRepository extends JpaRepository<ExecutionJob, Long
     long countQueuedByPool(@Param("pool") ExecutionJob.ExecutionPool pool);
 
     /** FK-safe cleanup: execution_jobs reference submissions/attempts/questions (all NO ACTION),
-     *  so they must be removed before the assessment is deleted. */
-    void deleteByAssessment_AssessmentId(Long assessmentId);
+     *  so they must be removed before the assessment is deleted. Bulk delete so Hibernate never
+     *  rewrites associations on rows that reference the soon-to-be-deleted assessment. */
+    @Modifying(flushAutomatically = true)
+    @Query("DELETE FROM ExecutionJob j WHERE j.assessment.id = :assessmentId")
+    void deleteByAssessment_AssessmentId(@Param("assessmentId") Long assessmentId);
 
     /** Remove all execution jobs belonging to any assessment of a course. */
     void deleteByAssessment_Course_CourseId(Integer courseId);

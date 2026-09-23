@@ -1,8 +1,8 @@
 import { useParams, Link } from 'react-router-dom';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { Trophy, Users, Star, BarChart3, Eye, EyeOff, FileText, Download } from 'lucide-react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { Trophy, Users, Star, BarChart3, FileText, Download, Clock, CheckCircle2 } from 'lucide-react';
 import {
-  getAssessmentResults, publishAssessmentResult, getAssessmentResultSettings,
+  getAssessmentResults, getAssessmentResultSettings,
   downloadAssessmentResultsCsv,
 } from '../../features/assessment/assessmentService';
 import api from '../../lib/axios';
@@ -53,18 +53,6 @@ export default function AssessmentResultsPage() {
   const { data: results = [], isLoading } = useQuery({
     queryKey: ['assessment-results', assessmentId],
     queryFn: () => getAssessmentResults(assessmentId),
-  });
-
-  const publishMutation = useMutation({
-    mutationFn: ({ userId, published }) =>
-      publishAssessmentResult(assessmentId, userId, published),
-    onSuccess: () => {
-      toast.success('Result visibility updated');
-      queryClient.invalidateQueries({ queryKey: ['assessment-results', assessmentId] });
-    },
-    onError: (err) => {
-      toast.error(err.response?.data?.message || 'Failed to update result visibility');
-    },
   });
 
   const avgPercentage = results.length > 0
@@ -165,7 +153,7 @@ export default function AssessmentResultsPage() {
                 <th className="px-5 py-3 text-left text-xs font-semibold text-gray-500 uppercase">Percentage</th>
                 <th className="px-5 py-3 text-left text-xs font-semibold text-gray-500 uppercase">Review</th>
                 {isManual && (
-                  <th className="px-5 py-3 text-left text-xs font-semibold text-gray-500 uppercase">Visibility</th>
+                  <th className="px-5 py-3 text-left text-xs font-semibold text-gray-500 uppercase">Status</th>
                 )}
                 <th className="px-5 py-3 text-left text-xs font-semibold text-gray-500 uppercase">Report</th>
               </tr>
@@ -224,31 +212,31 @@ export default function AssessmentResultsPage() {
                     </td>
                     {isManual && (
                       <td className="px-5 py-3">
-                        {r.published ? (
-                          <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-600 bg-emerald-50 border border-emerald-100 rounded-full px-2.5 py-1">
-                            <Eye className="h-3.5 w-3.5" /> Published
-                          </span>
+                        <span className={cn(
+                          'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold border',
+                          r.finalStatus === 'CLEARED'
+                            ? 'text-emerald-600 bg-emerald-50 border-emerald-100'
+                            : r.finalStatus === 'BLOCKED'
+                              ? 'text-white bg-slate-900 border-slate-900'
+                              : r.finalStatus === 'NOT_CLEARED'
+                                ? 'text-red-600 bg-red-50 border-red-100'
+                                : 'text-amber-600 bg-amber-50 border-amber-100'
+                        )}>
+                        {r.finalStatus === 'PENDING' || !r.finalStatus ? (
+                          <Clock className="h-3.5 w-3.5" />
                         ) : (
-                          <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-600 bg-amber-50 border border-amber-100 rounded-full px-2.5 py-1">
-                            <EyeOff className="h-3.5 w-3.5" /> Awaiting Publish
-                          </span>
+                          <CheckCircle2 className="h-3.5 w-3.5" />
                         )}
-                        <button
-                          type="button"
-                          onClick={() =>
-                            publishMutation.mutate({
-                              userId: r.student?.userId,
-                              published: !r.published,
-                            })
-                          }
-                          disabled={publishMutation.isPending || !r.student?.userId}
-                          className={cn(
-                            'ml-2 text-xs font-medium underline-offset-2 hover:underline disabled:opacity-50 disabled:cursor-not-allowed',
-                            r.published ? 'text-gray-400 hover:text-red-600' : 'text-indigo-600 hover:text-indigo-800'
-                          )}
-                        >
-                          {r.published ? 'Unpublish' : 'Publish'}
-                        </button>
+                          {r.finalStatus === 'PENDING' || !r.finalStatus ? 'Pending' : r.finalStatus.replace(/_/g, ' ')}
+                        </span>
+                        {!r.finalStatus || r.finalStatus === 'PENDING' ? (
+                          <Link
+                            to={`/instructor/assessments/${assessmentId}/report/${r.student?.userId}`}
+                            className="ml-2 text-xs font-medium text-indigo-600 hover:text-indigo-800 underline-offset-2 hover:underline"
+                          >
+                            Issue verdict
+                          </Link>
+                        ) : null}
                       </td>
                     )}
                     <td className="px-5 py-3">

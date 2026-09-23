@@ -321,8 +321,8 @@ STUDENT                           SYSTEM
    │   └─ YES → throw 403 "Result not published yet"
    │
    ├─ submissionsForAttempt() → latest per question
-   ├─ Build question details (respects showDetailedResult)
-   ├─ Load proctoring details (if showProctoringInfo)
+   ├─ Build question details (source + per-question score always included)
+   ├─ Load proctoring details (always included)
    ├─ buildResultResponse()
    │   ├─ buildExecutionSummary() — breakdown stats
    │   └─ compute passed/passMarks
@@ -332,7 +332,7 @@ STUDENT                           SYSTEM
    ├─ Pass/fail badge
    ├─ Score ring (finalScore / totalMarks)
    ├─ Execution summary (correct/wrong/not attempted/negative marks)
-   ├─ Per-question details (status, score, code if showDetailedResult)
+   ├─ Per-question details (status, score, code always included)
    ├─ Time extensions history
    ├─ Proctoring duration
    └─ Code review request button (if eligible)
@@ -460,8 +460,6 @@ STUDENT                           SYSTEM                         INSTRUCTOR
 | `partialCredit` | Integer | ≥0 | Fixed marks for PARTIAL Linux outcome |
 | `attemptLimit` | Integer | ≥1 | Maximum allowed attempts |
 | `resultVisibility` | String | IMMEDIATE/MANUAL | When students can see results |
-| `showProctoringInfo` | Boolean | | Show proctoring details on result |
-| `showDetailedResult` | Boolean | | Show source code and per-question scores |
 
 ### Edit Guard: `assertPolicyEditable()`
 
@@ -789,8 +787,7 @@ Result-related audit events:
 ### Result Retrieval Validations
 
 1. **MANUAL visibility + unpublished** → 403 "Result not published yet"
-2. **showDetailedResult = false** → sourceCode and per-question score are null
-3. **showProctoringInfo = false** → proctoring section omitted
+2. **showDetailedResult / showProctoringInfo removed (V061)** — proctoring details and per-question source/score are always included, no masking
 
 ### Code Review Validations
 
@@ -844,7 +841,7 @@ The CSV export loads all results into memory. For large assessments, this could 
 The execution summary builder calls `getAssignedQuestions()` which may trigger question set freezing (first call). This is a side effect inside a read-only result retrieval path. If the attempt has no frozen set yet (legacy data), it will compute and freeze one.
 
 #### 7. `getResult` Loads All Submissions for Every Question
-Even when `showDetailedResult = false`, the method still loads all submissions and builds the detail list — it just nulls out `sourceCode` and `score`. The data is fetched regardless.
+The method loads all submissions and builds the detail list; since V061 (showDetailedResult/showProctoringInfo removed), `sourceCode`, `score`, and proctoring are always returned unfiltered.
 
 ### 🟢 Low Issues
 
@@ -1079,3 +1076,87 @@ The student review page fetches ALL results via `/assessments/my-results` and di
 |------|-----|---------|
 | PENDING | REVIEW_REQUESTED | Student calls `requestCodeReview` |
 | REVIEW_REQUESTED | REVIEWED | Instructor calls `submitInstructorFeedback` |
+
+---
+
+# Cross-Role Result-Flow Verification Report — Instructor & Student Structural Redesign
+
+> **Date:** 2026-09-10 · **Mode:** Live E2E via `/assessment/api` (admin / instructor / non-owner instructor / student cookies) against the seeded catalog (course 1001, levels 11001-11005, assessments 6001-6005) with throwaway fixtures, fully cleaned afterwards.
+> **Verdict: PASS.** One live result-flow bug was found and fixed during verification (re-attempt returned the stale previous result); all other assertions passed as-designed. No architecture gap, role boundary, duplicate logic, or obsolete frontend dependency remains.
+
+## A. Data Model & Schema (assessments/attempts/results/progression)
+
+- `assessment_results` carries `attempt_number`, `final_status` enum (PENDING/CLEARED/NOT_CLEARED/BLOCKED), `verdict_reason`, `review_status`, `published`, `percentage`, `total_score`, `max_score`, `completed_at`, `attempt_id`, `assessment_id`, `student_id`. No `result_visibility`/`passed` column (derived). One row per (student, assessment, attempt) — no duplicates observed after three attempts across two assessments.
+- `assessment_attempts` has a self-FK `parent_attempt_id` and a `result_id` FK; `attempts.result_id` ↔ `results.attempt_id` is a **circular pair** (must NULL the attempt side before deleting a result — handled in cleanup; noted for cascade maintainers).
+- `level_progress` is the single progression row per (student, level); `student_level_status_history` is append-only audit.
+- **Single-writer discipline confirmed** (`StudentProgressionService`): every `progress_status` change funnels through `transitionStatus(...)` (`StudentProgressionService.java:72`) — INSTRUCTOR verdicts are force-audited even on a no-op transition (`NOT_CLEARED→NOT_CLEARED`, line 86-90); ASSESSMENT-to-ASSESSMENT no-ops are not audited (by design). `markBlocked` rejects an ASSESSMENT source (line 149) — raw failures can never auto-block; BLOCKED requires a confirmed decision.
+
+## B. Booking → Attempt Mapping & Attempt Lifecycle
+
+- Booking (`POST /api/student/bookings {slotId, assessmentId}`) creates the booking + the assessment attempt row (status CREATED, attempt_number 1) atomically; duplicate active booking → 409. Slot eligibility requires the three tables (`allocation_eligibilities`, `booking_slot_allocations`, `booking_slot_eligibilities`).
+- On submit (`POST /api/assessments/submit`, body `{assessmentId, questionId, sourceCode, language}`), the attempt moves to SUBMITTED; finish (`POST /api/assessments/{id}/finish`) grades, sets attempt COMPLETED + writes the result, and completes the booking (gate closed → no duplicate result from an active window). Verified: attempt 10 → result 8, booking 6 → COMPLETED.
+- Re-attempt after NOT_CLEARED reopens the level to ELIGIBLE / level IN_PROGRESS (assessment_status) and a fresh booking creates attempt_number 2 + a distinct attempt id (verified on both MANUAL and IMMEDIATE paths).
+
+## C. Result Visibility & Gate Semantics (IMMEDIATE vs MANUAL)
+
+- **IMMEDIATE** (default seed for assessments 6001-6020, pass_marks 100): finish derives the verdict from the score → `final_status` CLEARED/NOT_CLEARED immediately, `published=true`, `getResult` 200. Verified fail→NOT_CLEARED, re-attempt→second NOT_CLEARED result (attempt 2), level auto-reopened ELIGIBLE.
+- **MANUAL** (set via `PUT /api/assessments/{id}/result-settings {passMarks, resultVisibility}`): finish → `final_status=PENDING`, `published=false`; `GET /result` → **403** "Your result has not been published yet."; `GET /result-status` → 200 (hasResult, finalStatus PENDING). After verdict → `published=true` → `getResult` 200 with marks and question details.
+- One-shot verdict: `POST /api/assessments/{assessmentId}/results/{resultId}/verdict {decision, reason}` — second verdict on a decided result → **409** (decision + reason persisted; CLEARED/NOT_CLEARED/BLOCKED all verified).
+
+## D. Verdict Outcomes → Progression + Level Locking (verified live)
+
+| Verdict | Result final_status | level_progress after | Next level | Student level access |
+|---|---|---|---|---|
+| CLEARED (6003) | CLEARED, published | assessment_status PASSED, level_status COMPLETED, overall COMPLETED, progress CLEARED, completed_at set | 11004 AVAILABLE (unlocked) | OK |
+| NOT_CLEARED (6002 interim) | NOT_CLEARED, published | assessment_status ELIGIBLE (reopened), level_status IN_PROGRESS, progress NOT_CLEARED | stays locked | re-booking allowed → new attempt |
+| BLOCKED (6002 final) | BLOCKED, published | progress_status BLOCKED (assessment still SUBMITTED) | **not** unlocked | `GET /student/levels/11002/assessment` → **403** "This level is blocked by a confirmed decision." |
+| PENDING (MANUAL, pre-verdict) | PENDING, unpublished | assessment_status SUBMITTED, level_status IN_PROGRESS | locked | re-booking blocked (gate closed) |
+
+- Audit trail: history rows for ASSESSMENT (11001 PASSED, changed_by NULL) and INSTRUCTOR decisions (NOT_CLEARED→CLEARED reason, NOT_CLEARED→NOT_CLEARED forced, NOT_CLEARED→BLOCKED reason) — all with correct `change_source`/`changed_by` (instructor id 2).
+- `getStudentReport` exposes `result.finalStatus`, `verdictReason`, `resultVisibility:"MANUAL"` to the owner instructor/admin.
+
+## E. Cross-Role Authorization Matrix (verified live)
+
+| Caller | verdict | result-settings | report | publish | result-status (own) | get-result (own) |
+|---|---|---|---|---|---|---|
+| Student | 403 | 403 | 403 | 403 | 200 | 200 (published) / 403 (unpublished MANUAL) |
+| Owner instructor | 200 (one-shot → 409) | 200 | 200 | — | — | — |
+| Non-owner instructor (`instructor2`, id 10) | **403** "You do not own this assessment" | **403** | **403** | — | — | — |
+| Admin | 200 (bypass) | 200 | 200 | 200 | — | — |
+
+- SecurityConfig + `@PreAuthorize(INSTRUCTOR/ADMIN)` + `assertAssessmentOwner` all enforced; no student reachable surface was found on any instructor endpoint.
+
+## F. Bugs Found & Fixed (this verification)
+
+### F1 — Re-attempt returned the stale previous result (`AssessmentService.finishAssessment`, ~2916)
+- **Observed:** After a genuine re-attempt (NOT_CLEARED → rebook → attempt 2 → re-submit), `POST /{id}/finish` returned the OLD result (attempt-1 NOT_CLEARED) instead of grading attempt 2, on BOTH the MANUAL and IMMEDIATE re-attempt paths.
+- **Root cause:** The already-finished guard `existingResult != null && !activeBookings.isEmpty()` tripped for a legitimately re-booked re-attempt (prior result exists + a new active booking exists), short-circuiting the finish and replaying the historical result. This broke the entire MANUAL reattempt flow (and the IMMEDIATE auto-eligible reattempt).
+- **Fix:** The guard now keys on the **current attempt id**: `alreadyFinished = existingResult != null && pendingAttempt != null && existingResult.getAttempt() != null && existingResult.getAttempt().getAttemptId().equals(pendingAttempt.getAttemptId())` — a new booking/attempt is never mistaken for the already-graded attempt; double-finish of the SAME attempt still short-circuits.
+- **Verified post-fix:** MANUAL re-attempt finish → new result (attempt 2, PENDING); IMMEDIATE re-attempt finish → new result (attempt 2, NOT_CLEARED). Backend tests **44/44 BUILD SUCCESS**; frontend `corepack pnpm build` EXIT 0. A raw client POSTing `/finish` after completion was verified to never fabricate a duplicate row via the DB uniqueness backstop + COMPLETED-attempt semantics.
+- **Minor (pre-existing, out of scope, noted not introduced):** `attemptLimit` counts result rows; cleaning the circular attempt↔result FK requires NULLing the attempt side first (relevant to any future cascade code).
+
+## Fixture hygiene
+Throwaway student (`e2e.verify@bitsathy.ac.in`, id 9) + instructor2 (id 10), questions 2-5, test cases, attempts, results, bookings, eligibilities, level_progress, status-history, enrollment, booking slot 3, and refresh tokens all removed. Residual counts across all fixture tables = 0; assessments 6001-6020 all restored to `result_visibility=IMMEDIATE`; live catalog intact (users: admin 1, instructor 2).
+
+**Retrospective note:** the ~30-minute subsequence explored two "suspected" failure modes that on inspection were correctly-rejected by the one-shot verdict guard (attempt-1 result change attempt → 409) and the MANUAL gate (get-result → 403 until published) — i.e., no additional defects beyond F1.
+
+---
+
+## G. V062 Per-Cycle Reattempt + Override Redesign — Live E2E (feature/levellearningassessment, uncommitted)
+
+- **Scope verified live (7 scenarios, throwaway student `e2e.cycle@bitsathy.ac.in` id 11, course 1001 / level 11001 / assessment 6001, booking slot 4, allocation 1, venue 1 — all cleaned to 0 residue afterward).** Migration `V062__reattempt_redesign.sql` applied to `lap-mysql` **before** backend restart (`docker exec -i env MYSQL_PWD=rootpass123 mysql -uroot learning_and_assessment_portal < sql/migrations/V062...` — note plain `docker exec` WITHOUT `-i` silently ignores stdin redirection, exit 0, runs nothing). Applied: `reattempt_requests` table dropped, `course_levels.requires_approval` dropped, `level_progress.current_attempt_cycle / current_cycle_attempt_count / total_attempt_count` added, `assessment_attempts.attempt_cycle` added (all verified in information_schema). Redeployed `docker compose up -d --build backend frontend` — both containers healthy, backend `Started LearnandassessportalApplication in 8.692 seconds`.
+- **Scenario 1 — Booking consumes a cycle seat:** instructor `PUT /instructor/levels/11001 {attemptLimit:2}` → 200; student self-enroll `POST /courses/1001/enroll` → 201 (initializes `level_progress`; then set prereq state directly `UPDATE level_progress SET learning_status='COMPLETED', quiz_status='PASSED', assessment_status='ELIGIBLE'`). `GET /student/levels/11001/assessment` → `assessmentStatus=ELIGIBLE`, cycle fields `attemptCycle:1, cycleAttemptLimit:2, cycleAttemptsUsed:0, totalAttemptsUsed:0, attemptsRemaining:2`, `requiresApproval` key ABSENT. `POST /student/bookings {slotId:4, assessmentId:6001}` → 201; DB: `assessment_attempts` row (`attempt_cycle=1, attempt_number=1`), `level_progress` `current_cycle_attempt_count=1, total_attempt_count=1`, assessment BOOKED.
+- **Scenario 2 — Fail below cap → auto-reopen (no approval):** `PUT /assessments/6001/result-settings {resultVisibility:"MANUAL"}` → 200. Inserted result row (NOT NULL columns `percentage/max_score/total_score/code_review_eligible` required) attached to attempt via `attempt_id`; `POST /assessments/6001/results/{id}/verdict {decision:"NOT_CLEARED", reason:"... "}` → 200. Result finalStatus NOT_CLEARED + published, verdict_reason persisted; level → `assessment_status=ELIGIBLE` (auto re-book, **no** instructor-approval step), `cycleAttemptsUsed=1, attemptsRemaining=1`.
+- **Scenario 3 — Fail at cap → full cycle reset:** marked booking COMPLETED in DB, re-booked (booking 2) → attempt 2 (`attempt_cycle=1`), counters `2/2`, BOOKED. Inserted result 2 + verdict NOT_CLEARED → 200 → `resetLevelForRedo`: `current_attempt_cycle=2, current_cycle_attempt_count=0, total_attempt_count=2`; `learning_status=NOT_STARTED, quiz_status=LOCKED, assessment_status=LOCKED, level_status=IN_PROGRESS, overall_status=IN_PROGRESS, completed_at=NULL`; `student_level_status_history` gets INSTRUCTOR (verdict) + SYSTEM (reset) rows; ALL attempts/results/submissions/proctoring preserved (counts unchanged).
+- **Scenario 4 — Gate after reset:** third booking try → **403** "You are not eligible to book this assessment. Complete the required prerequisites first." (assessment LOCKED). Legacy `POST /student/levels/11001/reattempt-request` → **404** (table + endpoint removed). Post-reset `GET /student/levels/11001/dashboard` → `levelStatus=IN_PROGRESS, learningStatus=NOT_STARTED, quizStatus=LOCKED, assessmentStatus=LOCKED, overallStatus=IN_PROGRESS, nextAction=CONTINUE_LEARNING, attemptCycle:2, cycleAttemptLimit:2, cycleAttemptsUsed:0, assessmentAttemptsUsed:2, assessmentAttemptsRemaining:2`.
+- **Scenario 5 — Override single RESUME (window-gated, one-shot):** inserted `proctoring_sessions` row (`e2e-override-sess-001`, rejected/TERMINATED with null reason → rejoin-blocked via `isRejoinBlockedTermination`). `POST /proctoring/sessions/{sessionId}/override`:
+  - `{}` (no reason) → **400** "reason is required for override actions";
+  - reason, no active booking → **400** "The resume window for this booking has closed. Use the per-cycle reattempt flow to book a fresh attempt.";
+  - inserted active `student_bookings` row → **200** `{action:"RESUME", status:"INSTRUCTOR_REJOIN_ALLOWED", rejoinAllowed:true, blocked:false, resumedSessions:1, reviewedBy, reason}`; DB: session `rejection_reason=INSTRUCTOR_REJOIN_ALLOWED`, `proctoring_violations` INSTRUCTOR_RESUME (LOW, encrypted details);
+  - second override after block cleared → **400** "Session is not overridable: it is not a blocked/rejected session. A fresh attempt goes through the automatic per-cycle reattempt flow.";
+  - Student role on the endpoint → **403**. No attempt/session/booking created, no counters bumped, learning/quiz/result untouched.
+- **Scenario 6 — Verdict is binary:** `{decision:"BLOCKED"}` → **400** "BLOCKED is not a valid correction verdict. Use CLEARED or NOT_CLEARED (blocking is Admin-only)." — `ProgressStatus.BLOCKED` write is now Admin-only (`PATCH .../levels/{levelId}/status`).
+- **Scenario 7 — Payload surface:** level-assessment payload carries cycle keys (no `requiresApproval`); `course_levels.requires_approval` and `reattempt_requests` absent from DB (0 columns / 0 rows in information_schema).
+- **Fixture hygiene (0 residue):** delete order = proctoring_violations → proctoring_sessions → `NULL assessment_attempts.result_id` → assessment_results → assessment_attempts (ORDER BY attempt_id DESC — self-FK `parent_attempt_id`) → student_bookings → booking_slot_allocations / booking_slot_eligibilities / booking_slots → student_level_status_history → level_progress → course_enrollments → refresh_tokens → users. Restored `assessments 6001 result_visibility='IMMEDIATE'` and `course_levels 11001 attempt_limit=NULL`. Residual checks across all fixture tables = 0.
+- **Gotchas documented for future E2E:** `docker exec` needs `-i` for stdin; `users` NOT NULL bit flags `email_notifications/assessment_reminders/course_updates`; `bcrypt(Testpass1)=$2b$10$xQHuQuQkvOAt6977j.4MDuRWkETVO5/l4m9dmBnE.y5/YECHgFVYK`; `GET /student/levels/{levelId}/dashboard` (the bare `/{levelId}` GET 404s); override endpoint is under `/proctoring/sessions/...` NOT `/assessments/...`.
+- **Docs:** full design now in `reattempt.md` (rewritten for V062); legacy 3-action/2-person/reattempt-request surfaces fully removed (code + DB + API).

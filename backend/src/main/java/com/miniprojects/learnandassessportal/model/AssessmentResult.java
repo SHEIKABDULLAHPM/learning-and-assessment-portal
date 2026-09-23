@@ -71,6 +71,26 @@ public class AssessmentResult {
     @Builder.Default
     private Boolean published = true;
 
+    /**
+     * Correction-workflow final status of the result. IMMEDIATE (automatic
+     * correction) assessments set this at finish from the score; MANUAL (manual
+     * correction) assessments stay PENDING until the instructor issues a
+     * CLEARED / NOT_CLEARED / BLOCKED verdict. This is the student-visible
+     * result status and is independent of {@code reviewStatus} (code review).
+     */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "final_status", nullable = false)
+    @Builder.Default
+    private FinalStatus finalStatus = FinalStatus.PENDING;
+
+    /**
+     * Instructor-supplied reason attached to a manual-correction verdict. Emitted
+     * to the student's result page and to the level-progression history when a
+     * verdict transitions progression.
+     */
+    @Column(name = "verdict_reason", length = 1000)
+    private String verdictReason;
+
     @Builder.Default
     private LocalDateTime completedAt = LocalDateTime.now();
 
@@ -79,5 +99,10 @@ public class AssessmentResult {
 
     public enum ReviewStatus {
         PENDING, REVIEW_REQUESTED, REVIEWED
+    }
+
+    /** Correction-workflow final verdict for a result (see {@link #finalStatus}). */
+    public enum FinalStatus {
+        PENDING, CLEARED, NOT_CLEARED, BLOCKED
     }
 }

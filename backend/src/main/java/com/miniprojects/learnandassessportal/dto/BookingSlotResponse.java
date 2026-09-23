@@ -19,5 +19,7 @@ public class BookingSlotResponse {
     private String endTime;   // e.g. "10:00"
     private String status;    // "AVAILABLE"
     private String label;     // e.g. "09:00 AM – 10:00 AM"
+    private Integer maxCapacity;
+    private Integer bookedCount;
     private Integer remainingCapacity;
 }

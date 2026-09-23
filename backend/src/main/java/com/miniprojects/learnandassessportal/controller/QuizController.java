@@ -232,6 +232,7 @@ public class QuizController {
         result.put("moduleId", moduleId);
         result.put("attemptId", attempt.getAttemptId());
         result.put("questions", questionList);
+        result.put("questionCount", questionList.size());
         result.put("questionsPerAttempt", questionList.size());
         result.put("poolSize", questionList.size());
         result.put("totalMarks", attempt.getTotalMarks());

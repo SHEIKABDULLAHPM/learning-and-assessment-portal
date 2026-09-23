@@ -38,10 +38,13 @@ public class AllocationSchedule {
     @Column(name = "daily_end_time", nullable = false)
     private LocalTime dailyEndTime;
 
-    @Column(name = "start_date", nullable = false)
+    /** Optional date range. A schedule WITHOUT a date range is a recurring
+     *  "template": it drives bulk generation only for explicitly selected dates
+     *  and never participates in automatic generation. */
+    @Column(name = "start_date")
     private LocalDate startDate;
 
-    @Column(name = "end_date", nullable = false)
+    @Column(name = "end_date")
     private LocalDate endDate;
 
     @Column(name = "booking_opens_at", nullable = false)

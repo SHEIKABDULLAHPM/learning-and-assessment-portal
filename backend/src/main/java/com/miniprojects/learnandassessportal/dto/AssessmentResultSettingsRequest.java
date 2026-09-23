@@ -17,6 +17,4 @@ public class AssessmentResultSettingsRequest {
     private Integer partialCredit;
     private Integer attemptLimit;
     private String resultVisibility;   // IMMEDIATE | MANUAL
-    private Boolean showProctoringInfo;
-    private Boolean showDetailedResult;
 }

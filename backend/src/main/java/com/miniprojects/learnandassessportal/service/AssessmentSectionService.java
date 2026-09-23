@@ -168,12 +168,17 @@ public class AssessmentSectionService {
         sectionRepository.delete(section);
 
         // Reorder remaining sections to fill gaps
-        reorderSections(section.getAssessment().getAssessmentId());
+        reorderSections(section.getAssessment().getAssessmentId(), callerEmail);
     }
 
-    /** Reorder sections: compact display_order to 1,2,3... */
+    /**
+     * Reorder sections: compact display_order to 1,2,3...
+     * Ownership-gated (any authenticated user could previously reorder another
+     * assessment's sections through POST /sections/reorder).
+     */
     @Transactional
-    public void reorderSections(Long assessmentId) {
+    public void reorderSections(Long assessmentId, String callerEmail) {
+        getOwnedAssessment(assessmentId, callerEmail);
         List<AssessmentSection> sections = sectionRepository.findByAssessment_AssessmentIdOrderByDisplayOrderAsc(assessmentId);
         for (int i = 0; i < sections.size(); i++) {
             AssessmentSection s = sections.get(i);

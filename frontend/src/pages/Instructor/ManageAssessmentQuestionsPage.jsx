@@ -9,6 +9,7 @@ import {
   deleteAllAssessmentQuestions,
   getLinuxMarkedSheet,
   updateLinuxMarkedSheet,
+  getAssessmentSections,
 } from '../../features/assessment/assessmentService';
 import AssessmentCSVUpload from '../../components/instructor/AssessmentCSVUpload';
 import AssessmentQuestionModal from '../../components/instructor/AssessmentQuestionModal';
@@ -34,10 +35,19 @@ export default function ManageAssessmentQuestionsPage() {
     staleTime: 5 * 60 * 1000, // Cache for 5 minutes - assessment rarely changes
   });
 
+  const { data: assessmentSections = [], isLoading: loadingSections } = useQuery({
+    queryKey: ['assessment-sections', assessmentId],
+    queryFn: () => getAssessmentSections(assessmentId),
+    enabled: !!assessmentId,
+    staleTime: 0,
+  });
+
   // Derive the bulk-upload question type from the assessment's category/subtype.
   const uploadMode = (() => {
-    const category = (assessment?.category?.name || '').toLowerCase();
-    const type = (assessment?.type?.name || '').toLowerCase();
+    if (assessmentSections.length > 1) return 'mixed';
+    const section = assessmentSections[0];
+    const category = (section?.category?.name || assessment?.category?.name || '').toLowerCase();
+    const type = (section?.type?.name || assessment?.type?.name || '').toLowerCase();
     if (
       category.includes('mcq') || category.includes('objective') || category.includes('multiple choice') ||
       type.includes('mcq') || type.includes('objective') || type.includes('multiple choice')
@@ -216,7 +226,7 @@ export default function ManageAssessmentQuestionsPage() {
     totalMarks: questions.reduce((sum, q) => sum + (q.marks || 1), 0),
   }), [questions]);
 
-  if (isLoading || loadingAssessment) {
+  if (isLoading || loadingAssessment || loadingSections) {
     return <LoadingSpinner message="Loading questions..." className="h-64" />;
   }
 
@@ -229,7 +239,7 @@ export default function ManageAssessmentQuestionsPage() {
       <div className="flex items-center gap-2 text-sm text-gray-500">
         <Link to="/instructor/assessments" className="hover:text-indigo-600 transition-colors">Assessments</Link>
         <ChevronRight className="h-3.5 w-3.5 shrink-0" />
-        <span className="text-gray-900 font-medium truncate max-w-[300px]">{assessmentTitle}</span>
+        <span className="text-gray-900 font-medium truncate max-w-75">{assessmentTitle}</span>
         <ChevronRight className="h-3.5 w-3.5 shrink-0" />
         <span className="text-gray-900 font-medium">Questions</span>
       </div>

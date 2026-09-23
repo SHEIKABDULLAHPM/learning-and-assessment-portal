@@ -7,7 +7,7 @@ import {
 import {
   getAllVenues, createVenue, updateVenue, deleteVenue,
   getAllocations, createAllocation, updateAllocation, deleteAllocation,
-  getEligibilities, addEligibility, removeEligibility,
+  getEligibilities, addEligibility, updateEligibility, removeEligibility,
   getSchedules, createSchedule, updateSchedule, deleteSchedule, regenerateSlots,
   getAdminCourses, getCourseLevels,
 } from '../../features/admin/adminService';
@@ -165,9 +165,10 @@ export default function AdminVenuesPage() {
   const [configModal, setConfigModal] = useState(false);
   const [selectedAlloc, setSelectedAlloc] = useState(null);
   const [eligForm, setEligForm] = useState({ courseId: '', levelId: '', assessmentId: '' });
+  const [editingEligibility, setEditingEligibility] = useState(null); // eligibility being edited
   const [schedForm, setSchedForm] = useState({
     slotDurationMinutes: 60, slotIntervalMinutes: 15, dailyStartTime: '09:00', dailyEndTime: '17:00',
-    startDate: '', endDate: '', bookingOpensAt: '',
+    bookingOpensAt: '',
   });
   const [editingSchedule, setEditingSchedule] = useState(null); // schedule being edited
   const [confirmDialog, setConfirmDialog] = useState(null); // { kind: 'venue'|'allocation', id, title, message }
@@ -230,16 +231,41 @@ export default function AdminVenuesPage() {
     onError: (err) => toast.error(err.response?.data?.message || 'Failed to delete allocation'),
   });
 
-  // Eligibility mutations — invalidate the modal's own data query
+  // Eligibility mutations — write the returned record straight to the open popup's
+  // cache so it updates instantly, then refetch for an authoritative answer.
+  const applyEligToCache = (allocationId, record) => {
+    queryClient.setQueryData(['admin-eligibilities', allocationId], (old) => {
+      const list = Array.isArray(old) ? old : [];
+      const idx = list.findIndex((el) => el.eligibilityId === record.eligibilityId);
+      if (idx === -1) return [...list, record];
+      const next = [...list];
+      next[idx] = record;
+      return next;
+    });
+    queryClient.invalidateQueries({ queryKey: ['admin-eligibilities', allocationId] });
+    invalidateAllVenueData();
+  };
+
   const addElig = useMutation({
     mutationFn: ({ allocationId, data }) => addEligibility(allocationId, data),
-    onSuccess: (_result, variables) => {
+    onSuccess: (result, variables) => {
       toast.success('Eligibility added');
       setEligForm({ courseId: '', levelId: '', assessmentId: '' });
-      queryClient.invalidateQueries({ queryKey: ['admin-eligibilities', variables.allocationId] });
-      invalidateAllVenueData();
+      setEditingEligibility(null);
+      applyEligToCache(variables.allocationId, result);
     },
     onError: (err) => toast.error(err.response?.data?.message || 'Failed to add eligibility'),
+  });
+
+  const updateElig = useMutation({
+    mutationFn: ({ allocationId, eligibilityId, data }) => updateEligibility(allocationId, eligibilityId, data),
+    onSuccess: (result, variables) => {
+      toast.success('Eligibility updated');
+      setEligForm({ courseId: '', levelId: '', assessmentId: '' });
+      setEditingEligibility(null);
+      applyEligToCache(variables.allocationId, result);
+    },
+    onError: (err) => toast.error(err.response?.data?.message || 'Failed to update eligibility'),
   });
 
   const removeElig = useMutation({
@@ -259,7 +285,7 @@ export default function AdminVenuesPage() {
       toast.success(`Schedule created. ${result.slotCount || 0} slots generated.`);
       setSchedForm({
         slotDurationMinutes: 60, slotIntervalMinutes: 15, dailyStartTime: '09:00', dailyEndTime: '17:00',
-        startDate: '', endDate: '', bookingOpensAt: '',
+        bookingOpensAt: '',
       });
       queryClient.invalidateQueries({ queryKey: ['admin-schedules', variables.allocationId] });
       queryClient.invalidateQueries({ queryKey: ['admin-booking-slots'] });
@@ -493,7 +519,7 @@ export default function AdminVenuesPage() {
       {selectedAlloc?.allocationId && (
         <AllocationConfigModal
           isOpen={configModal}
-          onClose={() => { setConfigModal(false); setSelectedAlloc(null); }}
+          onClose={() => { setConfigModal(false); setSelectedAlloc(null); setEditingEligibility(null); }}
           allocationId={selectedAlloc.allocationId}
           allocationName={selectedAlloc.name}
           courses={courses}
@@ -502,7 +528,10 @@ export default function AdminVenuesPage() {
           schedForm={schedForm}
           setSchedForm={setSchedForm}
           addEligMutation={addElig}
+          updateEligMutation={updateElig}
           removeEligMutation={removeElig}
+          editingEligibility={editingEligibility}
+          setEditingEligibility={setEditingEligibility}
           addSchedMutation={addSched}
           editSchedMutation={editSched}
           removeSchedMutation={removeSched}
@@ -544,8 +573,8 @@ export default function AdminVenuesPage() {
 // ─── Allocation Configuration Modal ──────────────────────────
 function AllocationConfigModal({
   isOpen, onClose, allocationId, allocationName, courses, eligForm, setEligForm, schedForm, setSchedForm,
-  addEligMutation, removeEligMutation, addSchedMutation, editSchedMutation, removeSchedMutation,
-  regenerateSchedMutation, editingSchedule, setEditingSchedule, onDeleteAllocation,
+  addEligMutation, updateEligMutation, removeEligMutation, addSchedMutation, editSchedMutation, removeSchedMutation,
+  regenerateSchedMutation, editingSchedule, setEditingSchedule, editingEligibility, setEditingEligibility, onDeleteAllocation,
 }) {
   // Fetch the latest allocation data from the server (always fresh)
   const { data: allocation } = useQuery({
@@ -612,6 +641,20 @@ function AllocationConfigModal({
     setEligForm({ ...eligForm, levelId: val, assessmentId: '' });
   };
 
+  const startEditEligibility = (el) => {
+    setEditingEligibility(el);
+    setEligForm({
+      courseId: el.course?.courseId != null ? String(el.course.courseId) : '',
+      levelId: el.level?.levelId != null ? String(el.level.levelId) : '',
+      assessmentId: el.assessment?.assessmentId != null ? String(el.assessment.assessmentId) : '',
+    });
+  };
+
+  const cancelEditEligibility = () => {
+    setEditingEligibility(null);
+    setEligForm({ courseId: '', levelId: '', assessmentId: '' });
+  };
+
   return (
     <Modal
       isOpen={isOpen}
@@ -645,12 +688,25 @@ function AllocationConfigModal({
                         {el.level && ` → Level ${el.level.levelNumber}`}
                         {el.assessment && ` → ${el.assessment.title}`}
                       </span>
-                      <Button variant="danger" size="sm" onClick={() => removeEligMutation.mutate({ allocationId, eligibilityId: el.eligibilityId })}>
-                        <Trash2 className="h-3 w-3" />
-                      </Button>
+                      <div className="flex items-center gap-1">
+                        <Button variant="secondary" size="sm" onClick={() => startEditEligibility(el)}>
+                          <Pencil className="h-3 w-3" />
+                        </Button>
+                        <Button variant="danger" size="sm" onClick={() => removeEligMutation.mutate({ allocationId, eligibilityId: el.eligibilityId })}>
+                          <Trash2 className="h-3 w-3" />
+                        </Button>
+                      </div>
                     </div>
                   ))}
                 </div>
+              )}
+              {editingEligibility && (
+                <p className="text-xs text-indigo-700 bg-indigo-50 border border-indigo-100 rounded-lg px-3 py-1.5 mb-2 flex items-center gap-1.5">
+                  <Pencil className="h-3 w-3" />
+                  Editing: {editingEligibility.course?.title || 'All Courses'}
+                  {editingEligibility.level && ` → Level ${editingEligibility.level.levelNumber}`}
+                  {editingEligibility.assessment && ` → ${editingEligibility.assessment.title}`}
+                </p>
               )}
               <div className="grid grid-cols-3 gap-2">
                 <div>
@@ -686,15 +742,37 @@ function AllocationConfigModal({
               {eligForm.levelId && cascadeAssessments.length === 0 && (
                 <p className="text-xs text-amber-600 mt-1">This level has no assessment. Add an assessment first.</p>
               )}
-              <Button variant="secondary" size="sm" className="mt-2"
-                disabled={!eligForm.courseId}
-                onClick={() => addEligMutation.mutate({ allocationId, data: {
-                  courseId: eligForm.courseId ? Number(eligForm.courseId) : null,
-                  levelId: eligForm.levelId ? Number(eligForm.levelId) : null,
-                  assessmentId: eligForm.assessmentId ? Number(eligForm.assessmentId) : null,
-                }})}>
-                <Plus className="h-3.5 w-3.5" /> Add Eligibility
-              </Button>
+              <div className="flex items-center justify-between gap-2 mt-2">
+                <p className="text-xs text-red-600 min-w-0">
+                  {editingEligibility
+                    ? updateEligMutation.error?.response?.data?.message
+                    : addEligMutation.error?.response?.data?.message}
+                </p>
+                <div className="flex items-center gap-2 shrink-0">
+                  {editingEligibility && (
+                    <Button variant="ghost" size="sm" onClick={cancelEditEligibility}>
+                      Cancel
+                    </Button>
+                  )}
+                  <Button variant="secondary" size="sm"
+                    disabled={!eligForm.courseId}
+                    loading={addEligMutation.isPending || updateEligMutation.isPending}
+                    onClick={() => {
+                      const data = {
+                        courseId: eligForm.courseId ? Number(eligForm.courseId) : null,
+                        levelId: eligForm.levelId ? Number(eligForm.levelId) : null,
+                        assessmentId: eligForm.assessmentId ? Number(eligForm.assessmentId) : null,
+                      };
+                      if (editingEligibility) {
+                        updateEligMutation.mutate({ allocationId, eligibilityId: editingEligibility.eligibilityId, data });
+                      } else {
+                        addEligMutation.mutate({ allocationId, data });
+                      }
+                    }}>
+                    <Plus className="h-3.5 w-3.5" /> {editingEligibility ? 'Update Eligibility' : 'Add Eligibility'}
+                  </Button>
+                </div>
+              </div>
             </>
           )}
         </div>
@@ -722,7 +800,13 @@ function AllocationConfigModal({
                         /* ── Display Row ── */
                         <div className="flex items-center justify-between">
                           <span>
-                            {sch.slotDurationMinutes}min {sch.slotIntervalMinutes > 0 ? `+ ${sch.slotIntervalMinutes}min break` : ''} • {fmtTime(sch.dailyStartTime)} – {fmtTime(sch.dailyEndTime)} • {fmtDate(sch.startDate)} – {fmtDate(sch.endDate)}
+                            {sch.slotDurationMinutes}min {sch.slotIntervalMinutes > 0 ? `+ ${sch.slotIntervalMinutes}min break` : ''} • {fmtTime(sch.dailyStartTime)} – {fmtTime(sch.dailyEndTime)}
+                            {sch.startDate && sch.endDate && ` • ${fmtDate(sch.startDate)} – ${fmtDate(sch.endDate)}`}
+                            {!sch.startDate && !sch.endDate && (
+                              <span className="ml-1 inline-flex items-center gap-1 px-1.5 py-0.5 bg-violet-50 text-violet-700 rounded-full text-xs font-medium">
+                                recurring template — uses Bulk Slot Generation dates
+                              </span>
+                            )}
                           </span>
                           <div className="flex items-center gap-1">
                             <Button variant="secondary" size="sm" onClick={() => regenerateSchedMutation.mutate({ allocationId, scheduleId: sch.scheduleId })} loading={regenerateSchedMutation.isPending}>
@@ -735,8 +819,6 @@ function AllocationConfigModal({
                                 slotIntervalMinutes: sch.slotIntervalMinutes || 0,
                                 dailyStartTime: toTimeInput(sch.dailyStartTime),
                                 dailyEndTime: toTimeInput(sch.dailyEndTime),
-                                startDate: sch.startDate || '',
-                                endDate: sch.endDate || '',
                                 bookingOpensAt: sch.bookingOpensAt ? toLocalInput(sch.bookingOpensAt) : '',
                               });
                             }}>
@@ -781,26 +863,17 @@ function AllocationConfigModal({
                     className="w-full rounded-lg border border-gray-300 bg-white py-2 px-3 text-sm" />
                 </div>
               </div>
-              <div className="grid grid-cols-2 gap-2 mb-2">
-                <div>
-                  <label className="block text-xs font-medium text-gray-600 mb-1">Start Date</label>
-                  <input type="date" required value={schedForm.startDate} onChange={(e) => setSchedForm({ ...schedForm, startDate: e.target.value })}
-                    className="w-full rounded-lg border border-gray-300 bg-white py-2 px-3 text-sm" />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-gray-600 mb-1">End Date</label>
-                  <input type="date" required value={schedForm.endDate} onChange={(e) => setSchedForm({ ...schedForm, endDate: e.target.value })}
-                    className="w-full rounded-lg border border-gray-300 bg-white py-2 px-3 text-sm" />
-                </div>
-              </div>
+              <p className="text-xs text-gray-500 mb-2">
+                Booking dates are set via <span className="font-medium text-gray-700">Bulk Slot Generation</span> on the Booking Slots
+                page (a schedule without dates is a recurring template and generates slots only for the dates you select there).
+              </p>
               <Button variant="primary" size="sm"
                 loading={addSchedMutation.isPending}
-                disabled={!schedForm.startDate || !schedForm.endDate}
                 onClick={() => addSchedMutation.mutate({ allocationId, data: {
                   ...schedForm,
                   bookingOpensAt: schedForm.bookingOpensAt ? `${schedForm.bookingOpensAt}:00` : undefined,
                 }})}>
-                <Wand2 className="h-3.5 w-3.5" /> Create Schedule & Generate Slots
+                <Wand2 className="h-3.5 w-3.5" /> Create Schedule
               </Button>
             </>
           )}
@@ -824,8 +897,6 @@ function ScheduleEditForm({ schedule, onSave, onCancel, loading }) {
     slotIntervalMinutes: schedule.slotIntervalMinutes || 0,
     dailyStartTime: toTimeInput(schedule.dailyStartTime),
     dailyEndTime: toTimeInput(schedule.dailyEndTime),
-    startDate: schedule.startDate || '',
-    endDate: schedule.endDate || '',
     bookingOpensAt: schedule.bookingOpensAt ? toLocalInput(schedule.bookingOpensAt) : '',
   });
 
@@ -848,7 +919,7 @@ function ScheduleEditForm({ schedule, onSave, onCancel, loading }) {
             className="w-full rounded-lg border border-gray-300 bg-white py-1.5 px-2 text-xs" />
         </div>
       </div>
-      <div className="grid grid-cols-4 gap-2">
+      <div className="grid grid-cols-2 gap-2">
         <div>
           <label className="block text-xs font-medium text-gray-600 mb-1">Daily Start</label>
           <input type="time" value={form.dailyStartTime} onChange={(e) => setForm({ ...form, dailyStartTime: e.target.value })}
@@ -857,16 +928,6 @@ function ScheduleEditForm({ schedule, onSave, onCancel, loading }) {
         <div>
           <label className="block text-xs font-medium text-gray-600 mb-1">Daily End</label>
           <input type="time" value={form.dailyEndTime} onChange={(e) => setForm({ ...form, dailyEndTime: e.target.value })}
-            className="w-full rounded-lg border border-gray-300 bg-white py-1.5 px-2 text-xs" />
-        </div>
-        <div>
-          <label className="block text-xs font-medium text-gray-600 mb-1">Start Date</label>
-          <input type="date" value={form.startDate} onChange={(e) => setForm({ ...form, startDate: e.target.value })}
-            className="w-full rounded-lg border border-gray-300 bg-white py-1.5 px-2 text-xs" />
-        </div>
-        <div>
-          <label className="block text-xs font-medium text-gray-600 mb-1">End Date</label>
-          <input type="date" value={form.endDate} onChange={(e) => setForm({ ...form, endDate: e.target.value })}
             className="w-full rounded-lg border border-gray-300 bg-white py-1.5 px-2 text-xs" />
         </div>
       </div>

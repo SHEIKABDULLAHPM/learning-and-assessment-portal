@@ -39,10 +39,12 @@ public class VenueAllocation {
     private Boolean enabled = true;
 
     @OneToMany(mappedBy = "allocation", cascade = CascadeType.ALL, orphanRemoval = true)
+    @com.fasterxml.jackson.annotation.JsonIgnore
     @Builder.Default
     private List<AllocationEligibility> eligibilities = new ArrayList<>();
 
     @OneToMany(mappedBy = "allocation", cascade = CascadeType.ALL, orphanRemoval = true)
+    @com.fasterxml.jackson.annotation.JsonIgnore
     @Builder.Default
     private List<AllocationSchedule> schedules = new ArrayList<>();
 

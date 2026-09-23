@@ -4,7 +4,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import {
   BookOpen, ChevronRight, Lock, CheckCircle2, Circle, PlayCircle,
   BarChart3, Layers, ArrowRight, HelpCircle, ClipboardCheck,
-  Clock, ChevronDown, ChevronUp, MessageSquare, GraduationCap
+  Clock, ChevronDown, ChevronUp, GraduationCap
 } from 'lucide-react';
 import api from '../../lib/axios';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
@@ -31,7 +31,7 @@ function LevelRow({ lv, cid, idx, expanded, toggle }) {
   const actionLabel = () => {
     const m = {
       CONTINUE_LEARNING: 'Continue Learning', TAKE_QUIZ: 'Take Quiz', RETAKE_QUIZ: 'Retake Quiz',
-      BOOK_ASSESSMENT: 'Book Slot', VIEW_BOOKING: 'View Booking', REQUEST_REATTEMPT: 'Request Reattempt',
+      BOOK_ASSESSMENT: 'Book Slot', VIEW_BOOKING: 'View Booking',
       BOOK_REATTEMPT: 'Book Reattempt', CONTINUE_TO_NEXT_LEVEL: 'Next Level',
     };
     return m[lv.nextAction] || 'View';
@@ -107,15 +107,6 @@ function LevelRow({ lv, cid, idx, expanded, toggle }) {
                 <p className="text-[11px] text-amber-600">{lv.bookingInfo?.date || 'Booked'}{lv.bookingInfo?.time ? ` at ${lv.bookingInfo.time}` : ''}</p>
               </div>
               <Link to={`/student/my-courses/${cid}/levels/${lv.levelId}/assessment`} className="text-xs font-medium text-amber-700 hover:text-amber-900">View →</Link>
-            </div>
-          )}
-          {lv.hasPendingReattemptRequest === true && (
-            <div className="mt-3 bg-amber-50 border border-amber-200 rounded-lg p-3 flex items-center gap-3">
-              <MessageSquare className="h-4 w-4 text-amber-500 shrink-0" />
-              <div>
-                <p className="text-xs font-medium text-amber-800">Reattempt Request Pending</p>
-                <p className="text-[11px] text-amber-600">Awaiting instructor approval.</p>
-              </div>
             </div>
           )}
         </div>

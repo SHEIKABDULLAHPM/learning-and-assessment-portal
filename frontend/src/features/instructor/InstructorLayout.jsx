@@ -1,7 +1,6 @@
 import { useNavigate, useLocation } from 'react-router-dom';
 import {
   LayoutDashboard, BookOpen, Code2, Monitor, MessageSquareText, ShieldCheck,
-  Eye, Users, ShieldAlert, History,
 } from 'lucide-react';
 import { useAuth } from '../../hooks/useAuth';
 import AppLayout from '../../components/layout/AppLayout';
@@ -11,17 +10,7 @@ const navItems = [
   { icon: BookOpen, label: 'My Courses', path: '/instructor/courses' },
   { icon: ShieldCheck, label: 'My Assessments', path: '/instructor/assessments' },
   { icon: MessageSquareText, label: 'Code Reviews', path: '/instructor/assessments/reviews' },
-  {
-    icon: Monitor,
-    label: 'Live Monitoring',
-    path: '/instructor/monitoring',
-    children: [
-      { icon: Eye, label: 'Live Streams', path: '/instructor/monitoring' },
-      { icon: Users, label: 'Assessment Attendances', path: '/instructor/monitoring/attendances' },
-      { icon: ShieldAlert, label: 'Reattempt & Override', path: '/instructor/monitoring/reattempt' },
-      { icon: History, label: 'Violation Logs', path: '/instructor/monitoring/logs' },
-    ],
-  },
+  { icon: Monitor, label: 'Live Monitoring', path: '/instructor/monitoring' },
   { icon: Code2, label: 'Practice', path: '/instructor/practice' },
 ];
 

@@ -9,6 +9,7 @@ import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Collectors;
 
 /**
  * Admin REST API for managing Booking Slots as the primary booking entity.
@@ -90,13 +91,26 @@ public class BookingSlotController {
     /**
      * POST /api/admin/booking-slots/bulk-generate
      * Bulk generate slots from allocation schedules.
-     * Body: { allocationId: Long } (optional - if null, generates for all)
+     * Body: { allocationId: Long, selectedDates: ["2026-09-15", ...] } (optional)
      */
     @PreAuthorize("hasRole('ADMIN')")
     @PostMapping("/bulk-generate")
-    public ResponseEntity<Map<String, Object>> bulkGenerateSlots(@RequestBody Map<String, Long> body) {
-        Long allocationId = body.get("allocationId");
-        return ResponseEntity.ok(bookingSlotAdminService.bulkGenerateSlots(allocationId));
+    public ResponseEntity<Map<String, Object>> bulkGenerateSlots(
+            @RequestBody Map<String, Object> body) {
+        Long allocationId = body.containsKey("allocationId")
+                ? (body.get("allocationId") instanceof Number
+                        ? ((Number) body.get("allocationId")).longValue() : null)
+                : null;
+        // Parse selected dates if provided
+        List<java.time.LocalDate> selectedDates = null;
+        if (body.containsKey("selectedDates") && body.get("selectedDates") instanceof List) {
+            @SuppressWarnings("unchecked")
+            List<String> dateStrings = (List<String>) body.get("selectedDates");
+            selectedDates = dateStrings.stream()
+                    .map(java.time.LocalDate::parse)
+                    .collect(java.util.stream.Collectors.toList());
+        }
+        return ResponseEntity.ok(bookingSlotAdminService.bulkGenerateSlots(allocationId, selectedDates));
     }
 
     /**

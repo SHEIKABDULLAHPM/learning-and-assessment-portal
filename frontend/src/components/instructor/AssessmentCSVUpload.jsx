@@ -73,6 +73,25 @@ const MODE_CONFIG = {
       'Duplicate question texts are detected and reported as row errors.',
     ],
   },
+  mixed: {
+    title: 'Multi-Section Bulk Upload',
+    badge: 'Section-aware Questions',
+    headers: [
+      ...ASSESSMENT_QUESTION_CSV_HEADERS,
+      ...MCQ_QUESTION_CSV_HEADERS.filter((header) => !ASSESSMENT_QUESTION_CSV_HEADERS.includes(header)),
+      ...LINUX_QUESTION_CSV_HEADERS.filter((header) => !ASSESSMENT_QUESTION_CSV_HEADERS.includes(header)),
+    ],
+    sampleRow: [],
+    description:
+      'Upload questions for multiple assessment sections in one CSV. Every row must name its configured Section; that section determines validation and mapping.',
+    requirements: [
+      'The Section column is required and must match a section configured on this assessment.',
+      'Use the columns for the selected section format: Coding, MCQ, or Linux.',
+      'Each row is validated against its own section; other assessments and global category/type lists are ignored.',
+      'Questions are stored against the resolved section and displayed in that section for students.',
+      'Single-section uploads may omit Section for backward compatibility.',
+    ],
+  },
 };
 
 export default function AssessmentCSVUpload({ assessmentId, onUploadSuccess, mode = 'coding' }) {
@@ -337,6 +356,7 @@ export default function AssessmentCSVUpload({ assessmentId, onUploadSuccess, mod
                     <thead className="bg-gray-50 sticky top-0">
                       <tr>
                         <th className="px-3 py-2.5 text-left font-semibold text-gray-600">Row</th>
+                        <th className="px-3 py-2.5 text-left font-semibold text-gray-600">Section</th>
                         <th className="px-3 py-2.5 text-left font-semibold text-gray-600">Question</th>
                         <th className="px-3 py-2.5 text-left font-semibold text-gray-600">Type</th>
                         <th className="px-3 py-2.5 text-left font-semibold text-gray-600">Status</th>
@@ -347,6 +367,7 @@ export default function AssessmentCSVUpload({ assessmentId, onUploadSuccess, mod
                       {preview.rows.map((row) => (
                         <tr key={row.row} className={row.status === 'OK' ? 'bg-white' : 'bg-red-50/40'}>
                           <td className="px-3 py-2.5 font-mono text-gray-500">{row.row}</td>
+                          <td className="px-3 py-2.5 text-gray-600">{row.section || '—'}</td>
                           <td className="px-3 py-2.5 text-gray-800 font-medium max-w-xs truncate" title={row.title}>
                             {row.title || '—'}
                           </td>

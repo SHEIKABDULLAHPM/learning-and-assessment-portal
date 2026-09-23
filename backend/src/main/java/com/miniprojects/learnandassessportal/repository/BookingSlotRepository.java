@@ -24,6 +24,8 @@ public interface BookingSlotRepository extends JpaRepository<BookingSlot, Long> 
     @Query("SELECT DISTINCT bs FROM BookingSlot bs " +
            "JOIN bs.eligibilities be " +
            "WHERE be.assessment.assessmentId = :assessmentId " +
+            "AND (be.course IS NULL OR be.course.courseId = :courseId) " +
+            "AND (be.level IS NULL OR be.level.levelId = :levelId) " +
            "AND bs.status = 'ACTIVE' " +
            "AND bs.opensAt <= :now " +
            "AND bs.endDateTime > :now " +
@@ -31,6 +33,8 @@ public interface BookingSlotRepository extends JpaRepository<BookingSlot, Long> 
            "ORDER BY bs.startDateTime ASC")
     List<BookingSlot> findBookableSlotsForAssessment(
             @Param("assessmentId") Long assessmentId,
+            @Param("courseId") Integer courseId,
+            @Param("levelId") Long levelId,
             @Param("now") LocalDateTime now);
 
     /**
@@ -103,6 +107,19 @@ public interface BookingSlotRepository extends JpaRepository<BookingSlot, Long> 
            "WHERE be.course.courseId = :courseId " +
            "ORDER BY bs.startDateTime ASC")
     List<BookingSlot> findByCourseId(@Param("courseId") Integer courseId);
+
+    /**
+     * Find all slot IDs that overlap a time window. PLAIN (non-locking) read — used only to
+     * narrow the per-allocation lane-count to the relevant slots before the FOR UPDATE count on
+     * student_bookings (which must not itself lock booking_slots rows, see
+     * StudentBookingRepository#countAllocationOverlappingBookingsForUpdate).
+     */
+    @Query("SELECT bs.slotId FROM BookingSlot bs "
+           + "WHERE bs.startDateTime < :windowEnd "
+           + "AND bs.endDateTime > :windowStart")
+    List<Long> findSlotIdsOverlappingWindow(
+            @Param("windowStart") LocalDateTime windowStart,
+            @Param("windowEnd") LocalDateTime windowEnd);
 
     /**
      * Find all slots for admin filtering by assessment.

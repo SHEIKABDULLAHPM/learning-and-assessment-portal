@@ -285,6 +285,16 @@ volumes:
   judge0_data:
     driver: local
 
+# External network: compose used to try to reconcile/recreate this network on
+  # every `up` (its stamped config-hash no longer matched), which failed because
+  # the judge0 containers sharing it kept it busy — and the failed attempt also
+  # STOPPED backend/mysql. Marking it external prevents compose from ever
+  # managing it. It must already exist (created the first time this project was
+  # brought up). If it is ever lost, recreate it first:
+  #   docker network create learning-and-assessment-portal_lap-network
+  # and (re)join the project's containers to it as usual (their network aliases
+  # were set at creation time).
 networks:
   lap-network:
-    driver: bridge
+    name: learning-and-assessment-portal_lap-network
+    external: true

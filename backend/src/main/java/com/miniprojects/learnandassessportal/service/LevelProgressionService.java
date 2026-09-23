@@ -3,6 +3,7 @@ package com.miniprojects.learnandassessportal.service;
 import com.miniprojects.learnandassessportal.model.*;
 import com.miniprojects.learnandassessportal.model.Module;
 import com.miniprojects.learnandassessportal.repository.*;
+import com.miniprojects.learnandassessportal.security.AuthorizationPolicyService;
 import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -27,7 +28,7 @@ public class LevelProgressionService {
 
     private final CourseLevelRepository courseLevelRepository;
     private final LevelProgressRepository levelProgressRepository;
-    private final ReattemptRequestRepository reattemptRequestRepository;
+    private final StudentLevelStatusHistoryRepository studentLevelStatusHistoryRepository;
     private final CourseEnrollmentRepository courseEnrollmentRepository;
     private final CourseRepository courseRepository;
     private final ModuleRepository moduleRepository;
@@ -40,6 +41,7 @@ public class LevelProgressionService {
     private final AssessmentResultRepository assessmentResultRepository;
     private final StudentBookingRepository studentBookingRepository;
     private final UserRepository userRepository;
+    private final AuthorizationPolicyService authorizationPolicyService;
 
     // ────────────────────────────────────────────────────────────────
     // Level CRUD
@@ -85,7 +87,6 @@ public class LevelProgressionService {
         if (updatedData.getDescription() != null) level.setDescription(updatedData.getDescription());
         if (updatedData.getPassMarks() != null) level.setPassMarks(updatedData.getPassMarks());
         if (updatedData.getAttemptLimit() != null) level.setAttemptLimit(updatedData.getAttemptLimit());
-        if (updatedData.getRequiresApproval() != null) level.setRequiresApproval(updatedData.getRequiresApproval());
         if (updatedData.getQuizPassPercent() != null) level.setQuizPassPercent(updatedData.getQuizPassPercent());
         if (updatedData.getConcepts() != null) level.setConcepts(updatedData.getConcepts());
         return courseLevelRepository.save(level);
@@ -101,7 +102,6 @@ public class LevelProgressionService {
     @Transactional
     public void deleteLevel(Long levelId) {
         CourseLevel level = getLevelById(levelId);
-        reattemptRequestRepository.deleteByLevel_LevelId(levelId);
         levelProgressRepository.deleteByLevel_LevelId(levelId);
         courseLevelRepository.delete(level);
     }
@@ -304,6 +304,7 @@ public class LevelProgressionService {
     public boolean isAssessmentEligible(Integer studentId, Long levelId) {
         LevelProgress progress = levelProgressRepository.findByLevel_LevelIdAndStudent_UserId(levelId, studentId).orElse(null);
         if (progress == null) return false;
+        if (progress.getProgressStatus() == LevelProgress.ProgressStatus.BLOCKED) return false;
         if (progress.getLevelStatus() == LevelProgress.LevelOverallStatus.LOCKED) return false;
         boolean levelStatusOk = progress.getLearningStatus() == LevelProgress.LearningStatus.COMPLETED
                 && progress.getQuizStatus() == LevelProgress.QuizStatus.PASSED
@@ -356,9 +357,29 @@ public class LevelProgressionService {
     }
 
     /**
+     * Suspend a level's assessment at SUBMITTED for the Manual Correction workflow.
+     *
+     * <p>Called from {@code finishAssessment} when {@code resultVisibility == MANUAL}:
+     * the level is deliberately NOT auto-graded (no PASSED/FAILED, no
+     * CLEARED/NOT_CLEARED decision, no unlock). Keeping it at SUBMITTED closes the
+     * booking gate and the student sees "Result Pending" until the instructor issues
+     * a CLEARED / NOT_CLEARED / BLOCKED verdict via {@code submitResultVerdict}.</p>
+     */
+    @Transactional
+    public LevelProgress suspendAssessmentAtSubmission(Integer studentId, Long levelId) {
+        LevelProgress progress = levelProgressRepository.findByLevel_LevelIdAndStudent_UserId(levelId, studentId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Level progress not found"));
+        progress.setAssessmentStatus(LevelProgress.AssessmentStatus.SUBMITTED);
+        progress.setUpdatedAt(LocalDateTime.now());
+        return levelProgressRepository.save(progress);
+    }
+
+    /**
      * Evaluate assessment result for level progression.
      * If PASS: level is completed, next level is unlocked.
-     * If FAIL: level stays IN_PROGRESS; reattempt policy is evaluated based on requiresApproval.
+     * If FAIL: reattempt policy is per-cycle — course_levels.attempt_limit is the
+     * per-cycle cap. Remaining attempts in the cycle → auto-eligible re-book; at the
+     * per-cycle cap the level's LEARNING + QUIZ are auto-reset for a fresh cycle.
      */
     @Transactional
     public LevelProgress evaluateLevelAssessment(Integer studentId, Long levelId, boolean passed) {
@@ -393,54 +414,40 @@ public class LevelProgressionService {
 
             unlockNextLevel(studentId, levelId);
         } else {
-            progress.setAssessmentStatus(LevelProgress.AssessmentStatus.FAILED);
-            progress.setUpdatedAt(LocalDateTime.now());
-
             CourseLevel level = progress.getLevel();
 
-            // Check attempt limit
-            boolean attemptsExhausted = false;
-            if (level.getAttemptLimit() != null) {
-                int used = countAssessmentAttempts(studentId, levelId);
-                if (used >= level.getAttemptLimit()) {
-                    attemptsExhausted = true;
-                }
-            }
+            // Reattempt policy (V062): level.attemptLimit is the per-cycle cap. Counters
+            // are incremented at booking time (registerAssessmentAttempt), so at fail time
+            // currentCycleAttemptCount already includes this failed attempt.
+            int used = progress.getCurrentCycleAttemptCount() == null
+                    ? 0 : progress.getCurrentCycleAttemptCount();
+            boolean exhausted = level.getAttemptLimit() != null && level.getAttemptLimit() >= 1
+                    && used >= level.getAttemptLimit();
 
-            if (attemptsExhausted) {
-                // No more attempts — permanently stuck at this level unless admin overrides
-                progress.setLevelStatus(LevelProgress.LevelOverallStatus.FAILED);
-                log.info("Student {} exhausted all attempts for level {}", studentId, levelId);
-            } else if (level.getRequiresApproval()) {
-                // Needs instructor approval for reattempt
-                progress.setLevelStatus(LevelProgress.LevelOverallStatus.REATTEMPT_REQUIRED);
+            if (exhausted) {
+                // Per-cycle cap reached — reset the level's learning + quiz so the student
+                // can redo the CURRENT level in a fresh cycle (cycle++). All attempts,
+                // results, submissions, proctoring and audit history are preserved.
+                progress = resetLevelForRedo(studentId, levelId,
+                        "Per-cycle attempt cap reached (cycle " + progress.getCurrentAttemptCycle()
+                                + ", " + used + "/" + level.getAttemptLimit() + ")");
+                log.info("Student {} reached per-cycle attempt cap for level {} — learning+quiz reset for cycle {}",
+                        studentId, levelId, progress.getCurrentAttemptCycle());
             } else {
-                // Auto-eligible for reattempt — set back to ELIGIBLE so student can book again
+                // Remaining attempts in the cycle — auto-eligible for another booking.
+                // No instructor-approval step exists.
                 progress.setAssessmentStatus(LevelProgress.AssessmentStatus.ELIGIBLE);
                 progress.setLevelStatus(LevelProgress.LevelOverallStatus.IN_PROGRESS);
-                log.info("Student {} failed assessment for level {} — auto-eligible for reattempt", studentId, levelId);
+                progress.setUpdatedAt(LocalDateTime.now());
+                progress = levelProgressRepository.save(progress);
+                log.info("Student {} failed assessment for level {} — auto-eligible for reattempt (cycle {}, {}/{} used)",
+                        studentId, levelId,
+                        progress.getCurrentAttemptCycle() == null ? 1 : progress.getCurrentAttemptCycle(),
+                        used, level.getAttemptLimit() == null ? "unlimited" : level.getAttemptLimit());
             }
-
-            levelProgressRepository.save(progress);
         }
 
         return progress;
-    }
-
-    /**
-     * Reset assessment status to ELIGIBLE after approval (for reattempt flow).
-     * Called directly from reviewReattemptRequest — does NOT use getAccessibleProgress
-     * because the level may be in FAILED/REATTEMPT_REQUIRED state.
-     */
-    @Transactional
-    public LevelProgress approveReattempt(Integer studentId, Long levelId) {
-        LevelProgress progress = levelProgressRepository.findByLevel_LevelIdAndStudent_UserId(levelId, studentId)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Level progress not found"));
-
-        progress.setAssessmentStatus(LevelProgress.AssessmentStatus.ELIGIBLE);
-        progress.setLevelStatus(LevelProgress.LevelOverallStatus.IN_PROGRESS);
-        progress.setUpdatedAt(LocalDateTime.now());
-        return levelProgressRepository.save(progress);
     }
 
     /**
@@ -489,103 +496,127 @@ public class LevelProgressionService {
     }
 
     // ────────────────────────────────────────────────────────────────
-    // Reattempt Request
+    // Per-Cycle Attempt Management (V062)
     // ────────────────────────────────────────────────────────────────
 
+    /**
+     * Register one assessment attempt against the student's per-cycle counters.
+     *
+     * <p>Called at ATTEMPT-CREATION time (the booking flow, and the lazy claim at
+     * exam start) so the counters always include the attempt that is about to
+     * happen. The returned cycle is persisted on the
+     * {@code assessment_attempts.attempt_cycle} column.</p>
+     *
+     * <p>Level-less assessments ({@code level == null}) and students without a
+     * level-progress row are not tracked — the counters only make sense inside the
+     * level-wise progression model.</p>
+     *
+     * @return the current attempt cycle (cycle 1 unless a reset bumped it)
+     */
     @Transactional
-    public ReattemptRequest createReattemptRequest(Integer studentId, Long levelId, String reason) {
-        LevelProgress progress = getAccessibleProgress(studentId, levelId);
+    public int registerAssessmentAttempt(Integer studentId, Long levelId) {
+        if (levelId == null) {
+            return 1;
+        }
+        LevelProgress progress = levelProgressRepository
+                .findByLevel_LevelIdAndStudent_UserId(levelId, studentId).orElse(null);
+        if (progress == null) {
+            return 1;
+        }
+        int cycle = progress.getCurrentAttemptCycle() == null ? 1 : progress.getCurrentAttemptCycle();
+        int cycleUsed = progress.getCurrentCycleAttemptCount() == null ? 0 : progress.getCurrentCycleAttemptCount();
+        int totalUsed = progress.getTotalAttemptCount() == null ? 0 : progress.getTotalAttemptCount();
+        progress.setCurrentCycleAttemptCount(cycleUsed + 1);
+        progress.setTotalAttemptCount(totalUsed + 1);
+        progress.setUpdatedAt(LocalDateTime.now());
+        levelProgressRepository.save(progress);
+        return cycle;
+    }
+
+    /**
+     * Per-cycle booking gate used as a backstop at booking time: the student may
+     * book another attempt in the CURRENT cycle only while the per-cycle cap
+     * ({@code course_levels.attemptLimit}) is not reached. A NULL / unlimited cap,
+     * a missing progress row, and level-less assessments always allow booking
+     * (legacy no-cap paths).
+     */
+    @Transactional(readOnly = true)
+    public boolean canBookAssessmentAttempt(Integer studentId, Long levelId) {
+        if (levelId == null) {
+            return true;
+        }
+        LevelProgress progress = levelProgressRepository
+                .findByLevel_LevelIdAndStudent_UserId(levelId, studentId).orElse(null);
+        if (progress == null) {
+            return true;
+        }
+        CourseLevel level = progress.getLevel();
+        if (level.getAttemptLimit() == null || level.getAttemptLimit() < 1) {
+            return true;
+        }
+        int cycleUsed = progress.getCurrentCycleAttemptCount() == null ? 0 : progress.getCurrentCycleAttemptCount();
+        return cycleUsed < level.getAttemptLimit();
+    }
+
+    /**
+     * Reset a level's LEARNING (lessons) + QUIZ for a fresh attempt cycle after the
+     * per-cycle assessment attempt cap is reached.
+     *
+     * <p>Effect: learningStatus NOT_STARTED, quizStatus LOCKED, assessmentStatus
+     * LOCKED, levelStatus IN_PROGRESS (never LOCKED — that would break
+     * getAccessibleProgress), overallStatus IN_PROGRESS, currentAttemptCycle++,
+     * currentCycleAttemptCount = 0, completedAt cleared. Lesson-completion rows for
+     * the level's lessons are deleted; quiz attempt HISTORY is preserved (only the
+     * quiz gate re-opens when the student completes learning again). A SYSTEM audit
+     * row is written so the reset is always traceable.</p>
+     *
+     * <p>Uses a DIRECT repository lookup (never getAccessibleProgress) so it may run
+     * for a progress row in any state.</p>
+     */
+    @Transactional
+    public LevelProgress resetLevelForRedo(Integer studentId, Long levelId, String reason) {
+        LevelProgress progress = levelProgressRepository
+                .findByLevel_LevelIdAndStudent_UserId(levelId, studentId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Level progress not found"));
+
+        LevelProgress.ProgressStatus previousStatus = progress.getProgressStatus();
         CourseLevel level = progress.getLevel();
 
-        // Only allow reattempt requests when approval is required AND assessment is failed
-        if (!level.getRequiresApproval()) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                    "Reattempt requests are not required for this level. You can book a reattempt directly.");
-        }
-        if (progress.getAssessmentStatus() != LevelProgress.AssessmentStatus.FAILED
-                && progress.getAssessmentStatus() != LevelProgress.AssessmentStatus.LOCKED) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                    "You can only submit a reattempt request after a failed assessment.");
-        }
+        lessonProgressRepository.deleteByStudent_UserIdAndLesson_Module_Level_LevelId(studentId, levelId);
 
-        // Check for existing pending request
-        boolean hasPending = reattemptRequestRepository
-                .existsByStudent_UserIdAndLevel_LevelIdAndStatus(studentId, levelId, ReattemptRequest.RequestStatus.PENDING);
-        if (hasPending) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "You already have a pending reattempt request for this level");
-        }
-
-        // Check attempt limit
-        if (level.getAttemptLimit() != null) {
-            int used = countAssessmentAttempts(studentId, levelId);
-            if (used >= level.getAttemptLimit()) {
-                throw new ResponseStatusException(HttpStatus.FORBIDDEN,
-                        "You have reached the maximum number of attempts for this level.");
-            }
-        }
-
-        // Find the assessment for this level
-        Assessment assessment = assessmentRepository.findFirstByLevel_LevelIdOrderByCreatedAtDesc(levelId)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "No assessment configured for this level"));
+        progress.setLearningStatus(LevelProgress.LearningStatus.NOT_STARTED);
+        progress.setQuizStatus(LevelProgress.QuizStatus.LOCKED);
+        progress.setAssessmentStatus(LevelProgress.AssessmentStatus.LOCKED);
+        progress.setLevelStatus(LevelProgress.LevelOverallStatus.IN_PROGRESS);
+        progress.setOverallStatus(LevelProgress.OverallStatus.IN_PROGRESS);
+        progress.setCurrentAttemptCycle(
+                (progress.getCurrentAttemptCycle() == null ? 1 : progress.getCurrentAttemptCycle()) + 1);
+        progress.setCurrentCycleAttemptCount(0);
+        progress.setCompletedAt(null);
+        progress.setUpdatedAt(LocalDateTime.now());
+        progress = levelProgressRepository.save(progress);
 
         User student = userRepository.findById(studentId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Student not found"));
-
-        ReattemptRequest request = ReattemptRequest.builder()
+        StudentLevelStatusHistory history = StudentLevelStatusHistory.builder()
                 .student(student)
                 .course(level.getCourse())
                 .level(level)
-                .assessment(assessment)
+                .previousStatus(previousStatus)
+                .newStatus(progress.getProgressStatus())
+                .changeSource(StudentLevelStatusHistory.ChangeSource.SYSTEM)
                 .reason(reason)
-                .status(ReattemptRequest.RequestStatus.PENDING)
                 .build();
+        studentLevelStatusHistoryRepository.save(history);
 
-        // Update level status to show reattempt is required
-        progress.setLevelStatus(LevelProgress.LevelOverallStatus.REATTEMPT_REQUIRED);
-        progress.setUpdatedAt(LocalDateTime.now());
-        levelProgressRepository.save(progress);
-
-        return reattemptRequestRepository.save(request);
-    }
-
-    @Transactional
-    public ReattemptRequest reviewReattemptRequest(Long requestId, Integer reviewerId, boolean approved, String comment) {
-        ReattemptRequest request = reattemptRequestRepository.findById(requestId)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Request not found"));
-
-        if (request.getStatus() != ReattemptRequest.RequestStatus.PENDING) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "This request has already been reviewed");
-        }
-
-        User reviewer = userRepository.findById(reviewerId)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Reviewer not found"));
-
-        request.setReviewedBy(reviewer);
-        request.setReviewComment(comment);
-        request.setReviewedAt(LocalDateTime.now());
-        request.setStatus(approved ? ReattemptRequest.RequestStatus.APPROVED : ReattemptRequest.RequestStatus.REJECTED);
-        reattemptRequestRepository.save(request);
-
-        if (approved) {
-            // Unlock assessment for reattempt — use direct save, NOT getAccessibleProgress
-            approveReattempt(request.getStudent().getUserId(), request.getLevel().getLevelId());
-        }
-
-        return request;
-    }
-
-    @Transactional(readOnly = true)
-    public List<ReattemptRequest> getStudentReattemptRequests(Integer studentId, Integer courseId) {
-        return reattemptRequestRepository.findByStudent_UserIdAndCourse_CourseIdOrderByCreatedAtDesc(studentId, courseId);
-    }
-
-    @Transactional(readOnly = true)
-    public List<ReattemptRequest> getPendingReattemptRequests(Integer courseId) {
-        return reattemptRequestRepository.findByCourse_CourseIdAndStatus(courseId, ReattemptRequest.RequestStatus.PENDING);
+        log.info("Reset level {} for student {} to cycle {} (learning+quiz): {}",
+                levelId, studentId, progress.getCurrentAttemptCycle(), reason);
+        return progress;
     }
 
     // ────────────────────────────────────────────────────────────────
-    // Full Level Dashboard DTO
+    // Level Dashboard removed — functionality consolidated into
+    // getCourseDashboard + CourseOverviewPage/CoursePlayerPage
     // ────────────────────────────────────────────────────────────────
 
 
@@ -666,6 +697,10 @@ public class LevelProgressionService {
         LevelProgress progress = levelProgressRepository.findByLevel_LevelIdAndStudent_UserId(levelId, studentId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.FORBIDDEN, "You are not enrolled in this level"));
 
+        if (progress.getProgressStatus() == LevelProgress.ProgressStatus.BLOCKED) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                    "This level is blocked by a confirmed decision. Contact the course instructor.");
+        }
         if (progress.getLevelStatus() == LevelProgress.LevelOverallStatus.LOCKED) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "This level is currently locked. Complete the previous level first.");
         }
@@ -694,7 +729,7 @@ public class LevelProgressionService {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "You are not enrolled in this course");
         }
 
-        // Allow reading for non-locked levels (AVAILABLE, IN_PROGRESS, COMPLETED, FAILED, REATTEMPT_REQUIRED)
+        // Allow reading for non-locked levels (AVAILABLE, IN_PROGRESS, COMPLETED)
         // Locked levels can still show the dashboard (to display "locked" state) but not content
     }
 
@@ -707,6 +742,10 @@ public class LevelProgressionService {
         LevelProgress progress = levelProgressRepository.findByLevel_LevelIdAndStudent_UserId(levelId, studentId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.FORBIDDEN, "You are not enrolled in this level"));
 
+        if (progress.getProgressStatus() == LevelProgress.ProgressStatus.BLOCKED) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                    "This level is blocked by a confirmed decision. Contact the course instructor.");
+        }
         if (progress.getLevelStatus() == LevelProgress.LevelOverallStatus.LOCKED) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "This level is currently locked. Complete the previous level first.");
         }
@@ -736,12 +775,6 @@ public class LevelProgressionService {
                 log.info("Unlocked level {} for student {}", nextLevel.get().getLevelId(), studentId);
             }
         }
-    }
-
-    private int countAssessmentAttempts(Integer studentId, Long levelId) {
-        Assessment assessment = assessmentRepository.findFirstByLevel_LevelIdOrderByCreatedAtDesc(levelId).orElse(null);
-        if (assessment == null) return 0;
-        return (int) assessmentAttemptRepository.countByAssessment_AssessmentIdAndStudent_UserId(assessment.getAssessmentId(), studentId);
     }
 
     /**
@@ -777,17 +810,18 @@ public class LevelProgressionService {
         if (progress.getAssessmentStatus() == LevelProgress.AssessmentStatus.IN_PROGRESS) {
             return "VIEW_ASSESSMENT";
         }
+        if (progress.getAssessmentStatus() == LevelProgress.AssessmentStatus.SUBMITTED
+                || progress.getAssessmentStatus() == LevelProgress.AssessmentStatus.EVALUATING) {
+            // Manual Correction — result awaits the instructor verdict.
+            return "VIEW_SUBMITTED_RESULT";
+        }
         if (progress.getAssessmentStatus() == LevelProgress.AssessmentStatus.PASSED) {
             // Shouldn't reach here if level is COMPLETED, but handle gracefully
             return "CONTINUE_TO_NEXT_LEVEL";
         }
         if (progress.getAssessmentStatus() == LevelProgress.AssessmentStatus.FAILED) {
-            if (progress.getLevelStatus() == LevelProgress.LevelOverallStatus.REATTEMPT_REQUIRED) {
-                return "REQUEST_REATTEMPT";
-            }
-            if (progress.getLevelStatus() == LevelProgress.LevelOverallStatus.FAILED) {
-                return "ATTEMPTS_EXHAUSTED";
-            }
+            // Legacy state (pre-V062 reset): a failed assessment is always re-attemptable
+            // now — auto-eligible, or learning+quiz reset at the per-cycle cap.
             return "BOOK_REATTEMPT";
         }
         return null;

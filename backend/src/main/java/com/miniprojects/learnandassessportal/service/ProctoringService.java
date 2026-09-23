@@ -23,6 +23,7 @@ import com.miniprojects.learnandassessportal.repository.UserRepository;
 import com.miniprojects.learnandassessportal.repository.ProctoringActionApprovalRepository;
 import com.miniprojects.learnandassessportal.security.AuthorizationPolicyService;
 import com.miniprojects.learnandassessportal.model.ProctoringActionApproval;
+import com.miniprojects.learnandassessportal.model.StudentLevelStatusHistory;
 import com.miniprojects.learnandassessportal.service.ai.AiProctoringGateway;
 import com.miniprojects.learnandassessportal.util.UserAgentParser;
 import lombok.RequiredArgsConstructor;
@@ -80,6 +81,7 @@ public class ProctoringService {
     private final AiCapacityService aiCapacityService;
     private final AssessmentAttemptRepository attemptRepository;
     private final ExecutionSchedulerService executionSchedulerService;
+    private final StudentProgressionService studentProgressionService;
 
     @Value("${proctoring.heartbeat-timeout-seconds:45}")
     private long heartbeatTimeoutSeconds;
@@ -1571,17 +1573,16 @@ public class ProctoringService {
                 .build();
     }
 
-    @Transactional
-    public Map<String, Object> allowRejoinByInstructor(String sessionId, String instructorEmail) {
-        findFacultyByEmail(instructorEmail);
-
-        ProctoringSession referenceSession = sessionRepository.findBySessionId(sessionId)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Session not found"));
-
-        assertFacultyAccessToAssessment(referenceSession.getAssessment().getAssessmentId(), instructorEmail);
-        Long assessmentId = referenceSession.getAssessment().getAssessmentId();
-        Integer studentId = referenceSession.getStudent().getUserId();
-
+    /**
+     * RESUME core (V062 redesign, single override action): clears the rejoin block on
+     * every blocked session of an (assessment, student) and pushes a virtual
+     * REJOIN_ALLOWED event to the student's status topic + the assessment alerts topic.
+     * The session ROW stays terminal — flipping {@code rejectionReason} to
+     * {@link #INSTRUCTOR_REJOIN_ALLOWED_REASON} is what re-opens the exam — and the
+     * SAME attempt resumes (no new attempt, no counter bumps). Throws 400 when the
+     * student has no blocked session.
+     */
+    private List<ProctoringSession> clearRejoinBlocks(Long assessmentId, Integer studentId) {
         List<ProctoringSession> blockedSessions = sessionRepository
                 .findByAssessment_AssessmentIdOrderByStartedAtDesc(assessmentId)
                 .stream()
@@ -1627,16 +1628,7 @@ public class ProctoringService {
                     "/topic/proctoring/assessment/" + assessmentId + "/alerts",
                     unblock);
         }
-
-        Map<String, Object> payload = new HashMap<>();
-        payload.put("sessionId", referenceSession.getSessionId());
-        payload.put("assessmentId", assessmentId);
-        payload.put("studentId", studentId);
-        payload.put("clearedBlocks", blockedSessions.size());
-        payload.put("status", INSTRUCTOR_REJOIN_ALLOWED_REASON);
-        payload.put("message", "Rejoin has been allowed for this student");
-        payload.put("timestamp", now.toString());
-        return payload;
+        return blockedSessions;
     }
 
     @Transactional(readOnly = true)
@@ -2081,184 +2073,85 @@ public class ProctoringService {
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Session not found"));
         assertFacultyAccessToAssessment(session.getAssessment().getAssessmentId(), facultyEmail);
 
-        String action = normalizePolicyReason(request != null ? request.getAction() : null);
-        if (action == null) {
-            action = "KEEP_BLOCKED";
-        }
+        // ── RESUME is the ONLY override action (V062 redesign) ──
+        // The legacy three-action override (ALLOW_REATTEMPT / MARK_INVALID /
+        // KEEP_BLOCKED) is retired: a fresh attempt now flows through the automatic
+        // per-cycle reattempt (course_levels.attemptLimit -> learning/quiz reset ->
+        // re-book) and level BLOCKING is Admin-only. What remains is the single
+        // legitimate power — let the student resume the SAME in-flight attempt whose
+        // session an instructor stopped or rejected — reason-only.
         String reason = request != null ? request.getReason() : null;
         if (reason == null || reason.isBlank()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "reason is required for override actions");
         }
+
+        // Scope: only a session the student is locked out of (rejoin-blocked
+        // termination or instructor rejection) is resumable. A live, completed or
+        // finalized session has nothing to resume.
+        if (!isRejoinBlockedTermination(session)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Session is not overridable: it is not a blocked/rejected session. "
+                            + "A fresh attempt goes through the automatic per-cycle reattempt flow.");
+        }
+
+        // The resume must land inside the booking window (SAME attempt). Once the
+        // slot window has closed the session is finalized and the student must book
+        // a fresh attempt instead.
+        LocalDateTime now = AssessmentSlotTimeUtil.nowDateTime();
+        boolean windowOpen = studentBookingRepository
+                .findActiveBooking(session.getStudent().getUserId(), session.getAssessment().getAssessmentId())
+                .stream()
+                .findFirst()
+                .map(b -> b.getSlot() == null
+                        || b.getSlot().getEndDateTime() == null
+                        || !now.isAfter(b.getSlot().getEndDateTime()))
+                .orElse(false);
+        if (!windowOpen) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "The resume window for this booking has closed. Use the per-cycle reattempt flow "
+                            + "to book a fresh attempt.");
+        }
+
+        List<ProctoringSession> resumed = clearRejoinBlocks(
+                session.getAssessment().getAssessmentId(), session.getStudent().getUserId());
+
+        // Audit trail: a LOW PROCTORING violation row (forward evidence on the
+        // session) + the admin audit-log event.
+        ProctoringViolation audit = ProctoringViolation.builder()
+                .session(session)
+                .violationType(ViolationTypes.INSTRUCTOR_RESUME)
+                .severity(ViolationSeverity.LOW.name())
+                .confidence(1.0)
+                .details(reason)
+                .screenshotData(captureViolationScreenshot(session))
+                .build();
+        violationRepository.save(audit);
+        auditLogService.logEvent(
+                facultyEmail,
+                faculty.getRole().name(),
+                "PROCTORING_SESSION",
+                session.getSessionId(),
+                "OVERRIDE_RESUME",
+                Map.of("action", "RESUME", "resumedSessions", resumed.size()),
+                Map.of("status", session.getStatus().name()),
+                null,
+                null,
+                reason);
 
         Map<String, Object> payload = new HashMap<>();
         payload.put("sessionId", session.getSessionId());
         payload.put("assessmentId", session.getAssessment().getAssessmentId());
         payload.put("studentId", session.getStudent().getUserId());
         payload.put("studentName", session.getStudent().getFullName());
-        payload.put("action", action);
+        payload.put("action", "RESUME");
+        payload.put("resumedSessions", resumed.size());
+        payload.put("status", INSTRUCTOR_REJOIN_ALLOWED_REASON);
+        payload.put("blocked", false);
+        payload.put("rejoinAllowed", true);
         payload.put("reviewedBy", faculty.getEmail());
         payload.put("reason", reason);
-        payload.put("timestamp", LocalDateTime.now().toString());
-
-        if ("ALLOW_REATTEMPT".equals(action)) {
-            if (!ensureTwoPersonApproval(session, "OVERRIDE_ALLOW_REATTEMPT", facultyEmail, reason)) {
-                payload.put("status", "PENDING_APPROVAL");
-                payload.put("message", "Second approver required");
-                return payload;
-            }
-            List<ProctoringSession> blockedSessions = sessionRepository
-                    .findByAssessment_AssessmentIdOrderByStartedAtDesc(session.getAssessment().getAssessmentId())
-                    .stream()
-                    .filter(s -> Objects.equals(s.getStudent().getUserId(), session.getStudent().getUserId()))
-                    .filter(this::isRejoinBlockedTermination)
-                    .toList();
-
-            for (ProctoringSession blocked : blockedSessions) {
-                blocked.setRejectionReason("REATTEMPT_ALLOWED");
-                sessionRepository.save(blocked);
-            }
-
-            // Mark the prior attempt as disclaimed WITHOUT deleting anything: its
-            // result, submissions, violations, and booking history remain for the
-            // audit trail (the old behavior deleted the result + submissions). The
-            // next start/booking creates a FRESH attempt (new number, new frozen
-            // question draw) linked via parentAttempt. Setting the slot back to
-            // BOOKED lets the student start again while the window is open.
-            Long assessId = session.getAssessment().getAssessmentId();
-            Integer stuId = session.getStudent().getUserId();
-            assessmentService.allowReattemptInvalidation(assessId, stuId);
-            studentBookingRepository.findActiveBooking(stuId, assessId).stream().findFirst()
-                    .ifPresent(booking -> {
-                        booking.setStatus(StudentBooking.BookingStatus.BOOKED);
-                        booking.setUpdatedAt(AssessmentSlotTimeUtil.nowDateTime());
-                        studentBookingRepository.save(booking);
-                    });
-
-ProctoringViolation audit = ProctoringViolation.builder()
-                .session(session)
-                .violationType(ViolationTypes.REATTEMPT_ALLOWED)
-                .severity(ViolationSeverity.LOW.name())
-                .confidence(1.0)
-                .details(reason == null || reason.isBlank() ? "Faculty allowed reattempt" : reason)
-                .screenshotData(captureViolationScreenshot(session))
-                .build();
-            violationRepository.save(audit);
-
-            Map<String, Object> notify = new HashMap<>();
-            notify.put("event", "OVERRIDE_UPDATED");
-            notify.put("eventType", "OVERRIDE_UPDATED");
-            notify.put("legacyEvent", "OVERRIDE_DECISION_UPDATED");
-            notify.put("decision", "ALLOW_REATTEMPT");
-            notify.put("status", "REATTEMPT_ALLOWED");
-            notify.put("rejoinAllowed", true);
-            notify.put("blocked", false);
-            notify.put("sessionLifecycleState", "ACTIVE");
-            notify.put("overrideState", "ACTIVE");
-            notify.putAll(payload);
-            messagingTemplate.convertAndSend(
-                    "/topic/proctoring/assessment/" + session.getAssessment().getAssessmentId() + "/alerts",
-                    notify);
-            messagingTemplate.convertAndSend(
-                    "/topic/proctoring/session/" + session.getSessionId() + "/status",
-                    notify);
-
-            payload.put("blocked", false);
-            payload.put("message", "Reattempt has been allowed by instructor review");
-            auditLogService.logEvent(
-                    facultyEmail,
-                    faculty.getRole().name(),
-                    "PROCTORING_SESSION",
-                    session.getSessionId(),
-                    "OVERRIDE_ALLOW_REATTEMPT",
-                    Map.of("action", "ALLOW_REATTEMPT"),
-                    Map.of("status", session.getStatus().name()),
-                    null,
-                    null,
-                    reason);
-            return payload;
-        }
-
-        if ("MARK_INVALID".equals(action) || "INVALIDATE".equals(action)) {
-            if (!ensureTwoPersonApproval(session, "OVERRIDE_MARK_INVALID", facultyEmail, reason)) {
-                payload.put("status", "PENDING_APPROVAL");
-                payload.put("message", "Second approver required");
-                return payload;
-            }
-            session.setStatus(ProctoringSession.SessionStatus.INVALIDATED);
-            session.setEndedAt(LocalDateTime.now());
-            session.setSessionTokenHash(null);
-            session.setSessionTokenExpiresAt(null);
-            session.setSessionTokenIssuedAt(null);
-            sessionRepository.save(session);
-            frameCacheService.removeSession(session.getSessionId());
-            releaseAiSession(session);
-            // Mirror the invalidation onto the attempt row so this attempt stops
-            // counting against the attempt limit and a fresh attempt can be created
-            // (history is preserved, never deleted).
-            assessmentService.markAttemptInvalid(assessmentService.resolveStartableAttempt(
-                    session.getAssessment().getAssessmentId(), session.getStudent().getUserId(), null));
-
-            Map<String, Object> notify = new HashMap<>();
-            notify.put("event", "OVERRIDE_UPDATED");
-            notify.put("eventType", "OVERRIDE_UPDATED");
-            notify.put("legacyEvent", "OVERRIDE_DECISION_UPDATED");
-            notify.put("decision", "MARK_INVALID");
-            notify.put("status", "INVALIDATED");
-            notify.putAll(payload);
-            messagingTemplate.convertAndSend(
-                    "/topic/proctoring/session/" + session.getSessionId() + "/status",
-                    notify);
-
-            payload.put("blocked", true);
-            payload.put("status", "INVALIDATED");
-            payload.put("message", "Session marked invalid by instructor");
-            auditLogService.logEvent(
-                    facultyEmail,
-                    faculty.getRole().name(),
-                    "PROCTORING_SESSION",
-                    session.getSessionId(),
-                    "OVERRIDE_MARK_INVALID",
-                    Map.of("action", "MARK_INVALID"),
-                    Map.of("status", session.getStatus().name()),
-                    null,
-                    null,
-                    reason);
-            return payload;
-        }
-
-        ProctoringViolation audit = ProctoringViolation.builder()
-                .session(session)
-                .violationType(ViolationTypes.KEEP_BLOCKED)
-                .severity(ViolationSeverity.MEDIUM.name())
-                .confidence(1.0)
-                .details(reason == null || reason.isBlank() ? "Instructor retained block" : reason)
-                .screenshotData(captureViolationScreenshot(session))
-                .build();
-        violationRepository.save(audit);
-
-        Map<String, Object> notify = new HashMap<>();
-        notify.put("event", "OVERRIDE_UPDATED");
-        notify.put("eventType", "OVERRIDE_UPDATED");
-        notify.put("legacyEvent", "OVERRIDE_DECISION_UPDATED");
-        notify.put("decision", "KEEP_BLOCKED");
-        notify.putAll(payload);
-        messagingTemplate.convertAndSend(
-                "/topic/proctoring/assessment/" + session.getAssessment().getAssessmentId() + "/alerts",
-                notify);
-
-        payload.put("blocked", true);
-        payload.put("message", "Student remains blocked pending/after instructor review");
-        auditLogService.logEvent(
-                facultyEmail,
-                faculty.getRole().name(),
-                "PROCTORING_SESSION",
-                session.getSessionId(),
-                "OVERRIDE_KEEP_BLOCKED",
-                Map.of("action", "KEEP_BLOCKED"),
-                Map.of("status", session.getStatus().name()),
-                null,
-                null,
-                reason);
+        payload.put("message", "Session resumed by instructor override (same attempt, same session).");
+        payload.put("timestamp", now.toString());
         return payload;
     }
 
@@ -2853,19 +2746,6 @@ session.setSessionTokenIssuedAt(null);
                     "/topic/proctoring/assessment/" + session.getAssessment().getAssessmentId() + "/alerts",
                     blockedPayload);
 
-            Map<String, Object> instructorAction = new HashMap<>();
-            instructorAction.put("event", "REATTEMPT_REQUESTED");
-            instructorAction.put("eventType", "REATTEMPT_REQUESTED");
-            instructorAction.put("legacyEvent", "INSTRUCTOR_OVERRIDE_REQUIRED");
-            instructorAction.put("sessionId", session.getSessionId());
-            instructorAction.put("assessmentId", session.getAssessment().getAssessmentId());
-            instructorAction.put("studentId", session.getStudent().getUserId());
-            instructorAction.put("studentName", session.getStudent().getFullName());
-            instructorAction.put("reason", normalizedReason);
-            instructorAction.put("timestamp", LocalDateTime.now().toString());
-            messagingTemplate.convertAndSend(
-                    "/topic/proctoring/assessment/" + session.getAssessment().getAssessmentId() + "/alerts",
-                    instructorAction);
         }
 
         publishSessionState(session, event);

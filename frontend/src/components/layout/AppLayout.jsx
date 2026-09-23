@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback, createContext, useContext } from 'react';
+import { useEffect, useState, useCallback, useMemo, createContext, useContext } from 'react';
 import { Link, Outlet, useLocation } from 'react-router-dom';
 import {
   LogOut,
@@ -110,11 +110,36 @@ export default function AppLayout({
   /* Helpers                                                                  */
   /* ------------------------------------------------------------------------ */
 
-  const isActive = useCallback(
-    (path) =>
-      location.pathname === path || location.pathname.startsWith(`${path}/`),
-    [location.pathname]
-  );
+  /* Every nav path, parents + children, plus the profile path — used to resolve
+     the single active item. */
+  const navPaths = useMemo(() => {
+    const paths = [];
+    for (const item of navItems || []) {
+      paths.push(item.path);
+      if (item.children) {
+        for (const child of item.children) paths.push(child.path);
+      }
+    }
+    if (profilePath) paths.push(profilePath);
+    return paths;
+  }, [navItems, profilePath]);
+
+  /* The active item is the MOST SPECIFIC (longest) path that matches the current
+     URL. Without this, sibling items sharing a URL prefix (e.g. "My Assessments"
+     `/instructor/assessments` and "Code Reviews" `/instructor/assessments/reviews`)
+     would both highlight on the same page. */
+  const activePath = useMemo(() => {
+    const current = location.pathname;
+    let best = null;
+    for (const path of navPaths) {
+      if (path === current || current.startsWith(`${path}/`)) {
+        if (!best || path.length > best.length) best = path;
+      }
+    }
+    return best;
+  }, [location.pathname, navPaths]);
+
+  const isActive = useCallback((path) => activePath === path, [activePath]);
 
   const displayName =
     profile?.fullName || authUser?.fullName || role;

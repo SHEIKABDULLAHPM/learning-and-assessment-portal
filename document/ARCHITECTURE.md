@@ -102,7 +102,7 @@ Create (instructor, type/category, compilers, duration, pass marks, negative mar
   → Exam (timer, sections, navigator, bookmark/review, auto-save draft, violations, auto-submit)
   → Finish (two-phase: grade outside tx, commit result atomically; attempt-limit recheck;
            marks slot COMPLETED; closes proctoring session; course enrollment.completed if pass)
-  → Result (IMMEDIATE or MANUAL+published; detailed/source-code gated by showDetailedResult)
+  → Result (IMMEDIATE or MANUAL+published; always includes proctoring details and per-question source/score)
   → Code review request (90% ≤ score < 99%, recomputed live)
 ```
 **Question assignment** (`getAssignedQuestions`, single source of truth): MCQ/Linux/mixed → all questions (seeded random order per student when randomization on); coding → seeded 1-EASY + 1-MEDIUM draw; **`questionCount` set → N random questions from the whole bank (any kind), seeded per student**. The same call backs the exam, the scoring denominator, and the instructor report — always consistent. **Question types** (`assessment_questions.question_type`, V033): SINGLE_ANSWER / MULTIPLE_ANSWER (order-insensitive set match) / FILL_BLANK (case-insensitive, `correctAnswer` may be a JSON array of accepted answers) — mixed types coexist in one assessment with type-specific answer UI.

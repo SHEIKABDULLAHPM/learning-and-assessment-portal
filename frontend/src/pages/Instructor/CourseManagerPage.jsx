@@ -2,16 +2,14 @@ import { useState, useMemo } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  Plus, File, Download, ChevronRight, BookOpen,
+  Plus, ChevronRight, BookOpen,
   HelpCircle, ClipboardCheck, Layers, Settings, Upload,
   FileText, Shield, ExternalLink, GraduationCap, Users, Settings2,
   Globe, EyeOff,
 } from 'lucide-react';
 import api from '../../lib/axios';
 import toast from 'react-hot-toast';
-import { downloadCSVTemplate } from '../../lib/utils';
 import Badge from '../../components/ui/Badge';
-import EmptyState from '../../components/ui/EmptyState';
 import QuizModal from '../../components/ui/QuizModal';
 import PageHeader from '../../components/common/PageHeader';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
@@ -190,6 +188,13 @@ export default function CourseManagerPage() {
           {course.title}
         </Link>
         <ChevronRight className="h-3.5 w-3.5 shrink-0" />
+        <Link
+          to={`/instructor/courses/${courseId}/levels/${selectedLevel?.levelId}`}
+          className="hover:text-indigo-600 transition-colors truncate max-w-[220px]"
+        >
+          {selectedLevel ? `Level ${selectedLevel.levelNumber} · ${selectedLevel.title}` : 'Levels'}
+        </Link>
+        <ChevronRight className="h-3.5 w-3.5 shrink-0" />
         <span className="text-gray-900 font-medium">Manage</span>
       </div>
 
@@ -199,17 +204,8 @@ export default function CourseManagerPage() {
         icon={BookOpen}
         title={course.title}
         subtitle={`${totalModules} module${totalModules !== 1 ? 's' : ''} · ${totalLessons} lesson${totalLessons !== 1 ? 's' : ''} · ${sortedLevels.length} level${sortedLevels.length !== 1 ? 's' : ''}`}
-        actions={
-          <>
-            <CSVUploadToolbar courseId={courseId} levelId={effectiveLevelId} levelTitle={selectedLevel?.title} onUploadSuccess={invalidate} />
-            <button
-              onClick={() => setModuleModalOpen(true)}
-              className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-semibold rounded-lg bg-white/15 backdrop-blur-sm ring-1 ring-white/20 hover:bg-white/25 transition-colors text-white"
-            >
-              <Plus className="h-4 w-4" /> Add Module
-            </button>
-          </>
-        }
+        backTo={selectedLevel ? `/instructor/courses/${courseId}/levels/${selectedLevel.levelId}` : `/instructor/courses/${courseId}`}
+        backLabel={selectedLevel ? 'Back to Level' : 'Back to Course'}
       >
         <div className="flex items-center gap-3">
           <Badge variant="blue" className="bg-white/15 text-white ring-white/25 border-0">{course.category}</Badge>
@@ -301,7 +297,10 @@ export default function CourseManagerPage() {
           levelModules={levelModules}
           unlinkedModules={unlinkedModules}
           courseId={courseId}
+          levelId={effectiveLevelId}
           levelTitle={selectedLevel?.title}
+          levelNumber={selectedLevel?.levelNumber}
+          onUploadSuccess={invalidate}
           onAddModule={() => setModuleModalOpen(true)}
           onAddLesson={(moduleId, type) => { setActiveModuleId(moduleId); setLessonModalType(type); }}
           onQuiz={(module) => setQuizModule(module)}
@@ -310,7 +309,6 @@ export default function CourseManagerPage() {
           onPreviewLesson={(lesson, moduleId) => setPreviewLesson({ ...lesson, moduleId })}
           onEditLesson={(lesson, moduleId) => setEditingLesson({ ...lesson, moduleId })}
           onDeleteLesson={(lesson, moduleId) => setDeletingLesson({ ...lesson, moduleId })}
-          onDownloadCSV={downloadCSVTemplate}
           onLinkModuleToLevel={handleLinkModuleToLevel}
         />
       )}
@@ -411,12 +409,37 @@ export default function CourseManagerPage() {
 // ─── Learning Tab ──────────────────────────────────────────────────────────
 
 function LearningTab({
-  levelModules, unlinkedModules, courseId, levelTitle, onAddModule, onAddLesson,
-  onQuiz, onEditModule, onDeleteModule, onPreviewLesson, onEditLesson,
-  onDeleteLesson, onDownloadCSV, onLinkModuleToLevel,
+  levelModules, unlinkedModules, courseId, levelId, levelTitle, levelNumber,
+  onUploadSuccess, onAddModule, onAddLesson, onQuiz, onEditModule, onDeleteModule,
+  onPreviewLesson, onEditLesson, onDeleteLesson, onLinkModuleToLevel,
 }) {
+  const levelLabel = `${levelNumber != null ? `Level ${levelNumber} · ` : ''}${levelTitle || 'Selected Level'}`;
+
   return (
     <div className="space-y-4 mt-4">
+      {/* Level-scoped content toolbar — CSV template/bulk upload and Add Module
+          act on the SELECTED level only, so the level is always explicit. */}
+      <div className="flex flex-wrap items-center justify-between gap-3 bg-white rounded-2xl border border-gray-200 shadow-sm px-4 py-3">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="h-9 w-9 rounded-xl bg-indigo-50 flex items-center justify-center shrink-0">
+            <GraduationCap className="h-4.5 w-4.5 text-indigo-600" />
+          </div>
+          <div className="min-w-0">
+            <p className="text-sm font-semibold text-gray-900 truncate">{levelLabel}</p>
+            <p className="text-xs text-gray-500">CSV template, bulk upload, and new modules apply to this level only</p>
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <CSVUploadToolbar courseId={courseId} levelId={levelId} levelTitle={levelTitle} onUploadSuccess={onUploadSuccess} />
+          <button
+            onClick={onAddModule}
+            className="inline-flex items-center gap-1.5 px-4 py-2.5 bg-indigo-600 text-white rounded-lg text-sm font-medium hover:bg-indigo-700 shadow-sm transition-colors"
+          >
+            <Plus className="h-4 w-4" /> Add Module
+          </button>
+        </div>
+      </div>
+
       {/* Level Modules */}
       {levelModules.length > 0 ? (
         levelModules.map((module, idx) => (
@@ -438,16 +461,9 @@ function LearningTab({
           <BookOpen className="h-12 w-12 mx-auto text-gray-300 mb-3" />
           <h3 className="text-base font-semibold text-gray-700">No modules linked to this level</h3>
           <p className="text-sm text-gray-500 mt-1 max-w-sm mx-auto">
-            Add a module or link existing modules to this level to start building the learning content.
+            Add a module or upload a CSV using the toolbar above to start building the learning content
+            for this level.
           </p>
-          <div className="flex flex-wrap items-center justify-center gap-3 mt-4">
-            <button onClick={() => onDownloadCSV(levelTitle)} className="inline-flex items-center px-4 py-2 border border-gray-300 text-gray-700 rounded-lg text-sm hover:bg-gray-50">
-              <Download className="h-4 w-4 mr-2" /> Download CSV Template
-            </button>
-            <button onClick={onAddModule} className="inline-flex items-center px-4 py-2 bg-indigo-600 text-white rounded-lg text-sm hover:bg-indigo-700">
-              <Plus className="h-4 w-4 mr-2" /> Add First Module
-            </button>
-          </div>
         </div>
       )}
 
@@ -766,7 +782,7 @@ function AssessmentTab({ courseId, levelId, assessment, isLoading, selectedLevel
       {/* Level Settings Note */}
       <div className="bg-emerald-50 border border-emerald-100 rounded-xl p-4">
         <p className="text-sm text-emerald-800">
-          <strong>Level Settings:</strong> Pass marks: {selectedLevel?.passMarks ?? '—'}% · Max attempts: {selectedLevel?.attemptLimit ?? '∞'} · Requires approval: {selectedLevel?.requiresApproval ? 'Yes' : 'No'}
+          <strong>Level Settings:</strong> Pass marks: {selectedLevel?.passMarks ?? '—'}% · Max attempts: {selectedLevel?.attemptLimit ?? '∞'}
         </p>
       </div>
     </div>

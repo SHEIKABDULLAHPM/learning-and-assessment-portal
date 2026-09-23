@@ -1,11 +1,12 @@
 import { useParams, Link } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
+import { useState } from 'react';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowLeft, User, BookOpen, Target, Code2, CheckCircle2, XCircle, Clock,
   AlertTriangle, MonitorSmartphone, Globe, Monitor,
-ShieldCheck, ShieldAlert, CalendarClock, Timer, Star, ImageIcon
+  ShieldCheck, ShieldAlert, CalendarClock, Timer, Star, ImageIcon, Gavel, Loader2
 } from 'lucide-react';
-import { getAssessmentReport } from '../../features/assessment/assessmentService';
+import { getAssessmentReport, submitResultVerdict } from '../../features/assessment/assessmentService';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
 import PageHeader from '../../components/common/PageHeader';
 import EvidenceImages, { parseScreenshotData } from '../../components/proctoring/EvidenceImages';
@@ -119,6 +120,22 @@ function hasEvidence(v) {
   return !!parseScreenshotData(v?.screenshotData);
 }
 
+const FINAL_STATUS_META = {
+  PENDING: { label: 'Pending', className: 'bg-amber-100 text-amber-700 border-amber-200' },
+  CLEARED: { label: 'Cleared', className: 'bg-emerald-100 text-emerald-700 border-emerald-200' },
+  NOT_CLEARED: { label: 'Not Cleared', className: 'bg-red-100 text-red-600 border-red-200' },
+  BLOCKED: { label: 'Blocked', className: 'bg-slate-900 text-white border-slate-900' },
+};
+
+function FinalStatusBadge({ status }) {
+  const meta = FINAL_STATUS_META[status] || FINAL_STATUS_META.PENDING;
+  return (
+    <span className={cn('inline-flex px-2.5 py-1 rounded-full text-xs font-semibold border', meta.className)}>
+      {meta.label}
+    </span>
+  );
+}
+
 export default function AssessmentReportPage() {
   const { assessmentId, userId } = useParams();
 
@@ -126,6 +143,20 @@ export default function AssessmentReportPage() {
     queryKey: ['assessment-report', assessmentId, userId],
     queryFn: () => getAssessmentReport(assessmentId, userId),
     enabled: !!assessmentId && !!userId,
+  });
+
+  const queryClient = useQueryClient();
+  const [verdictDecision, setVerdictDecision] = useState(null);
+  const [verdictReason, setVerdictReason] = useState('');
+
+  const verdictMutation = useMutation({
+    mutationFn: (payload) => submitResultVerdict(assessmentId, report.result.resultId, payload),
+    onSuccess: () => {
+      setVerdictDecision(null);
+      setVerdictReason('');
+      queryClient.invalidateQueries({ queryKey: ['assessment-report', assessmentId, userId] });
+      queryClient.invalidateQueries({ queryKey: ['assessment-results'] });
+    },
   });
 
   if (isLoading) {
@@ -310,6 +341,82 @@ export default function AssessmentReportPage() {
                 </strong>
               </div>
             </div>
+          )}
+        </div>
+      )}
+
+      {/* Final status + Manual Correction verdict */}
+      {result && (
+        <div className="bg-white rounded-xl border border-gray-200 p-6">
+          <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+            <h2 className="text-sm font-semibold text-gray-700 flex items-center gap-2">
+              <Gavel className="h-4 w-4 text-indigo-500" /> Final Status
+            </h2>
+            <FinalStatusBadge status={result.finalStatus || 'PENDING'} />
+          </div>
+
+          {result.resultVisibility === 'MANUAL' && (!result.finalStatus || result.finalStatus === 'PENDING') ? (
+            <>
+              <p className="text-sm text-gray-500 mb-4">
+                This result uses <strong>Manual Correction</strong>. The student currently sees a
+                pending result and cannot re-book until you decide. Any decision is final.
+              </p>
+              <div className="flex flex-wrap gap-2 mb-4">
+                {Object.keys(FINAL_STATUS_META)
+                  .filter((k) => k !== 'PENDING' && k !== 'BLOCKED')
+                  .map((k) => {
+                    const meta = FINAL_STATUS_META[k];
+                    return (
+                      <button
+                        key={k}
+                        type="button"
+                        onClick={() => setVerdictDecision(verdictDecision === k ? null : k)}
+                        className={cn(
+                          'px-4 py-2 rounded-xl text-sm font-semibold border transition-colors',
+                          verdictDecision === k
+                            ? meta.className + ' ring-2 ring-offset-1 ring-indigo-400'
+                            : 'bg-white text-gray-700 border-gray-300 hover:border-gray-400'
+                        )}
+                      >
+                        {meta.label}
+                      </button>
+                    );
+                  })}
+              </div>
+              <textarea
+                value={verdictReason}
+                onChange={(e) => setVerdictReason(e.target.value)}
+                rows={2}
+                placeholder="Reason (optional) — shown to the student"
+                className="w-full border border-gray-300 rounded-xl px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-500 focus:border-transparent resize-none"
+              />
+              <div className="mt-4 flex items-center justify-end gap-3">
+                {verdictMutation.isError && (
+                  <span className="text-sm text-red-600">
+                    {verdictMutation.error?.response?.data?.message || 'Could not issue the verdict.'}
+                  </span>
+                )}
+                <button
+                  type="button"
+                  disabled={!verdictDecision || verdictMutation.isPending}
+                  onClick={() => verdictMutation.mutate({ decision: verdictDecision, reason: verdictReason.trim() })}
+                  className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-medium text-white bg-indigo-600 hover:bg-indigo-700 rounded-xl transition-colors disabled:opacity-50"
+                >
+                  {verdictMutation.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Gavel className="h-4 w-4" />}
+                  Issue Verdict
+                </button>
+              </div>
+            </>
+          ) : result.resultVisibility === 'MANUAL' ? (
+            <p className="text-sm text-gray-500">
+              Verdict issued: <strong className="text-gray-700">{result.finalStatus}</strong>
+              {result.verdictReason ? ` — ${result.verdictReason}` : ''}.
+              Final decisions cannot be changed.
+            </p>
+          ) : (
+            <p className="text-sm text-gray-500">
+              Automatic correction: the student receives the result immediately and no instructor verdict is required.
+            </p>
           )}
         </div>
       )}

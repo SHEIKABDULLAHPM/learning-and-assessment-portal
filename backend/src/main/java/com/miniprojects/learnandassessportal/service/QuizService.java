@@ -57,6 +57,12 @@ public class QuizService {
             }
         }
 
+        // Normalize every instructor save path, including the JSON create path.
+        // Uploads already clamp this value, but direct saves previously persisted
+        // an unchecked value (or silently treated a value of zero as configured).
+        quiz.setQuestionsPerAttempt(normalizeQuestionsPerAttempt(
+                quiz.getQuestionsPerAttempt(), quiz.getQuestions()));
+
         return quizRepository.save(quiz);
     }
 
@@ -133,13 +139,9 @@ public class QuizService {
         if (description != null) {
             quiz.setDescription(description.trim());
         }
-        int poolSize = quiz.getQuestions() == null ? 0 : quiz.getQuestions().size();
         if (questionsPerAttempt != null) {
-            if (questionsPerAttempt <= 0) {
-                quiz.setQuestionsPerAttempt(null);
-            } else {
-                quiz.setQuestionsPerAttempt(Math.min(questionsPerAttempt, poolSize));
-            }
+            quiz.setQuestionsPerAttempt(normalizeQuestionsPerAttempt(
+                    questionsPerAttempt, quiz.getQuestions()));
         }
         if (durationMinutes != null) {
             if (durationMinutes <= 0) {
@@ -174,6 +176,14 @@ public class QuizService {
 
         quiz.setPublished(published);
         return quizRepository.save(quiz);
+    }
+
+    private Integer normalizeQuestionsPerAttempt(Integer requested, List<Question> questions) {
+        if (requested == null || requested <= 0) {
+            return null;
+        }
+        int poolSize = questions == null ? 0 : questions.size();
+        return poolSize == 0 ? null : Math.min(requested, poolSize);
     }
 
     private Quiz findQuiz(Long quizId) {
@@ -483,6 +493,9 @@ public class QuizService {
                     "Quiz " + quizId + " does not belong to module " + moduleId);
         }
 
+        // Frozen per-attempt question rows reference quiz_attempts and must be
+        // removed before the attempts (and finally the quiz) can be deleted.
+        quizAttemptQuestionRepository.deleteByAttempt_Quiz_QuizId(quizId);
         quizAttemptRepository.deleteByQuiz_QuizId(quizId);
         quizRepository.delete(quiz);
     }

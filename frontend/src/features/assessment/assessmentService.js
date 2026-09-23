@@ -125,6 +125,7 @@ export const previewQuestionsCsv = async (assessmentId, file) => {
 };
 
 export const ASSESSMENT_QUESTION_CSV_HEADERS = [
+  'Section',
   'Question Title',
   'Difficulty Level',
   'Problem Description',
@@ -148,6 +149,7 @@ export const ASSESSMENT_QUESTION_CSV_HEADERS = [
 ];
 
 export const MCQ_QUESTION_CSV_HEADERS = [
+  'Section',
   'Question',
   'Code',
   'Question Type',
@@ -160,6 +162,7 @@ export const MCQ_QUESTION_CSV_HEADERS = [
 ];
 
 export const MCQ_QUESTION_SAMPLE_ROW = [
+  'Default',
   'Which command prints the current working directory?',
   '',
   'SINGLE_ANSWER',
@@ -172,6 +175,7 @@ export const MCQ_QUESTION_SAMPLE_ROW = [
 ];
 
 export const LINUX_QUESTION_CSV_HEADERS = [
+  'Section',
   'Title (Required)',
   'Description',
   'Difficulty (Easy/medium/Hard)',
@@ -179,6 +183,7 @@ export const LINUX_QUESTION_CSV_HEADERS = [
 ];
 
 export const LINUX_QUESTION_SAMPLE_ROW = [
+  'Default',
   'Find large log files',
   'Write a command that lists the five largest files under /var/log.',
   'Medium',
@@ -186,6 +191,7 @@ export const LINUX_QUESTION_SAMPLE_ROW = [
 ];
 
 export const ASSESSMENT_QUESTION_SAMPLE_ROW = [
+  'Default',
   'Two Sum',
   'Easy',
   'Given an array nums and target, return indices of two numbers adding to target.',
@@ -210,7 +216,7 @@ export const ASSESSMENT_QUESTION_SAMPLE_ROW = [
 
 /**
  * Download the bulk-upload CSV template for the given question type.
- * @param {'coding'|'mcq'|'linux'} mode - defaults to 'coding'
+ * @param {'coding'|'mcq'|'linux'|'mixed'} mode - defaults to 'coding'
  */
 export const downloadAssessmentQuestionTemplate = async (mode = 'coding') => {
   const response = await api.get('/assessments/questions/template-csv', {
@@ -223,6 +229,8 @@ export const downloadAssessmentQuestionTemplate = async (mode = 'coding') => {
       ? 'mcq_questions_template.csv'
       : mode === 'linux'
         ? 'linux_script_questions_template.csv'
+        : mode === 'mixed'
+          ? 'multi_section_questions_template.csv'
         : 'assessment_questions_template.csv';
 
   const blob = new Blob([response.data], { type: 'text/csv;charset=utf-8;' });
@@ -395,8 +403,8 @@ export const getAssessmentResult = async (assessmentId, userId) => {
   return response.data;
 };
 
-export const getMyResults = async (userId) => {
-  const response = await api.get('/assessments/my-results', {
+export const getStudentResultStatus = async (assessmentId, userId) => {
+  const response = await api.get(`/assessments/${assessmentId}/result-status`, {
     params: { userId },
   });
   return response.data;
@@ -422,6 +430,16 @@ export const getAssessmentReport = async (assessmentId, userId) => {
   return response.data;
 };
 
+// ─── Manual Correction verdicts ──────────────────────────────
+
+export const submitResultVerdict = async (assessmentId, resultId, payload) => {
+  const response = await api.post(
+    `/assessments/${assessmentId}/results/${resultId}/verdict`,
+    payload
+  );
+  return response.data;
+};
+
 // ─── Result Settings (Instructor) ─────────────────────────────
 
 export const getAssessmentResultSettings = async (assessmentId) => {
@@ -431,13 +449,6 @@ export const getAssessmentResultSettings = async (assessmentId) => {
 
 export const updateAssessmentResultSettings = async (assessmentId, data) => {
   const response = await api.put(`/assessments/${assessmentId}/result-settings`, data);
-  return response.data;
-};
-
-export const publishAssessmentResult = async (assessmentId, userId, published = true) => {
-  const response = await api.post(`/assessments/${assessmentId}/result/publish`, null, {
-    params: { userId, published },
-  });
   return response.data;
 };
 

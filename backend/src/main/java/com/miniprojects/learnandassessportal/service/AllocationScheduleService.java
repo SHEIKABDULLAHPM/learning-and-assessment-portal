@@ -5,6 +5,7 @@ import com.miniprojects.learnandassessportal.model.AllocationSchedule;
 import com.miniprojects.learnandassessportal.model.VenueAllocation;
 import com.miniprojects.learnandassessportal.repository.AllocationScheduleRepository;
 import com.miniprojects.learnandassessportal.repository.VenueAllocationRepository;
+import com.miniprojects.learnandassessportal.util.AssessmentSlotTimeUtil;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
@@ -41,6 +42,29 @@ public class AllocationScheduleService {
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Venue allocation not found"));
         validateRequest(request);
 
+        // Duplicate-prevention at the backend layer: the same allocation cannot carry
+        // two schedules with identical duration/interval/window/date settings (they
+        // would generate the exact same booking windows). Null dates on a template
+        // schedule simply never match the ranged duplicate query.
+        boolean hasDateRange = request.getStartDate() != null && request.getEndDate() != null;
+        if (scheduleRepository.existsByAllocation_AllocationIdAndSlotDurationMinutesAndSlotIntervalMinutesAndDailyStartTimeAndDailyEndTimeAndStartDateAndEndDate(
+                allocationId,
+                request.getSlotDurationMinutes(),
+                request.getSlotIntervalMinutes() != null ? request.getSlotIntervalMinutes() : 0,
+                request.getDailyStartTime(),
+                request.getDailyEndTime(),
+                hasDateRange ? request.getStartDate() : null,
+                hasDateRange ? request.getEndDate() : null)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "A schedule with these settings already exists for this allocation");
+        }
+
+        // Blank "Opens At" = bookable immediately (default to now). Kept optional so
+        // the admin form can leave it empty without erroring.
+        LocalDateTime bookingOpensAt = request.getBookingOpensAt() != null
+                ? request.getBookingOpensAt()
+                : AssessmentSlotTimeUtil.nowDateTime();
+
         AllocationSchedule schedule = AllocationSchedule.builder()
                 .allocation(allocation)
                 .slotDurationMinutes(request.getSlotDurationMinutes())
@@ -49,21 +73,26 @@ public class AllocationScheduleService {
                 .dailyEndTime(request.getDailyEndTime())
                 .startDate(request.getStartDate())
                 .endDate(request.getEndDate())
-                .bookingOpensAt(request.getBookingOpensAt())
+                .bookingOpensAt(bookingOpensAt)
                 .enabled(request.getEnabled() != null ? request.getEnabled() : true)
                 .build();
         schedule = scheduleRepository.save(schedule);
 
-        // Auto-generate booking slots from this schedule. The booking_slots
-        // (what the student UI consumes) are generated so a schedule created here
-        // shows up as a bookable window.
+        // Auto-generate booking slots from this schedule. Only schedules with an
+        // explicit date range drive automatic generation — a date-less "template"
+        // schedule has no dates to generate for and materializes only when the
+        // admin explicitly selects dates (Bulk Slot Generation).
         int totalGenerated = 0;
-        try {
-            int generated = slotGenerator.generateSlotsForAllocation(allocationId);
-            totalGenerated += generated;
-            log.info("Generated {} booking slots for allocation {}", generated, allocationId);
-        } catch (Exception ex) {
-            log.error("Failed to generate booking slots for allocation {}: {}", allocationId, ex.getMessage());
+        if (hasDateRange) {
+            try {
+                int generated = slotGenerator.generateSlotsForAllocation(allocationId);
+                totalGenerated += generated;
+                log.info("Generated {} booking slots for allocation {}", generated, allocationId);
+            } catch (Exception ex) {
+                log.error("Failed to generate booking slots for allocation {}: {}", allocationId, ex.getMessage());
+            }
+        } else {
+            log.info("Schedule {} created as date-less template (no automatic generation)", schedule.getScheduleId());
         }
         schedule.setSlotCount(totalGenerated);
 
@@ -108,6 +137,12 @@ public class AllocationScheduleService {
                 && schedule.getStartDate().isAfter(schedule.getEndDate())) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Start date must be on or before end date");
         }
+        boolean hasStart = schedule.getStartDate() != null;
+        boolean hasEnd = schedule.getEndDate() != null;
+        if (hasStart != hasEnd) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Provide both start date and end date, or neither (a date-less schedule is a recurring template)");
+        }
 
         return scheduleRepository.save(schedule);
     }
@@ -148,14 +183,17 @@ public class AllocationScheduleService {
         if (!request.getDailyStartTime().isBefore(request.getDailyEndTime())) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Daily start time must be before end time");
         }
-        if (request.getStartDate() == null || request.getEndDate() == null) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Start date and end date are required");
+        // Dates are optional (a schedule with neither is a recurring template that
+        // only materializes for explicitly selected dates), but a partial range is
+        // always a mistake.
+        boolean hasStart = request.getStartDate() != null;
+        boolean hasEnd = request.getEndDate() != null;
+        if (hasStart != hasEnd) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Provide both start date and end date, or neither (a date-less schedule is a recurring template)");
         }
-        if (request.getStartDate().isAfter(request.getEndDate())) {
+        if (hasStart && request.getStartDate().isAfter(request.getEndDate())) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Start date must be on or before end date");
-        }
-        if (request.getBookingOpensAt() == null) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Booking opens at time is required");
         }
     }
 }

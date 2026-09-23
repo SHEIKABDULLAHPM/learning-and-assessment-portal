@@ -14,7 +14,6 @@ import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.util.*;
-import java.util.stream.Collectors;
 
 /**
  * Instructor API for level-wise course management.
@@ -29,9 +28,7 @@ public class InstructorLevelController {
     private final LevelProgressionService levelProgressionService;
     private final CourseLevelRepository courseLevelRepository;
     private final LevelProgressRepository levelProgressRepository;
-    private final ReattemptRequestRepository reattemptRequestRepository;
     private final CourseEnrollmentRepository courseEnrollmentRepository;
-    private final UserRepository userRepository;
     private final AuthorizationPolicyService authorizationPolicyService;
     private final AuditLogService auditLogService;
 
@@ -160,44 +157,6 @@ public class InstructorLevelController {
             result.add(studentInfo);
         }
 
-        return ResponseEntity.ok(result);
-    }
-
-    // ─── Reattempt Requests ──────────────────────────────────────────
-
-    @GetMapping("/courses/{courseId}/reattempt-requests")
-    public ResponseEntity<List<ReattemptRequest>> getPendingReattemptRequests(
-            @PathVariable Integer courseId,
-            @AuthenticationPrincipal UserDetails userDetails) {
-        if (userDetails == null) throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
-        authorizationPolicyService.assertCourseOwner(courseId, userDetails.getUsername());
-        return ResponseEntity.ok(levelProgressionService.getPendingReattemptRequests(courseId));
-    }
-
-    @PostMapping("/reattempt-requests/{requestId}/review")
-    public ResponseEntity<Map<String, Object>> reviewReattemptRequest(
-            @PathVariable Long requestId,
-            @RequestBody Map<String, Object> body,
-            @AuthenticationPrincipal UserDetails userDetails) {
-        if (userDetails == null) throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
-
-        User reviewer = userRepository.findByEmail(userDetails.getUsername())
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "User not found"));
-
-        boolean approved = Boolean.TRUE.equals(body.get("approved"));
-        String comment = (String) body.get("comment");
-
-        ReattemptRequest reviewed = levelProgressionService.reviewReattemptRequest(requestId, reviewer.getUserId(), approved, comment);
-
-        auditLogService.logEvent(userDetails.getUsername(), reviewer.getRole().name(), "REATTEMPT_REQUEST",
-                String.valueOf(requestId), approved ? "APPROVED" : "REJECTED",
-                Map.of("studentId", reviewed.getStudent().getUserId(), "levelId", reviewed.getLevel().getLevelId()),
-                null, null, null, "Instructor " + (approved ? "approved" : "rejected") + " reattempt request");
-
-        Map<String, Object> result = new LinkedHashMap<>();
-        result.put("requestId", reviewed.getRequestId());
-        result.put("status", reviewed.getStatus().name());
-        result.put("message", approved ? "Reattempt approved. Student can now book another attempt." : "Reattempt rejected.");
         return ResponseEntity.ok(result);
     }
 }

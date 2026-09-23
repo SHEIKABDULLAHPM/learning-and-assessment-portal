@@ -2,6 +2,7 @@ package com.miniprojects.learnandassessportal.repository;
 
 import com.miniprojects.learnandassessportal.model.CourseLevel;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -22,7 +23,9 @@ public interface CourseLevelRepository extends JpaRepository<CourseLevel, Long> 
 
     boolean existsByCourse_CourseIdAndLevelNumber(Integer courseId, Integer levelNumber);
 
-    void deleteByCourse_CourseId(Integer courseId);
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("DELETE FROM CourseLevel cl WHERE cl.course.courseId = :courseId")
+    void deleteByCourse_CourseId(@Param("courseId") Integer courseId);
 
     @Query("SELECT MAX(cl.levelNumber) FROM CourseLevel cl WHERE cl.course.courseId = :courseId")
     Optional<Integer> findMaxLevelNumberByCourseId(@Param("courseId") Integer courseId);

@@ -8,6 +8,7 @@ import com.miniprojects.learnandassessportal.util.AssessmentSlotTimeUtil;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.CannotAcquireLockException;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.DeadlockLoserDataAccessException;
 import org.springframework.http.HttpStatus;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -95,10 +96,17 @@ public class BookingEngine {
         int assessmentDuration = assessment.getDurationMinutes() != null
                 ? assessment.getDurationMinutes() : 60;
 
+        Integer courseId = assessment.getCourse().getCourseId();
+        Long levelId = assessment.getLevel() != null ? assessment.getLevel().getLevelId() : null;
+        if (!courseEnrollmentRepository.existsByCourse_CourseIdAndStudent_UserId(courseId, studentId)
+            || (levelId != null && !levelProgressionService.isAssessmentEligible(studentId, levelId))) {
+            return List.of();
+        }
+
         // Find bookable slots for this assessment
         LocalDateTime now = AssessmentSlotTimeUtil.nowDateTime();
         List<BookingSlot> bookableSlots = slotRepository
-                .findBookableSlotsForAssessment(assessmentId, now);
+            .findBookableSlotsForAssessment(assessmentId, courseId, levelId, now);
 
         // Filter by duration compatibility (slot duration must be >= assessment duration)
         List<BookingSlot> compatibleSlots = bookableSlots.stream()
@@ -132,6 +140,8 @@ public class BookingEngine {
             response.setEndTime(slot.getEndDateTime().toLocalTime().withSecond(0).withNano(0).toString());
             response.setStatus("AVAILABLE");
             response.setLabel(formatSlotLabel(slot.getStartDateTime(), slot.getEndDateTime()));
+            response.setMaxCapacity(slot.getMaxCapacity());
+            response.setBookedCount(slot.getBookedCount());
             response.setRemainingCapacity(slot.getRemainingCapacity());
             availableSlots.add(response);
         }
@@ -186,8 +196,32 @@ public class BookingEngine {
 
         // ── Step 5: Validate the booking slot ──
         LocalDateTime now = AssessmentSlotTimeUtil.nowDateTime();
-        BookingSlot slot = slotRepository.findById(slotId)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Booking slot not found"));
+
+        // ── Step 4b: Per-cycle attempt gate (V062, reattempt redesign) ──
+        // course_levels.attemptLimit is the per-cycle cap (separate from the legacy
+        // assessment.attemptLimit total cap above). Once the current cycle is spent,
+        // the student must wait for resetLevelForRedo (learning+quiz reset) to reopen
+        // the assessment within the same course level.
+        boolean cycleOk = levelProgressionService.canBookAssessmentAttempt(
+                studentId,
+                assessment.getLevel() != null ? assessment.getLevel().getLevelId() : null);
+        if (!cycleOk) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "Per-cycle attempt limit reached for this level. Reattempts reopen after the cycle resets.");
+        }
+        BookingSlot slot;
+        try {
+            // Load the slot ONCE through the pessimistic locking query. Loading it here (rather
+            // than via a plain findById) is what keeps booked_count exact: the FOR UPDATE read
+            // returns the latest committed row, and having a single managed instance means no
+            // stale snapshot of the slot can later be incremented or compared (see Step 9/13).
+            slot = slotRepository.findByIdForUpdate(slotId)
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
+                            "Booking slot not found"));
+        } catch (CannotAcquireLockException | DeadlockLoserDataAccessException ex) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "This slot is temporarily busy. Please try again.");
+        }
 
         // ── Step 6: Validate slot eligibility for this assessment ──
         BookingSlotEligibility eligibility = slotEligibilityRepository
@@ -201,35 +235,35 @@ public class BookingEngine {
         int assessmentDuration = assessment.getDurationMinutes() != null ? assessment.getDurationMinutes() : 60;
         validateSlotForBooking(slot, assessmentDuration, now);
 
-        // ── Step 8: Acquire pessimistic lock on the slot ──
-        BookingSlot lockedSlot;
-        try {
-            lockedSlot = slotRepository.findByIdForUpdate(slotId)
-                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
-                            "Booking slot not found"));
-        } catch (CannotAcquireLockException | DeadlockLoserDataAccessException ex) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT,
-                    "This slot is temporarily busy. Please try again.");
-        }
-
-        // Revalidate after acquiring lock
-        validateSlotForBooking(lockedSlot, assessmentDuration, now);
+        // The pessimistic lock on the slot is already held (acquired during the single lock-aware
+        // load above), so the capacity checks and the booked_count increment below are serialized
+        // against every other booking attempt for this slot. Revalidation is unnecessary: the slot
+        // cannot change state while we hold the lock.
 
         // ── Step 9: Check slot-level capacity ──
-        int slotMax = lockedSlot.getMaxCapacity() != null ? lockedSlot.getMaxCapacity() : 0;
-        int slotBooked = lockedSlot.getBookedCount() != null ? lockedSlot.getBookedCount() : 0;
+        int slotMax = slot.getMaxCapacity() != null ? slot.getMaxCapacity() : 0;
+        int slotBooked = slot.getBookedCount() != null ? slot.getBookedCount() : 0;
         if (slotBooked >= slotMax) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "This time slot is now fully booked");
         }
 
         // ── Step 10: Check for overlapping bookings across assessments ──
         if (studentBookingRepository.existsOverlappingBooking(
-                studentId, lockedSlot.getStartDateTime(), lockedSlot.getEndDateTime())) {
+                studentId, slot.getStartDateTime(), slot.getEndDateTime())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
                     "You have an existing booking that overlaps with this time slot");
         }
 
         // ── Step 11: Find eligible venue allocations with real capacity ──
+        // Deadlock-safe serialization per allocation lane:
+        // The per-slot pessimistic lock (Step 5) serializes bookings for ONE slot, but slots
+        // that share the same allocation (e.g. all 60-min lanes on Venue 1 / allocation 2) run
+        // their FOR UPDATE lane-counts concurrently over the SAME student_bookings index range
+        // → cross-lane gap/next-key-lock deadlocks (CannotAcquireLockException → 500). Fix:
+        // acquire a pessimistic lock on the venue_allocation ROW before the lane count, so all
+        // lanes of an allocation serialize on that single row; the count+insert region is then
+        // atomic per allocation and no two lanes scan/insert that index range concurrently.
+        // Lock order within a transaction stays: slot row (Step 5) → allocation row (here).
         List<BookingSlotAllocation> slotAllocations = slotAllocationRepository
                 .findBySlot_SlotIdOrderByPriorityAsc(slotId);
 
@@ -237,9 +271,17 @@ public class BookingEngine {
         for (BookingSlotAllocation slotAllocation : slotAllocations) {
             VenueAllocation allocation = slotAllocation.getAllocation();
             if (allocation.getEnabled()) {
-                // Check if this allocation has capacity for the time window
-                if (hasVenueCapacity(allocation, lockedSlot, studentId)) {
-                    chosenAllocation = allocation;
+                VenueAllocation lockedAllocation;
+                try {
+                    lockedAllocation = allocationRepository.findByIdForUpdate(allocation.getAllocationId())
+                            .orElse(null);
+                } catch (CannotAcquireLockException | DeadlockLoserDataAccessException ex) {
+                    throw new ResponseStatusException(HttpStatus.CONFLICT,
+                            "This slot is temporarily busy. Please try again.");
+                }
+                if (lockedAllocation != null
+                        && hasVenueCapacity(lockedAllocation, slot, studentId)) {
+                    chosenAllocation = lockedAllocation;
                     break;
                 }
             }
@@ -252,7 +294,7 @@ public class BookingEngine {
 
         // ── Step 12: Create student booking bound to the allocated venue ──
         StudentBooking booking = StudentBooking.builder()
-                .slot(lockedSlot)
+                .slot(slot)
                 .student(student)
                 .assessment(assessment)
                 .course(assessment.getCourse())
@@ -271,12 +313,22 @@ public class BookingEngine {
                     "Booking could not reference a valid slot");
         }
 
-        booking = studentBookingRepository.save(booking);
+        try {
+            booking = studentBookingRepository.save(booking);
+        } catch (DataIntegrityViolationException ex) {
+            // DB-layer backstop (V049 uq_student_bookings_active on the generated
+            // active_booking_key): two fully-concurrent requests for the same
+            // (student, assessment) can both pass the pre-lock Step 3 exists-check.
+            // The unique index rejects the loser's INSERT — surface it as a clean
+            // 409 instead of an unguarded 500.
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "You already have an active booking for this assessment");
+        }
 
         // ── Step 13: Increment the slot's booked count (atomic) ──
-        lockedSlot.setBookedCount(lockedSlot.getBookedCount() + 1);
-        lockedSlot.setUpdatedAt(now);
-        slotRepository.save(lockedSlot);
+        slot.setBookedCount(slot.getBookedCount() + 1);
+        slot.setUpdatedAt(now);
+        slotRepository.save(slot);
 
         // ── Step 13b: Update student booking with slot reference (for backward compatibility) ──
         // Note: slot is already set in step 12, no need to create legacy reference
@@ -297,14 +349,14 @@ public class BookingEngine {
         // ── Step 16: Build response ──
         StudentBookingResponse response = new StudentBookingResponse();
         response.setBookingId(booking.getBookingId());
-        response.setSlotId(lockedSlot.getSlotId());
+        response.setSlotId(slot.getSlotId());
         response.setAssessmentId(assessment.getAssessmentId());
         response.setAssessmentTitle(assessment.getTitle());
         response.setCourseTitle(assessment.getCourse().getTitle());
         response.setLevelTitle(assessment.getLevel() != null ? assessment.getLevel().getTitle() : null);
-        response.setSlotStartDateTime(lockedSlot.getStartDateTime());
-        response.setSlotEndDateTime(lockedSlot.getEndDateTime());
-        response.setSlotDurationMinutes(lockedSlot.getDurationMinutes());
+        response.setSlotStartDateTime(slot.getStartDateTime());
+        response.setSlotEndDateTime(slot.getEndDateTime());
+        response.setSlotDurationMinutes(slot.getDurationMinutes());
         response.setVenueName(booking.getAllocatedVenueName());
         response.setStatus(booking.getStatus().name());
         response.setBookedAt(booking.getBookedAt());
@@ -452,6 +504,13 @@ public class BookingEngine {
      * assigned to. Counts active bookings that overlap the window and are
      * assigned to the SAME allocation, and compares against that allocation's own
      * capacity (not the venue's total physical capacity). This is the exact per-lane gate.
+     *
+     * <p>Deadlock note: the overlapping slot IDs are resolved with a plain (non-locking) read,
+     * and the counting read locks ONLY student_bookings rows (slot_id IN ... FOR UPDATE). It
+     * never locks booking_slots rows — the previous form (INNER JOIN booking_slots ... FOR
+     * UPDATE) made transactions that already held the allocation row lock (Step 11) additionally
+     * want booking_slots row locks held by other transactions still waiting on Step 11 → AB-BA
+     * deadlock across lanes of one allocation.
      */
     private boolean hasVenueCapacity(VenueAllocation allocation, BookingSlot slot, Integer requestingStudentId) {
         Long allocationId = allocation.getAllocationId();
@@ -459,11 +518,16 @@ public class BookingEngine {
             return true;
         }
 
-        long bookedOnAllocation = studentBookingRepository.countAllocationOverlappingBookings(
-                allocationId,
-                slot.getStartDateTime(),
-                slot.getEndDateTime(),
-                ACTIVE_BOOKING_STATUSES);
+        // Plain read: never touches booking_slots with a lock.
+        List<Long> overlappingSlotIds = slotRepository
+                .findSlotIdsOverlappingWindow(slot.getStartDateTime(), slot.getEndDateTime());
+        if (overlappingSlotIds.isEmpty()) {
+            return true;
+        }
+
+        // ── Per-allocation capacity gate ──
+        long bookedOnAllocation = studentBookingRepository.countAllocationOverlappingBookingsForUpdate(
+                allocationId, overlappingSlotIds);
 
         // The requesting student may already hold an active booking for this window on this
         // allocation (e.g. a re-book attempt); do not count their own booking against capacity.
@@ -478,7 +542,43 @@ public class BookingEngine {
                 ? allocation.getCapacity()
                 : allocation.getVenue().getPhysicalCapacity();
 
-        return bookedOnAllocation < allocationCapacity;
+        if (bookedOnAllocation >= allocationCapacity) {
+            return false;
+        }
+
+        // ── Venue-level capacity gate ──
+        // All allocations on the same venue share the physical space. Even if this
+        // allocation has free lanes, the venue's total concurrent occupancy must not
+        // exceed its physical capacity. This prevents: 60-min allocation full but
+        // 30-min allocation on the same venue accepting students that together
+        // overflow the venue.
+        Venue venue = allocation.getVenue();
+        if (venue != null && venue.getPhysicalCapacity() != null) {
+            List<Long> allVenueAllocationIds = allocationRepository
+                    .findAllocationIdsByVenueId(venue.getVenueId());
+            if (allVenueAllocationIds != null && !allVenueAllocationIds.isEmpty()) {
+                long totalOnVenue;
+                if (requestingStudentId != null) {
+                    totalOnVenue = studentBookingRepository
+                            .countVenueOverlappingBookingsExcludingStudent(
+                                    allVenueAllocationIds,
+                                    slot.getStartDateTime(), slot.getEndDateTime(),
+                                    requestingStudentId);
+                } else {
+                    totalOnVenue = studentBookingRepository
+                            .countVenueOverlappingBookings(
+                                    allVenueAllocationIds,
+                                    slot.getStartDateTime(), slot.getEndDateTime());
+                }
+                if (totalOnVenue >= venue.getPhysicalCapacity()) {
+                    log.debug("Venue {} capacity exceeded: {} bookings >= {} capacity",
+                            venue.getName(), totalOnVenue, venue.getPhysicalCapacity());
+                    return false;
+                }
+            }
+        }
+
+        return true;
     }
 
 
@@ -494,6 +594,12 @@ public class BookingEngine {
                         assessment.getAssessmentId(), student.getUserId())
                 .orElse(null);
 
+        // Register this attempt against the (student, level) cycle counters (V062).
+        // For level-less assessments this returns 1 and touches nothing.
+        int attemptCycle = levelProgressionService.registerAssessmentAttempt(
+                student.getUserId(),
+                assessment.getLevel() != null ? assessment.getLevel().getLevelId() : null);
+
         // Calculate deadline from slot end time
         LocalDateTime deadline = booking.getSlot() != null
                 ? booking.getSlot().getEndDateTime()
@@ -504,6 +610,7 @@ public class BookingEngine {
                 .student(student)
                 .parentAttempt(previous)
                 .attemptNumber((int) used + 1)
+                .attemptCycle(attemptCycle)
                 .status(AssessmentAttempt.AttemptStatus.CREATED)
                 .bookedAt(AssessmentSlotTimeUtil.nowDateTime())
                 .deadlineAt(deadline)

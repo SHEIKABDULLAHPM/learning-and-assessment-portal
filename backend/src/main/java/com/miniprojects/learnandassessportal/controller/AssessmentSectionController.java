@@ -91,7 +91,7 @@ public class AssessmentSectionController {
             @PathVariable Long assessmentId,
             @AuthenticationPrincipal UserDetails userDetails) {
         String email = resolveEmail(userDetails);
-        sectionService.reorderSections(assessmentId);
+        sectionService.reorderSections(assessmentId, email);
         return ResponseEntity.ok(Map.of("message", "Sections reordered successfully"));
     }
 

@@ -166,12 +166,6 @@ export default function AdminLevelAssessmentPage() {
           </div>
           <div className="rounded-xl border border-gray-100 bg-gray-50/60 p-4">
             <p className="text-2xl font-bold text-gray-900">
-              {level.requiresApproval ? 'Yes' : 'No'}
-            </p>
-            <p className="text-xs text-gray-500 mt-1">Requires Approval</p>
-          </div>
-          <div className="rounded-xl border border-gray-100 bg-gray-50/60 p-4">
-            <p className="text-2xl font-bold text-gray-900">
               {assessment ? (assessment.durationMinutes || '—') + ' min' : '—'}
             </p>
             <p className="text-xs text-gray-500 mt-1">Duration</p>
