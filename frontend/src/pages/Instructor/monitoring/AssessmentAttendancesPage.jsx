@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 import useMonitorData, { StatusBadge } from "./useMonitorData";
 import LoadingSpinner from "../../../components/common/LoadingSpinner";
+import PageHeader from "../../../components/common/PageHeader";
 import EmptyState from "../../../components/ui/EmptyState";
 import Button from "../../../components/ui/Button";
 
@@ -27,17 +28,12 @@ export default function AssessmentAttendancesPage() {
   return (
     <div className="space-y-5">
       {/* ── Page Header ── */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-bold text-gray-900 tracking-tight">
-            Assessment Attendances
-          </h1>
-          <p className="mt-0.5 text-sm text-gray-500">
-            Manage candidate attendance requests — approve eligible students or
-            reject those who don't meet requirements.
-          </p>
-        </div>
-      </div>
+      <PageHeader
+        title="Assessment Attendances"
+        subtitle="Manage candidate attendance requests — approve eligible students or reject those who don't meet requirements."
+        backTo="/instructor/monitoring"
+        backLabel="Back to Live Monitoring"
+      />
 
       {/* ── Assessment Selector ── */}
       <div className="rounded-xl border border-gray-200 bg-white p-3 shadow-sm">
@@ -53,7 +49,7 @@ export default function AssessmentAttendancesPage() {
                 value={selectedAssessmentId}
                 onChange={(e) => setSelectedAssessmentId(e.target.value)}
               >
-                <option value="">All Assessments</option>
+                <option value="">Select an assessment…</option>
                 {assessments.map((a) => (
                   <option key={a.assessmentId} value={a.assessmentId}>
                     {a.title}

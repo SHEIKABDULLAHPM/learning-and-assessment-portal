@@ -97,6 +97,15 @@ public class VenueAllocationController {
     }
 
     @PreAuthorize("hasRole('ADMIN')")
+    @PutMapping("/{allocationId}/eligibilities/{eligibilityId}")
+    public ResponseEntity<AllocationEligibility> updateEligibility(
+            @PathVariable Long allocationId,
+            @PathVariable Long eligibilityId,
+            @RequestBody AllocationEligibilityRequest request) {
+        return ResponseEntity.ok(eligibilityService.updateEligibility(allocationId, eligibilityId, request));
+    }
+
+    @PreAuthorize("hasRole('ADMIN')")
     @DeleteMapping("/{allocationId}/eligibilities/{eligibilityId}")
     public ResponseEntity<Map<String, String>> removeEligibility(
             @PathVariable Long allocationId,

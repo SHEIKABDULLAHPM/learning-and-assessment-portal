@@ -2,6 +2,9 @@ package com.miniprojects.learnandassessportal.repository;
 
 import com.miniprojects.learnandassessportal.model.TimeExtension;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 
 import java.util.List;
 import java.util.Optional;
@@ -19,7 +22,9 @@ public interface TimeExtensionRepository extends JpaRepository<TimeExtension, Lo
     void deleteByAttempt_Assessment_AssessmentIdAndAttempt_Student_UserId(Long assessmentId, Integer userId);
 
     /** Delete all extensions linked to attempts of a given assessment (by attempt FK). */
-    void deleteByAttempt_Assessment_AssessmentId(Long assessmentId);
+    @Modifying(flushAutomatically = true)
+    @Query("DELETE FROM TimeExtension e WHERE e.attempt.assessment.id = :assessmentId")
+    void deleteByAttempt_Assessment_AssessmentId(@Param("assessmentId") Long assessmentId);
 
     /** Delete all extensions whose attempt belongs to an assessment of a given course. */
     void deleteByAttempt_Assessment_Course_CourseId(Integer courseId);

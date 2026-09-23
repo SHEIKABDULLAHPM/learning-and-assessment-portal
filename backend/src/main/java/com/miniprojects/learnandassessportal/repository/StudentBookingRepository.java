@@ -2,6 +2,7 @@ package com.miniprojects.learnandassessportal.repository;
 
 import com.miniprojects.learnandassessportal.model.StudentBooking;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import java.util.Collection;
@@ -67,9 +68,19 @@ public interface StudentBookingRepository extends JpaRepository<StudentBooking, 
            "AND bs.endDateTime < :now")
     List<StudentBooking> findExpiredBookings(@Param("now") java.time.LocalDateTime now);
 
-    void deleteByAssessment_AssessmentId(Long assessmentId);
+    @Modifying(flushAutomatically = true)
+    @Query("DELETE FROM StudentBooking sb WHERE sb.assessment.id = :assessmentId")
+    void deleteByAssessment_AssessmentId(@Param("assessmentId") Long assessmentId);
 
     void deleteByStudent_UserId(Integer userId);
+
+    /** Count active bookings that reference any of the given allocation IDs. */
+    @Query("SELECT COUNT(sb) FROM StudentBooking sb " +
+           "WHERE sb.allocatedAllocationId IN :allocationIds " +
+           "AND sb.status IN :statuses")
+    long countByAllocatedAllocationIdsAndStatusIn(
+            @Param("allocationIds") Collection<Long> allocationIds,
+            @Param("statuses") Collection<StudentBooking.BookingStatus> statuses);
 
     /** Count all bookings with any of the given statuses. */
     long countByStatusIn(Collection<StudentBooking.BookingStatus> statuses);
@@ -103,23 +114,7 @@ public interface StudentBookingRepository extends JpaRepository<StudentBooking, 
             @Param("statuses") Collection<StudentBooking.BookingStatus> statuses);
 
     /**
-     * Count active bookings overlapping a time window that are assigned to a specific
-     * venue allocation (a "lane"). Matches active bookings (via allocatedAllocationId). This is the exact
-     * per-allocation capacity gate used at booking time.
-     */
-    @Query("SELECT COUNT(sb) FROM StudentBooking sb " +
-           "JOIN sb.slot bs " +
-           "WHERE sb.status IN :statuses " +
-           "AND sb.allocatedAllocationId = :allocId " +
-           "AND bs.startDateTime < :windowEnd " +
-           "AND bs.endDateTime > :windowStart")
-    long countAllocationOverlappingBookings(
-            @Param("allocId") Long allocId,
-            @Param("windowStart") java.time.LocalDateTime windowStart,
-            @Param("windowEnd") java.time.LocalDateTime windowEnd,
-            @Param("statuses") Collection<StudentBooking.BookingStatus> statuses);
-
-    /** Counts one student's active bookings overlapping the window on a specific allocation. */
+     * Counts one student's active bookings overlapping the window on a specific allocation. */
     @Query("SELECT COUNT(sb) FROM StudentBooking sb " +
            "JOIN sb.slot bs " +
            "WHERE sb.student.userId = :studentId " +
@@ -133,4 +128,64 @@ public interface StudentBookingRepository extends JpaRepository<StudentBooking, 
             @Param("windowStart") java.time.LocalDateTime windowStart,
             @Param("windowEnd") java.time.LocalDateTime windowEnd,
             @Param("statuses") Collection<StudentBooking.BookingStatus> statuses);
+
+    /**
+     * Count total active bookings on ALL allocations of a venue during overlapping time windows.
+     * Used for venue-level capacity enforcement to prevent overbooking the physical venue.
+     * Does NOT use FOR UPDATE — called after the per-allocation FOR UPDATE already serializes.
+     */
+    @Query(value = "SELECT COUNT(b.booking_id) FROM student_bookings b "
+            + "JOIN booking_slots bs ON b.slot_id = bs.slot_id "
+            + "WHERE b.allocated_allocation_id IN :allocationIds "
+            + "AND b.status IN ('BOOKED', 'CONFIRMED', 'CHECKED_IN', 'IN_PROGRESS') "
+            + "AND bs.start_datetime < :windowEnd "
+            + "AND bs.end_datetime > :windowStart",
+            nativeQuery = true)
+    long countVenueOverlappingBookings(
+            @Param("allocationIds") Collection<Long> allocationIds,
+            @Param("windowStart") java.time.LocalDateTime windowStart,
+            @Param("windowEnd") java.time.LocalDateTime windowEnd);
+
+    /**
+     * Count total active bookings on ALL allocations of a venue during overlapping time windows,
+     * excluding a specific student's own bookings (for re-book scenarios).
+     */
+    @Query(value = "SELECT COUNT(b.booking_id) FROM student_bookings b "
+            + "JOIN booking_slots bs ON b.slot_id = bs.slot_id "
+            + "WHERE b.allocated_allocation_id IN :allocationIds "
+            + "AND b.status IN ('BOOKED', 'CONFIRMED', 'CHECKED_IN', 'IN_PROGRESS') "
+            + "AND bs.start_datetime < :windowEnd "
+            + "AND bs.end_datetime > :windowStart "
+            + "AND b.student_id != :studentId",
+            nativeQuery = true)
+    long countVenueOverlappingBookingsExcludingStudent(
+            @Param("allocationIds") Collection<Long> allocationIds,
+            @Param("windowStart") java.time.LocalDateTime windowStart,
+            @Param("windowEnd") java.time.LocalDateTime windowEnd,
+            @Param("studentId") Integer studentId);
+
+    /**
+     * Locking-read (FOR UPDATE) per-allocation ("lane") capacity gate used at booking time.
+     * Counts active bookings assigned to the given allocation whose slot is one of the given
+     * (already window-overlapping) slot IDs. It reads the latest committed rows, ignoring the
+     * REPEATABLE-READ snapshot, and locks ONLY student_bookings rows — never booking_slots.
+     *
+     * <p>The overlapping slot IDs are pre-computed by the caller via a plain (non-locking)
+     * BookingSlot read. This matters for lock ordering: taking FOR UPDATE locks on a JOIN with
+     * booking_slots (the previous form of this query) made some transactions hold a booking_slots
+     * row lock while wanting the venue_allocation row lock, while others held the allocation lock
+     * and wanted booking_slots rows — an AB-BA deadlock even though every booking transaction
+     * acquires the slot lock first. Scoping the locking read to student_bookings only (and letting
+     * the venue_allocation ROW lock, acquired before this query, serialize the whole count+insert
+     * region per allocation) removes booking_slots from the lock graph entirely.
+     */
+    @Query(value = "SELECT COUNT(b.booking_id) FROM student_bookings b "
+            + "WHERE b.allocated_allocation_id = :allocId "
+            + "AND b.status IN ('BOOKED', 'CONFIRMED', 'CHECKED_IN', 'IN_PROGRESS') "
+            + "AND b.slot_id IN :slotIds "
+            + "FOR UPDATE",
+            nativeQuery = true)
+    long countAllocationOverlappingBookingsForUpdate(
+            @Param("allocId") Long allocId,
+            @Param("slotIds") Collection<Long> slotIds);
 }

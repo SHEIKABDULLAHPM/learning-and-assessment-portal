@@ -115,11 +115,6 @@ export default function AdminLevelDetailPage() {
           <span className="text-sm text-indigo-100">Pass: {level.passMarks}%</span>
           <span className="text-sm text-indigo-100">Quiz Pass: {level.quizPassPercent}%</span>
           {level.attemptLimit != null && <span className="text-sm text-indigo-100">Max Attempts: {level.attemptLimit}</span>}
-          {level.requiresApproval && (
-            <span className="flex items-center gap-1 text-amber-200 text-sm">
-              <AlertCircle className="h-3.5 w-3.5" /> Approval Required
-            </span>
-          )}
         </div>
       </PageHeader>
 
@@ -260,7 +255,6 @@ function EditLevelModal({ level, onSave, onClose, loading }) {
     passMarks: level?.passMarks ?? 60,
     quizPassPercent: level?.quizPassPercent ?? 60,
     attemptLimit: level?.attemptLimit || '',
-    requiresApproval: level?.requiresApproval || false,
     concepts: level?.concepts || '[]',
   });
 
@@ -344,15 +338,6 @@ function EditLevelModal({ level, onSave, onClose, loading }) {
             />
           </div>
         </div>
-        <label className="flex items-center gap-2 cursor-pointer">
-          <input
-            type="checkbox"
-            checked={form.requiresApproval}
-            onChange={(e) => setForm({ ...form, requiresApproval: e.target.checked })}
-            className="h-4 w-4 text-indigo-600 rounded border-gray-300 focus:ring-indigo-500"
-          />
-          <span className="text-sm text-gray-700">Require approval for reattempts</span>
-        </label>
         <div className="border-t border-gray-100 pt-4">
           <ConceptsListEditor
             value={form.concepts}

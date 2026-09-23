@@ -26,7 +26,6 @@ import {
   ChevronDown,
 } from "lucide-react";
 import toast from "react-hot-toast";
-import { useQueryClient } from "@tanstack/react-query";
 import useMonitorData, {
   normalizeRiskValue,
   normalizeCountValue,
@@ -48,7 +47,6 @@ import Button from "../../components/ui/Button";
 // ─── Main Component (Live Streams only) ─────────────────────
 
 export default function InstructorMonitorDashboard() {
-  const queryClient = useQueryClient();
   const {
     selectedAssessmentId,
     setSelectedAssessmentId,
@@ -71,11 +69,8 @@ export default function InstructorMonitorDashboard() {
     terminateMut,
     flagMut,
     markInvalidMut,
-    allowRejoinMut,
     extendTimeMut,
     aiToggleMut,
-    invalidateAll,
-    mergeLiveSessionPatch,
   } = useMonitorData("live");
 
   const [warnModalSession, setWarnModalSession] = useState(null);
@@ -161,6 +156,8 @@ export default function InstructorMonitorDashboard() {
         variant="hero"
         eyebrow="Live Monitoring"
         icon={Eye}
+        backTo="/instructor/monitoring"
+        backLabel="Back to Live Monitoring"
         actions={
           selectedAssessmentId && (
             <button
@@ -194,7 +191,7 @@ export default function InstructorMonitorDashboard() {
                   setRealtimeAlerts([]);
                 }}
               >
-                <option value="">All Assessments</option>
+                <option value="">Select an assessment…</option>
                 {assessments.map((a) => (
                   <option key={a.assessmentId} value={a.assessmentId}>
                     {a.title}
@@ -399,17 +396,7 @@ export default function InstructorMonitorDashboard() {
                   "Are you sure you want to mark this attempt as INVALID? This cannot be undone.",
               })
             }
-            onAllowRejoin={(id) =>
-              setConfirmDialog({
-                action: "allowRejoin",
-                sessionId: id,
-                title: "Allow Rejoin",
-                message:
-                  "Allow this student to rejoin this assessment?",
-              })
-            }
             terminating={terminateMut.isPending}
-            rejoining={allowRejoinMut.isPending}
             onExtendTime={(session) => setExtendTimeDialog(session)}
           />
         </>
@@ -504,14 +491,12 @@ export default function InstructorMonitorDashboard() {
             terminateMut.mutate(cd.sessionId);
           } else if (cd.action === "markInvalid") {
             markInvalidMut.mutate(cd.sessionId);
-          } else if (cd.action === "allowRejoin") {
-            allowRejoinMut.mutate(cd.sessionId);
           }
         }}
         title={confirmDialog?.title || "Confirm"}
         message={confirmDialog?.message}
         confirmLabel="Confirm"
-        variant={confirmDialog?.action === "allowRejoin" ? "primary" : "danger"}
+        variant="danger"
       />
 
       {/* ── Time Extension Dialog ── */}
@@ -610,9 +595,7 @@ function LiveMonitorTab({
   onTerminate,
   onFlag,
   onMarkInvalid,
-  onAllowRejoin,
   terminating,
-  rejoining,
   onExtendTime,
 }) {
   if (loading) return <LoadingSpinner />;
@@ -649,9 +632,7 @@ function LiveMonitorTab({
             onTerminate={onTerminate}
             onFlag={onFlag}
             onMarkInvalid={onMarkInvalid}
-            onAllowRejoin={onAllowRejoin}
             terminating={terminating}
-            rejoining={rejoining}
             onExtendTime={onExtendTime}
           />
         ))}
@@ -670,17 +651,11 @@ function StudentMonitorPanel({
   onTerminate,
   onFlag,
   onMarkInvalid,
-  onAllowRejoin,
   terminating,
-  rejoining,
   onExtendTime,
 }) {
   const s = session;
   const isActive = s.status === "IN_PROGRESS";
-  const canAllowRejoin = Boolean(
-    s.status === "BLOCKED" ||
-      (s.status === "RECONNECTED" && s.rejoinAllowed),
-  );
   const candidateStatus = getCandidateStatus(s);
 
   const isAiProctored = proctoringPolicy?.aiProctoring !== false;
@@ -855,16 +830,6 @@ function StudentMonitorPanel({
         >
           <ShieldAlert className="h-3 w-3" /> Reject
         </Button>
-        {canAllowRejoin && (
-          <Button
-            variant="success"
-            size="xs"
-            onClick={() => onAllowRejoin(s.sessionId)}
-            disabled={rejoining}
-          >
-            <Play className="h-3 w-3" /> Allow Rejoin
-          </Button>
-        )}
         <Button
           variant="secondary"
           size="xs"

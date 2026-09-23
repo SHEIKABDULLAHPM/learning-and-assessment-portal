@@ -24,6 +24,8 @@ public class AssessmentResultResponse {
     private Integer attemptNumber;
     private Integer attemptLimit;
     private String resultVisibility;   // IMMEDIATE | MANUAL
+    private String finalStatus;        // PENDING | CLEARED | NOT_CLEARED | BLOCKED
+    private String verdictReason;      // instructor reason for a manual verdict
     private Boolean published;
     private Boolean codeReviewEligible;
     private String reviewStatus;

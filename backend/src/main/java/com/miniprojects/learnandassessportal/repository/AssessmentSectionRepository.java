@@ -2,9 +2,9 @@ package com.miniprojects.learnandassessportal.repository;
 
 import com.miniprojects.learnandassessportal.model.AssessmentSection;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
-import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 import java.util.Optional;
@@ -31,8 +31,9 @@ public interface AssessmentSectionRepository extends JpaRepository<AssessmentSec
     int findMaxDisplayOrder(@Param("assessmentId") Long assessmentId);
 
     /** Delete all sections for an assessment. */
-    @Transactional
-    void deleteByAssessment_AssessmentId(Long assessmentId);
+    @Modifying(flushAutomatically = true)
+    @Query("DELETE FROM AssessmentSection s WHERE s.assessment.id = :assessmentId")
+    void deleteByAssessment_AssessmentId(@Param("assessmentId") Long assessmentId);
 
     /** Check if an assessment has any sections. */
     boolean existsByAssessment_AssessmentId(Long assessmentId);

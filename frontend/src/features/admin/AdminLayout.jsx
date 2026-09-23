@@ -15,7 +15,7 @@ const navItems = [
   { icon: Layers, label: 'Assessment Categories', path: '/admin/assessment-categories' },
   { icon: Calendar, label: 'Booking Slots', path: '/admin/booking-slots' },
   { icon: CalendarRange, label: 'Venues & Allocations', path: '/admin/venues' },
-  { icon: GraduationCap, label: 'Enrollments', path: '/admin/enrollments' },
+  { icon: GraduationCap, label: 'Student Management', path: '/admin/student-management' },
   { icon: Settings, label: 'Settings', path: '/admin/settings' },
 ];
 

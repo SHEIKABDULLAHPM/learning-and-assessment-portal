@@ -37,6 +37,9 @@ public class BookingSlotAdminService {
     private final AllocationEligibilityRepository allocationEligibilityRepository;
     private final StudentBookingRepository studentBookingRepository;
     private final BookingSlotGenerator slotGenerator;
+    private final CourseRepository courseRepository;
+    private final CourseLevelRepository levelRepository;
+    private final AssessmentRepository assessmentRepository;
 
     /**
      * List all booking slots with optional filtering.
@@ -87,6 +90,8 @@ public class BookingSlotAdminService {
     public Map<String, Object> createSlot(Map<String, Object> request) {
         LocalDateTime startDateTime = getRequiredDateTime(request, "startDateTime");
         Integer durationMinutes = getRequiredInt(request, "durationMinutes");
+        List<Long> allocationIds = parseAllocationIds(request);
+        List<Map<String, Object>> eligibilities = parseEligibilities(request);
         Integer maxCapacity = getRequiredInt(request, "maxCapacity");
         LocalDateTime opensAt = getOptionalDateTime(request, "opensAt");
         LocalDateTime closesAt = getOptionalDateTime(request, "closesAt");
@@ -124,6 +129,7 @@ public class BookingSlotAdminService {
                 .build();
 
         slot = slotRepository.save(slot);
+        bindSlotContext(slot, allocationIds, eligibilities);
         log.info("Admin created booking slot {}", slot.getSlotId());
 
         return enrichSlotData(slot);
@@ -199,6 +205,30 @@ public class BookingSlotAdminService {
             }
         }
 
+        // Rebind venue allocations / eligibilities when the admin provides them.
+        // Slot has no bookings (guarded above), so the slot→allocation and
+        // slot→eligibility rows can be safely replaced. The slot-level capacity
+        // remains the explicit admin value; venue allocation capacity is a
+        // separate internal capacity pool.
+        List<Long> allocationIds = parseAllocationIds(request);
+        List<Map<String, Object>> eligibilities = parseEligibilities(request);
+        if (allocationIds != null) {
+            allocationRepository.deleteBySlot_SlotId(slotId);
+            eligibilityRepository.deleteBySlot_SlotId(slotId);
+            bindSlotContext(slot, allocationIds, eligibilities);
+        }
+
+        // Unique-window guard (mirrors createSlot): the unique index
+        // uq_booking_slot_window enforces one slot per (start, end, duration) — a
+        // collision here must surface as a clean 409, not a constraint violation.
+        Optional<BookingSlot> collision = slotRepository
+                .findByStartDateTimeAndEndDateTimeAndDurationMinutes(
+                        slot.getStartDateTime(), slot.getEndDateTime(), slot.getDurationMinutes());
+        if (collision.isPresent() && !collision.get().getSlotId().equals(slot.getSlotId())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "A booking slot already exists for this time range");
+        }
+
         slot.setUpdatedAt(now);
         slot = slotRepository.save(slot);
         log.info("Admin updated booking slot {}", slotId);
@@ -230,18 +260,21 @@ public class BookingSlotAdminService {
     /**
      * Bulk generate slots from allocation schedules.
      * Delegates to the centralized BookingSlotGenerator.
+     *
+     * @param allocationId specific allocation, or null for all allocations
+     * @param selectedDates specific dates to generate for, or null for all scheduled dates
      */
     @Transactional
-    public Map<String, Object> bulkGenerateSlots(Long allocationId) {
+    public Map<String, Object> bulkGenerateSlots(Long allocationId, List<java.time.LocalDate> selectedDates) {
         if (allocationId != null) {
-            int count = slotGenerator.generateSlotsForAllocation(allocationId);
+            int count = slotGenerator.generateSlotsForAllocation(allocationId, selectedDates);
             return Map.of(
                     "message", "Slots generated successfully",
                     "allocationId", allocationId,
                     "totalGenerated", count
             );
         } else {
-            int count = slotGenerator.generateAllSlots();
+            int count = slotGenerator.generateAllSlots(selectedDates);
             return Map.of(
                     "message", "Slots generated successfully for all allocations",
                     "totalGenerated", count
@@ -363,5 +396,158 @@ public class BookingSlotAdminService {
         if (val == null || val.toString().isEmpty()) return null;
         try { return LocalDateTime.parse(val.toString()); }
         catch (Exception e) { return null; }
+    }
+
+    /**
+     * Parse the admin-provided venue-allocation ids. Returns null when the key is
+     * absent (meaning "leave existing bindings untouched / create unbound").
+     */
+    private List<Long> parseAllocationIds(Map<String, Object> request) {
+        Object raw = request.get("allocationIds");
+        if (raw == null) return null;
+        if (!(raw instanceof Collection<?>)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "allocationIds must be a list");
+        }
+        List<Long> ids = new ArrayList<>();
+        for (Object o : (Collection<?>) raw) {
+            if (o instanceof Number) {
+                ids.add(((Number) o).longValue());
+            } else {
+                try { ids.add(Long.parseLong(o.toString())); }
+                catch (NumberFormatException e) {
+                    throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "allocationIds must be numbers");
+                }
+            }
+        }
+        return ids;
+    }
+
+    /**
+     * Parse the admin-provided eligibility rows
+     * [{courseId, levelId, assessmentId}, ...]. Returns null when absent.
+     */
+    private List<Map<String, Object>> parseEligibilities(Map<String, Object> request) {
+        Object raw = request.get("eligibilities");
+        if (raw == null) return null;
+        if (!(raw instanceof Collection<?>)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "eligibilities must be a list");
+        }
+        List<Map<String, Object>> list = new ArrayList<>();
+        for (Object o : (Collection<?>) raw) {
+            if (o instanceof Map<?, ?>) {
+                Map<String, Object> m = new LinkedHashMap<>();
+                ((Map<?, ?>) o).forEach((k, v) -> m.put(String.valueOf(k), v));
+                list.add(m);
+            }
+        }
+        return list;
+    }
+
+    /** Sum of the capacities of the selected (enabled) venue allocations. */
+    private int resolveAllocationCapacitySum(List<Long> allocationIds) {
+        int sum = 0;
+        for (Long allocationId : new LinkedHashSet<>(allocationIds)) {
+            VenueAllocation allocation = venueAllocationRepository.findById(allocationId)
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
+                            "Venue allocation not found: " + allocationId));
+            if (!Boolean.TRUE.equals(allocation.getEnabled())) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "Venue allocation " + allocationId + " is disabled and cannot be bound to a slot");
+            }
+            sum += allocation.getCapacity() != null ? allocation.getCapacity() : 0;
+        }
+        return sum;
+    }
+
+    /**
+     * Persist the slot→venue-allocation and slot→eligibility mappings.
+     * Allocation mappings make the slot bookable (BookingEngine's per-allocation
+     * lane gate reads them); when no explicit eligibility rows are provided they
+     * are derived from the selected allocations' AllocationEligibility rows —
+     * mirroring the generator — so the slot is offered to the same
+     * courses/levels/assessments the allocation already covers.
+     */
+    private void bindSlotContext(BookingSlot slot, List<Long> allocationIds, List<Map<String, Object>> eligibilities) {
+        if (allocationIds == null || allocationIds.isEmpty()) return;
+
+        for (Long allocationId : new LinkedHashSet<>(allocationIds)) {
+            VenueAllocation allocation = venueAllocationRepository.findById(allocationId)
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
+                            "Venue allocation not found: " + allocationId));
+            allocationRepository.save(BookingSlotAllocation.builder()
+                    .slot(slot)
+                    .allocation(allocation)
+                    .allocationCapacity(allocation.getCapacity())
+                    .priority(allocation.getPriority())
+                    .build());
+        }
+
+        List<Map<String, Object>> effective = eligibilities != null
+                ? eligibilities
+                : allocationEligibilitiesToRows(allocationIds);
+
+        Set<String> seenKeys = new HashSet<>();
+        for (Map<String, Object> el : effective) {
+            Integer courseId = optionalIntVal(el, "courseId");
+            Long levelId = optionalLongVal(el, "levelId");
+            Long assessmentId = optionalLongVal(el, "assessmentId");
+
+            String key = courseId + "|" + levelId + "|" + assessmentId;
+            if (!seenKeys.add(key)) continue;
+
+            Course course = null;
+            if (courseId != null) {
+                course = courseRepository.findById(courseId).orElseThrow(() ->
+                        new ResponseStatusException(HttpStatus.BAD_REQUEST, "Course not found: " + courseId));
+            }
+            CourseLevel level = null;
+            if (levelId != null) {
+                level = levelRepository.findById(levelId).orElseThrow(() ->
+                        new ResponseStatusException(HttpStatus.BAD_REQUEST, "Level not found: " + levelId));
+            }
+            Assessment assessment = null;
+            if (assessmentId != null) {
+                assessment = assessmentRepository.findById(assessmentId).orElseThrow(() ->
+                        new ResponseStatusException(HttpStatus.BAD_REQUEST, "Assessment not found: " + assessmentId));
+            }
+
+            eligibilityRepository.save(BookingSlotEligibility.builder()
+                    .slot(slot)
+                    .course(course)
+                    .level(level)
+                    .assessment(assessment)
+                    .build());
+        }
+    }
+
+    /** Flatten the selected allocations' AllocationEligibility rows into eligibility payloads, deduplicated. */
+    private List<Map<String, Object>> allocationEligibilitiesToRows(List<Long> allocationIds) {
+        Map<String, Map<String, Object>> dedup = new LinkedHashMap<>();
+        for (Long allocationId : new LinkedHashSet<>(allocationIds)) {
+            for (AllocationEligibility elig : allocationEligibilityRepository.findByAllocation_AllocationId(allocationId)) {
+                Map<String, Object> m = new LinkedHashMap<>();
+                if (elig.getCourse() != null) m.put("courseId", elig.getCourse().getCourseId());
+                if (elig.getLevel() != null) m.put("levelId", elig.getLevel().getLevelId());
+                if (elig.getAssessment() != null) m.put("assessmentId", elig.getAssessment().getAssessmentId());
+                dedup.putIfAbsent(m.get("courseId") + "|" + m.get("levelId") + "|" + m.get("assessmentId"), m);
+            }
+        }
+        return new ArrayList<>(dedup.values());
+    }
+
+    private Integer optionalIntVal(Map<String, Object> map, String key) {
+        Object val = map.get(key);
+        if (val == null || val.toString().isEmpty()) return null;
+        if (val instanceof Number) return ((Number) val).intValue();
+        try { return Integer.parseInt(val.toString()); }
+        catch (NumberFormatException e) { return null; }
+    }
+
+    private Long optionalLongVal(Map<String, Object> map, String key) {
+        Object val = map.get(key);
+        if (val == null || val.toString().isEmpty()) return null;
+        if (val instanceof Number) return ((Number) val).longValue();
+        try { return Long.parseLong(val.toString()); }
+        catch (NumberFormatException e) { return null; }
     }
 }

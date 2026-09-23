@@ -3,6 +3,9 @@ package com.miniprojects.learnandassessportal.repository;
 import com.miniprojects.learnandassessportal.model.CourseLevel;
 import com.miniprojects.learnandassessportal.model.LevelProgress;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 
 import java.util.List;
 import java.util.Optional;
@@ -20,7 +23,9 @@ public interface LevelProgressRepository extends JpaRepository<LevelProgress, Lo
 
     boolean existsByLevel_LevelIdAndStudent_UserId(Long levelId, Integer userId);
 
-    void deleteByCourse_CourseId(Integer courseId);
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("DELETE FROM LevelProgress p WHERE p.course.courseId = :courseId")
+    void deleteByCourse_CourseId(@Param("courseId") Integer courseId);
 
     void deleteByStudent_UserId(Integer userId);
 

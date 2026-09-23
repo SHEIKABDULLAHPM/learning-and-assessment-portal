@@ -133,7 +133,7 @@ export default function BookedStudentsPage() {
                     {bookings.map((b) => {
                       const st = STATUS_BADGE[b.status] || STATUS_BADGE.BOOKED;
                       return (
-                        <tr key={b.slotId} className="hover:bg-gray-50/70 transition-colors">
+                        <tr key={b.bookingId ?? b.studentId} className="hover:bg-gray-50/70 transition-colors">
                           <td className="px-5 py-3.5">
                             <div className="flex items-center gap-3">
                               <div className="h-8 w-8 rounded-full bg-indigo-50 flex items-center justify-center text-xs font-bold text-indigo-600">
@@ -148,13 +148,13 @@ export default function BookedStudentsPage() {
                           <td className="px-5 py-3.5">
                             <span className="inline-flex items-center gap-1.5 text-sm text-gray-700">
                               <CalendarDays className="h-4 w-4 text-gray-400" />
-                              {fmtDate(b.slotDate)}
+                              {fmtDate(b.slotStartDateTime || b.slotDate)}
                             </span>
                           </td>
                           <td className="px-5 py-3.5">
                             <span className="inline-flex items-center gap-1.5 text-sm text-gray-700">
                               <Clock className="h-4 w-4 text-gray-400" />
-                              {fmtTime(b.slotTime)}
+                              {b.slotStartDateTime ? `${fmtTime(b.slotStartDateTime)} – ${fmtTime(b.slotEndDateTime || '')}` : fmtTime(b.slotTime)}
                             </span>
                           </td>
                           <td className="px-5 py-3.5">

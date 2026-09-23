@@ -785,11 +785,40 @@ public class AssessmentController {
     }
 
     @GetMapping("/my-results")
-    public ResponseEntity<List<AssessmentResult>> getMyResults(
+    public ResponseEntity<Object> getMyResults() {
+        // Removed: the student "Assessment Review" section (StudentReviewPage) and its
+        // only consumer of /assessments/my-results were deleted in the Manual
+        // Correction redesign. Returns 404 so any stale client cannot keep polling.
+        throw new ResponseStatusException(HttpStatus.NOT_FOUND, "This endpoint has been removed. Use /assessments/{id}/result-status instead.");
+    }
+
+    /**
+     * Lightweight student-safe result status for the completion page. Always 200 for
+     * the enrolled student (even while a Manual Correction result is PENDING).
+     */
+    @GetMapping("/{assessmentId}/result-status")
+    public ResponseEntity<StudentResultStatusResponse> getStudentResultStatus(
+            @PathVariable Long assessmentId,
             @RequestParam(required = false) Integer userId,
             @AuthenticationPrincipal UserDetails userDetails) {
         Integer resolvedUserId = resolveStudentId(userDetails, userId);
-        return ResponseEntity.ok(assessmentService.getStudentResults(resolvedUserId));
+        return ResponseEntity.ok(assessmentService.getStudentResultStatus(assessmentId, resolvedUserId));
+    }
+
+    /**
+     * One-shot instructor verdict on a Manual Correction result
+     * (CLEARED / NOT_CLEARED / BLOCKED). Owner-gated; INSTRUCTOR/ADMIN only.
+     */
+    @PostMapping("/{assessmentId}/results/{resultId}/verdict")
+    public ResponseEntity<AssessmentResult> submitResultVerdict(
+            @PathVariable Long assessmentId,
+            @PathVariable Long resultId,
+            @RequestBody ResultVerdictRequest request,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        if (userDetails == null) throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        return ResponseEntity.ok(assessmentService.submitResultVerdict(
+                assessmentId, resultId, request.getDecision(), request.getReason(),
+                userDetails.getUsername()));
     }
 
     @GetMapping("/{assessmentId}/results")

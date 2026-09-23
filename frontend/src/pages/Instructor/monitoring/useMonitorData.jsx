@@ -10,12 +10,9 @@ import {
   terminateSession,
   flagSession,
   markSessionInvalid,
-  allowSessionRejoin,
   overrideSession,
   getAssessmentLogs,
-  getAllAssessmentLogs,
   getAssessmentSummary,
-  getAllAssessmentSummary,
 } from "../../../features/proctoring/proctoringService";
 import {
   getMyAssessments,
@@ -194,7 +191,8 @@ export default function useMonitorData(initialTab = "live") {
 
   const { data: assessmentLogs, isLoading: loadingLogs } = useQuery({
     queryKey: ["assessment-logs", selectedAssessmentId],
-    queryFn: () => selectedAssessmentId ? getAssessmentLogs(selectedAssessmentId) : getAllAssessmentLogs(),
+    queryFn: () => getAssessmentLogs(selectedAssessmentId),
+    enabled: !!selectedAssessmentId,
   });
 
   const { data: proctoringPolicy } = useQuery({
@@ -206,7 +204,8 @@ export default function useMonitorData(initialTab = "live") {
 
   const { data: assessmentSummary } = useQuery({
     queryKey: ["assessment-summary", selectedAssessmentId],
-    queryFn: () => selectedAssessmentId ? getAssessmentSummary(selectedAssessmentId) : getAllAssessmentSummary(),
+    queryFn: () => getAssessmentSummary(selectedAssessmentId),
+    enabled: !!selectedAssessmentId,
     refetchInterval: 5000,
   });
 
@@ -356,13 +355,6 @@ export default function useMonitorData(initialTab = "live") {
       if (
         event === "SESSION_TERMINATED" ||
         event === "SESSION_BLOCKED" ||
-        event === "STUDENT_BLOCKED" ||
-        event === "INSTRUCTOR_OVERRIDE_REQUIRED" ||
-        event === "REATTEMPT_REQUESTED" ||
-        event === "OVERRIDE_UPDATED" ||
-        event === "OVERRIDE_DECISION_UPDATED" ||
-        event === "INSTRUCTOR_ACTION_REQUIRED" ||
-        event === "REATTEMPT_ALLOWED" ||
         event === "AI_MONITORING_ENABLED" ||
         event === "AI_MONITORING_DISABLED"
       ) {
@@ -373,9 +365,7 @@ export default function useMonitorData(initialTab = "live") {
           status: data.status,
           latestViolationType: data.reason || data.decision || event,
           latestViolationSeverity:
-            event === "SESSION_TERMINATED" ||
-            event === "SESSION_BLOCKED" ||
-            event === "STUDENT_BLOCKED"
+            event === "SESSION_TERMINATED" || event === "SESSION_BLOCKED"
               ? "HIGH"
               : "MEDIUM",
           latestViolationDetails:
@@ -392,9 +382,7 @@ export default function useMonitorData(initialTab = "live") {
             studentId: data.studentId,
             studentName: data.studentName || "Candidate",
             severity:
-              event === "SESSION_TERMINATED" ||
-              event === "SESSION_BLOCKED" ||
-              event === "STUDENT_BLOCKED"
+              event === "SESSION_TERMINATED" || event === "SESSION_BLOCKED"
                 ? "HIGH"
                 : "MEDIUM",
             violationLabel: event,
@@ -448,7 +436,6 @@ export default function useMonitorData(initialTab = "live") {
     queryClient.invalidateQueries({ queryKey: ["assessment-summary"] });
     queryClient.invalidateQueries({ queryKey: ["assessment-logs"] });
     queryClient.invalidateQueries({ queryKey: ["assessment-proctoring-policy"] });
-    queryClient.invalidateQueries({ queryKey: ["webcam-frame"] });
   }, [queryClient]);
 
   const handleRefresh = useCallback(async () => {
@@ -461,7 +448,6 @@ export default function useMonitorData(initialTab = "live") {
         queryClient.invalidateQueries({ queryKey: ["assessment-summary"], refetchType: "all" }),
         queryClient.invalidateQueries({ queryKey: ["assessment-logs"], refetchType: "all" }),
         queryClient.invalidateQueries({ queryKey: ["assessment-proctoring-policy"], refetchType: "all" }),
-        queryClient.invalidateQueries({ queryKey: ["webcam-frame"], refetchType: "active" }),
       ]);
     } finally {
       setTimeout(() => setRefreshing(false), 400);
@@ -525,16 +511,11 @@ export default function useMonitorData(initialTab = "live") {
     onError: (e) => toast.error(e.response?.data?.message || "Failed to mark invalid"),
   });
 
-  const allowRejoinMut = useMutation({
-    mutationFn: allowSessionRejoin,
-    onSuccess: (result) => { toast.success(result?.message || "Student rejoin allowed"); invalidateAll(); },
-    onError: (e) => toast.error(e.response?.data?.message || "Failed to allow rejoin"),
-  });
-
+  // Single RESUME override (V062): the same session/attempt resumes, reason-only.
   const overrideMut = useMutation({
-    mutationFn: ({ sessionId, action, reason }) => overrideSession(sessionId, action, reason),
-    onSuccess: (_, vars) => {
-      toast.success(vars.action === "ALLOW_REATTEMPT" ? "Reattempt allowed" : "Session remains blocked");
+    mutationFn: ({ sessionId, reason }) => overrideSession(sessionId, reason),
+    onSuccess: (result) => {
+      toast.success(result?.message || "Session resumed");
       invalidateAll();
     },
     onError: (e) => toast.error(e.response?.data?.message || "Override action failed"),
@@ -620,7 +601,6 @@ export default function useMonitorData(initialTab = "live") {
     terminateMut,
     flagMut,
     markInvalidMut,
-    allowRejoinMut,
     overrideMut,
     aiToggleMut,
     extendTimeMut,

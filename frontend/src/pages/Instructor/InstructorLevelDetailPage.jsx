@@ -4,15 +4,14 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'react-hot-toast';
 import {
   BookOpen, HelpCircle, ClipboardCheck,
-  Pencil, CheckCircle2, Lock, AlertCircle, ExternalLink,
-  Users, MessageSquare, GraduationCap, Settings,
+  Pencil, CheckCircle2, Lock, ExternalLink,
+  Users, GraduationCap, Settings, ChevronRight,
 } from 'lucide-react';
 import PageHeader from '../../components/common/PageHeader';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
 import Button from '../../components/ui/Button';
 import Badge from '../../components/ui/Badge';
 import Modal from '../../components/ui/Modal';
-import ConfirmDialog from '../../components/common/ConfirmDialog';
 import ConceptsListEditor from '../../components/common/ConceptsListEditor';
 import {
   getCourse,
@@ -20,8 +19,6 @@ import {
   updateLevel,
   updateLevelStatus,
   getStudentProgress,
-  getReattemptRequests,
-  reviewReattemptRequest,
 } from '../../features/instructor/instructorService';
 
 const LEVEL_STATUS_CONFIG = {
@@ -34,7 +31,6 @@ export default function InstructorLevelDetailPage() {
   const { courseId, levelId } = useParams();
   const queryClient = useQueryClient();
   const [editModal, setEditModal] = useState(false);
-  const [reviewDialog, setReviewDialog] = useState(null);
 
   const { data: course, isLoading: loadingCourse } = useQuery({
     queryKey: ['instructor-course', courseId],
@@ -49,11 +45,6 @@ export default function InstructorLevelDetailPage() {
   const { data: studentProgress = [] } = useQuery({
     queryKey: ['instructor-student-progress', courseId],
     queryFn: () => getStudentProgress(courseId),
-  });
-
-  const { data: reattemptRequests = [] } = useQuery({
-    queryKey: ['instructor-reattempt-requests', courseId],
-    queryFn: () => getReattemptRequests(courseId),
   });
 
   const level = levels.find((l) => String(l.levelId) === String(levelId));
@@ -82,18 +73,6 @@ export default function InstructorLevelDetailPage() {
     onError: (err) => toast.error(err.response?.data?.message || 'Failed to update status'),
   });
 
-  const reviewMutation = useMutation({
-    mutationFn: ({ requestId, approved, comment }) => reviewReattemptRequest(requestId, approved, comment),
-    onSuccess: (data) => {
-      toast.success(data.message);
-      setReviewDialog(null);
-      queryClient.invalidateQueries({ queryKey: ['instructor-reattempt-requests', courseId] });
-      queryClient.invalidateQueries({ queryKey: ['level-assessment', levelId] });
-      queryClient.invalidateQueries({ queryKey: ['level-dashboard', levelId] });
-    },
-    onError: (err) => toast.error(err.response?.data?.message || 'Failed to review request'),
-  });
-
   if (loadingCourse || loadingLevels) return <LoadingSpinner message="Loading level..." className="h-64" />;
   if (!course || !level) return <div className="p-8 text-center text-red-500">Level not found.</div>;
 
@@ -108,13 +87,21 @@ export default function InstructorLevelDetailPage() {
     sp.levels?.some((l) => String(l.levelId) === String(levelId))
   );
 
-  // Filter reattempt requests for this level
-  const levelReattempts = reattemptRequests.filter((r) =>
-    r.level?.levelId === Number(levelId)
-  );
-
   return (
     <div>
+      {/* Breadcrumbs */}
+      <div className="flex items-center gap-2 text-sm text-gray-500 mb-4 flex-wrap">
+        <Link to="/instructor/courses" className="hover:text-indigo-600 transition-colors">My Courses</Link>
+        <ChevronRight className="h-3.5 w-3.5 shrink-0" />
+        <Link to={`/instructor/courses/${courseId}`} className="hover:text-indigo-600 transition-colors truncate max-w-[200px]">
+          {course.title}
+        </Link>
+        <ChevronRight className="h-3.5 w-3.5 shrink-0" />
+        <span className="text-gray-900 font-medium truncate max-w-[220px]">
+          {level ? `Level ${level.levelNumber} · ${level.title}` : `Level ${levelId}`}
+        </span>
+      </div>
+
       <PageHeader
         variant="hero"
         eyebrow="Level Management"
@@ -156,11 +143,6 @@ export default function InstructorLevelDetailPage() {
           <span className="text-sm text-indigo-100">Pass: {level.passMarks}%</span>
           <span className="text-sm text-indigo-100">Quiz Pass: {level.quizPassPercent}%</span>
           {level.attemptLimit != null && <span className="text-sm text-indigo-100">Max Attempts: {level.attemptLimit}</span>}
-          {level.requiresApproval && (
-            <span className="flex items-center gap-1 text-amber-200 text-sm">
-              <AlertCircle className="h-3.5 w-3.5" /> Approval Required
-            </span>
-          )}
         </div>
       </PageHeader>
 
@@ -255,43 +237,6 @@ export default function InstructorLevelDetailPage() {
         </div>
       )}
 
-      {/* Pending Reattempt Requests */}
-      {levelReattempts.length > 0 && (
-        <div className="bg-white rounded-2xl border border-gray-200 shadow-sm p-5 mb-6">
-          <div className="flex items-center gap-2 mb-4">
-            <MessageSquare className="h-5 w-5 text-amber-600" />
-            <h2 className="text-base font-semibold text-gray-900">Pending Reattempt Requests</h2>
-            <Badge variant="yellow">{levelReattempts.length}</Badge>
-          </div>
-          <div className="space-y-3">
-            {levelReattempts.map((req) => (
-              <div key={req.requestId} className="flex items-center justify-between p-3 rounded-xl bg-gray-50 border border-gray-100">
-                <div>
-                  <p className="text-sm font-medium text-gray-900">{req.student?.fullName || 'Student'}</p>
-                  <p className="text-xs text-gray-500 mt-0.5">Reason: {req.reason}</p>
-                </div>
-                <div className="flex gap-2">
-                  <Button
-                    variant="success"
-                    size="xs"
-                    onClick={() => setReviewDialog({ requestId: req.requestId, approved: true, studentName: req.student?.fullName })}
-                  >
-                    Approve
-                  </Button>
-                  <Button
-                    variant="danger"
-                    size="xs"
-                    onClick={() => setReviewDialog({ requestId: req.requestId, approved: false, studentName: req.student?.fullName })}
-                  >
-                    Reject
-                  </Button>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-
       {/* Edit Level Modal */}
       {editModal && (
         <EditLevelModal
@@ -299,25 +244,6 @@ export default function InstructorLevelDetailPage() {
           onSave={(data) => updateLevelMutation.mutate(data)}
           onClose={() => setEditModal(false)}
           loading={updateLevelMutation.isPending}
-        />
-      )}
-
-      {/* Review Dialog */}
-      {reviewDialog && (
-        <ConfirmDialog
-          isOpen
-          onClose={() => setReviewDialog(null)}
-          onConfirm={() => {
-            reviewMutation.mutate({
-              requestId: reviewDialog.requestId,
-              approved: reviewDialog.approved,
-              comment: '',
-            });
-          }}
-          title={reviewDialog.approved ? 'Approve Reattempt' : 'Reject Reattempt'}
-          message={`Are you sure you want to ${reviewDialog.approved ? 'approve' : 'reject'} the reattempt request for ${reviewDialog.studentName}?`}
-          confirmLabel={reviewDialog.approved ? 'Approve' : 'Reject'}
-          variant={reviewDialog.approved ? 'primary' : 'danger'}
         />
       )}
     </div>
@@ -332,7 +258,6 @@ function EditLevelModal({ level, onSave, onClose, loading }) {
     passMarks: level?.passMarks ?? 60,
     quizPassPercent: level?.quizPassPercent ?? 60,
     attemptLimit: level?.attemptLimit || '',
-    requiresApproval: level?.requiresApproval || false,
     concepts: level?.concepts || '[]',
   });
 
@@ -416,15 +341,6 @@ function EditLevelModal({ level, onSave, onClose, loading }) {
             />
           </div>
         </div>
-        <label className="flex items-center gap-2 cursor-pointer">
-          <input
-            type="checkbox"
-            checked={form.requiresApproval}
-            onChange={(e) => setForm({ ...form, requiresApproval: e.target.checked })}
-            className="h-4 w-4 text-indigo-600 rounded border-gray-300 focus:ring-indigo-500"
-          />
-          <span className="text-sm text-gray-700">Require instructor approval for reattempts</span>
-        </label>
         <div className="border-t border-gray-100 pt-4">
           <ConceptsListEditor
             value={form.concepts}

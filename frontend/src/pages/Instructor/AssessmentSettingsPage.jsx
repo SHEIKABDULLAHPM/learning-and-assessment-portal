@@ -3,7 +3,7 @@ import { useParams, Link, useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   Save, BookOpen,
-  Eye, ShieldCheck, ListOrdered, FileSearch
+  Eye, ListOrdered
 } from 'lucide-react';
 import {
   getAssessment, updateAssessmentSettings, ASSESSMENT_STATUS,
@@ -32,8 +32,6 @@ export default function AssessmentSettingsPage() {
     questionCount: '',
     attemptLimit: '',
     resultVisibility: 'IMMEDIATE',
-    showProctoringInfo: true,
-    showDetailedResult: true,
   });
 
   const { data: loadedResultSettings } = useQuery({
@@ -87,8 +85,6 @@ export default function AssessmentSettingsPage() {
         questionCount: loadedResultSettings.questionCount ?? '',
         attemptLimit: loadedResultSettings.attemptLimit ?? '',
         resultVisibility: loadedResultSettings.resultVisibility || 'IMMEDIATE',
-        showProctoringInfo: loadedResultSettings.showProctoringInfo !== false,
-        showDetailedResult: loadedResultSettings.showDetailedResult !== false,
       });
     }
   }, [loadedResultSettings, assessmentKind]);
@@ -114,7 +110,6 @@ export default function AssessmentSettingsPage() {
     mutationFn: (data) => updateAssessmentSettings(assessmentId, data),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['assessment', assessmentId] });
-      queryClient.invalidateQueries({ queryKey: ['instructor-assessments'] });
       toast.success('Assessment settings saved!');
       navigate('/instructor/assessments');
     },
@@ -163,8 +158,6 @@ export default function AssessmentSettingsPage() {
         ? null
         : Number(resultSettings.attemptLimit),
       resultVisibility: resultSettings.resultVisibility,
-      showProctoringInfo: resultSettings.showProctoringInfo,
-      showDetailedResult: resultSettings.showDetailedResult,
     };
     saveResultSettingsMutation.mutate(payload);
   };
@@ -371,70 +364,6 @@ export default function AssessmentSettingsPage() {
             )}
 
 
-            {/* ── MCQ: Scoring ── */}
-            {assessmentKind === 'mcq' && (
-              <div className="space-y-4">
-                <h3 className="text-sm font-semibold text-gray-700 uppercase tracking-wide">MCQ Scoring</h3>
-                <div className="grid grid-cols-2 gap-4">
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-1">Marks per Question</label>
-                    <input
-                      type="number" min="1"
-                      value={resultSettings.marksPerQuestion}
-                      onChange={(e) => setResultSettings({
-                        ...resultSettings,
-                        marksPerQuestion: Math.max(1, Number(e.target.value) || 1),
-                      })}
-                      className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
-                    />
-                    <p className="text-xs text-gray-500 mt-1">Points awarded for each correct answer</p>
-                  </div>
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-1">Negative Marking</label>
-                    <input
-                      type="number" min="0" max="100" step="0.25"
-                      value={resultSettings.negativeMarking}
-                      onChange={(e) => setResultSettings({
-                        ...resultSettings,
-                        negativeMarking: Math.max(0, Math.min(Number(e.target.value), 100)),
-                      })}
-                      className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
-                    />
-                    <p className="text-xs text-gray-500 mt-1">
-                      % of a question's marks deducted for each wrong answer (0 = no negative marking)
-                    </p>
-                  </div>
-                </div>
-                <div className="grid grid-cols-2 gap-4">
-                  <div className="bg-gray-50 rounded-lg p-3">
-                    <p className="text-xs text-gray-500 mb-1">Total Marks</p>
-                    <p className="text-lg font-bold text-gray-900">
-                      {totalMarks > 0 ? totalMarks : '—'}
-                    </p>
-                    <p className="text-[11px] text-gray-400 mt-0.5">Questions per attempt × marks per question</p>
-                  </div>
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-1">Passing Marks *</label>
-                    <input
-                      type="number" min="0" max={totalMarks || 100}
-                      value={resultSettings.passMarksRaw}
-                      onChange={(e) => setResultSettings({
-                        ...resultSettings,
-                        passMarksRaw: Math.max(0, Math.min(Number(e.target.value), totalMarks || 100)),
-                      })}
-                      className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
-                    />
-                    <p className="text-xs text-gray-500 mt-1">
-                      {totalMarks > 0
-                        ? `Student needs ${resultSettings.passMarksRaw} out of ${totalMarks} marks to pass`
-                        : 'Add questions to set the total marks'}
-                    </p>
-                  </div>
-                </div>
-              </div>
-            )}
-
-
             {/* ── Linux: Scoring ── */}
             {assessmentKind === 'linux' && (
               <div className="space-y-4">
@@ -538,43 +467,24 @@ export default function AssessmentSettingsPage() {
             <section className="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden">
               <header className="px-5 py-3.5 border-b border-gray-100 flex items-center gap-2">
                 <Eye className="h-4 w-4 text-indigo-500" />
-                <h2 className="text-sm font-semibold text-gray-900">Student Visibility</h2>
+                <h2 className="text-sm font-semibold text-gray-900">Result Settings</h2>
               </header>
               <div className="p-5 space-y-4">
                 <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">Result Visibility</label>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">Correction Mode</label>
                   <select
                     value={resultSettings.resultVisibility}
                     onChange={(e) => setResultSettings({ ...resultSettings, resultVisibility: e.target.value })}
                     className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-500 focus:border-transparent bg-white"
                   >
-                    <option value="IMMEDIATE">Immediate — right after submission</option>
-                    <option value="MANUAL">Manual — instructor publishes later</option>
+                    <option value="IMMEDIATE">Automatic Correction — grade right after submission</option>
+                    <option value="MANUAL">Manual Correction — instructor issues a verdict</option>
                   </select>
-                  <p className="text-xs text-gray-500 mt-1">When Manual, students see "Result Awaited" until you publish.</p>
+                  <p className="text-xs text-gray-500 mt-1">
+                    Manual Correction: the result stays "Pending" until you mark it Cleared or Not Cleared
+                    from the student report. Re-booking is locked while pending.
+                  </p>
                 </div>
-                <label className="flex items-center gap-3 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={resultSettings.showProctoringInfo}
-                    onChange={(e) => setResultSettings({ ...resultSettings, showProctoringInfo: e.target.checked })}
-                    className="h-4 w-4 text-indigo-600 rounded border-gray-300"
-                  />
-                  <span className="text-sm font-medium text-gray-700 flex items-center gap-1.5">
-                    <ShieldCheck className="h-4 w-4 text-gray-500" /> Show proctoring details
-                  </span>
-                </label>
-                <label className="flex items-center gap-3 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={resultSettings.showDetailedResult}
-                    onChange={(e) => setResultSettings({ ...resultSettings, showDetailedResult: e.target.checked })}
-                    className="h-4 w-4 text-indigo-600 rounded border-gray-300"
-                  />
-                  <span className="text-sm font-medium text-gray-700 flex items-center gap-1.5">
-                    <FileSearch className="h-4 w-4 text-gray-500" /> Show detailed results &amp; source
-                  </span>
-                </label>
               </div>
             </section>
 

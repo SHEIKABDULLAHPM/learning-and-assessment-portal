@@ -2,9 +2,11 @@ package com.miniprojects.learnandassessportal.service;
 
 import com.miniprojects.learnandassessportal.model.Assessment;
 import com.miniprojects.learnandassessportal.model.AssessmentQuestion;
+import com.miniprojects.learnandassessportal.model.AssessmentSection;
 import com.miniprojects.learnandassessportal.model.AssessmentTestCase;
 import com.miniprojects.learnandassessportal.repository.AssessmentQuestionRepository;
 import com.miniprojects.learnandassessportal.repository.AssessmentRepository;
+import com.miniprojects.learnandassessportal.repository.AssessmentSectionRepository;
 import com.miniprojects.learnandassessportal.repository.AssessmentTestCaseRepository;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.miniprojects.learnandassessportal.security.AuthorizationPolicyService;
@@ -58,6 +60,7 @@ public class AssessmentQuestionUploadService {
     @Autowired private AssessmentRepository assessmentRepository;
     @Autowired private AssessmentQuestionRepository questionRepository;
     @Autowired private AssessmentTestCaseRepository testCaseRepository;
+    @Autowired private AssessmentSectionRepository sectionRepository;
     @Autowired private AuthorizationPolicyService authorizationPolicyService;
 
     private static final Set<String> VALID_DIFFICULTIES = Set.of("EASY", "MEDIUM", "HARD");
@@ -75,19 +78,24 @@ public class AssessmentQuestionUploadService {
     );
 
     private static final List<String> MCQ_REQUIRED_HEADERS = List.of(
-            "question", "code",
-            "option 1", "option 2", "option 3", "option 4", "option 5",
+            "question",
+            "option 1", "option 2", "option 3", "option 4",
             "answer"
     );
 
     /** Optional MCQ header — defaults to SINGLE_ANSWER when absent. */
     private static final String MCQ_OPTIONAL_QUESTION_TYPE_HEADER = "question type";
+        private static final List<String> MCQ_OPTIONAL_HEADERS = List.of(
+            "code", MCQ_OPTIONAL_QUESTION_TYPE_HEADER, "option 5");
 
     private static final List<String> LINUX_REQUIRED_HEADERS = List.of(
             "title", "description", "difficulty", "marks"
     );
 
     private static final Pattern OPTIONS_HEADER_PATTERN = Pattern.compile("^options (\\d+)$");
+
+    /** Optional CSV header for section assignment. */
+    private static final String SECTION_HEADER = "section";
 
     private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
 
@@ -98,7 +106,11 @@ public class AssessmentQuestionUploadService {
         if ("linux".equalsIgnoreCase(mode)) {
             return getLinuxTemplateCsv();
         }
+        if ("mixed".equalsIgnoreCase(mode)) {
+            return getMixedTemplateCsv();
+        }
         String header = String.join(",", List.of(
+                "Section",
                 "Question Title",
                 "Difficulty Level",
                 "Problem Description",
@@ -122,6 +134,7 @@ public class AssessmentQuestionUploadService {
         ));
 
         String row = String.join(",", List.of(
+                csv("Default"),
                 csv("Two Sum"),
                 csv("EASY"),
                 csv("Given an array of integers nums and an integer target, return indices of the two numbers such that they add up to target."),
@@ -149,6 +162,7 @@ public class AssessmentQuestionUploadService {
 
     private String getMcqTemplateCsv() {
         String header = String.join(",", List.of(
+                "Section",
                 "Question",
                 "Code",
                 "Question Type",
@@ -160,6 +174,7 @@ public class AssessmentQuestionUploadService {
                 "Answer"
         ));
         String row1 = String.join(",", List.of(
+                csv("Default"),
                 csv("Which command prints the current working directory?"),
                 csv(""),
                 csv("SINGLE_ANSWER"),
@@ -197,12 +212,14 @@ public class AssessmentQuestionUploadService {
 
     private String getLinuxTemplateCsv() {
         String header = String.join(",", List.of(
+                "Section",
                 "Title (Required)",
                 "Description",
                 "Difficulty (Easy/medium/Hard)",
                 "Marks (Number)"
         ));
         String row = String.join(",", List.of(
+                csv("Default"),
                 csv("Find large log files"),
                 csv("Write a command that lists the five largest files under /var/log."),
                 csv("MEDIUM"),
@@ -213,6 +230,23 @@ public class AssessmentQuestionUploadService {
 
     private String getCodingTemplateCsv() {
         return getTemplateCsv("coding");
+    }
+
+    private String getMixedTemplateCsv() {
+        String header = String.join(",", List.of(
+                "Section", "Question Title", "Difficulty Level", "Problem Description",
+                "Input Format", "Output Format", "Constraints", "Sample Input", "Sample Output",
+                "Test Case 1 Input", "Test Case 1 Output", "Test Case 2 Input", "Test Case 2 Output",
+                "Hidden Test Case 1 Input", "Hidden Test Case 1 Output", "Hidden Test Case 2 Input",
+                "Hidden Test Case 2 Output", "Hidden Test Case 3 Input", "Hidden Test Case 3 Output",
+                "Hidden Test Case 4 Input", "Hidden Test Case 4 Output", "Question", "Code",
+                "Question Type", "Option 1", "Option 2", "Option 3", "Option 4", "Option 5", "Answer",
+                "Title", "Description", "Marks"
+        ));
+        return header + "\n"
+                + "\"Coding Section\",\"Two Sum\",\"EASY\",\"Return indices that add to target.\"\n"
+                + "\"MCQ Section\",,,,,,,,,,,,,,,,,,,,,\"Which command prints the working directory?\",,\"SINGLE_ANSWER\",\"pwd\",\"cd\",\"ls\",\"mkdir\",,\"Option 1\"\n"
+                + "\"Linux Section\",,,,,,,,,,,,,,,,,,,,,,,,,,,,,\"Find large log files\",\"List the five largest files under /var/log.\",\"5\"\n";
     }
 
 
@@ -270,6 +304,7 @@ public class AssessmentQuestionUploadService {
      * inspect row-level errors, and fix the sheet before the real import.
      * Returns the same summary plus a per-row preview list.
      */
+    @Transactional(readOnly = true)
     public Map<String, Object> previewUpload(Long assessmentId, MultipartFile file, String instructorEmail) throws Exception {
         authorizationPolicyService.assertAssessmentOwner(assessmentId, instructorEmail);
         Assessment assessment = assessmentRepository.findById(assessmentId)
@@ -288,17 +323,19 @@ public class AssessmentQuestionUploadService {
      * into an unsaved question (with its test cases) or a row-level error, and
      * rejects duplicates — against the existing question bank AND earlier rows in
      * the same file — by normalized question text.
+     *
+     * Section-aware: reads the optional "Section" column from the CSV. When present,
+     * each row's question mode (coding/mcq/linux) is determined from the section's
+     * own category/type, not the assessment-level category/type. The question is
+     * FK-linked to the resolved section.
+     *
+     * When the Section column is absent or blank:
+     *   - Single-section assessment: auto-assigns to the only section.
+     *   - Multi-section assessment: rejects the row with an error asking the
+     *     instructor to specify the section.
      */
     private ParseResult parseUpload(Assessment assessment, MultipartFile file) throws Exception {
-        String mode = determineMode(assessment);
-        List<String> requiredHeaders;
-        if ("mcq".equals(mode)) {
-            requiredHeaders = MCQ_REQUIRED_HEADERS;
-        } else if ("linux".equals(mode)) {
-            requiredHeaders = LINUX_REQUIRED_HEADERS;
-        } else {
-            requiredHeaders = REQUIRED_HEADERS;
-        }
+        String assessmentMode = determineMode(assessment);
 
         List<ParsedRow> rows = new ArrayList<>();
         Set<String> seenTitles = questionRepository
@@ -307,6 +344,13 @@ public class AssessmentQuestionUploadService {
                 .map(q -> normalizeTitle(q.getTitle()))
                 .collect(Collectors.toCollection(HashSet::new));
         int totalRows = 0;
+
+        // Load section map once for the whole upload
+        Map<String, AssessmentSection> sectionMap = loadSectionMap(assessment);
+        boolean hasMultipleSections = sectionMap.size() > 1;
+        // Default section: the single section when only one exists, or null
+        AssessmentSection defaultSection = sectionMap.size() == 1
+                ? sectionMap.values().iterator().next() : null;
 
         try (Reader reader = new InputStreamReader(file.getInputStream(), StandardCharsets.UTF_8);
              CSVParser parser = CSVFormat.DEFAULT
@@ -319,15 +363,57 @@ public class AssessmentQuestionUploadService {
                      .build()
                      .parse(reader)) {
 
-            // Validate headers
-            Map<String, String> headerMap = resolveHeaders(parser.getHeaderNames(), requiredHeaders);
-            List<String> missingHeaders = requiredHeaders.stream()
-                    .filter(h -> !headerMap.containsKey(h))
-                    .toList();
+            // Parse headers (Section is optional)
+            Map<String, String> headerMap = resolveHeaders(parser.getHeaderNames(),
+                    List.of(SECTION_HEADER));
+            boolean hasSectionColumn = headerMap.containsKey(SECTION_HEADER);
 
-            if (!missingHeaders.isEmpty()) {
-                throw new IllegalArgumentException(
-                        "CSV is missing required columns for this question type: " + String.join(", ", missingHeaders));
+            // Determine the set of required headers based on assessment mode
+            // (will be overridden per-row when sections are present)
+            List<String> requiredHeaders;
+            if ("mcq".equals(assessmentMode)) {
+                requiredHeaders = MCQ_REQUIRED_HEADERS;
+            } else if ("linux".equals(assessmentMode)) {
+                requiredHeaders = LINUX_REQUIRED_HEADERS;
+            } else {
+                requiredHeaders = REQUIRED_HEADERS;
+            }
+
+            // When sections exist, we need ALL mode headers since the mode varies
+            // per row. Validate that the CSV contains headers for all possible modes.
+            if (hasMultipleSections || (sectionMap.size() == 1 && hasSectionColumn)) {
+                // Accept any union of headers — per-row validation will catch mismatches
+                List<String> allPossibleHeaders = new ArrayList<>();
+                allPossibleHeaders.addAll(REQUIRED_HEADERS);
+                allPossibleHeaders.addAll(MCQ_REQUIRED_HEADERS);
+                allPossibleHeaders.addAll(MCQ_OPTIONAL_HEADERS);
+                allPossibleHeaders.addAll(LINUX_REQUIRED_HEADERS);
+                Map<String, String> fullHeaderMap = resolveHeaders(parser.getHeaderNames(),
+                        allPossibleHeaders);
+                // Merge so per-row field lookups work regardless of which headers are present
+                headerMap.putAll(fullHeaderMap);
+            }
+
+            // For single-mode (no Section column, single section or no sections):
+            // validate the required headers for that mode.
+            if (!hasSectionColumn) {
+                List<String> headersForMode = new ArrayList<>(requiredHeaders);
+                if ("mcq".equals(assessmentMode)) {
+                    headersForMode.addAll(MCQ_OPTIONAL_HEADERS);
+                }
+                headerMap.putAll(resolveHeaders(parser.getHeaderNames(), headersForMode));
+                List<String> missingHeaders = requiredHeaders.stream()
+                        .filter(h -> !headerMap.containsKey(h))
+                        .toList();
+                if (!missingHeaders.isEmpty()) {
+                    String detectedFormat = detectCsvFormat(headerMap);
+                    String formatHint = detectedFormat == null ? "" :
+                        " Detected a " + detectedFormat + " question template instead.";
+                    throw new IllegalArgumentException(
+                        "CSV is missing required columns for this question type: "
+                            + String.join(", ", missingHeaders) + "." + formatHint
+                            + " Download the template for this assessment section.");
+                }
             }
 
             for (CSVRecord record : parser) {
@@ -335,15 +421,58 @@ public class AssessmentQuestionUploadService {
                 int rowNum = totalRows + 1; // +1 for header row
                 ParsedRow row;
                 try {
-                    if ("mcq".equals(mode)) {
-                        row = buildMcqRow(record, headerMap, assessment, rowNum);
-                    } else if ("linux".equals(mode)) {
-                        row = buildLinuxRow(record, headerMap, assessment, rowNum);
+                    // Resolve section from the CSV "Section" column
+                    String sectionName = getField(record, headerMap, SECTION_HEADER);
+                    AssessmentSection section;
+                    String mode;
+                    String sectionTitleLabel;
+
+                    if (!sectionName.isEmpty()) {
+                        // Look up the section by normalized title
+                        String normalized = normalizeTitle(sectionName);
+                        section = sectionMap.get(normalized);
+                        if (section == null) {
+                            String availableSections = String.join(", ",
+                                    sectionMap.values().stream()
+                                            .map(AssessmentSection::getTitle)
+                                            .toList());
+                            throw new IllegalArgumentException(
+                                    "Section '" + sectionName + "' not found in this assessment. "
+                                    + "Available sections: " + availableSections);
+                        }
+                        mode = determineModeForSection(section, assessmentMode);
+                        sectionTitleLabel = section.getTitle();
+                    } else if (defaultSection != null) {
+                        // Single section, no Section column → auto-assign
+                        section = defaultSection;
+                        mode = determineModeForSection(section, assessmentMode);
+                        sectionTitleLabel = defaultSection.getTitle();
+                    } else if (!hasSectionColumn && !hasMultipleSections && sectionMap.isEmpty()) {
+                        // No sections exist at all (legacy assessment) → no section assignment
+                        section = null;
+                        mode = assessmentMode;
+                        sectionTitleLabel = "";
                     } else {
-                        row = buildCodingRow(record, headerMap, assessment, rowNum);
+                        // Multi-section but Section column is missing or blank
+                        String availableSections = String.join(", ",
+                                sectionMap.values().stream()
+                                        .map(AssessmentSection::getTitle)
+                                        .toList());
+                        throw new IllegalArgumentException(
+                                "This assessment has multiple sections. "
+                                + "Please specify the Section column. Available sections: " + availableSections);
+                    }
+
+                    // Build the row using the section-specific mode
+                    if ("mcq".equals(mode)) {
+                        row = buildMcqRow(record, headerMap, assessment, section, sectionTitleLabel, rowNum);
+                    } else if ("linux".equals(mode)) {
+                        row = buildLinuxRow(record, headerMap, assessment, section, sectionTitleLabel, rowNum);
+                    } else {
+                        row = buildCodingRow(record, headerMap, assessment, section, sectionTitleLabel, rowNum);
                     }
                 } catch (Exception e) {
-                    rows.add(ParsedRow.error(rowNum, null, null, e.getMessage()));
+                    rows.add(ParsedRow.error(rowNum, null, null, null, e.getMessage()));
                     continue;
                 }
                 if (row.error != null) {
@@ -352,7 +481,7 @@ public class AssessmentQuestionUploadService {
                 }
                 String normalized = normalizeTitle(row.title);
                 if (seenTitles.contains(normalized)) {
-                    rows.add(ParsedRow.error(rowNum, row.title, row.typeLabel,
+                    rows.add(ParsedRow.error(rowNum, row.title, row.typeLabel, row.sectionTitle,
                             "Duplicate question — \"" + row.title + "\" already exists in this assessment"));
                     continue;
                 }
@@ -374,27 +503,29 @@ public class AssessmentQuestionUploadService {
         final int row;
         final String title;
         final String typeLabel;
+        final String sectionTitle;
         final AssessmentQuestion question;
         final List<AssessmentTestCase> testCases;
         final String error;
 
-        ParsedRow(int row, String title, String typeLabel, AssessmentQuestion question,
+        ParsedRow(int row, String title, String typeLabel, String sectionTitle, AssessmentQuestion question,
                   List<AssessmentTestCase> testCases, String error) {
             this.row = row;
             this.title = title;
             this.typeLabel = typeLabel;
+            this.sectionTitle = sectionTitle;
             this.question = question;
             this.testCases = testCases;
             this.error = error;
         }
 
-        static ParsedRow ok(int row, String title, String typeLabel, AssessmentQuestion question,
-                            List<AssessmentTestCase> testCases) {
-            return new ParsedRow(row, title, typeLabel, question, testCases, null);
+        static ParsedRow ok(int row, String title, String typeLabel, String sectionTitle,
+                            AssessmentQuestion question, List<AssessmentTestCase> testCases) {
+            return new ParsedRow(row, title, typeLabel, sectionTitle, question, testCases, null);
         }
 
-        static ParsedRow error(int row, String title, String typeLabel, String error) {
-            return new ParsedRow(row, title, typeLabel, null, null, error);
+        static ParsedRow error(int row, String title, String typeLabel, String sectionTitle, String error) {
+            return new ParsedRow(row, title, typeLabel, sectionTitle, null, null, error);
         }
 
         Map<String, Object> toPreviewMap() {
@@ -402,6 +533,7 @@ public class AssessmentQuestionUploadService {
             m.put("row", row);
             m.put("title", title == null ? "" : title);
             m.put("type", typeLabel == null ? "" : typeLabel);
+            m.put("section", sectionTitle == null ? "" : sectionTitle);
             m.put("status", error == null ? "OK" : "ERROR");
             m.put("error", error == null ? "" : error);
             return m;
@@ -438,7 +570,7 @@ public class AssessmentQuestionUploadService {
     }
 
     private ParsedRow buildCodingRow(CSVRecord record, Map<String, String> headerMap,
-                                     Assessment assessment, int rowNum) {
+                                     Assessment assessment, AssessmentSection section, String sectionTitleLabel, int rowNum) {
         String title = getField(record, headerMap, "question title");
         String difficulty = getField(record, headerMap, "difficulty level").toUpperCase().trim();
         String description = getField(record, headerMap, "problem description");
@@ -471,6 +603,8 @@ public class AssessmentQuestionUploadService {
                 .sampleInput(sampleInput.isEmpty() ? null : sampleInput)
                 .sampleOutput(sampleOutput.isEmpty() ? null : sampleOutput)
                 .assessment(assessment)
+                .section(section)
+                .sectionName(section != null ? section.getTitle() : null)
                 .build();
 
         List<AssessmentTestCase> testCases = new ArrayList<>();
@@ -492,7 +626,7 @@ public class AssessmentQuestionUploadService {
         addTestCase(record, headerMap, "hidden test case 4 input", "hidden test case 4 output",
                 true, order, question, testCases);
 
-        return ParsedRow.ok(rowNum, title, "Coding", question, testCases);
+        return ParsedRow.ok(rowNum, title, "Coding", sectionTitleLabel, question, testCases);
     }
 
     private int addTestCase(CSVRecord record, Map<String, String> headerMap,
@@ -562,6 +696,20 @@ public class AssessmentQuestionUploadService {
         return resolved;
     }
 
+    /** Identifies an obviously different template to make validation errors actionable. */
+    private String detectCsvFormat(Map<String, String> headerMap) {
+        if (headerMap.containsKey("question title") || headerMap.containsKey("test case 1 input")) {
+            return "coding";
+        }
+        if (headerMap.containsKey("title") || headerMap.containsKey("marks")) {
+            return "linux";
+        }
+        if (headerMap.containsKey("question") || headerMap.containsKey("option 1")) {
+            return "MCQ";
+        }
+        return null;
+    }
+
     /**
      * Determines the bulk-upload mode from the assessment's category/subtype:
      * "mcq" for MCQ categories/types, "linux" for Linux categories/types, otherwise "coding".
@@ -583,6 +731,52 @@ public class AssessmentQuestionUploadService {
     }
 
     /**
+     * Determines the bulk-upload mode from a section's category/type rather than
+     * the assessment-level category/type. This ensures that in a multi-section
+     * assessment (e.g. Section 1 = Coding/Java, Section 2 = MCQ/DBMS), each
+     * section's questions are validated and built using the correct format.
+     */
+    private String determineModeForSection(AssessmentSection section, String fallbackMode) {
+        String category = section.getCategory() != null
+                ? section.getCategory().getName().toLowerCase() : "";
+        String type = section.getType() != null
+                ? section.getType().getName().toLowerCase() : "";
+        if (category.isBlank() && type.isBlank()) {
+            return fallbackMode;
+        }
+        if (category.contains("mcq") || category.contains("objective") || category.contains("multiple choice")
+                || type.contains("mcq") || type.contains("objective") || type.contains("multiple choice")) {
+            return "mcq";
+        }
+        if (category.contains("linux") || type.contains("linux")
+                || type.contains("command line") || type.contains("system administration")) {
+            return "linux";
+        }
+        return "coding";
+    }
+
+    /**
+     * Loads all sections for the assessment and builds a normalized-title → Section map.
+     * If the assessment has exactly one section and the CSV omits the Section column,
+     * that section is used as the default. For multi-section assessments, the Section
+     * column is required so questions are assigned to the correct section.
+     */
+    private Map<String, AssessmentSection> loadSectionMap(Assessment assessment) {
+        List<AssessmentSection> sections = sectionRepository
+                .findByAssessment_AssessmentIdOrderByDisplayOrderAsc(assessment.getAssessmentId());
+        Map<String, AssessmentSection> map = new LinkedHashMap<>();
+        for (AssessmentSection s : sections) {
+            String key = normalizeTitle(s.getTitle());
+            if (map.containsKey(key)) {
+                throw new IllegalArgumentException(
+                        "Assessment sections must have unique titles for bulk upload: '" + s.getTitle() + "'");
+            }
+            map.put(key, s);
+        }
+        return map;
+    }
+
+    /**
      * Builds an MCQ row: question text, optional code snippet, question type,
      * up to five options and the answer. Options are stored as optionsJson; no
      * test cases are created. Difficulty defaults to MEDIUM. The question is NOT
@@ -595,7 +789,7 @@ public class AssessmentQuestionUploadService {
      *    accepted variants). Stored as a JSON array when multiple, plain string when single.
      */
     private ParsedRow buildMcqRow(CSVRecord record, Map<String, String> headerMap,
-                                  Assessment assessment, int rowNum) {
+                                  Assessment assessment, AssessmentSection section, String sectionTitleLabel, int rowNum) {
         String title = getField(record, headerMap, "question");
         if (title.isEmpty()) {
             throw new IllegalArgumentException("Question is empty");
@@ -700,12 +894,14 @@ public class AssessmentQuestionUploadService {
                 .multipleAnswer(isMultiple)
                 .marks(assessment.getMarksPerQuestion() != null ? assessment.getMarksPerQuestion() : 1)
                 .assessment(assessment)
+                .section(section)
+                .sectionName(section != null ? section.getTitle() : null)
                 .build();
 
-        String typeLabel = qType == AssessmentQuestion.QuestionType.MULTIPLE_ANSWER ? "Multiple Answer"
+String typeLabel = qType == AssessmentQuestion.QuestionType.MULTIPLE_ANSWER ? "Multiple Answer"
                 : qType == AssessmentQuestion.QuestionType.FILL_BLANK ? "Fill in the Blank"
                 : "Single Answer";
-        return ParsedRow.ok(rowNum, title, typeLabel, question, null);
+return ParsedRow.ok(rowNum, title, typeLabel, sectionTitleLabel, question, null);
     }
 
     /**
@@ -758,8 +954,8 @@ public class AssessmentQuestionUploadService {
      * student's final container state at finish time. Marks default to the
      * assessment's marks-per-question (or 1) when blank. Not persisted here.
      */
-    private ParsedRow buildLinuxRow(CSVRecord record, Map<String, String> headerMap,
-                                    Assessment assessment, int rowNum) {
+private ParsedRow buildLinuxRow(CSVRecord record, Map<String, String> headerMap,
+                                     Assessment assessment, AssessmentSection section, String sectionTitleLabel, int rowNum) {
         String title = getField(record, headerMap, "title");
         String description = getField(record, headerMap, "description");
         String difficulty = getField(record, headerMap, "difficulty").toUpperCase().trim();
@@ -800,9 +996,11 @@ public class AssessmentQuestionUploadService {
                 .difficulty(AssessmentQuestion.Difficulty.valueOf(difficulty))
                 .marks(marks)
                 .assessment(assessment)
+                .section(section)
+                .sectionName(section != null ? section.getTitle() : null)
                 .build();
 
-        return ParsedRow.ok(rowNum, title, "Linux Script", question, null);
+        return ParsedRow.ok(rowNum, title, "Linux Script", sectionTitleLabel, question, null);
     }
 
 

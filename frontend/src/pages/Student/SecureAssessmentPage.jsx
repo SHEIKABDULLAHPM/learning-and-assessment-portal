@@ -393,10 +393,9 @@ export default function SecureAssessmentPage() {
       // flow (fresh session) instead of force-exiting. Must run before the terminal
       // force-exit guard so a rejoin-allowed event is never treated as a terminal
       // kick-out.
+      // V062: the only unblock publisher emits rejoinAllowed=true / REJOIN_ALLOWED.
       const reattemptAllowed = payload?.rejoinAllowed === true
-        || status === "REJOIN_ALLOWED"
-        || status === "REATTEMPT_ALLOWED"
-        || payload?.decision === "ALLOW_REATTEMPT";
+        || status === "REJOIN_ALLOWED";
       if (reattemptAllowed) {
         if (forcedExitHandledRef.current) return;
         forcedExitHandledRef.current = true;

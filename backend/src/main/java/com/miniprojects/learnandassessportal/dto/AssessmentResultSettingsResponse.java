@@ -19,6 +19,4 @@ public class AssessmentResultSettingsResponse {
     private Integer totalMarks;
     private Integer attemptLimit;
     private String resultVisibility;   // IMMEDIATE | MANUAL
-    private Boolean showProctoringInfo;
-    private Boolean showDetailedResult;
 }

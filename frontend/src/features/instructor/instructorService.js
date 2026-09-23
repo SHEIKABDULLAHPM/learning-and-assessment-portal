@@ -2,18 +2,8 @@ import api from '../../lib/axios';
 
 // ─── Course Management ─────────────────────────────────────
 
-export const getMyCourses = async () => {
-  const response = await api.get('/courses/mine');
-  return response.data;
-};
-
 export const getCourse = async (courseId) => {
   const response = await api.get(`/courses/${courseId}`);
-  return response.data;
-};
-
-export const getCourseModules = async (courseId) => {
-  const response = await api.get(`/courses/${courseId}/modules`);
   return response.data;
 };
 
@@ -48,21 +38,6 @@ export const deleteLevel = async (levelId) => {
 
 export const getStudentProgress = async (courseId) => {
   const response = await api.get(`/instructor/levels/courses/${courseId}/student-progress`);
-  return response.data;
-};
-
-// ─── Reattempt Requests ────────────────────────────────────
-
-export const getReattemptRequests = async (courseId) => {
-  const response = await api.get(`/instructor/levels/courses/${courseId}/reattempt-requests`);
-  return response.data;
-};
-
-export const reviewReattemptRequest = async (requestId, approved, comment) => {
-  const response = await api.post(`/instructor/levels/reattempt-requests/${requestId}/review`, {
-    approved,
-    comment,
-  });
   return response.data;
 };
 

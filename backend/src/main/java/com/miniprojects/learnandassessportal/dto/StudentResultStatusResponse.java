@@ -1,0 +1,40 @@
+package com.miniprojects.learnandassessportal.dto;
+
+import lombok.Data;
+import lombok.Builder;
+import lombok.NoArgsConstructor;
+import lombok.AllArgsConstructor;
+
+import java.time.LocalDateTime;
+
+/**
+ * Lightweight, student-safe result status for the completion page.
+ *
+ * <p>Always returns 200 (even while a Manual Correction result is PENDING — the
+ * heavyweight {@code getResult} 403s on unpublished results). Deliberately exposes
+ * only top-level status/marks — never detailed answers, source code, or proctoring
+ * details.
+ */
+@Data
+@Builder
+@NoArgsConstructor
+@AllArgsConstructor
+public class StudentResultStatusResponse {
+    private boolean hasResult;
+    private Long assessmentId;
+    private String assessmentTitle;
+    private Integer courseId;
+    private Long levelId;
+    private Integer levelNumber;
+    private String resultVisibility;   // IMMEDIATE | MANUAL
+    private String finalStatus;        // PENDING | CLEARED | NOT_CLEARED | BLOCKED
+    private String verdictReason;      // instructor reason for a manual verdict
+    private boolean published;
+    private Double percentage;
+    private boolean passed;
+    private Integer passMarks;
+    private boolean codeReviewEligible;
+    private Integer attemptNumber;
+    private Integer attemptLimit;
+    private LocalDateTime completedAt;   // submission time
+}

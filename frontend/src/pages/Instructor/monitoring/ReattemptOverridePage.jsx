@@ -1,11 +1,8 @@
 import { useState, useMemo } from "react";
 import {
   Shield,
-  ShieldAlert,
-  CheckCircle,
-  XCircle,
+  RotateCcw,
   BarChart3,
-  AlertTriangle,
   Clock,
   User,
   FileText,
@@ -19,8 +16,13 @@ import useMonitorData, {
 } from "./useMonitorData";
 import EmptyState from "../../../components/ui/EmptyState";
 import Button from "../../../components/ui/Button";
+import PageHeader from "../../../components/common/PageHeader";
 import ConfirmDialog from "../../../components/common/ConfirmDialog";
 
+// V062 redesign: the ONLY override action is a single RESUME of the same
+// in-flight attempt/session. Fresh attempts flow through the automatic
+// per-cycle reattempt (course_levels.attemptLimit) and level blocking is
+// Admin-only, so neither "allow reattempt" nor "keep blocked" belong here.
 export default function ReattemptOverridePage() {
   const {
     selectedAssessmentId,
@@ -37,17 +39,12 @@ export default function ReattemptOverridePage() {
   return (
     <div className="space-y-5">
       {/* ── Page Header ── */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-bold text-gray-900 tracking-tight">
-            Reattempt & Override
-          </h1>
-          <p className="mt-0.5 text-sm text-gray-500">
-            Review blocked students, assess violation severity, and make
-            override decisions — allow reattempt or keep blocked.
-          </p>
-        </div>
-      </div>
+      <PageHeader
+        title="Reattempt & Override"
+        subtitle="Resume a student's own in-flight attempt whose session was stopped or rejected. Fresh attempts are handled automatically by the per-cycle reattempt flow."
+        backTo="/instructor/monitoring"
+        backLabel="Back to Live Monitoring"
+      />
 
       {/* ── Assessment Selector ── */}
       <div className="rounded-xl border border-gray-200 bg-white p-3 shadow-sm">
@@ -63,7 +60,7 @@ export default function ReattemptOverridePage() {
                 value={selectedAssessmentId}
                 onChange={(e) => setSelectedAssessmentId(e.target.value)}
               >
-                <option value="">All Assessments</option>
+                <option value="">Select an assessment…</option>
                 {assessments.map((a) => (
                   <option key={a.assessmentId} value={a.assessmentId}>
                     {a.title}
@@ -80,8 +77,8 @@ export default function ReattemptOverridePage() {
       {!selectedAssessmentId ? (
         <EmptyState
           icon={Shield}
-          title="Select an assessment to view override candidates"
-          description="Choose an assessment from the dropdown above to review blocked candidates and manage override decisions."
+          title="Select an assessment to view resumable sessions"
+          description="Choose an assessment from the dropdown above to review blocked or rejected sessions that can be resumed."
         />
       ) : (
         <BlockedContent
@@ -89,18 +86,10 @@ export default function ReattemptOverridePage() {
           logs={assessmentLogs || []}
           actionPending={overrideMut.isPending}
           onViewTimeline={(session) => setTimelineSession(session)}
-          onAllow={(sessionId) =>
+          onResume={(sessionId) =>
             setOverrideDialog({
               sessionId,
-              action: "ALLOW_REATTEMPT",
-              defaultReason: "Instructor override approved",
-            })
-          }
-          onDeny={(sessionId) =>
-            setOverrideDialog({
-              sessionId,
-              action: "KEEP_BLOCKED",
-              defaultReason: "Violation confirmed after review",
+              defaultReason: "Session resumed by instructor override",
             })
           }
         />
@@ -123,29 +112,14 @@ export default function ReattemptOverridePage() {
             setOverrideDialog(null);
             overrideMut.mutate({
               sessionId: od.sessionId,
-              action: od.action,
               reason: od.reason || od.defaultReason,
             });
           }}
-          title={
-            overrideDialog.action === "ALLOW_REATTEMPT"
-              ? "Allow Reattempt"
-              : "Keep Blocked"
-          }
-          message={
-            overrideDialog.action === "ALLOW_REATTEMPT"
-              ? "Add an optional note explaining why this student is being allowed to reattempt."
-              : "Provide a reason for keeping this student permanently blocked."
-          }
-          confirmLabel={
-            overrideDialog.action === "ALLOW_REATTEMPT"
-              ? "Allow Reattempt"
-              : "Keep Blocked"
-          }
-          variant={
-            overrideDialog.action === "ALLOW_REATTEMPT" ? "primary" : "danger"
-          }
-          inputLabel="Instructor Note"
+          title="Resume Session"
+          message="This resumes the student's SAME attempt and session in place. It does not create a new attempt, consume a reattempt, or modify learning/quiz progress."
+          confirmLabel="Resume Session"
+          variant="primary"
+          inputLabel="Reason (required)"
           inputValue={
             overrideDialog.reason || overrideDialog.defaultReason || ""
           }
@@ -166,8 +140,7 @@ function BlockedContent({
   logs,
   actionPending,
   onViewTimeline,
-  onAllow,
-  onDeny,
+  onResume,
 }) {
   const violationCounts = useMemo(() => {
     const counts = {};
@@ -182,8 +155,8 @@ function BlockedContent({
     return (
       <EmptyState
         icon={Shield}
-        title="No override decisions pending"
-        description="There are no blocked, terminated, or completed candidates awaiting an override decision. When sessions are terminated or blocked, they will appear here."
+        title="No resumable sessions"
+        description="There are no blocked or rejected sessions awaiting an override decision. Terminated or rejected sessions that are still within their booking window will appear here for a single resume."
       />
     );
 
@@ -191,21 +164,18 @@ function BlockedContent({
     <div className="space-y-4">
       {/* Summary */}
       <div className="flex items-center gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5">
-        <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0" />
+        <FileText className="h-4 w-4 text-amber-600 shrink-0" />
         <p className="text-sm text-amber-700">
           <span className="font-semibold">{sessions.length}</span> candidate
-          {sessions.length !== 1 ? "s" : ""} require
-          {sessions.length === 1 ? "s" : ""} an override decision. Review
-          violation history before deciding.
+          {sessions.length !== 1 ? "s" : ""} with a stopped/rejected session
+          eligible for a single resume (same attempt, within the booking window).
         </p>
       </div>
 
-      {/* Decision Cards */}
+      {/* Resumable Session Cards */}
       <div className="grid gap-4 lg:grid-cols-2">
         {sessions.map((session) => {
           const vCount = violationCounts[String(session.studentId)] || 0;
-          const isCompleted =
-            String(session.status || "").toUpperCase() === "COMPLETED";
 
           return (
             <div
@@ -231,7 +201,7 @@ function BlockedContent({
                 <StatusBadge status={session.status || "TERMINATED"} />
               </div>
 
-              {/* Violation Summary */}
+              {/* Summary */}
               <div className="px-5 py-3 space-y-2">
                 <div className="flex items-center gap-4 text-xs">
                   <span className="flex items-center gap-1.5 text-gray-500">
@@ -257,19 +227,13 @@ function BlockedContent({
 
                 <div className="rounded-lg border bg-gray-50 px-3 py-2">
                   <div className="flex items-center gap-1.5 mb-1">
-                    {isCompleted ? (
-                      <FileText className="h-3 w-3 text-gray-400" />
-                    ) : (
-                      <AlertTriangle className="h-3 w-3 text-red-400" />
-                    )}
+                    <User className="h-3 w-3 text-gray-400" />
                     <span className="text-xs font-semibold text-gray-700">
-                      {isCompleted ? "Assessment Completed" : "Block Reason"}
+                      Stop Reason
                     </span>
                   </div>
                   <p className="text-xs text-gray-600">
-                    {isCompleted
-                      ? "This attempt was auto-submitted or completed. Allow a reattempt if the student is eligible."
-                      : session.rejectionReason || "Violation threshold crossed"}
+                    {session.rejectionReason || "Violation threshold crossed"}
                   </p>
                 </div>
               </div>
@@ -287,18 +251,10 @@ function BlockedContent({
                   <Button
                     variant="success"
                     size="sm"
-                    onClick={() => onAllow(session.sessionId)}
+                    onClick={() => onResume(session.sessionId)}
                     disabled={actionPending}
                   >
-                    <CheckCircle className="h-3.5 w-3.5" /> Allow Reattempt
-                  </Button>
-                  <Button
-                    variant="danger"
-                    size="sm"
-                    onClick={() => onDeny(session.sessionId)}
-                    disabled={actionPending}
-                  >
-                    <XCircle className="h-3.5 w-3.5" /> Keep Blocked
+                    <RotateCcw className="h-3.5 w-3.5" /> Resume Session
                   </Button>
                 </div>
               </div>

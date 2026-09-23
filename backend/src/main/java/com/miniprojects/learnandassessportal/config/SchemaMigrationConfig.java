@@ -334,28 +334,18 @@ public class SchemaMigrationConfig {
                     "CONSTRAINT fk_lp_course FOREIGN KEY (course_id) REFERENCES courses (course_id) ON DELETE CASCADE" +
                     ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
 
-                jdbcTemplate.execute("CREATE TABLE IF NOT EXISTS reattempt_requests (" +
-                    "request_id BIGINT NOT NULL AUTO_INCREMENT, " +
-                    "student_id INT NOT NULL, " +
-                    "course_id INT NOT NULL, " +
-                    "level_id BIGINT NOT NULL, " +
-                    "assessment_id BIGINT NOT NULL, " +
-                    "reason TEXT NOT NULL, " +
-                    "status VARCHAR(20) NOT NULL DEFAULT 'PENDING', " +
-                    "reviewed_by INT NULL, " +
-                    "review_comment TEXT NULL, " +
-                    "reviewed_at DATETIME NULL, " +
-                    "created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, " +
-                    "PRIMARY KEY (request_id), " +
-                    "KEY idx_rr_student (student_id), " +
-                    "KEY idx_rr_level (level_id), " +
-                    "KEY idx_rr_status (status), " +
-                    "CONSTRAINT fk_rr_student FOREIGN KEY (student_id) REFERENCES users (user_id) ON DELETE CASCADE, " +
-                    "CONSTRAINT fk_rr_course FOREIGN KEY (course_id) REFERENCES courses (course_id) ON DELETE CASCADE, " +
-                    "CONSTRAINT fk_rr_level FOREIGN KEY (level_id) REFERENCES course_levels (level_id) ON DELETE CASCADE, " +
-                    "CONSTRAINT fk_rr_assessment FOREIGN KEY (assessment_id) REFERENCES assessments (assessment_id) ON DELETE CASCADE, " +
-                    "CONSTRAINT fk_rr_reviewer FOREIGN KEY (reviewed_by) REFERENCES users (user_id) ON DELETE SET NULL" +
-                    ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+                // V062: Reattempt/Override structural redesign. The reattempt-approval
+                // flow is fully removed — reattempt eligibility is AUTOMATIC (per-cycle
+                // attempt cap re-opens on failure; at the per-cycle max the level's
+                // LEARNING + QUIZ auto-reset for a fresh cycle). No reattempt_requests
+                // table is ever created again; the live V062 migration drops any
+                // pre-existing table. Per-cycle vs total attempt counters now live on
+                // level_progress, and each assessment_attempt is tagged with its cycle.
+                jdbcTemplate.execute("DROP TABLE IF EXISTS reattempt_requests");
+                ensureColumn(jdbcTemplate, "level_progress", "current_attempt_cycle", "INT NOT NULL DEFAULT 1");
+                ensureColumn(jdbcTemplate, "level_progress", "current_cycle_attempt_count", "INT NOT NULL DEFAULT 0");
+                ensureColumn(jdbcTemplate, "level_progress", "total_attempt_count", "INT NOT NULL DEFAULT 0");
+                ensureColumn(jdbcTemplate, "assessment_attempts", "attempt_cycle", "INT NOT NULL DEFAULT 1");
 
                 // Add level_id FK columns to existing tables (nullable for backward compat)
                 ensureColumn(jdbcTemplate, "modules", "level_id", "BIGINT NULL");
@@ -380,6 +370,42 @@ public class SchemaMigrationConfig {
 
                 // V041: Concepts list on levels (JSON string; one concept per entry)
                 ensureColumn(jdbcTemplate, "course_levels", "concepts", "TEXT NULL");
+
+                // V058: Canonical progression status + immutable audit history.
+                // progress_status holds the canonical CLEARED/NOT_CLEARED/BLOCKED decision
+                // (LOCKED is only ever a derived access state, never persisted here).
+                ensureColumn(jdbcTemplate, "level_progress", "progress_status", "VARCHAR(20) NOT NULL DEFAULT 'NOT_CLEARED'");
+                // Backfill legacy COMPLETED rows to CLEARED (idempotent — only touches NOT_CLEARED rows).
+                jdbcTemplate.update("UPDATE level_progress SET progress_status = 'CLEARED', updated_at = COALESCE(updated_at, NOW()) WHERE level_status = 'COMPLETED' AND progress_status = 'NOT_CLEARED'");
+                ensureIndex(jdbcTemplate, "level_progress", "idx_lp_progress_status", "course_id, progress_status");
+
+                // V063: Fetch index on student_bookings.allocated_allocation_id so the
+                // booking lane-capacity count (FOR UPDATE) scans only its own allocation's
+                // b-tree range instead of a full PRIMARY scan — prevents cross-allocation
+                // next-key-lock deadlocks (SQL 1213) under concurrent multi-lane bursts.
+                ensureIndex(jdbcTemplate, "student_bookings", "idx_student_bookings_alloc_slot", "allocated_allocation_id");
+
+                jdbcTemplate.execute("CREATE TABLE IF NOT EXISTS student_level_status_history (" +
+                    "history_id BIGINT NOT NULL AUTO_INCREMENT, " +
+                    "student_id INT NOT NULL, " +
+                    "course_id INT NOT NULL, " +
+                    "level_id BIGINT NOT NULL, " +
+                    "previous_status VARCHAR(20) NULL, " +
+                    "new_status VARCHAR(20) NOT NULL, " +
+                    "change_source VARCHAR(20) NOT NULL, " +
+                    "changed_by INT NULL, " +
+                    "reason TEXT NULL, " +
+                    "created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, " +
+                    "PRIMARY KEY (history_id), " +
+                    "KEY idx_slsh_student (student_id), " +
+                    "KEY idx_slsh_course (course_id), " +
+                    "KEY idx_slsh_level (level_id), " +
+                    "KEY idx_slsh_status (new_status), " +
+                    "CONSTRAINT fk_slsh_student FOREIGN KEY (student_id) REFERENCES users (user_id) ON DELETE CASCADE, " +
+                    "CONSTRAINT fk_slsh_course FOREIGN KEY (course_id) REFERENCES courses (course_id) ON DELETE CASCADE, " +
+                    "CONSTRAINT fk_slsh_level FOREIGN KEY (level_id) REFERENCES course_levels (level_id) ON DELETE CASCADE, " +
+                    "CONSTRAINT fk_slsh_changed FOREIGN KEY (changed_by) REFERENCES users (user_id) ON DELETE SET NULL" +
+                    ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
 
                 // V042: Course image (thumbnail) for course photo upload feature
                 ensureColumn(jdbcTemplate, "courses", "thumbnail", "VARCHAR(500) NULL");
@@ -451,8 +477,8 @@ public class SchemaMigrationConfig {
                     "slot_duration_minutes INT NOT NULL, " +
                     "daily_start_time TIME NOT NULL, " +
                     "daily_end_time TIME NOT NULL, " +
-                    "start_date DATE NOT NULL, " +
-                    "end_date DATE NOT NULL, " +
+                    "start_date DATE NULL, " +
+                    "end_date DATE NULL, " +
                     "booking_opens_at DATETIME NOT NULL, " +
                     "enabled BOOLEAN NOT NULL DEFAULT TRUE, " +
                     "created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, " +

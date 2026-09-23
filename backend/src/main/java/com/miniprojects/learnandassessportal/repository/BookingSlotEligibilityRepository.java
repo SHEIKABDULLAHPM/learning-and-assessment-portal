@@ -2,6 +2,10 @@ package com.miniprojects.learnandassessportal.repository;
 
 import com.miniprojects.learnandassessportal.model.BookingSlotEligibility;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
+
 import java.util.List;
 
 public interface BookingSlotEligibilityRepository extends JpaRepository<BookingSlotEligibility, Long> {
@@ -40,5 +44,14 @@ public interface BookingSlotEligibilityRepository extends JpaRepository<BookingS
     /**
      * Delete all eligibilities referencing the given assessment.
      */
-    void deleteByAssessment_AssessmentId(Long assessmentId);
+    @Modifying(flushAutomatically = true)
+    @Query("DELETE FROM BookingSlotEligibility e WHERE e.assessment.id = :assessmentId")
+    void deleteByAssessment_AssessmentId(@Param("assessmentId") Long assessmentId);
+
+    /**
+     * Delete all eligibilities scoped to the given course.
+     */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("DELETE FROM BookingSlotEligibility e WHERE e.course.courseId = :courseId")
+    void deleteByCourse_CourseId(@Param("courseId") Integer courseId);
 }

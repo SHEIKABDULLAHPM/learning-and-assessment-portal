@@ -48,6 +48,7 @@ public class AdminController {
     private final CourseLevelRepository courseLevelRepository;
     private final LevelProgressRepository levelProgressRepository;
     private final com.miniprojects.learnandassessportal.service.LevelProgressionService levelProgressionService;
+    private final com.miniprojects.learnandassessportal.service.AdminStudentManagementService studentManagementService;
 
 
     // ─── Dashboard ──────────────────────────────────────────────
@@ -327,6 +328,70 @@ public class AdminController {
             entry.put("updatedAt", p.getUpdatedAt());
             return entry;
         }).toList();
+    }
+
+    // ─── Student Management (Course-Level Progression) ───────────
+    //
+    // Unified Admin Student Management replacing the legacy enrollment UI.
+    // Server-side pagination/filtering (page/size/search/courseId/levelId/status);
+    // all progression state changes delegate to AdminStudentManagementService →
+    // StudentProgressionService (controllers never write progress_status directly).
+
+    @GetMapping("/students")
+    public org.springframework.data.domain.Page<Map<String, Object>> getStudents(
+            @RequestParam(required = false) Integer page,
+            @RequestParam(required = false) Integer size,
+            @RequestParam(required = false) String search,
+            @RequestParam(required = false) Integer courseId,
+            @RequestParam(required = false) Long levelId,
+            @RequestParam(required = false) String status) {
+        return studentManagementService.listStudents(page, size, search, courseId, levelId, status);
+    }
+
+    @GetMapping("/students/{studentId}")
+    public Map<String, Object> getStudentDetail(@PathVariable Integer studentId) {
+        return studentManagementService.getStudentDetail(studentId);
+    }
+
+    @GetMapping("/students/{studentId}/courses")
+    public List<Map<String, Object>> getStudentCourses(@PathVariable Integer studentId) {
+        return studentManagementService.getStudentCourses(studentId);
+    }
+
+    @GetMapping("/students/{studentId}/courses/{courseId}")
+    public Map<String, Object> getStudentCourse(@PathVariable Integer studentId,
+                                                @PathVariable Integer courseId) {
+        return studentManagementService.getStudentCourse(studentId, courseId);
+    }
+
+    @GetMapping("/students/{studentId}/courses/{courseId}/levels")
+    public Map<String, Object> getStudentCourseLevels(@PathVariable Integer studentId,
+                                                      @PathVariable Integer courseId) {
+        return studentManagementService.getStudentCourseLevels(studentId, courseId);
+    }
+
+    /**
+     * Admin manual status override. Body: {@code {"status": "CLEARED", "reason": "..."}}.
+     * Valid canonical statuses: CLEARED, NOT_CLEARED, BLOCKED (LOCKED is derived, never writable).
+     * Response includes the resulting progression for the whole (course) level set.
+     */
+    @PatchMapping("/students/{studentId}/courses/{courseId}/levels/{levelId}/status")
+    public Map<String, Object> setStudentLevelStatus(
+            @PathVariable Integer studentId,
+            @PathVariable Integer courseId,
+            @PathVariable Long levelId,
+            @RequestBody Map<String, String> body,
+            @org.springframework.security.core.annotation.AuthenticationPrincipal
+            org.springframework.security.core.userdetails.UserDetails userDetails) {
+        String status = body.get("status");
+        String reason = body.get("reason");
+        if (status == null || status.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "status is required");
+        }
+        // Resolve the acting admin id for the audit trail.
+        Integer adminId = userDetails == null ? null
+                : userRepository.findByEmail(userDetails.getUsername()).map(User::getUserId).orElse(null);
+        return studentManagementService.setLevelStatus(adminId, studentId, courseId, levelId, status, reason);
     }
 
     // ─── System Settings ────────────────────────────────────────

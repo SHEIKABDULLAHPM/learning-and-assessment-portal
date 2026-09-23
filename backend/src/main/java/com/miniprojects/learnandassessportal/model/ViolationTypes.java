@@ -38,6 +38,10 @@ public final class ViolationTypes {
 
     // ─── Instructor actions / overrides (audit trail entries) ─────
     public static final String WARNING_INSTRUCTOR_MESSAGE = "WARNING_INSTRUCTOR_MESSAGE";
+    /** Single override action in the redesigned flow (V062): the instructor let the
+     *  student resume the SAME session + attempt (no new attempt, no counters). */
+    public static final String INSTRUCTOR_RESUME = "INSTRUCTOR_RESUME";
+    // Retired actions kept for rendering historical rows only (never written anymore):
     public static final String REATTEMPT_ALLOWED = "REATTEMPT_ALLOWED";
     public static final String KEEP_BLOCKED = "KEEP_BLOCKED";
 }

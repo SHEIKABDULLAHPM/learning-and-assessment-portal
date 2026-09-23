@@ -195,12 +195,7 @@ export const markSessionInvalid = async (sessionId) => {
   return response.data;
 };
 
-export const allowSessionRejoin = async (sessionId) => {
-  const response = await api.post(
-    `/proctoring/sessions/${sessionId}/allow-rejoin`,
-  );
-  return response.data;
-};
+
 
 export const isStudentBlockedForAssessment = async (assessmentId) => {
   const response = await api.get(
@@ -209,11 +204,10 @@ export const isStudentBlockedForAssessment = async (assessmentId) => {
   return response.data;
 };
 
-export const overrideSession = async (sessionId, action, reason) => {
+export const overrideSession = async (sessionId, reason) => {
   const response = await api.post(
     `/proctoring/sessions/${sessionId}/override`,
     {
-      action,
       reason,
     },
   );

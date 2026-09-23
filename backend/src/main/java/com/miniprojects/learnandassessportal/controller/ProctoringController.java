@@ -380,16 +380,6 @@ public class ProctoringController {
         return ResponseEntity.ok(proctoringService.markInvalid(sessionId, userDetails.getUsername()));
     }
 
-    @PostMapping("/sessions/{sessionId}/allow-rejoin")
-    public ResponseEntity<Map<String, Object>> allowRejoin(
-            @PathVariable String sessionId,
-            @AuthenticationPrincipal UserDetails userDetails) {
-        if (userDetails == null) {
-            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
-        }
-        return ResponseEntity.ok(proctoringService.allowRejoinByInstructor(sessionId, userDetails.getUsername()));
-    }
-
     @PostMapping("/sessions/{sessionId}/override")
     public ResponseEntity<Map<String, Object>> reviewBlockedSession(
             @PathVariable String sessionId,

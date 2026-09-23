@@ -2,6 +2,7 @@ package com.miniprojects.learnandassessportal.repository;
 
 import com.miniprojects.learnandassessportal.model.AssessmentQuestion;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -12,6 +13,8 @@ public interface AssessmentQuestionRepository extends JpaRepository<AssessmentQu
     List<AssessmentQuestion> findByAssessment_AssessmentIdOrderByDifficultyAsc(Long assessmentId);
     List<AssessmentQuestion> findByAssessment_AssessmentIdAndDifficulty(Long assessmentId, AssessmentQuestion.Difficulty difficulty);
     List<AssessmentQuestion> findByQuestionIdIn(Collection<Long> ids);
+    List<AssessmentQuestion> findByQuestionIdInAndAssessment_AssessmentId(
+            Collection<Long> ids, Long assessmentId);
 
     /** All questions belonging to a section. */
     List<AssessmentQuestion> findBySection_SectionId(Long sectionId);
@@ -29,5 +32,7 @@ public interface AssessmentQuestionRepository extends JpaRepository<AssessmentQu
     List<AssessmentQuestion> findByAssessment_AssessmentIdAndSection_SectionIdOrderByDifficultyAsc(
             Long assessmentId, Long sectionId);
 
-    void deleteByAssessment_AssessmentId(Long assessmentId);
+    @Modifying(flushAutomatically = true)
+    @Query("DELETE FROM AssessmentQuestion q WHERE q.assessment.id = :assessmentId")
+    void deleteByAssessment_AssessmentId(@Param("assessmentId") Long assessmentId);
 }

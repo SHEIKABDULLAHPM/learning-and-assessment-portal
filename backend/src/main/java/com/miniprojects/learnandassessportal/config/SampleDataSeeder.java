@@ -124,8 +124,6 @@ public class SampleDataSeeder {
                         assessment.setPassMarks(100);
                         assessment.setNegativeMarking(0.0);
                         assessment.setResultVisibility(Assessment.ResultVisibility.IMMEDIATE);
-                        assessment.setShowProctoringInfo(true);
-                        assessment.setShowDetailedResult(true);
                         
                         assessmentRepository.save(assessment);
                     }

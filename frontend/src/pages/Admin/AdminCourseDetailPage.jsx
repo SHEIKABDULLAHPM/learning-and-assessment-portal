@@ -206,11 +206,6 @@ export default function AdminCourseDetailPage() {
                     <span>Pass: {level.passMarks}%</span>
                     {level.quizPassPercent != null && <span>Quiz Pass: {level.quizPassPercent}%</span>}
                     {level.attemptLimit != null && <span>Attempts: {level.attemptLimit}</span>}
-                    {level.requiresApproval && (
-                      <span className="flex items-center gap-1 text-amber-600">
-                        <AlertCircle className="h-3 w-3" /> Approval Required
-                      </span>
-                    )}
                   </div>
                   {(() => {
                     let conceptList = [];
@@ -348,7 +343,6 @@ function LevelFormModal({ mode, level, maxOrder, onSave, onClose, loading }) {
     passMarks: level?.passMarks ?? 60,
     quizPassPercent: level?.quizPassPercent ?? 60,
     attemptLimit: level?.attemptLimit || '',
-    requiresApproval: level?.requiresApproval || false,
     concepts: level?.concepts || '[]',
   });
 
@@ -461,15 +455,6 @@ function LevelFormModal({ mode, level, maxOrder, onSave, onClose, loading }) {
               />
             </div>
           </div>
-          <label className="flex items-center gap-2 mt-3 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={form.requiresApproval}
-              onChange={(e) => setForm({ ...form, requiresApproval: e.target.checked })}
-              className="h-4 w-4 text-indigo-600 rounded border-gray-300 focus:ring-indigo-500"
-            />
-            <span className="text-sm text-gray-700">Require instructor approval for reattempts</span>
-          </label>
         </div>
 
         <div className="border-t border-gray-100 pt-4">

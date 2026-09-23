@@ -713,11 +713,11 @@ track.addEventListener('unmute', () => {
     // rejoin). These must NOT clobber the student's status with a stale terminal
     // value (e.g. TERMINATED) — instead surface a non-terminal restart signal to the
     // page so it can navigate the student to the start flow.
+    // V062: the only unblock publisher emits REJOIN_UNBLOCKED_BY_INSTRUCTOR
+    // (legacyEvent REJOIN_ALLOWED); REATTEMPT_ALLOWED / OVERRIDE_UPDATED::ALLOW_REATTEMPT
+    // are legacy and have no publisher.
     const isUnblock = event === 'REJOIN_UNBLOCKED_BY_INSTRUCTOR'
-      || event === 'REJOIN_ALLOWED'
-      || event === 'REATTEMPT_ALLOWED'
-      || (event === 'OVERRIDE_UPDATED'
-        && (data?.rejoinAllowed === true || data?.decision === 'ALLOW_REATTEMPT'));
+      || event === 'REJOIN_ALLOWED';
     // Always extract remainingMinutes from session status updates — this keeps
     // the student's countdown timer in sync with the server-authoritative deadline
     // (including any time extensions granted mid-exam).

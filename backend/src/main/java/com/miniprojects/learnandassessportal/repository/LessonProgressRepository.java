@@ -20,4 +20,8 @@ public interface LessonProgressRepository extends JpaRepository<LessonProgress, 
     void deleteByLesson_Module_ModuleId(Integer moduleId);
     void deleteByLesson_Module_Course_CourseId(Integer courseId);
     void deleteByStudent_UserId(Integer userId);
+
+    /** All lesson-progress rows for a student within one level (used by the
+     *  per-cycle reattempt reset to wipe lesson completion for a redo cycle). */
+    void deleteByStudent_UserIdAndLesson_Module_Level_LevelId(Integer userId, Long levelId);
 }

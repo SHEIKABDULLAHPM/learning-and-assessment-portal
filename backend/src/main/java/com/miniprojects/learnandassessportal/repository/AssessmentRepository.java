@@ -50,4 +50,15 @@ public interface AssessmentRepository extends JpaRepository<Assessment, Long> {
     @Modifying
     @Query("UPDATE Assessment a SET a.instructor = null WHERE a.instructor.userId = :userId")
     void updateInstructorNullByInstructorUserId(Integer userId);
+
+    /**
+     * Bulk remove a single assessment. Used as the FINAL step of the delete cascade:
+     * every NO ACTION child is removed beforehand, so this one statement cannot trip
+     * any FK. A bulk delete (instead of an entity remove) is required because entity
+     * removal would cascade REMOVE onto rows this same transaction already bulk-deleted,
+     * and Hibernate treats a 0-row cascade DELETE as an optimistic-lock failure.
+     */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("DELETE FROM Assessment a WHERE a.assessmentId = :assessmentId")
+    void deleteByAssessmentIdBulk(@Param("assessmentId") Long assessmentId);
 }

@@ -14,6 +14,7 @@ import java.util.List;
 
 @Entity
 @Table(name = "assessments")
+@JsonIgnoreProperties({"hibernateLazyInitializer", "handler"})
 @Data
 @Builder
 @NoArgsConstructor
@@ -142,14 +143,6 @@ public class Assessment {
     @Column(nullable = false)
     @Builder.Default
     private ResultVisibility resultVisibility = ResultVisibility.IMMEDIATE;
-
-    @Column(nullable = false)
-    @Builder.Default
-    private Boolean showProctoringInfo = true;
-
-    @Column(nullable = false)
-    @Builder.Default
-    private Boolean showDetailedResult = true;
 
     /**
      * The marking script (bash) evaluated against the student's container state when a

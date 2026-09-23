@@ -47,10 +47,6 @@ public class CourseLevel {
     @Column(name = "attempt_limit")
     private Integer attemptLimit;
 
-    @Column(name = "requires_approval", nullable = false)
-    @Builder.Default
-    private Boolean requiresApproval = false;
-
     @Column(name = "quiz_pass_percent", nullable = false)
     @Builder.Default
     private Double quizPassPercent = 60.0;

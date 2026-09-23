@@ -2,6 +2,7 @@ package com.miniprojects.learnandassessportal.repository;
 
 import com.miniprojects.learnandassessportal.model.AssessmentResult;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -17,7 +18,9 @@ public interface AssessmentResultRepository extends JpaRepository<AssessmentResu
     long countByAssessment_AssessmentIdAndStudent_UserId(Long assessmentId, Integer userId);
     List<AssessmentResult> findByAssessment_AssessmentIdAndStudent_UserIdOrderByAttemptNumberDesc(Long assessmentId, Integer userId);
     void deleteByAssessment_AssessmentIdAndStudent_UserId(Long assessmentId, Integer userId);
-    void deleteByAssessment_AssessmentId(Long assessmentId);
+    @Modifying(flushAutomatically = true)
+    @Query("DELETE FROM AssessmentResult r WHERE r.assessment.id = :assessmentId")
+    void deleteByAssessment_AssessmentId(@Param("assessmentId") Long assessmentId);
     void deleteByAssessment_Course_CourseId(Integer courseId);
     void deleteByStudent_UserId(Integer userId);
 

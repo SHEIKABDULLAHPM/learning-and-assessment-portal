@@ -3,7 +3,7 @@ import { useParams, Link } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   ClipboardCheck, Lock, CheckCircle2, AlertCircle, Calendar, Clock,
-  ArrowRight, MessageSquare, Users, FileText, ChevronRight, X, MapPin
+  ArrowRight, Users, FileText, ChevronRight, MapPin, Hourglass
 } from 'lucide-react';
 import api from '../../lib/axios';
 import { getBookableSlots, bookBookingSlot } from '../../features/assessment/assessmentService';
@@ -21,13 +21,21 @@ function fmtSlotDateTime(iso) {
   });
 }
 
+function fmtAvailableSlot(slot) {
+  const capacity = slot?.maxCapacity != null
+    ? ` · ${slot.bookedCount ?? 0}/${slot.maxCapacity} booked · ${slot.remainingCapacity ?? 0} left`
+    : '';
+  if (slot?.date && slot?.startTime && slot?.endTime) {
+    return `${fmtSlotDateTime(`${slot.date}T${slot.startTime}:00`)} - ${slot.endTime}${capacity}`;
+  }
+  return `${slot?.label || 'Unavailable time window'}${capacity}`;
+}
+
 export default function LevelAssessmentPage() {
   const { courseId, levelId } = useParams();
   const queryClient = useQueryClient();
   const [showBookingModal, setShowBookingModal] = useState(false);
   const [selectedSlotId, setSelectedSlotId] = useState('');
-  const [showReattemptForm, setShowReattemptForm] = useState(false);
-  const [reattemptReason, setReattemptReason] = useState('');
 
   const { data: assessmentData, isLoading, isError } = useQuery({
     queryKey: ['level-assessment', levelId],
@@ -58,21 +66,6 @@ export default function LevelAssessmentPage() {
     onError: (err) => toast.error(err.response?.data?.message || 'Failed to book slot'),
   });
 
-  const submitReattempt = useMutation({
-    mutationFn: async () => {
-      const res = await api.post(`/student/levels/${levelId}/reattempt-request`, { reason: reattemptReason });
-      return res.data;
-    },
-    onSuccess: (data) => {
-      toast.success(data.message);
-      queryClient.invalidateQueries({ queryKey: ['level-assessment', levelId] });
-      queryClient.invalidateQueries({ queryKey: ['level-dashboard', levelId] });
-      setShowReattemptForm(false);
-      setReattemptReason('');
-    },
-    onError: (err) => toast.error(err.response?.data?.message || 'Failed to submit request'),
-  });
-
   if (isLoading) return <LoadingSpinner message="Loading assessment..." className="h-64" />;
   if (isError) return (
     <div className="p-8 text-center">
@@ -86,10 +79,9 @@ export default function LevelAssessmentPage() {
   const isLocked = !isEligible && (assessmentData.assessmentStatus === 'LOCKED' || !assessmentData.eligible);
   const isFailed = assessmentData.assessmentStatus === 'FAILED';
   const isBooked = assessmentData.assessmentStatus === 'BOOKED';
-  const hasPendingRequest = assessmentData.hasPendingReattemptRequest;
-  const requiresApproval = assessmentData.requiresApproval;
-  const attemptsExhausted = assessmentData.attemptLimit && assessmentData.attemptsUsed >= assessmentData.attemptLimit;
+  const attemptsExhausted = assessmentData.cycleAttemptLimit && assessmentData.cycleAttemptsUsed >= assessmentData.cycleAttemptLimit;
   const hasResult = assessmentData.assessmentId && (assessmentData.assessmentStatus === 'PASSED' || assessmentData.assessmentStatus === 'FAILED');
+  const isPendingResult = assessmentData.assessmentStatus === 'SUBMITTED' || assessmentData.assessmentStatus === 'EVALUATING';
   const assessmentHref = assessmentData.assessmentId
     ? `/student/assessment/${assessmentData.assessmentId}/guidelines`
     : null;
@@ -182,10 +174,17 @@ export default function LevelAssessmentPage() {
                 <Clock className="h-4 w-4 text-gray-400" />
                 <span className="text-gray-600">Attempts:</span>
                 <span className="font-medium text-gray-900">
-                  {assessmentData.attemptsUsed}
-                  {assessmentData.attemptLimit ? ` / ${assessmentData.attemptLimit}` : ''}
+                  {assessmentData.cycleAttemptsUsed}
+                  {assessmentData.cycleAttemptLimit ? ` / ${assessmentData.cycleAttemptLimit}` : ''}
+                  <span className="text-gray-400 font-normal"> · cycle {assessmentData.attemptCycle ?? 1}</span>
                 </span>
               </div>
+              {assessmentData.totalAttemptsUsed > 0 && (
+                <div className="flex items-center gap-3 text-sm">
+                  <span className="text-gray-600">Total:</span>
+                  <span className="font-medium text-gray-900">{assessmentData.totalAttemptsUsed} attempt{assessmentData.totalAttemptsUsed === 1 ? '' : 's'} overall</span>
+                </div>
+              )}
             </div>
           </div>
         )}
@@ -219,56 +218,54 @@ export default function LevelAssessmentPage() {
           </div>
         )}
 
-        {/* Failed state */}
+        {/* Result pending — Manual Correction awaiting the instructor verdict */}
+        {isPendingResult && (
+          <div className="bg-amber-50 border border-amber-200 rounded-xl p-5 text-center mb-5">
+            <Hourglass className="h-8 w-8 mx-auto text-amber-500 mb-2" />
+            <h3 className="text-lg font-semibold text-amber-800">Result Pending</h3>
+            <p className="text-amber-600 mt-1 text-sm">
+              Your assessment has been submitted. The instructor will review it and issue a
+              decision. You cannot book a new slot until the result is decided.
+            </p>
+            {assessmentHref && (
+              <Link
+                to={`/student/assessment/${assessmentData.assessmentId}/result`}
+                className="mt-4 inline-flex items-center gap-2 text-amber-700 hover:text-amber-900 font-medium text-sm"
+              >
+                View Submission Status <ArrowRight className="h-4 w-4" />
+              </Link>
+            )}
+          </div>
+        )}
+
+        {/* Failed state — per-cycle (V062): remaining attempts auto-eligibly rebook;
+            at the per-cycle cap the level resets and learning re-unlocks on the dashboard. */}
         {isFailed && !isBooked && (
           <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-5 mb-5">
             <div className="text-center mb-4">
               <AlertCircle className="h-8 w-8 mx-auto text-red-500 mb-2" />
               <h3 className="text-lg font-semibold text-gray-900">Assessment Failed</h3>
               <p className="text-sm text-gray-500 mt-1">
-                Attempts used: {assessmentData.attemptsUsed}
-                {assessmentData.attemptLimit ? ` / ${assessmentData.attemptLimit}` : ''}
+                Attempts used this cycle: {assessmentData.cycleAttemptsUsed}
+                {assessmentData.cycleAttemptLimit ? ` / ${assessmentData.cycleAttemptLimit}` : ''}
               </p>
             </div>
 
-            {attemptsExhausted && !requiresApproval && (
-              <p className="text-sm text-red-600 text-center">You have reached the maximum number of attempts.</p>
-            )}
-
-            {requiresApproval && !hasPendingRequest && !attemptsExhausted && (
+            {attemptsExhausted ? (
               <div className="mt-4">
-                {!showReattemptForm ? (
-                  <Button variant="warning" className="w-full" onClick={() => setShowReattemptForm(true)}>
-                    <MessageSquare className="h-4 w-4" /> Request Reattempt
-                  </Button>
-                ) : (
-                  <div className="space-y-3">
-                    <textarea
-                      value={reattemptReason}
-                      onChange={(e) => setReattemptReason(e.target.value)}
-                      placeholder="Explain why you need a reattempt..."
-                      className="w-full p-3 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/40 resize-none"
-                      rows={3}
-                    />
-                    <div className="flex gap-2">
-                      <Button variant="primary" className="flex-1" onClick={() => submitReattempt.mutate()} loading={submitReattempt.isPending} disabled={!reattemptReason.trim()}>
-                        Submit Request
-                      </Button>
-                      <Button variant="secondary" onClick={() => { setShowReattemptForm(false); setReattemptReason(''); }}>Cancel</Button>
-                    </div>
-                  </div>
-                )}
+                <p className="text-sm text-red-600 text-center">
+                  You have reached the maximum number of attempts for this cycle. Your learning
+                  and quiz progress for this level have been reset — complete them again to unlock
+                  a fresh round of attempts.
+                </p>
+                <Link
+                  to={`/student/courses/${courseId}/levels/${levelId}`}
+                  className="mt-4 inline-flex justify-center w-full rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold px-4 py-2.5 transition-colors"
+                >
+                  Return to Level Dashboard
+                </Link>
               </div>
-            )}
-
-            {hasPendingRequest && (
-              <div className="bg-amber-50 border border-amber-200 rounded-lg p-3 mt-4 text-center">
-                <p className="text-sm font-medium text-amber-800">Request Pending</p>
-                <p className="text-xs text-amber-600 mt-0.5">Awaiting instructor approval.</p>
-              </div>
-            )}
-
-            {!requiresApproval && !attemptsExhausted && (
+            ) : (
               <div className="mt-4">
                 <Button variant="primary" className="w-full" onClick={() => setShowBookingModal(true)}>
                   Book Reattempt Slot
@@ -351,7 +348,7 @@ export default function LevelAssessmentPage() {
                 <option value="">Select a slot</option>
                 {bookableSlots.map((slot) => (
                   <option key={slot.slotId} value={slot.slotId}>
-                    {slot.label}
+                    {fmtAvailableSlot(slot)}
                   </option>
                 ))}
               </select>
