@@ -5,6 +5,7 @@ import com.miniprojects.learnandassessportal.model.PracticeProblem;
 import com.miniprojects.learnandassessportal.model.PracticeSubmission;
 import com.miniprojects.learnandassessportal.model.User;
 import com.miniprojects.learnandassessportal.repository.UserRepository;
+import com.miniprojects.learnandassessportal.service.PracticeExecutionService;
 import com.miniprojects.learnandassessportal.service.PracticeProblemService;
 import com.miniprojects.learnandassessportal.service.PracticeProblemUploadService;
 import com.miniprojects.learnandassessportal.service.PracticeSubmissionService;
@@ -31,47 +32,106 @@ public class PracticeProblemController {
     private final PracticeProblemService practiceProblemService;
     private final PracticeProblemUploadService practiceProblemUploadService;
     private final PracticeSubmissionService practiceSubmissionService;
+    private final PracticeExecutionService practiceExecutionService;
+    private final com.miniprojects.learnandassessportal.repository.PracticeProgressRepository practiceProgressRepository;
     private final UserRepository userRepository;
 
     public PracticeProblemController(
             PracticeProblemService practiceProblemService,
             PracticeProblemUploadService practiceProblemUploadService,
             PracticeSubmissionService practiceSubmissionService,
+            PracticeExecutionService practiceExecutionService,
+            com.miniprojects.learnandassessportal.repository.PracticeProgressRepository practiceProgressRepository,
             UserRepository userRepository) {
         this.practiceProblemService = practiceProblemService;
         this.practiceProblemUploadService = practiceProblemUploadService;
         this.practiceSubmissionService = practiceSubmissionService;
+        this.practiceExecutionService = practiceExecutionService;
+        this.practiceProgressRepository = practiceProgressRepository;
         this.userRepository = userRepository;
     }
 
     @GetMapping
     public List<PracticeProblem> getAllProblems(@AuthenticationPrincipal UserDetails userDetails) {
-        return maskAnswers(practiceProblemService.getAllProblems(), role(userDetails));
+        boolean isPrivileged = role(userDetails);
+        List<PracticeProblem> problems = isPrivileged
+                ? practiceProblemService.getAllProblems()
+                : practiceProblemService.getPublishedProblems();
+        return maskAnswers(problems, isPrivileged);
     }
 
     @GetMapping("/{problemId}")
     public ResponseEntity<PracticeProblem> getProblem(@PathVariable Long problemId,
             @AuthenticationPrincipal UserDetails userDetails) {
+        boolean isPrivileged = role(userDetails);
         PracticeProblem problem = practiceProblemService.getProblemById(problemId);
-        return ResponseEntity.ok(maskAnswers(problem, role(userDetails)));
+        if (!isPrivileged && !Boolean.TRUE.equals(problem.getIsPublished())) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Problem not found");
+        }
+        return ResponseEntity.ok(maskAnswers(problem, isPrivileged));
     }
 
-    /** Persist a student's practice run so attempts are recorded (history/stats). */
-    @PostMapping("/{problemId}/submit")
-    public ResponseEntity<PracticeSubmission> submitSolution(
+    /** Run only public test cases against student's solution. No submission recorded. */
+    @PostMapping("/{problemId}/run")
+    public ResponseEntity<com.miniprojects.learnandassessportal.dto.practice.PracticeRunResponse> runCode(
             @PathVariable Long problemId,
             @RequestBody java.util.Map<String, String> body,
             @AuthenticationPrincipal UserDetails userDetails) {
         if (userDetails == null) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
         }
+        PracticeProblem problem = practiceProblemService.getProblemById(problemId);
+        if (!role(userDetails) && !Boolean.TRUE.equals(problem.getIsPublished())) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Problem not found");
+        }
         User user = userRepository.findByEmail(userDetails.getUsername())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "User not found"));
-        String sourceCode = body != null ? body.get("sourceCode") : null;
-        String language = body != null ? body.get("language") : null;
-        PracticeSubmission saved = practiceSubmissionService.submitSolution(
-                problemId, user.getUserId(), sourceCode, language);
-        return ResponseEntity.status(HttpStatus.CREATED).body(saved);
+        String sourceCode = body != null ? (body.get("sourceCode") != null ? body.get("sourceCode") : body.get("code")) : null;
+        String stdin = body != null ? body.get("stdin") : null;
+        com.miniprojects.learnandassessportal.dto.practice.PracticeRunResponse result;
+        if (stdin != null) {
+            result = practiceExecutionService.runWithCustomInput(problemId, sourceCode, stdin, user.getUserId());
+        } else {
+            result = practiceExecutionService.runPublicTests(problemId, sourceCode, user.getUserId());
+        }
+        return ResponseEntity.ok(result);
+    }
+
+    /** Official evaluation against public + hidden test cases with 15s cooldown. */
+    @PostMapping("/{problemId}/submit")
+    public ResponseEntity<com.miniprojects.learnandassessportal.dto.practice.PracticeSubmitResponse> submitSolution(
+            @PathVariable Long problemId,
+            @RequestBody java.util.Map<String, String> body,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        if (userDetails == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        }
+        PracticeProblem problem = practiceProblemService.getProblemById(problemId);
+        if (!role(userDetails) && !Boolean.TRUE.equals(problem.getIsPublished())) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Problem not found");
+        }
+        User user = userRepository.findByEmail(userDetails.getUsername())
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "User not found"));
+        String sourceCode = body != null ? (body.get("sourceCode") != null ? body.get("sourceCode") : body.get("code")) : null;
+        com.miniprojects.learnandassessportal.dto.practice.PracticeSubmitResponse result =
+                practiceExecutionService.submitSolution(problemId, sourceCode, user.getUserId());
+
+        if ("SUBMISSION_COOLDOWN".equals(result.getStatus())) {
+            return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS).body(result);
+        }
+        return ResponseEntity.status(HttpStatus.CREATED).body(result);
+    }
+
+    /** The authenticated student's practice progress across all problems. */
+    @GetMapping("/progress")
+    public ResponseEntity<List<com.miniprojects.learnandassessportal.model.PracticeProgress>> getStudentProgress(
+            @AuthenticationPrincipal UserDetails userDetails) {
+        if (userDetails == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        }
+        User user = userRepository.findByEmail(userDetails.getUsername())
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "User not found"));
+        return ResponseEntity.ok(practiceProgressRepository.findByUser_UserId(user.getUserId()));
     }
 
     /** The authenticated student's own practice submissions (most recent first). */
@@ -84,6 +144,23 @@ public class PracticeProblemController {
         User user = userRepository.findByEmail(userDetails.getUsername())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "User not found"));
         return ResponseEntity.ok(practiceSubmissionService.getUserSubmissions(user.getUserId()));
+    }
+
+    /** The authenticated student's submissions for a specific problem. */
+    @GetMapping("/{problemId}/submissions")
+    public ResponseEntity<List<PracticeSubmission>> getProblemSubmissions(
+            @PathVariable Long problemId,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        if (userDetails == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        }
+        User user = userRepository.findByEmail(userDetails.getUsername())
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "User not found"));
+        return ResponseEntity.ok(
+                practiceSubmissionService.getUserSubmissions(user.getUserId()).stream()
+                        .filter(s -> s.getProblem() != null && problemId.equals(s.getProblem().getProblemId()))
+                        .toList()
+        );
     }
 
     @PostMapping
@@ -101,6 +178,14 @@ public class PracticeProblemController {
             @AuthenticationPrincipal UserDetails userDetails) {
         assertInstructorOrAdmin(userDetails);
         return ResponseEntity.ok(practiceProblemService.updateProblem(problemId, problem));
+    }
+
+    @PatchMapping("/{problemId}/publish")
+    public ResponseEntity<PracticeProblem> togglePublish(
+            @PathVariable Long problemId,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        assertInstructorOrAdmin(userDetails);
+        return ResponseEntity.ok(practiceProblemService.togglePublishStatus(problemId));
     }
 
     @DeleteMapping("/{problemId}")
@@ -192,9 +277,8 @@ public class PracticeProblemController {
         if (problem == null || priviliged) {
             return problem;
         }
-        problem.setSampleInput(null);
-        problem.setExpectedOutput(null);
-        problem.setStarterCode(null);
+        // Preserve starterCode so student sees required method signature.
+        // Test cases are safely stored server-side in the separate test_cases table.
         return problem;
     }
 }

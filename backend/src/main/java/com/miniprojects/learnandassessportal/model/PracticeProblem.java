@@ -2,12 +2,18 @@ package com.miniprojects.learnandassessportal.model;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import jakarta.persistence.*;
+import lombok.AllArgsConstructor;
+import lombok.Builder;
 import lombok.Data;
+import lombok.NoArgsConstructor;
 import java.time.LocalDateTime;
 
 @Entity
 @Table(name = "practice_problems")
 @Data
+@Builder
+@NoArgsConstructor
+@AllArgsConstructor
 @JsonIgnoreProperties({"hibernateLazyInitializer", "handler"})
 public class PracticeProblem {
     @Id
@@ -51,7 +57,38 @@ public class PracticeProblem {
 
     private String category;
 
+    private String slug;
+
+    private String methodName;
+
+    private String returnType;
+
+    @Column(columnDefinition = "TEXT")
+    private String parameterDef;
+
+    @Column(columnDefinition = "TEXT")
+    private String inputFormat;
+
+    @Column(columnDefinition = "TEXT")
+    private String outputFormat;
+
+    @Column(columnDefinition = "TEXT")
+    private String explanation;
+
+    @Builder.Default
+    private Double timeLimit = 2.0;
+
+    @Builder.Default
+    private Integer memoryLimit = 262144;
+
+    @Builder.Default
+    private Boolean isPublished = true;
+
+    @Builder.Default
     private LocalDateTime createdAt = LocalDateTime.now();
+
+    @Builder.Default
+    private LocalDateTime updatedAt = LocalDateTime.now();
 
     public enum Difficulty {
         EASY, MEDIUM, HARD

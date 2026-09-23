@@ -12,11 +12,30 @@ export const getPracticeProblem = async (problemId) => {
   return response.data;
 };
 
-export const submitPracticeSolution = async (problemId, sourceCode, language) => {
+export const runPracticeSolution = async (problemId, sourceCode, language = 'java', stdin = '') => {
+  const response = await api.post(`${PRACTICE_PROBLEMS_BASE_PATH}/${problemId}/run`, {
+    sourceCode,
+    language,
+    stdin,
+  });
+  return response.data;
+};
+
+export const submitPracticeSolution = async (problemId, sourceCode, language = 'java') => {
   const response = await api.post(`${PRACTICE_PROBLEMS_BASE_PATH}/${problemId}/submit`, {
     sourceCode,
     language,
   });
+  return response.data;
+};
+
+export const getPracticeProgress = async () => {
+  const response = await api.get(`${PRACTICE_PROBLEMS_BASE_PATH}/progress`);
+  return response.data;
+};
+
+export const getProblemSubmissions = async (problemId) => {
+  const response = await api.get(`${PRACTICE_PROBLEMS_BASE_PATH}/${problemId}/submissions`);
   return response.data;
 };
 
@@ -72,4 +91,9 @@ export const downloadPracticeQuestionTemplate = async () => {
   link.click();
 
   URL.revokeObjectURL(url);
+};
+
+export const togglePracticeProblemPublish = async (problemId) => {
+  const response = await api.patch(`${PRACTICE_PROBLEMS_BASE_PATH}/${problemId}/publish`);
+  return response.data;
 };

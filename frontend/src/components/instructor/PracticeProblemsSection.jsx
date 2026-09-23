@@ -6,6 +6,7 @@ import {
   getPracticeProblems,
   deletePracticeProblem,
   bulkDeletePracticeProblems,
+  togglePracticeProblemPublish,
   DIFFICULTY_CONFIG,
   PLATFORM_CONFIG,
 } from '../../features/coding/practice';
@@ -14,6 +15,7 @@ import PracticeCSVUpload from './PracticeCSVUpload';
 import ConfirmDialog from '../common/ConfirmDialog';
 import EmptyState from '../ui/EmptyState';
 import Button from '../ui/Button';
+import { cn } from '../../lib/utils';
 
 export default function PracticeProblemsSection() {
   const queryClient = useQueryClient();
@@ -23,11 +25,29 @@ export default function PracticeProblemsSection() {
   const [selectedProblemIds, setSelectedProblemIds] = useState([]);
   const [isBulkDeleting, setIsBulkDeleting] = useState(false);
   const [showBulkDeleteConfirm, setShowBulkDeleteConfirm] = useState(false);
+  const [togglingId, setTogglingId] = useState(null);
 
   const { data: problems = [], isLoading } = useQuery({
     queryKey: ['instructor-practice-problems'],
     queryFn: () => getPracticeProblems(),
   });
+
+  const handleTogglePublish = async (problem) => {
+    setTogglingId(problem.problemId);
+    try {
+      const updated = await togglePracticeProblemPublish(problem.problemId);
+      toast.success(
+        updated.isPublished
+          ? `Published "${problem.title}" - now visible to students`
+          : `Unpublished "${problem.title}" - hidden from students`
+      );
+      invalidate();
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Failed to update publish status');
+    } finally {
+      setTogglingId(null);
+    }
+  };
 
   const invalidate = () => queryClient.invalidateQueries({ queryKey: ['instructor-practice-problems'] });
 
@@ -173,6 +193,7 @@ export default function PracticeProblemsSection() {
                 <th className="text-left px-4 py-3 text-xs font-semibold text-gray-500 uppercase tracking-wide w-24">Difficulty</th>
                 <th className="text-left px-4 py-3 text-xs font-semibold text-gray-500 uppercase tracking-wide w-28">Platform</th>
                 <th className="text-left px-4 py-3 text-xs font-semibold text-gray-500 uppercase tracking-wide w-32">Tags</th>
+                <th className="text-left px-4 py-3 text-xs font-semibold text-gray-500 uppercase tracking-wide w-28">Status</th>
                 <th className="text-right px-4 py-3 text-xs font-semibold text-gray-500 uppercase tracking-wide w-28">Actions</th>
               </tr>
             </thead>
@@ -222,6 +243,32 @@ export default function PracticeProblemsSection() {
                           <span key={i} className="text-[10px] text-gray-500 bg-gray-100 px-1.5 py-0.5 rounded">{tag.trim()}</span>
                         ))}
                       </div>
+                    </td>
+                    <td className="px-4 py-3">
+                      <button
+                        type="button"
+                        onClick={() => handleTogglePublish(problem)}
+                        disabled={togglingId === problem.problemId}
+                        className={cn(
+                          'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold border transition-colors cursor-pointer',
+                          problem.isPublished !== false
+                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
+                            : 'bg-amber-50 text-amber-700 border-amber-200 hover:bg-amber-100'
+                        )}
+                        title={
+                          problem.isPublished !== false
+                            ? 'Click to unpublish (hide from students)'
+                            : 'Click to publish (show to students)'
+                        }
+                      >
+                        <span
+                          className={cn(
+                            'h-1.5 w-1.5 rounded-full',
+                            problem.isPublished !== false ? 'bg-emerald-500' : 'bg-amber-500'
+                          )}
+                        />
+                        <span>{problem.isPublished !== false ? 'Published' : 'Draft'}</span>
+                      </button>
                     </td>
                     <td className="px-4 py-3 text-right">
                       <div className="flex items-center justify-end gap-1">

@@ -1,4 +1,4 @@
-﻿import { useState } from 'react';
+import { useState } from 'react';
 import toast from 'react-hot-toast';
 import { X, Plus, Trash2 } from 'lucide-react';
 import { createPracticeProblem, updatePracticeProblem, DIFFICULTY_CONFIG, PLATFORM_CONFIG } from '../../features/coding/practice';
@@ -16,6 +16,11 @@ export default function PracticeProblemsModal({ problem, onClose, onSuccess }) {
     constraints: problem?.constraints || '',
     sampleInput: problem?.sampleInput || '',
     expectedOutput: problem?.expectedOutput || '',
+    methodName: problem?.methodName || '',
+    returnType: problem?.returnType || 'int',
+    parameterDef: problem?.parameterDef || '',
+    timeLimit: problem?.timeLimit !== undefined && problem?.timeLimit !== null ? problem.timeLimit : 2.0,
+    isPublished: problem?.isPublished !== undefined && problem?.isPublished !== null ? Boolean(problem.isPublished) : true,
     starterCode: (() => {
       try {
         return problem?.starterCode ? JSON.parse(problem.starterCode) : { java: '', python: '', cpp: '', c: '', javascript: '' };
@@ -31,6 +36,25 @@ export default function PracticeProblemsModal({ problem, onClose, onSuccess }) {
   const [activeCodeTab, setActiveCodeTab] = useState('java');
 
   const update = (key, value) => setForm((prev) => ({ ...prev, [key]: value }));
+
+  const generateJavaStarterCode = () => {
+    const mName = form.methodName.trim() || 'solve';
+    const rType = form.returnType.trim() || 'void';
+    const pDef = form.parameterDef.trim() || '';
+
+    let defaultReturn = '';
+    if (rType === 'int' || rType === 'long' || rType === 'short' || rType === 'byte') defaultReturn = '        return 0;';
+    else if (rType === 'double' || rType === 'float') defaultReturn = '        return 0.0;';
+    else if (rType === 'boolean') defaultReturn = '        return false;';
+    else if (rType === 'String') defaultReturn = '        return "";';
+    else if (rType.endsWith('[]')) defaultReturn = `        return new ${rType}{};`;
+    else if (rType !== 'void') defaultReturn = '        return null;';
+
+    const snippet = `class Solution {\n    public ${rType} ${mName}(${pDef}) {\n        // Write your solution here\n${defaultReturn ? defaultReturn + '\n' : ''}    }\n}`;
+    updateStarterCode('java', snippet);
+    setActiveCodeTab('java');
+    toast.success('Generated Java starter code template');
+  };
 
   const updateExample = (idx, key, value) => {
     setForm((prev) => {
@@ -71,8 +95,13 @@ export default function PracticeProblemsModal({ problem, onClose, onSuccess }) {
         constraints: form.constraints.trim(),
         sampleInput: form.sampleInput.trim(),
         expectedOutput: form.expectedOutput.trim(),
+        methodName: form.methodName.trim() || 'solve',
+        returnType: form.returnType.trim() || 'int',
+        parameterDef: form.parameterDef.trim(),
+        timeLimit: parseFloat(form.timeLimit) || 2.0,
         starterCode: JSON.stringify(form.starterCode),
         examples: JSON.stringify(form.examples.filter((ex) => ex.input || ex.output)),
+        isPublished: Boolean(form.isPublished),
       };
 
       if (isEditing) {
@@ -156,6 +185,27 @@ export default function PracticeProblemsModal({ problem, onClose, onSuccess }) {
             </div>
           </div>
 
+          {/* Publish Status Toggle */}
+          <div className="flex items-center justify-between p-3.5 bg-slate-50 border border-slate-200 rounded-xl">
+            <div>
+              <span className="text-sm font-semibold text-gray-900 block">Publish to Students</span>
+              <span className="text-xs text-gray-500">
+                {form.isPublished
+                  ? 'This question will be visible to students in the Practice Arena.'
+                  : 'Saved as draft. Hidden from students until published.'}
+              </span>
+            </div>
+            <label className="relative inline-flex items-center cursor-pointer">
+              <input
+                type="checkbox"
+                checked={form.isPublished}
+                onChange={(e) => update('isPublished', e.target.checked)}
+                className="sr-only peer"
+              />
+              <div className="w-11 h-6 bg-gray-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-emerald-600"></div>
+            </label>
+          </div>
+
           {/* Platform URL */}
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-1">Problem URL</label>
@@ -191,6 +241,81 @@ export default function PracticeProblemsModal({ problem, onClose, onSuccess }) {
               className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
               placeholder="Array, Hash Table, Two Pointers"
             />
+          </div>
+
+          {/* Java Method Signature (Manual Coding Mode) */}
+          <div className="rounded-xl border border-indigo-100 bg-indigo-50/50 p-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <div>
+                <h4 className="text-sm font-semibold text-indigo-950 flex items-center gap-1.5">
+                  <span>Java Method Signature</span>
+                  <span className="text-[11px] font-normal px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-700">Manual Coding Mode</span>
+                </h4>
+                <p className="text-xs text-indigo-600 mt-0.5">
+                  Defines the required Java method signature students must manually implement.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={generateJavaStarterCode}
+                className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-md bg-indigo-600 text-white hover:bg-indigo-700 shadow-sm transition-colors"
+              >
+                Generate Java Template
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-gray-700 mb-1">Method Name *</label>
+                <input
+                  type="text"
+                  value={form.methodName}
+                  onChange={(e) => update('methodName', e.target.value)}
+                  className="w-full border border-gray-300 rounded-lg px-2.5 py-1.5 text-xs font-mono focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  placeholder="e.g. findMaximum"
+                  required
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-gray-700 mb-1">Return Type *</label>
+                <input
+                  type="text"
+                  value={form.returnType}
+                  onChange={(e) => update('returnType', e.target.value)}
+                  className="w-full border border-gray-300 rounded-lg px-2.5 py-1.5 text-xs font-mono focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  placeholder="e.g. int, int[], String"
+                  required
+                />
+              </div>
+              <div className="md:col-span-2">
+                <label className="block text-xs font-medium text-gray-700 mb-1">Parameters *</label>
+                <input
+                  type="text"
+                  value={form.parameterDef}
+                  onChange={(e) => update('parameterDef', e.target.value)}
+                  className="w-full border border-gray-300 rounded-lg px-2.5 py-1.5 text-xs font-mono focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  placeholder="e.g. int[] arr  OR  int[] nums, int target"
+                  required
+                />
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between text-xs text-indigo-900 bg-white/80 rounded-lg px-3 py-2 border border-indigo-100/80 font-mono">
+              <span>Signature preview: <code className="text-indigo-600 font-semibold">public {form.returnType || 'void'} {form.methodName || 'solve'}({form.parameterDef || ''})</code></span>
+              <div className="flex items-center gap-2">
+                <span className="text-gray-500 text-[11px]">Time Limit:</span>
+                <input
+                  type="number"
+                  step="0.1"
+                  min="0.5"
+                  max="10"
+                  value={form.timeLimit}
+                  onChange={(e) => update('timeLimit', e.target.value)}
+                  className="w-16 border border-gray-300 rounded px-1.5 py-0.5 text-xs text-right font-mono"
+                />
+                <span className="text-gray-500 text-[11px]">sec</span>
+              </div>
+            </div>
           </div>
 
           {/* Constraints */}

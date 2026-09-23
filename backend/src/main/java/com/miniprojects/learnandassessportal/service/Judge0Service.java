@@ -265,7 +265,7 @@ public class Judge0Service {
             // Judge0's single-call "wait=true" path drops stdout when base64
             // encoding is combined with per-process (RLIMIT) resource limits on
             // some versions, so we submit first and poll the result endpoint.
-            String submitUrl = apiBaseUrl + "/submissions?base64_encoded=true";
+            String submitUrl = apiBaseUrl + "/submissions?base64_encoded=true&wait=true";
             String jsonBody = objectMapper.writeValueAsString(body);
             HttpRequest submitReq = HttpRequest.newBuilder()
                     .uri(URI.create(submitUrl))
@@ -279,34 +279,37 @@ public class Judge0Service {
                 throw new ResponseStatusException(HttpStatus.valueOf(submitResponse.statusCode()),
                         "Judge0 responded with HTTP " + submitResponse.statusCode() + ": " + submitResponse.body());
             }
-            Map<String, Object> created = objectMapper.readValue(submitResponse.body(),
+            Map<String, Object> result = objectMapper.readValue(submitResponse.body(),
                     new com.fasterxml.jackson.core.type.TypeReference<Map<String, Object>>() {});
-            String token = created != null ? strOf(created.get("token")) : null;
-            if (token == null || token.isBlank()) {
-                throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "Judge0 did not return a submission token");
-            }
 
-            // Poll until the submission leaves the queue/processing states.
-            long deadline = System.currentTimeMillis() + 45000L;
-            Map<String, Object> result = null;
-            while (System.currentTimeMillis() < deadline) {
-                HttpRequest resultReq = HttpRequest.newBuilder()
-                        .uri(URI.create(apiBaseUrl + "/submissions/" + token + "?base64_encoded=true"))
-                        .timeout(Duration.ofSeconds(20))
-                        .header("Accept", "application/json")
-                        .GET()
-                        .build();
-                HttpResponse<String> resultResponse = httpClient.send(resultReq, HttpResponse.BodyHandlers.ofString());
-                if (resultResponse.statusCode() >= 200 && resultResponse.statusCode() < 300) {
-                    result = objectMapper.readValue(resultResponse.body(),
-                            new com.fasterxml.jackson.core.type.TypeReference<Map<String, Object>>() {});
-                    Map<String, Object> pollStatus = result != null ? mapOf(result.get("status")) : null;
-                    Integer pollStatusId = pollStatus != null ? intOf(pollStatus.get("id")) : null;
-                    if (pollStatusId == null || (pollStatusId != 1 && pollStatusId != 2)) {
-                        break;
+            Map<String, Object> initStatus = result != null ? mapOf(result.get("status")) : null;
+            Integer initStatusId = initStatus != null ? intOf(initStatus.get("id")) : null;
+
+            // If not finished immediately, poll by token
+            if (initStatusId != null && (initStatusId == 1 || initStatusId == 2)) {
+                String token = strOf(result.get("token"));
+                if (token != null && !token.isBlank()) {
+                    long deadline = System.currentTimeMillis() + 45000L;
+                    while (System.currentTimeMillis() < deadline) {
+                        HttpRequest resultReq = HttpRequest.newBuilder()
+                                .uri(URI.create(apiBaseUrl + "/submissions/" + token + "?base64_encoded=true"))
+                                .timeout(Duration.ofSeconds(20))
+                                .header("Accept", "application/json")
+                                .GET()
+                                .build();
+                        HttpResponse<String> resultResponse = httpClient.send(resultReq, HttpResponse.BodyHandlers.ofString());
+                        if (resultResponse.statusCode() >= 200 && resultResponse.statusCode() < 300) {
+                            result = objectMapper.readValue(resultResponse.body(),
+                                    new com.fasterxml.jackson.core.type.TypeReference<Map<String, Object>>() {});
+                            Map<String, Object> pollStatus = result != null ? mapOf(result.get("status")) : null;
+                            Integer pollStatusId = pollStatus != null ? intOf(pollStatus.get("id")) : null;
+                            if (pollStatusId == null || (pollStatusId != 1 && pollStatusId != 2)) {
+                                break;
+                            }
+                        }
+                        Thread.sleep(500L);
                     }
                 }
-                Thread.sleep(500L);
             }
             if (result == null) {
                 throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "Timed out waiting for Judge0 result");

@@ -1,30 +1,27 @@
 import { useState, useMemo } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import {
   Search, SlidersHorizontal, ArrowLeft, Code2,
   ExternalLink, CheckCircle2, Circle, BarChart3, ChevronDown, X,
 } from 'lucide-react';
-import { cn } from '../../lib/utils';
+import { cn, exitFullscreen } from '../../lib/utils';
 import { DIFFICULTY_CONFIG, PLATFORM_CONFIG } from '../../features/coding/practice';
 
 export default function ProblemSidebar({
-  problems,
+  problems = [],
   activeProblem,
   setActiveProblem,
   sidebarOpen,
   setSidebarOpen,
+  progress = {}, // Map of problemId -> { solved: boolean, attemptCount: number, bestExecutionTime: number }
+  onRequestExit,
 }) {
+  const navigate = useNavigate();
   const [search, setSearch] = useState('');
   const [difficultyFilter, setDifficultyFilter] = useState('ALL');
   const [platformFilter, setPlatformFilter] = useState('ALL');
   const [selectedPatterns, setSelectedPatterns] = useState([]);
   const [showFilters, setShowFilters] = useState(false);
-  const [solvedProblems] = useState(() => {
-    try {
-      const saved = localStorage.getItem('practice-solved');
-      return saved ? new Set(JSON.parse(saved)) : new Set();
-    } catch { return new Set(); }
-  });
 
   const filteredProblems = useMemo(() => {
     return (problems || []).filter((p) => {
@@ -81,14 +78,21 @@ export default function ProblemSidebar({
 
   const stats = useMemo(() => {
     const all = problems || [];
+    let solvedCount = 0;
+    all.forEach((p) => {
+      if (progress[p.problemId]?.solved) {
+        solvedCount += 1;
+      }
+    });
+
     return {
       total: all.length,
       easy: all.filter(p => p.difficulty === 'EASY').length,
       medium: all.filter(p => p.difficulty === 'MEDIUM').length,
       hard: all.filter(p => p.difficulty === 'HARD').length,
-      solved: solvedProblems.size,
+      solved: solvedCount,
     };
-  }, [problems, solvedProblems]);
+  }, [problems, progress]);
 
   const solvedPct = stats.total > 0 ? Math.round((stats.solved / stats.total) * 100) : 0;
 
@@ -102,7 +106,7 @@ export default function ProblemSidebar({
     <aside className={cn(
       'bg-white border-r border-gray-200 flex flex-col shrink-0 transition-all duration-300 z-30',
       'absolute inset-y-0 md:relative',
-      sidebarOpen ? 'w-80 translate-x-0 shadow-xl md:shadow-none' : '-translate-x-full md:translate-x-0 md:w-0 md:border-none'
+      sidebarOpen ? 'w-80 translate-x-0 shadow-xl md:shadow-none' : '-translate-x-full md:translate-x-0 md:w-0 md:border-none overflow-hidden'
     )}>
       {/* Header */}
       <div className="px-4 py-4 border-b border-gray-100 flex items-center justify-between shrink-0">
@@ -111,13 +115,10 @@ export default function ProblemSidebar({
             <Code2 className="h-4.5 w-4.5 text-white" />
           </div>
           <div className="min-w-0">
-            <h2 className="font-bold text-gray-900 text-sm leading-tight">Practice</h2>
-            <p className="text-[11px] text-gray-400 mt-0.5 truncate">Coding challenges</p>
+            <h2 className="font-bold text-gray-900 text-sm leading-tight">Practice Arena</h2>
+            <p className="text-[11px] text-gray-400 mt-0.5 truncate">Secure Java Coding</p>
           </div>
         </div>
-        <button onClick={() => setSidebarOpen(false)} className="p-1.5 rounded-lg hover:bg-gray-100 text-gray-400 md:hidden shrink-0" aria-label="Close problem list">
-          <X className="h-4 w-4" />
-        </button>
       </div>
 
       {/* Stats bar */}
@@ -125,7 +126,9 @@ export default function ProblemSidebar({
         <div className="flex items-end justify-between gap-2">
           <div>
             <p className="text-[11px] font-medium text-gray-400 uppercase tracking-wide">Progress</p>
-            <p className="text-lg font-bold text-gray-900 leading-tight mt-0.5">{stats.solved}<span className="text-sm font-medium text-gray-400">/{stats.total}</span> solved</p>
+            <p className="text-lg font-bold text-gray-900 leading-tight mt-0.5">
+              {stats.solved}<span className="text-sm font-medium text-gray-400">/{stats.total}</span> solved
+            </p>
           </div>
           <span className="text-xs font-semibold text-indigo-600 flex items-center gap-1 pb-0.5">
             <BarChart3 className="h-3.5 w-3.5" /> {solvedPct}%
@@ -263,7 +266,7 @@ export default function ProblemSidebar({
 
       {/* Problem list header */}
       <div className="px-4 py-2.5 border-b border-gray-100 flex items-center justify-between shrink-0 bg-gray-50/50">
-        <span className="text-[11px] font-semibold text-gray-500 uppercase tracking-wide">Problem List</span>
+        <span className="text-[11px] font-semibold text-gray-500 uppercase tracking-wide">Problem Bank</span>
         <span className="text-[11px] font-medium text-gray-400">{filteredProblems.length} shown</span>
       </div>
 
@@ -288,7 +291,9 @@ export default function ProblemSidebar({
         ) : (
           filteredProblems.map((problem, idx) => {
             const isActive = activeProblem?.problemId === problem.problemId;
-            const isSolved = solvedProblems.has(problem.problemId);
+            const probProgress = progress[problem.problemId];
+            const isSolved = probProgress?.solved === true;
+            const attempts = probProgress?.attemptCount || 0;
             const diffConfig = DIFFICULTY_CONFIG[problem.difficulty] || DIFFICULTY_CONFIG.EASY;
             const platConfig = PLATFORM_CONFIG[problem.platform] || PLATFORM_CONFIG.CUSTOM;
 
@@ -315,6 +320,8 @@ export default function ProblemSidebar({
                 <div className="shrink-0 mt-0.5">
                   {isSolved ? (
                     <CheckCircle2 className="h-4 w-4 text-emerald-500" />
+                  ) : attempts > 0 ? (
+                    <Circle className="h-4 w-4 text-amber-500" />
                   ) : (
                     <Circle className="h-4 w-4 text-gray-300" />
                   )}
@@ -329,8 +336,13 @@ export default function ProblemSidebar({
                       {diffConfig.label}
                     </span>
                     <span className="text-[10px] font-medium text-gray-400">
-                      {platConfig.icon} {platConfig.label}
+                      {problem.category || 'Practice'}
                     </span>
+                    {attempts > 0 && (
+                      <span className="text-[10px] font-medium text-gray-400 ml-auto">
+                        {attempts} {attempts === 1 ? 'attempt' : 'attempts'}
+                      </span>
+                    )}
                   </div>
                   {problem.tags && (
                     <div className="flex flex-wrap gap-1 mt-1.5">
@@ -342,18 +354,6 @@ export default function ProblemSidebar({
                     </div>
                   )}
                 </div>
-                {problem.platformUrl && (
-                  <a
-                    href={problem.platformUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    onClick={(e) => e.stopPropagation()}
-                    className="shrink-0 p-1 rounded-lg hover:bg-gray-100 text-gray-300 hover:text-indigo-600 transition-colors"
-                    title={`Open on ${platConfig.label}`}
-                  >
-                    <ExternalLink className="h-3.5 w-3.5" />
-                  </a>
-                )}
               </div>
             );
           })
@@ -362,12 +362,21 @@ export default function ProblemSidebar({
 
       {/* Footer */}
       <div className="p-3 border-t border-gray-100 shrink-0 bg-gray-50/60">
-        <Link
-          to="/student/courses"
-          className="inline-flex items-center text-xs font-medium text-gray-500 hover:text-indigo-600 transition-colors"
+        <button
+          onClick={async () => {
+            if (onRequestExit) {
+              onRequestExit('/student/courses');
+            } else {
+              sessionStorage.removeItem('practice_started');
+              await exitFullscreen();
+              navigate('/student/courses');
+            }
+          }}
+          type="button"
+          className="inline-flex items-center text-xs font-medium text-gray-500 hover:text-indigo-600 transition-colors cursor-pointer"
         >
           <ArrowLeft className="h-3.5 w-3.5 mr-1.5" /> Back to Courses
-        </Link>
+        </button>
       </div>
     </aside>
   );

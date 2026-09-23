@@ -21,6 +21,9 @@ public class PracticeProblemUploadService {
     @Autowired
     private PracticeProblemRepository practiceProblemRepository;
 
+    @Autowired
+    private com.miniprojects.learnandassessportal.repository.TestCaseRepository testCaseRepository;
+
     private static final Set<String> VALID_DIFFICULTIES = Set.of("EASY", "MEDIUM", "HARD");
     private static final Set<String> VALID_PLATFORMS = Set.of("LEETCODE", "HACKERRANK", "NEETCODE", "CUSTOM");
 
@@ -115,7 +118,30 @@ public class PracticeProblemUploadService {
 
                     existingSignatures.add(signature);
                     problem.setProblemOrder(nextOrder++);
-                    practiceProblemRepository.save(problem);
+                    if (problem.getTimeLimit() == null) {
+                        problem.setTimeLimit(2.0);
+                    }
+                    if (problem.getMemoryLimit() == null) {
+                        problem.setMemoryLimit(262144);
+                    }
+                    if (problem.getIsPublished() == null) {
+                        problem.setIsPublished(true);
+                    }
+                    PracticeProblem saved = practiceProblemRepository.save(problem);
+
+                    // Auto-seed default test case from sampleInput and expectedOutput if available
+                    if (saved.getSampleInput() != null && !saved.getSampleInput().isBlank()
+                            && saved.getExpectedOutput() != null && !saved.getExpectedOutput().isBlank()) {
+                        com.miniprojects.learnandassessportal.model.TestCase tc =
+                                com.miniprojects.learnandassessportal.model.TestCase.builder()
+                                        .problem(saved)
+                                        .input(saved.getSampleInput())
+                                        .expectedOutput(saved.getExpectedOutput())
+                                        .isHidden(false)
+                                        .testCaseOrder(1)
+                                        .build();
+                        testCaseRepository.save(tc);
+                    }
                     successCount++;
                 } catch (Exception e) {
                     rowErrors.add(Map.of("row", rowNum, "error", e.getMessage()));
@@ -144,6 +170,10 @@ public class PracticeProblemUploadService {
                 "Constraints",
                 "Sample Input",
                 "Expected Output",
+                "Method Name",
+                "Return Type",
+                "Parameter Def",
+                "Time Limit",
                 "Examples",
                 "Example 1 Input",
                 "Example 1 Output",
@@ -165,11 +195,15 @@ public class PracticeProblemUploadService {
                 csv("2 <= nums.length <= 10^4\n-10^9 <= nums[i] <= 10^9"),
                 csv("4\n2 7 11 15\n9"),
                 csv("0 1"),
+                csv("twoSum"),
+                csv("int[]"),
+                csv("int[] nums, int target"),
+                csv("2.0"),
                 csv("Classic hash map lookup problem"),
                 csv("nums = [2,7,11,15], target = 9"),
                 csv("[0,1]"),
                 csv("nums[0] + nums[1] equals 9"),
-                csv("import java.util.*;\n\npublic class Main {\n  public static void main(String[] args) {\n  }\n}"),
+                csv("class Solution {\n    public int[] twoSum(int[] nums, int target) {\n        // Write solution here\n        return new int[]{};\n    }\n}"),
                 csv("def solve():\n    pass"),
                 csv("#include <bits/stdc++.h>\nusing namespace std;\n\nint main() {\n  return 0;\n}"),
                 csv("#include <stdio.h>\n\nint main() {\n  return 0;\n}"),
@@ -189,8 +223,8 @@ public class PracticeProblemUploadService {
         String constraints = getField(record, headerMap, "constraints");
         String sampleInput = getField(record, headerMap, "sample input");
         String expectedOutput = getField(record, headerMap, "expected output");
-        String examplesSummary = getField(record, headerMap, "examples");
 
+        String examplesSummary = getField(record, headerMap, "examples");
         String exampleInput = getField(record, headerMap, "example 1 input");
         String exampleOutput = getField(record, headerMap, "example 1 output");
         String exampleExplanation = getField(record, headerMap, "example 1 explanation");
@@ -200,6 +234,11 @@ public class PracticeProblemUploadService {
         String starterCpp = getField(record, headerMap, "starter code cpp");
         String starterC = getField(record, headerMap, "starter code c");
         String starterJs = getField(record, headerMap, "starter code javascript");
+
+        String methodName = getField(record, headerMap, "method name");
+        String returnType = getField(record, headerMap, "return type");
+        String parameterDef = getField(record, headerMap, "parameter def");
+        String timeLimitStr = getField(record, headerMap, "time limit");
 
         if (title.isBlank()) {
             throw new IllegalArgumentException("Title is required");
@@ -215,6 +254,34 @@ public class PracticeProblemUploadService {
         }
         if (expectedOutput.isBlank()) {
             throw new IllegalArgumentException("Expected Output is required");
+        }
+
+        // Infer method signature from starterCode Java if missing
+        if (methodName.isBlank() || returnType.isBlank()) {
+            java.util.regex.Pattern sigPattern = java.util.regex.Pattern.compile("public\\s+(?:static\\s+)?([A-Za-z0-9_<>\\[\\]]+)\\s+([A-Za-z0-9_]+)\\s*\\(([^)]*)\\)");
+            java.util.regex.Matcher m = sigPattern.matcher(starterJava);
+            if (m.find()) {
+                if (returnType.isBlank()) returnType = m.group(1).trim();
+                if (methodName.isBlank()) methodName = m.group(2).trim();
+                if (parameterDef.isBlank()) parameterDef = m.group(3).trim();
+            }
+        }
+
+        if (methodName.isBlank()) {
+            methodName = toCamelCaseMethod(title);
+        }
+        if (returnType.isBlank()) {
+            returnType = "int";
+        }
+        if (parameterDef.isBlank()) {
+            parameterDef = "int[] nums";
+        }
+
+        Double timeLimit = 2.0;
+        if (!timeLimitStr.isBlank()) {
+            try {
+                timeLimit = Double.parseDouble(timeLimitStr);
+            } catch (Exception ignored) {}
         }
 
         Map<String, String> starterCode = new LinkedHashMap<>();
@@ -246,8 +313,28 @@ public class PracticeProblemUploadService {
         problem.setCategory("practice");
         problem.setStarterCode(toJsonObject(starterCode));
         problem.setExamples(toExamplesJson(examplesSummary, examples));
+        problem.setMethodName(methodName);
+        problem.setReturnType(returnType);
+        problem.setParameterDef(parameterDef);
+        problem.setTimeLimit(timeLimit);
+        problem.setMemoryLimit(262144);
+        problem.setIsPublished(true);
 
         return problem;
+    }
+
+    private String toCamelCaseMethod(String title) {
+        String clean = title.replaceAll("[^a-zA-Z0-9\\s]", " ").trim();
+        if (clean.isEmpty()) return "solve";
+        String[] parts = clean.split("\\s+");
+        StringBuilder sb = new StringBuilder(parts[0].toLowerCase(Locale.ROOT));
+        for (int i = 1; i < parts.length; i++) {
+            if (!parts[i].isEmpty()) {
+                sb.append(Character.toUpperCase(parts[i].charAt(0)))
+                  .append(parts[i].substring(1).toLowerCase(Locale.ROOT));
+            }
+        }
+        return sb.toString();
     }
 
     private String toExamplesJson(String examplesSummary, List<Map<String, String>> examples) {
@@ -313,9 +400,7 @@ public class PracticeProblemUploadService {
         Map<String, String> resolved = new LinkedHashMap<>();
         for (String actual : actualHeaders) {
             String normalized = actual.toLowerCase().replaceAll("\\s+", " ").trim();
-            if (REQUIRED_HEADERS.contains(normalized)) {
-                resolved.put(normalized, actual);
-            }
+            resolved.put(normalized, actual);
         }
         return resolved;
     }

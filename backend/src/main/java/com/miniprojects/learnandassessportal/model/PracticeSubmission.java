@@ -42,9 +42,27 @@ public class PracticeSubmission {
     private Integer totalTestCases;
     private Double score;
 
+    private Double executionTime;
+    private Long memoryUsage;
+    private String errorType;
+
+    @Builder.Default
     private LocalDateTime submittedAt = LocalDateTime.now();
 
     public enum SubmissionStatus {
-        PENDING, RUNNING, PASSED, PARTIAL, FAILED, ERROR
+        PENDING,
+        RUNNING,
+        ACCEPTED,
+        WRONG_ANSWER,
+        COMPILATION_ERROR,
+        RUNTIME_ERROR,
+        TIME_LIMIT_EXCEEDED,
+        MEMORY_LIMIT_EXCEEDED,
+        OUTPUT_LIMIT_EXCEEDED,
+        SYSTEM_ERROR,
+        PASSED,
+        PARTIAL,
+        FAILED,
+        ERROR
     }
 }
