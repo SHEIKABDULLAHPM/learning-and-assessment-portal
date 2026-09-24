@@ -414,4 +414,35 @@ public class CodeGenerationPipelineTest {
         assertTrue(src.contains("solution.moveZeroes(p0);"));
         assertTrue(src.contains("printResult(p0);"));
     }
+
+    // ─── X. PracticeExecutionService.isOutputMatching regression (StackOverflowError fix) ───
+
+    @Test
+    @DisplayName("X1. Single-line mismatch terminates without StackOverflowError (recursion guard)")
+    public void testSingleLineMismatchDoesNotRecurseInfinitely() {
+        boolean matched = PracticeExecutionService.isOutputMatching("42", "24");
+        assertFalse(matched, "A plain single-line mismatch must return false, not recurse forever");
+    }
+
+    @Test
+    @DisplayName("X2. Single-line exact match still matches")
+    public void testSingleLineExactMatch() {
+        assertTrue(PracticeExecutionService.isOutputMatching("hello", "hello"));
+    }
+
+    @Test
+    @DisplayName("X3. Multi-line comparison still works line-by-line")
+    public void testMultiLineComparison() {
+        assertTrue(PracticeExecutionService.isOutputMatching("line1\nline2\n", "line1\nline2"));
+        assertFalse(PracticeExecutionService.isOutputMatching("line1\nline3", "line1\nline2"));
+    }
+
+    @Test
+    @DisplayName("X4. Single-line whitespace / quotes / array variations still match")
+    public void testSingleLineNormalizationsStillMatch() {
+        assertTrue(PracticeExecutionService.isOutputMatching("a   b", "a b"), "consecutive spaces should collapse");
+        assertTrue(PracticeExecutionService.isOutputMatching("true", "True"), "boolean case-insensitive");
+        assertTrue(PracticeExecutionService.isOutputMatching("\"hello\"", "hello"), "outer quotes stripped");
+        assertTrue(PracticeExecutionService.isOutputMatching("[1, 2]", "1 2"), "array representation normalized");
+    }
 }

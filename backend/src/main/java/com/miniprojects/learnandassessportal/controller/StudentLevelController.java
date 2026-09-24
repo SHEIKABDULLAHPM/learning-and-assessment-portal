@@ -59,7 +59,6 @@ public class StudentLevelController {
     private final CourseRepository courseRepository;
     private final ModuleRepository moduleRepository;
     private final LessonRepository lessonRepository;
-    private final LessonProgressRepository lessonProgressRepository;
     private final QuizRepository quizRepository;
     private final QuizAttemptRepository quizAttemptRepository;
     private final AssessmentRepository assessmentRepository;
@@ -236,13 +235,17 @@ public class StudentLevelController {
                 .filter(m -> m.getLevel() != null && m.getLevel().getLevelId().equals(levelId))
                 .findFirst().orElse(null);
 
-        // Find quiz: first by level, then by module (only published quizzes for students)
+        // Find quiz: first by level, then by module (only published quizzes for students).
+        // Deterministic when multiple are published: the most recently created one
+        // (highest quizId) wins, so every student sees the same quiz for a level.
         List<Quiz> quizzes = quizRepository.findByLevel_LevelId(levelId).stream()
                 .filter(q -> Boolean.TRUE.equals(q.getPublished()))
+                .sorted(Comparator.comparing(Quiz::getQuizId).reversed())
                 .toList();
         if (quizzes.isEmpty() && linkedModule != null) {
             quizzes = quizRepository.findByModule_ModuleId(linkedModule.getModuleId()).stream()
                     .filter(q -> Boolean.TRUE.equals(q.getPublished()))
+                    .sorted(Comparator.comparing(Quiz::getQuizId).reversed())
                     .toList();
         }
 
@@ -335,21 +338,13 @@ public class StudentLevelController {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "attemptId is required");
         }
 
-        // Resolve the quiz for this level server-side (do not trust the client's IDs).
-        CourseLevel level = levelProgressionService.getStudentLevelProgress(student.getUserId(), levelId).getLevel();
-        Module linkedModule = moduleRepository
-                .findByCourse_CourseIdOrderByModuleOrderAsc(level.getCourse().getCourseId())
-                .stream()
-                .filter(m -> m.getLevel() != null && m.getLevel().getLevelId().equals(levelId))
-                .findFirst().orElse(null);
-        List<Quiz> quizzes = quizRepository.findByLevel_LevelId(levelId);
-        if (quizzes.isEmpty() && linkedModule != null) {
-            quizzes = quizRepository.findByModule_ModuleId(linkedModule.getModuleId());
-        }
-        if (quizzes.isEmpty()) {
-            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "No quiz configured for this level");
-        }
-        Long quizId = quizzes.get(0).getQuizId();
+        // Resolve the quiz for this attempt server-side. The attempt is already
+        // bound to the exact quiz that was served (see getLevelQuiz), so derive
+        // the quizId from it rather than re-resolving by level/module order —
+        // this is deterministic and immune to instructor re-publishing in between.
+        QuizAttempt attempt = quizAttemptRepository.findById(attemptId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Attempt not found"));
+        Long quizId = attempt.getQuiz().getQuizId();
 
         @SuppressWarnings("unchecked")
         Map<Long, String> answers = body.get("answers") != null
@@ -436,41 +431,23 @@ public class StudentLevelController {
         result.put("levelId", levelId);
         result.put("assessmentStatus", progress.getAssessmentStatus().name());
 
-        // Check if all modules and quizzes are completed for this course
-        Integer courseId = progress.getLevel().getCourse().getCourseId();
-        List<Module> courseModules = moduleRepository.findByCourse_CourseIdOrderByModuleOrderAsc(courseId);
-        boolean allModulesCompleted = true;
-        boolean allQuizzesPassed = true;
-        if (!courseModules.isEmpty()) {
-            for (Module mod : courseModules) {
-                if (mod.getLessons() != null && !mod.getLessons().isEmpty()) {
-                    for (Lesson l : mod.getLessons()) {
-                        if (!lessonProgressRepository.existsByStudent_UserIdAndLesson_LessonId(student.getUserId(), l.getLessonId())) {
-                            allModulesCompleted = false;
-                            break;
-                        }
-                    }
-                }
-                List<Quiz> quizzes = quizRepository.findByModule_ModuleId(mod.getModuleId()).stream()
-                        .filter(q -> Boolean.TRUE.equals(q.getPublished()))
-                        .toList();
-                if (!quizzes.isEmpty()) {
-                    boolean passed = quizAttemptRepository.existsByStudent_UserIdAndQuiz_Module_ModuleIdAndPercentageGreaterThanEqual(student.getUserId(), mod.getModuleId(), 50.0);
-                    if (!passed) {
-                        allQuizzesPassed = false;
-                    }
-                }
-            }
-        }
+        // Unified per-level model: learning = lessons of the level's linked module(s),
+        // then the level's (single overall) quiz, then the assessment. No course-wide
+        // module/quiz scan; a level without a published quiz has no quiz gate.
+        boolean hasQuiz = levelProgressionService.levelHasPublishedQuiz(levelId);
+        boolean learningCompleted = progress.getLearningStatus() == LevelProgress.LearningStatus.COMPLETED;
+        boolean lessonsDone = levelProgressionService.areAllLevelLessonsCompleted(student.getUserId(), levelId);
+        boolean quizPassed = progress.getQuizStatus() == LevelProgress.QuizStatus.PASSED;
         boolean levelEligible = (progress.getAssessmentStatus() == LevelProgress.AssessmentStatus.ELIGIBLE
                 || progress.getAssessmentStatus() == LevelProgress.AssessmentStatus.BOOKING_REQUIRED);
-        boolean isEligible = levelEligible && allModulesCompleted && allQuizzesPassed;
+        boolean isEligible = levelEligible && learningCompleted && lessonsDone && (!hasQuiz || quizPassed);
 
         result.put("eligible", isEligible);
-        result.put("allModulesCompleted", allModulesCompleted);
-        result.put("allQuizzesPassed", allQuizzesPassed);
-        result.put("quizPassed", progress.getQuizStatus() == LevelProgress.QuizStatus.PASSED);
-        result.put("learningCompleted", progress.getLearningStatus() == LevelProgress.LearningStatus.COMPLETED);
+        result.put("learningCompleted", learningCompleted);
+        result.put("lessonsDone", lessonsDone);
+        result.put("hasQuiz", hasQuiz);
+        result.put("quizPassed", quizPassed);
+        result.put("quizStatus", progress.getQuizStatus().name());
 
         // Find assessment for this level
         Assessment assessment = assessmentRepository.findFirstByLevel_LevelIdOrderByCreatedAtDesc(levelId).orElse(null);

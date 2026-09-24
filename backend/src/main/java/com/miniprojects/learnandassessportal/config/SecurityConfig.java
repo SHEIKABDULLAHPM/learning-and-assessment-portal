@@ -177,6 +177,7 @@ public class SecurityConfig {
                     .requestMatchers(HttpMethod.GET, "/api/instructor/**").hasAnyRole("INSTRUCTOR", "ADMIN")
                     .requestMatchers(HttpMethod.POST, "/api/instructor/**").hasAnyRole("INSTRUCTOR", "ADMIN")
                     .requestMatchers(HttpMethod.PUT, "/api/instructor/**").hasAnyRole("INSTRUCTOR", "ADMIN")
+                    .requestMatchers(HttpMethod.PATCH, "/api/instructor/**").hasAnyRole("INSTRUCTOR", "ADMIN")
                     .requestMatchers(HttpMethod.DELETE, "/api/instructor/**").hasAnyRole("INSTRUCTOR", "ADMIN")
                     .requestMatchers("/api/profile/**").authenticated()
                     .requestMatchers("/actuator/health").permitAll()

@@ -28,6 +28,41 @@ public class JavaWrapperGenerator implements LanguageWrapperGenerator {
             return ValidationResult.fail("Source code exceeds maximum allowed size of 64 KB.", "INVALID_SUBMISSION");
         }
 
+        // Method-body problems expect only the method body. Reject accidental wrapper
+        // declarations (full method signature, class Solution, class Main) so submissions
+        // are never silently double-wrapped. Full runnable programs remain supported for
+        // problems declared without a methodName.
+        if (problem != null && problem.getMethodName() != null && !problem.getMethodName().isBlank()) {
+            String methodName = problem.getMethodName().trim();
+            String body = studentCode.trim();
+
+            // Accidental surrounding "class Solution { ... }" wrapper
+            if (Pattern.compile("(?m)^\\s*(?:public\\s+)?class\\s+Solution\\s*\\{").matcher(body).find()) {
+                return ValidationResult.fail(
+                        "Unexpected class declaration detected. Submit only the method body, not a surrounding 'class Solution' wrapper.",
+                        "INVALID_SUBMISSION");
+            }
+
+            // Accidental full "class Main" runnable program with main()
+            if (Pattern.compile("(?m)^\\s*(?:public\\s+)?class\\s+Main\\b").matcher(body).find()) {
+                return ValidationResult.fail(
+                        "Unexpected class declaration detected. Submit only the method body for '" + methodName
+                                + "', not a full 'class Main' program.",
+                        "INVALID_SUBMISSION");
+            }
+
+            // Accidental full method declaration covering the expected method name
+            Pattern methodDeclaration = Pattern.compile(
+                    "(?m)^\\s*(?:public\\s+|private\\s+|protected\\s+)?(?:static\\s+)?(?:final\\s+)?"
+                            + "[\\w$<>\\[\\]]+\\s+" + Pattern.quote(methodName) + "\\s*\\([^;{}]*\\)\\s*\\{");
+            if (methodDeclaration.matcher(body).find()) {
+                return ValidationResult.fail(
+                        "Full method declaration detected. Only the method body is required, not the entire '"
+                                + methodName + "(...)' signature.",
+                        "INVALID_SUBMISSION");
+            }
+        }
+
         // Delimiter balance check (lexical scanner ignoring comments and string/char literals)
         ValidationResult delimiterResult = CodeDelimiterValidator.validate(studentCode);
         if (!delimiterResult.isValid()) {

@@ -104,52 +104,6 @@ export default function CoursePlayerPage() {
     enabled: !!courseId,
   });
 
-  // Fetch quiz attempts for all modules to determine module unlock status
-  const { data: moduleAttempts = {} } = useQuery({
-    queryKey: ['course-module-attempts', courseId, userId],
-    queryFn: async () => {
-      if (!course?.modules || !userId) return {};
-      const results = {};
-      for (const mod of course.modules) {
-        try {
-          const res = await api.get(`/modules/${mod.moduleId}/quizzes/attempts`, {
-            params: { userId: parseInt(userId) },
-          });
-          results[mod.moduleId] = res.data || [];
-        } catch {
-          results[mod.moduleId] = [];
-        }
-      }
-      return results;
-    },
-    enabled: !!course?.modules && !!userId,
-    retry: false,
-    refetchOnWindowFocus: false,
-  });
-
-  // Fetch published quizzes for all course modules (single source of truth from backend)
-  const { data: moduleQuizzes = {} } = useQuery({
-    queryKey: ['course-module-quizzes', courseId],
-    queryFn: async () => {
-      if (!course?.modules) return {};
-      const results = {};
-      await Promise.all(
-        course.modules.map(async (mod) => {
-          try {
-            const res = await api.get(`/modules/${mod.moduleId}/quizzes`);
-            results[mod.moduleId] = res.data || [];
-          } catch {
-            results[mod.moduleId] = [];
-          }
-        })
-      );
-      return results;
-    },
-    enabled: !!course?.modules,
-    retry: false,
-    refetchOnWindowFocus: false,
-  });
-
   /** Check if all lessons in a module are completed */
   const areAllLessonsComplete = useCallback((module) => {
     const lessons = module.lessons || [];
@@ -157,34 +111,15 @@ export default function CoursePlayerPage() {
     return lessons.every((l) => completedLessons.has(l.lessonId));
   }, [completedLessons]);
 
-  /** Get best quiz percentage for a module */
-  const getBestScore = useCallback((moduleId) => {
-    const attempts = moduleAttempts[moduleId] || [];
-    if (attempts.length === 0) return null;
-    return Math.max(...attempts.map((a) => a.percentage));
-  }, [moduleAttempts]);
-
-  /** Check if a module is unlocked */
+  /** Check if a module is unlocked: the first module is free; each later module
+   * unlocks once every lesson of the previous module is completed (the single
+   * per-level quiz/assessment gate is handled by the level flow, not here). */
   const isModuleUnlocked = useCallback((moduleIndex) => {
     if (moduleIndex === 0) return true;
     const prevModule = course?.modules?.[moduleIndex - 1];
     if (!prevModule) return false;
-
-    // All lessons in previous module must be complete
-    if (!areAllLessonsComplete(prevModule)) return false;
-
-    // If previous module has a published quiz, it must be passed
-    const prevQuizzes = moduleQuizzes[prevModule.moduleId] || [];
-    const publishedQuiz = prevQuizzes.find((q) => q.published !== false);
-    if (!publishedQuiz) {
-      // No published quiz for previous module -> lesson completion unlocks the next module
-      return true;
-    }
-
-    const best = getBestScore(prevModule.moduleId);
-    const passPercent = publishedQuiz.passingPercentage || 50;
-    return best !== null && best >= passPercent;
-  }, [course, areAllLessonsComplete, moduleQuizzes, getBestScore]);
+    return areAllLessonsComplete(prevModule);
+  }, [course, areAllLessonsComplete]);
 
   // Flatten all lessons for prev/next navigation (include moduleIndex for lock checks)
   const allLessons = useMemo(() => {
@@ -343,9 +278,6 @@ export default function CoursePlayerPage() {
         completedLessons={completedLessons}
         toggleLessonComplete={toggleLessonComplete}
         isModuleUnlocked={isModuleUnlocked}
-        areAllLessonsComplete={areAllLessonsComplete}
-        getBestScore={getBestScore}
-        moduleQuizzes={moduleQuizzes}
         allLessonsCount={allLessons.length}
         courseLevelsData={courseLevelsData}
         backPath={backPath}

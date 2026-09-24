@@ -34,6 +34,23 @@ export const deleteLevel = async (levelId) => {
   return response.data;
 };
 
+// ─── Level Overall Quiz · Question CRUD ─────────────────────
+
+export const createLevelQuizQuestion = async (levelId, quizId, data) => {
+  const response = await api.post(`/instructor/levels/${levelId}/quiz/${quizId}/questions`, data);
+  return response.data;
+};
+
+export const updateLevelQuizQuestion = async (levelId, quizId, questionId, data) => {
+  const response = await api.put(`/instructor/levels/${levelId}/quiz/${quizId}/questions/${questionId}`, data);
+  return response.data;
+};
+
+export const deleteLevelQuizQuestion = async (levelId, quizId, questionId) => {
+  const response = await api.delete(`/instructor/levels/${levelId}/quiz/${quizId}/questions/${questionId}`);
+  return response.data;
+};
+
 // ─── Student Progress ──────────────────────────────────────
 
 export const getStudentProgress = async (courseId) => {

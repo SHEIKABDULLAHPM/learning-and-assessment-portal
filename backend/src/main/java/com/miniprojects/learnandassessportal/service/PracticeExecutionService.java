@@ -675,10 +675,13 @@ public class PracticeExecutionService {
             return true;
         }
 
-        // 7. Multi-line trimmed line-by-line comparison
+        // 7. Multi-line trimmed line-by-line comparison.
+        // Multi-line inputs only — a single-line pair would recurse into itself
+        // with identical arguments (split("\n") on a single line returns the
+        // whole string), causing infinite recursion / StackOverflowError.
         String[] aLines = aNorm.split("\n");
         String[] eLines = eNorm.split("\n");
-        if (aLines.length == eLines.length) {
+        if (aLines.length == eLines.length && aLines.length > 1) {
             boolean allLinesMatch = true;
             for (int i = 0; i < aLines.length; i++) {
                 if (!isOutputMatching(aLines[i], eLines[i])) {

@@ -53,13 +53,14 @@ function CodeBlock({ code }) {
   );
 }
 
-export default function QuizModal({ moduleId, moduleTitle, onClose, onChanged }) {
+export default function QuizModal({ levelId, levelTitle, onClose, onChanged, levelPassPercent }) {
   const queryClient = useQueryClient();
+  const baseUrl = `/instructor/levels/${levelId}/quiz`;
   const [isUploading, setIsUploading] = useState(false);
   const [isPreviewing, setIsPreviewing] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [saved, setSaved] = useState(false);
-  const [title, setTitle] = useState('Module Quiz');
+  const [title, setTitle] = useState('Overall Quiz');
   const [description, setDescription] = useState('Uploaded Quiz');
   const [questionsPerAttempt, setQuestionsPerAttempt] = useState('');
   const [durationMinutes, setDurationMinutes] = useState('');
@@ -87,7 +88,7 @@ export default function QuizModal({ moduleId, moduleTitle, onClose, onChanged })
 
   const invalidateQueries = useCallback(async () => {
     await Promise.allSettled([
-      queryClient.invalidateQueries({ queryKey: ['module-quizzes'] }),
+      queryClient.invalidateQueries({ queryKey: ['instructor-level-quiz'] }),
       queryClient.invalidateQueries({ queryKey: ['student-quiz-start'] }),
       queryClient.invalidateQueries({ queryKey: ['course-player'] }),
       queryClient.invalidateQueries({ queryKey: ['course-module-attempts'] }),
@@ -125,7 +126,6 @@ export default function QuizModal({ moduleId, moduleTitle, onClose, onChanged })
     setSaved(false);
     setShowResults(false);
     setSelectedAnswers({});
-    setQuestionsPerAttempt('');
     e.target.value = '';
   }, []);
 
@@ -150,7 +150,7 @@ export default function QuizModal({ moduleId, moduleTitle, onClose, onChanged })
       const formData = new FormData();
       formData.append('file', uploadedFile);
 
-      const { data } = await api.post(`/modules/${moduleId}/quizzes/upload/preview`, formData, {
+      const { data } = await api.post(`${baseUrl}/upload/preview`, formData, {
         headers: { 'Content-Type': 'multipart/form-data' },
         timeout: 60000,
       });
@@ -195,7 +195,7 @@ export default function QuizModal({ moduleId, moduleTitle, onClose, onChanged })
         formData.append('durationMinutes', durationMinutes);
       }
 
-      const { data } = await api.post(`/modules/${moduleId}/quizzes/upload`, formData, {
+      const { data } = await api.post(`${baseUrl}/upload`, formData, {
         headers: { 'Content-Type': 'multipart/form-data' },
         timeout: 60000,
       });
@@ -225,7 +225,7 @@ export default function QuizModal({ moduleId, moduleTitle, onClose, onChanged })
     if (questions.length === 0) return;
     setIsSaving(true);
     try {
-      await api.post(`/modules/${moduleId}/quizzes`, {
+      await api.post(baseUrl, {
         title,
         description,
         questionsPerAttempt: questionsPerAttempt ? Number(questionsPerAttempt) : null,
@@ -283,7 +283,7 @@ export default function QuizModal({ moduleId, moduleTitle, onClose, onChanged })
 
   const loadExistingQuizzes = async () => {
     try {
-      const { data } = await api.get(`/modules/${moduleId}/quizzes`);
+      const { data } = await api.get(baseUrl);
       setExistingQuizzes(data || []);
       setShowExisting(true);
     } catch {
@@ -293,7 +293,7 @@ export default function QuizModal({ moduleId, moduleTitle, onClose, onChanged })
 
   const deleteQuiz = async (quizId) => {
     try {
-      await api.delete(`/modules/${moduleId}/quizzes/${quizId}`);
+      await api.delete(`${baseUrl}/${quizId}`);
       toast.success('Quiz deleted.');
       setExistingQuizzes((prev) => prev.filter((q) => q.quizId !== quizId));
       await invalidateQueries();
@@ -306,7 +306,7 @@ export default function QuizModal({ moduleId, moduleTitle, onClose, onChanged })
   const togglePublishQuiz = async (quiz) => {
     try {
       const newStatus = !(quiz.published !== false);
-      await api.patch(`/modules/${moduleId}/quizzes/${quiz.quizId}/publish`, null, {
+      await api.patch(`${baseUrl}/${quiz.quizId}/publish`, null, {
         params: { published: newStatus },
       });
       setExistingQuizzes((prev) =>
@@ -329,7 +329,10 @@ export default function QuizModal({ moduleId, moduleTitle, onClose, onChanged })
     setEditDuration(quiz.durationMinutes ? String(quiz.durationMinutes) : '');
     setEditPublished(quiz.published !== false);
     setEditMarks(quiz.marksPerQuestion ? String(quiz.marksPerQuestion) : '1');
-    setEditPassPercent(quiz.passingPercentage ? String(quiz.passingPercentage) : '50');
+    setEditPassPercent(
+      levelPassPercent != null ? String(levelPassPercent)
+        : quiz.passingPercentage ? String(quiz.passingPercentage) : '50'
+    );
     setIsEditing(false);
   };
 
@@ -341,7 +344,7 @@ export default function QuizModal({ moduleId, moduleTitle, onClose, onChanged })
     if (!editingQuizId) return;
     setIsEditing(true);
     try {
-      const { data } = await api.put(`/modules/${moduleId}/quizzes/${editingQuizId}`, {
+      const { data } = await api.put(`${baseUrl}/${editingQuizId}`, {
         title: editTitle,
         description: editDescription,
         questionsPerAttempt: editQpa ? Number(editQpa) : null,
@@ -388,7 +391,7 @@ export default function QuizModal({ moduleId, moduleTitle, onClose, onChanged })
   );
 
   return (
-    <Modal isOpen onClose={onClose} title={`Quiz — ${moduleTitle}`} size="2xl">
+    <Modal isOpen onClose={onClose} title={`Quiz — ${levelTitle}`} size="2xl">
       <div className="space-y-6">
 
         {/* UPLOAD SECTION (shown when no questions parsed yet) */}
@@ -628,7 +631,7 @@ export default function QuizModal({ moduleId, moduleTitle, onClose, onChanged })
                 onClick={loadExistingQuizzes}
                 className="text-sm text-gray-500 hover:text-indigo-600 font-medium"
               >
-                View existing uploaded quizzes for this module →
+                View existing uploaded quizzes for this level →
               </button>
 
               {showExisting && (

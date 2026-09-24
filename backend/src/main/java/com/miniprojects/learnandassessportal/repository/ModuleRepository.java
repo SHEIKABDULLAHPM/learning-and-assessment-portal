@@ -8,5 +8,6 @@ import java.util.List;
 public interface ModuleRepository extends JpaRepository<Module, Integer> {
     List<Module> findByCourse_CourseIdOrderByModuleOrderAsc(Integer courseId);
     List<Module> findByCourse_Instructor_EmailOrderByModuleOrderAsc(String instructorEmail);
+    List<Module> findByLevel_LevelId(Long levelId);
     void deleteByCourse_CourseId(Integer courseId);
 }

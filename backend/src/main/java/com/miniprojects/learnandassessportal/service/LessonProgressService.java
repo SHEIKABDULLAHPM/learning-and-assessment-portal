@@ -29,6 +29,7 @@ public class LessonProgressService {
     private final LessonProgressRepository lessonProgressRepository;
     private final LessonRepository lessonRepository;
     private final AuthorizationPolicyService authorizationPolicyService;
+    private final LevelProgressionService levelProgressionService;
 
     @Transactional(readOnly = true)
     public List<Long> getCompletedLessonIds(Integer courseId, String email) {
@@ -74,6 +75,15 @@ public class LessonProgressService {
                                 lessonProgressRepository.save(new LessonProgress(user, lesson));
                             }
                         });
+
+        // Reconcile the level's LEARNING phase: when the last lesson of the level's
+        // linked module(s) is marked complete, learning becomes COMPLETED and the
+        // level quiz unlocks (AVAILABLE). Unmarking before the quiz is passed
+        // reverts learning; a PASSED quiz is never downgraded.
+        if (lesson.getModule() != null && lesson.getModule().getLevel() != null) {
+            levelProgressionService.reconcileLevelLearningProgress(
+                    user.getUserId(), lesson.getModule().getLevel().getLevelId());
+        }
 
         return lessonProgressRepository
                 .findByStudent_UserIdAndLesson_Module_Course_CourseId(user.getUserId(), courseId)

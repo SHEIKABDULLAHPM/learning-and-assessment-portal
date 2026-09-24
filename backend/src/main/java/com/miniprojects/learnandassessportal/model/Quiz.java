@@ -21,7 +21,7 @@ public class Quiz {
     private String description;
 
     @ManyToOne
-    @JoinColumn(name = "module_id", nullable = false)
+    @JoinColumn(name = "module_id")
     @JsonIgnore
     private Module module;
 

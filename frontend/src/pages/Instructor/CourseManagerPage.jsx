@@ -5,7 +5,7 @@ import {
   Plus, ChevronRight, BookOpen,
   HelpCircle, ClipboardCheck, Layers, Settings, Upload,
   FileText, Shield, ExternalLink, GraduationCap, Users, Settings2,
-  Globe, EyeOff,
+  Globe, EyeOff, Trash2,
 } from 'lucide-react';
 import api from '../../lib/axios';
 import toast from 'react-hot-toast';
@@ -23,6 +23,8 @@ import EditLessonModal from '../../components/instructor/EditLessonModal';
 import ModuleAccordion from '../../components/instructor/ModuleAccordion';
 import CSVUploadToolbar from '../../components/instructor/CSVUploadToolbar';
 import { getCourseLevels, getAssessmentByLevel } from '../../features/instructor/instructorService';
+import QuizQuestionsManager from '../../components/quiz/QuizQuestionsManager';
+import QuizSettingsModal from '../../components/quiz/QuizSettingsModal';
 import { ASSESSMENT_STATUS } from '../../features/assessment/assessmentService';
 
 const TABS = [
@@ -44,7 +46,7 @@ export default function CourseManagerPage() {
   const [editingLesson, setEditingLesson] = useState(null);
   const [deletingLesson, setDeletingLesson] = useState(null);
   const [previewLesson, setPreviewLesson] = useState(null);
-  const [quizModule, setQuizModule] = useState(null);
+  const [quizDialogOpen, setQuizDialogOpen] = useState(false);
   const [quizVersion, setQuizVersion] = useState(0);
 
   // URL search params drive the initial level + tab so deep links (e.g. "My Assessments"
@@ -303,7 +305,6 @@ export default function CourseManagerPage() {
           onUploadSuccess={invalidate}
           onAddModule={() => setModuleModalOpen(true)}
           onAddLesson={(moduleId, type) => { setActiveModuleId(moduleId); setLessonModalType(type); }}
-          onQuiz={(module) => setQuizModule(module)}
           onEditModule={(module) => setEditingModule(module)}
           onDeleteModule={(module) => setDeletingModule(module)}
           onPreviewLesson={(lesson, moduleId) => setPreviewLesson({ ...lesson, moduleId })}
@@ -316,12 +317,11 @@ export default function CourseManagerPage() {
       {effectiveLevelId && activeTab === 'quiz' && (
         <QuizTab
           key={quizVersion}
-          levelModules={levelModules}
           courseId={courseId}
           levelId={effectiveLevelId}
           selectedLevel={selectedLevel}
-          onQuiz={(module) => setQuizModule(module)}
-          onQuizUpdated={() => {
+          onOpenQuizManager={() => setQuizDialogOpen(true)}
+          onChanged={() => {
             invalidate();
             setQuizVersion((v) => v + 1);
           }}
@@ -391,11 +391,12 @@ export default function CourseManagerPage() {
         />
       )}
       <LessonPreviewModal lesson={previewLesson} onClose={() => setPreviewLesson(null)} />
-      {quizModule && (
+      {quizDialogOpen && (
         <QuizModal
-          moduleId={quizModule.moduleId}
-          moduleTitle={quizModule.title}
-          onClose={() => setQuizModule(null)}
+          levelId={effectiveLevelId}
+          levelTitle={selectedLevel?.title || 'Overall Quiz'}
+          levelPassPercent={selectedLevel?.quizPassPercent}
+          onClose={() => setQuizDialogOpen(false)}
           onChanged={() => {
             invalidate();
             setQuizVersion((v) => v + 1);
@@ -410,7 +411,7 @@ export default function CourseManagerPage() {
 
 function LearningTab({
   levelModules, unlinkedModules, courseId, levelId, levelTitle, levelNumber,
-  onUploadSuccess, onAddModule, onAddLesson, onQuiz, onEditModule, onDeleteModule,
+  onUploadSuccess, onAddModule, onAddLesson, onEditModule, onDeleteModule,
   onPreviewLesson, onEditLesson, onDeleteLesson, onLinkModuleToLevel,
 }) {
   const levelLabel = `${levelNumber != null ? `Level ${levelNumber} · ` : ''}${levelTitle || 'Selected Level'}`;
@@ -448,7 +449,6 @@ function LearningTab({
             module={module}
             index={idx}
             onAddLesson={(type) => onAddLesson(module.moduleId, type)}
-            onQuiz={() => onQuiz(module)}
             onEditModule={() => onEditModule(module)}
             onDeleteModule={() => onDeleteModule(module)}
             onPreviewLesson={(lesson) => onPreviewLesson(lesson, module.moduleId)}
@@ -500,180 +500,236 @@ function LearningTab({
 
 // ─── Quiz Tab ──────────────────────────────────────────────────────────────
 
-function QuizTab({ levelModules, courseId, levelId, selectedLevel, onQuiz, onQuizUpdated }) {
+function QuizTab({ courseId, levelId, selectedLevel, onOpenQuizManager, onChanged }) {
   const queryClient = useQueryClient();
-  const [moduleQuizData, setModuleQuizData] = useState({});
-  const [loadingQuizId, setLoadingQuizId] = useState(null);
+  const [deletingQuiz, setDeletingQuiz] = useState(null);
+  const [editingQuiz, setEditingQuiz] = useState(null);
 
-  // Fetch quizzes for level-linked modules
-  const fetchModuleQuizzes = async (moduleId) => {
-    setLoadingQuizId(moduleId);
-    try {
-      const quizRes = await api.get(`/modules/${moduleId}/quizzes`);
-      setModuleQuizData((prev) => ({ ...prev, [moduleId]: quizRes.data || [] }));
-    } catch {
-      setModuleQuizData((prev) => ({ ...prev, [moduleId]: [] }));
-    } finally {
-      setLoadingQuizId(null);
-    }
+  const { data: quizzes = [], isLoading } = useQuery({
+    queryKey: ['instructor-level-quiz', courseId, levelId],
+    queryFn: () => api.get(`/instructor/levels/${levelId}/quiz`).then((res) => res.data || []),
+    enabled: !!levelId,
+  });
+
+  const invalidateAll = () => {
+    queryClient.invalidateQueries({ queryKey: ['instructor-level-quiz'] });
+    queryClient.invalidateQueries({ queryKey: ['student-quiz-start'] });
+    queryClient.invalidateQueries({ queryKey: ['course-player'] });
+    queryClient.invalidateQueries({ queryKey: ['level-quiz'] });
+    queryClient.invalidateQueries({ queryKey: ['admin-level-quiz'] });
+    queryClient.invalidateQueries({ queryKey: ['course-levels'] });
+    queryClient.invalidateQueries({ queryKey: ['assessment-unlock'] });
+    onChanged?.();
   };
 
-  const togglePublishQuiz = async (moduleId, quiz) => {
+  const togglePublishQuiz = async (quiz) => {
     try {
       const newStatus = !(quiz.published !== false);
-      await api.patch(`/modules/${moduleId}/quizzes/${quiz.quizId}/publish`, null, {
+      await api.patch(`/instructor/levels/${levelId}/quiz/${quiz.quizId}/publish`, null, {
         params: { published: newStatus },
       });
       toast.success(newStatus ? 'Quiz published! Visible in Student Portal.' : 'Quiz unpublished (draft mode).');
-      // Invalidate queries so student portal and cache get instant sync
-      queryClient.invalidateQueries({ queryKey: ['module-quizzes'] });
-      queryClient.invalidateQueries({ queryKey: ['course-player'] });
-      queryClient.invalidateQueries({ queryKey: ['student-quiz-start'] });
-      queryClient.invalidateQueries({ queryKey: ['quiz-attempts'] });
-      queryClient.invalidateQueries({ queryKey: ['course-module-attempts'] });
-      queryClient.invalidateQueries({ queryKey: ['quiz-pass-status'] });
-      fetchModuleQuizzes(moduleId);
-      onQuizUpdated?.();
+      await queryClient.invalidateQueries({ queryKey: ['instructor-level-quiz', courseId, levelId] });
+      invalidateAll();
     } catch (err) {
       console.error('Failed to toggle publish:', err);
       toast.error('Failed to update quiz publish status.');
     }
   };
 
-  // Auto-fetch quizzes for all level modules on mount
-  useMemo(() => {
-    if (levelModules.length > 0) {
-      levelModules.forEach((m) => {
-        fetchModuleQuizzes(m.moduleId);
-      });
+  const handleDeleteQuiz = async () => {
+    try {
+      await api.delete(`/instructor/levels/${levelId}/quiz/${deletingQuiz.quizId}`);
+      toast.success('Overall quiz deleted.');
+      await queryClient.invalidateQueries({ queryKey: ['instructor-level-quiz', courseId, levelId] });
+      invalidateAll();
+      setDeletingQuiz(null);
+    } catch (err) {
+      toast.error('Failed to delete overall quiz.');
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [levelModules.map((m) => m.moduleId).join(',')]);
+  };
+
+  const totalQuestions = quizzes.reduce((acc, q) => acc + (q.questions?.length || 0), 0);
 
   return (
     <div className="space-y-4 mt-4">
-      {levelModules.length === 0 ? (
+      {/* Level-scoped Overall Quiz toolbar */}
+      <div className="flex flex-wrap items-center justify-between gap-3 bg-white rounded-2xl border border-gray-200 shadow-sm px-4 py-3">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="h-9 w-9 rounded-xl bg-violet-50 flex items-center justify-center shrink-0">
+            <HelpCircle className="h-4.5 w-4.5 text-violet-600" />
+          </div>
+          <div className="min-w-0">
+            <p className="text-sm font-semibold text-gray-900 truncate">
+              {selectedLevel ? `Level ${selectedLevel.levelNumber} · ${selectedLevel.title}` : 'Selected Level'} — Overall Quiz
+            </p>
+            <p className="text-xs text-gray-500">
+              Pass threshold: {selectedLevel?.quizPassPercent ?? '—'}% · Students take this once ALL modules in the level are completed
+            </p>
+          </div>
+        </div>
+        <button
+          onClick={onOpenQuizManager}
+          className="inline-flex items-center gap-1.5 px-4 py-2.5 bg-violet-600 text-white rounded-lg text-sm font-medium hover:bg-violet-700 shadow-sm transition-colors"
+        >
+          <Upload className="h-4 w-4" /> Configure Overall Quiz
+        </button>
+      </div>
+
+      {isLoading ? (
+        <div className="bg-white rounded-2xl border border-gray-200 p-10 text-center">
+          <LoadingSpinner message="Loading overall quiz..." className="h-24" />
+        </div>
+      ) : quizzes.length === 0 ? (
         <div className="bg-white rounded-2xl border border-gray-200 p-10 text-center">
           <HelpCircle className="h-12 w-12 mx-auto text-gray-300 mb-3" />
-          <h3 className="text-base font-semibold text-gray-700">No modules linked to this level</h3>
-          <p className="text-sm text-gray-500 mt-1 max-w-sm mx-auto">
-            Link modules to this level in the Learning tab to associate quizzes.
+          <h3 className="text-base font-semibold text-gray-700">No Overall Quiz for this level</h3>
+          <p className="text-sm text-gray-500 mt-1 max-w-md mx-auto">
+            Configure the level&rsquo;s overall quiz. Students must pass it (at the threshold above) after
+            completing all modules to unlock Slot Booking for the level assessment.
           </p>
+          <button
+            onClick={onOpenQuizManager}
+            className="mt-4 inline-flex items-center gap-2 text-sm font-medium text-violet-600 hover:text-violet-700"
+          >
+            <Upload className="h-4 w-4" /> Configure Overall Quiz
+          </button>
         </div>
       ) : (
-        levelModules.map((module) => {
-          const quizzes = moduleQuizData[module.moduleId] || [];
-          const isLoading = loadingQuizId === module.moduleId;
-          const totalQuestions = quizzes.reduce((acc, q) => acc + (q.questions?.length || 0), 0);
-
-          return (
-            <div key={module.moduleId} className="bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden">
-              <div className="px-5 py-4 border-b border-gray-100 flex items-center justify-between">
-                <div className="flex items-center gap-3">
-                  <div className="h-9 w-9 rounded-xl bg-violet-50 flex items-center justify-center">
-                    <HelpCircle className="h-4.5 w-4.5 text-violet-600" />
-                  </div>
-                  <div>
-                    <h3 className="text-sm font-semibold text-gray-900">{module.title}</h3>
-                    <p className="text-xs text-gray-500">
-                      {quizzes.length} quiz{quizzes.length !== 1 ? 'zes' : ''} · {totalQuestions} question{totalQuestions !== 1 ? 's' : ''}
-                    </p>
-                  </div>
-                </div>
-                <button
-                  onClick={() => onQuiz(module)}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-xl bg-violet-50 text-violet-700 border border-violet-100 hover:bg-violet-100 transition-colors"
-                >
-                  <HelpCircle className="h-3.5 w-3.5" /> Manage Quiz
-                </button>
+        <div className="bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden">
+          <div className="px-5 py-4 border-b border-gray-100 flex items-center justify-between">
+            <div className="flex items-center gap-3">
+              <div className="h-9 w-9 rounded-xl bg-violet-50 flex items-center justify-center">
+                <HelpCircle className="h-4.5 w-4.5 text-violet-600" />
               </div>
-
-              {isLoading ? (
-                <div className="px-5 py-6 text-center text-sm text-gray-400">Loading quizzes...</div>
-              ) : quizzes.length > 0 ? (
-                <div className="divide-y divide-gray-50">
-                  {quizzes.map((quiz) => {
-                    const isPub = quiz.published !== false;
-                    return (
-                      <div key={quiz.quizId} className="px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 hover:bg-gray-50/50 transition-colors">
-                        <div className="flex items-center gap-3 min-w-[200px] flex-1">
-                          <div className="h-8 w-8 rounded-lg bg-violet-50 flex items-center justify-center shrink-0">
-                            <HelpCircle className="h-4 w-4 text-violet-600" />
-                          </div>
-                          <div className="min-w-0">
-                            <div className="flex items-center gap-2">
-                              <p className="text-sm font-semibold text-gray-900">{quiz.title}</p>
-                              <span
-                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold border ${
-                                  isPub
-                                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                                    : 'bg-amber-50 text-amber-700 border-amber-200'
-                                }`}
-                              >
-                                {isPub ? (
-                                  <><Globe className="h-3 w-3" /> Published</>
-                                ) : (
-                                  <><EyeOff className="h-3 w-3" /> Draft (Hidden)</>
-                                )}
-                              </span>
-                            </div>
-                            {quiz.description && (
-                              <p className="text-xs text-gray-500 mt-0.5 truncate">{quiz.description}</p>
-                            )}
-                          </div>
-                        </div>
-
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <Badge variant="indigo">{quiz.questions?.length || 0} questions</Badge>
-                          <Badge variant="gray">{quiz.marksPerQuestion || 1} mark/q</Badge>
-                          <Badge variant="purple">{quiz.passingPercentage || 50}% pass</Badge>
-                          {quiz.questionsPerAttempt ? (
-                            <Badge variant="purple">{quiz.questionsPerAttempt} per attempt</Badge>
-                          ) : (
-                            <Badge variant="gray">All per attempt</Badge>
-                          )}
-                          {quiz.durationMinutes > 0 && (
-                            <Badge variant="yellow">{quiz.durationMinutes} min</Badge>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => togglePublishQuiz(module.moduleId, quiz)}
-                            className={`ml-2 px-2.5 py-1 text-xs font-semibold rounded-lg border transition-colors ${
-                              isPub
-                                ? 'text-amber-700 bg-amber-50 hover:bg-amber-100 border-amber-200'
-                                : 'text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border-emerald-200'
-                            }`}
-                            title={isPub ? 'Unpublish quiz (hide from students)' : 'Publish quiz (visible to students)'}
-                          >
-                            {isPub ? 'Unpublish' : 'Publish'}
-                          </button>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              ) : (
-                <div className="px-5 py-6 text-center">
-                  <p className="text-sm text-gray-500">No quizzes uploaded for this module.</p>
-                  <button
-                    onClick={() => onQuiz(module)}
-                    className="mt-2 inline-flex items-center text-xs font-medium text-violet-600 hover:text-violet-700"
-                  >
-                    <Upload className="h-3.5 w-3.5 mr-1" /> Upload Quiz
-                  </button>
-                </div>
-              )}
+              <div>
+                <h3 className="text-sm font-semibold text-gray-900">Overall Quiz</h3>
+                <p className="text-xs text-gray-500">
+                  {quizzes.length} quiz{quizzes.length !== 1 ? 'zes' : ''} · {totalQuestions} question{totalQuestions !== 1 ? 's' : ''} in pool
+                </p>
+              </div>
             </div>
-          );
-        })
+          </div>
+          <div className="divide-y divide-gray-50">
+            {quizzes.map((quiz) => {
+              const isPub = quiz.published !== false;
+              return (
+                <div key={quiz.quizId}>
+                  <div className="px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 hover:bg-gray-50/50 transition-colors">
+                  <div className="flex items-center gap-3 min-w-[200px] flex-1">
+                    <div className="h-8 w-8 rounded-lg bg-violet-50 flex items-center justify-center shrink-0">
+                      <HelpCircle className="h-4 w-4 text-violet-600" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <p className="text-sm font-semibold text-gray-900">{quiz.title}</p>
+                        <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold border ${
+                          isPub
+                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                            : 'bg-amber-50 text-amber-700 border-amber-200'
+                        }`}>
+                          {isPub ? (
+                            <><Globe className="h-3 w-3" /> Published</>
+                          ) : (
+                            <><EyeOff className="h-3 w-3" /> Draft (Hidden)</>
+                          )}
+                        </span>
+                      </div>
+                      {quiz.description && (
+                        <p className="text-xs text-gray-500 mt-0.5 truncate">{quiz.description}</p>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <Badge variant="indigo">{quiz.questions?.length || 0} questions</Badge>
+                    <Badge variant="gray">{quiz.marksPerQuestion || 1} mark/q</Badge>
+                    <Badge variant="purple" title="Level Quiz Pass % — the authoritative pass threshold for progression">
+                      {selectedLevel?.quizPassPercent ?? quiz.passingPercentage ?? 50}% pass
+                    </Badge>
+                    {quiz.questionsPerAttempt ? (
+                      <Badge variant="purple">{quiz.questionsPerAttempt} per attempt</Badge>
+                    ) : (
+                      <Badge variant="gray">All per attempt</Badge>
+                    )}
+                    {quiz.durationMinutes > 0 && (
+                      <Badge variant="yellow">{quiz.durationMinutes} min</Badge>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setEditingQuiz(quiz)}
+                      className="ml-2 p-1.5 rounded-lg text-gray-400 hover:text-indigo-600 hover:bg-indigo-50"
+                      title="Edit quiz settings (title, QPA, marks, pass %, duration, publish status)"
+                    >
+                      <Settings2 className="h-4 w-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => togglePublishQuiz(quiz)}
+                      className={`ml-2 px-2.5 py-1 text-xs font-semibold rounded-lg border transition-colors ${
+                        isPub
+                          ? 'text-amber-700 bg-amber-50 hover:bg-amber-100 border-amber-200'
+                          : 'text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border-emerald-200'
+                      }`}
+                      title={isPub ? 'Unpublish quiz (hide from students)' : 'Publish quiz (visible to students)'}
+                    >
+                      {isPub ? 'Unpublish' : 'Publish'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDeletingQuiz(quiz)}
+                      className="p-1.5 rounded-lg text-gray-400 hover:text-red-500 hover:bg-red-50"
+                      title="Delete overall quiz"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  </div>
+                  </div>
+                  <QuizQuestionsManager levelId={levelId} quiz={quiz} onChanged={invalidateAll} />
+                </div>
+              );
+            })}
+          </div>
+        </div>
       )}
 
       {/* Info Banner */}
       <div className="bg-violet-50 border border-violet-100 rounded-xl p-4">
         <p className="text-sm text-violet-800">
-          <strong>Note:</strong> Quiz questions, timing, marks, and passing criteria are saved directly in the quiz and synchronized with the Student Portal.
+          <strong>Note:</strong> The Overall Quiz is the single quiz for this level. Quiz questions, timing,
+          marks, and passing criteria are saved directly in the quiz and synchronized with the Student Portal.
+          Students can take it only after completing every module in the level, and passing it unlocks Slot
+          Booking for the level&rsquo;s assessment.
         </p>
       </div>
+
+      {editingQuiz && (
+        <QuizSettingsModal
+          levelId={levelId}
+          quiz={editingQuiz}
+          levelPassPercent={selectedLevel?.quizPassPercent}
+          onClose={() => setEditingQuiz(null)}
+          onChanged={() => {
+            queryClient.invalidateQueries({ queryKey: ['instructor-level-quiz', courseId, levelId] });
+            invalidateAll();
+          }}
+        />
+      )}
+
+      <ConfirmDialog
+        isOpen={!!deletingQuiz}
+        onClose={() => setDeletingQuiz(null)}
+        onConfirm={handleDeleteQuiz}
+        title="Delete Overall Quiz"
+        message={
+          <p>
+            Are you sure you want to delete &ldquo;<span className="font-semibold">{deletingQuiz?.title}</span>&rdquo;
+            and all its questions? This cannot be undone.
+          </p>
+        }
+        confirmLabel="Delete"
+        variant="danger"
+      />
     </div>
   );
 }

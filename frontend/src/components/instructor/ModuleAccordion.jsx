@@ -1,4 +1,4 @@
-﻿import { Video, FileText, File, HelpCircle, Edit2, Trash2 } from 'lucide-react';
+﻿import { Video, FileText, File, Edit2, Trash2 } from 'lucide-react';
 import Accordion from '../ui/Accordion';
 import LessonSection from './LessonSection';
 
@@ -7,7 +7,6 @@ import LessonSection from './LessonSection';
  * @param {object} module - { moduleId, title, lessons }
  * @param {number} index - Zero-based position in the list
  * @param {function} onAddLesson - (type: 'VIDEO'|'PDF'|'TEXT') => void
- * @param {function} onQuiz - () => void
  * @param {function} onEditModule - () => void
  * @param {function} onDeleteModule - () => void
  * @param {function} onPreviewLesson - (lesson) => void
@@ -18,7 +17,6 @@ export default function ModuleAccordion({
   module,
   index,
   onAddLesson,
-  onQuiz,
   onEditModule,
   onDeleteModule,
   onPreviewLesson,
@@ -52,12 +50,6 @@ export default function ModuleAccordion({
             className="inline-flex items-center px-2.5 py-1.5 text-xs bg-white border border-gray-200 rounded-md hover:bg-green-50 text-green-600 font-medium"
           >
             <FileText className="h-3 w-3 mr-1" /> Note
-          </button>
-          <button
-            onClick={onQuiz}
-            className="inline-flex items-center px-2.5 py-1.5 text-xs bg-white border border-gray-200 rounded-md hover:bg-indigo-50 text-indigo-600 font-medium"
-          >
-            <HelpCircle className="h-3 w-3 mr-1" /> Quiz
           </button>
           <div className="w-px h-6 bg-gray-200 mx-1" />
           <button onClick={onEditModule} className="p-1.5 rounded-md text-gray-400 hover:text-gray-700 hover:bg-gray-100" title="Edit Module">

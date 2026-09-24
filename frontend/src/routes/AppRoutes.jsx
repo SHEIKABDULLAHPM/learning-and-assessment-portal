@@ -24,7 +24,7 @@ const InstructorCourseDetailPage = lazy(() => import('../pages/Instructor/Instru
 const InstructorLevelDetailPage = lazy(() => import('../pages/Instructor/InstructorLevelDetailPage'));
 const CourseManagerPage = lazy(() => import('../pages/Instructor/CourseManagerPage'));
 const EditCoursePage = lazy(() => import('../pages/Instructor/EditCoursePage'));
-const StudentQuizPage = lazy(() => import('../pages/Student/StudentQuizPage'));
+
 const PracticePage = lazy(() => import('../pages/Student/PracticePage'));
 const PracticeStartPage = lazy(() => import('../pages/Student/PracticeStartPage'));
 const PracticeProblemsPage = lazy(() => import('../pages/Instructor/PracticeProblemsPage'));
@@ -152,8 +152,6 @@ export default function AppRoutes() {
             <Route path="practice" element={<PracticeStartPage />} />
           </Route>
           {/* Full-screen pages — NO sidebar (intentionally immersive) */}
-          <Route path="/student/courses/:courseId/modules/:moduleId/quiz" element={<StudentQuizPage />} />
-          <Route path="/student/my-courses/:courseId/modules/:moduleId/quiz" element={<StudentQuizPage />} />
           <Route path="/student/assessment/:assessmentId/exam" element={<SecureAssessmentPage />} />
           <Route path="/student/practice/java" element={<PracticePage />} />
           <Route path="/student/practice/java/:problemId" element={<PracticePage />} />

@@ -2,14 +2,17 @@ package com.miniprojects.learnandassessportal.service;
 
 import com.miniprojects.learnandassessportal.dto.QuizResultResponse;
 import com.miniprojects.learnandassessportal.dto.QuizSubmissionRequest;
+import com.miniprojects.learnandassessportal.model.CourseLevel;
 import com.miniprojects.learnandassessportal.model.Module;
 import com.miniprojects.learnandassessportal.model.Question;
 import com.miniprojects.learnandassessportal.model.Quiz;
 import com.miniprojects.learnandassessportal.model.QuizAttempt;
 import com.miniprojects.learnandassessportal.model.QuizAttemptQuestion;
 import com.miniprojects.learnandassessportal.model.User;
+import com.miniprojects.learnandassessportal.repository.CourseLevelRepository;
 import com.miniprojects.learnandassessportal.repository.ModuleRepository;
 import com.miniprojects.learnandassessportal.repository.QuizAttemptQuestionRepository;
+import com.miniprojects.learnandassessportal.repository.QuestionRepository;
 import com.miniprojects.learnandassessportal.repository.QuizAttemptRepository;
 import com.miniprojects.learnandassessportal.repository.QuizRepository;
 import com.miniprojects.learnandassessportal.repository.UserRepository;
@@ -31,7 +34,9 @@ public class QuizService {
     private static final Random RANDOM = new Random();
 
     private final QuizRepository quizRepository;
+    private final QuestionRepository questionRepository;
     private final ModuleRepository moduleRepository;
+    private final CourseLevelRepository courseLevelRepository;
     private final QuizAttemptRepository quizAttemptRepository;
     private final QuizAttemptQuestionRepository quizAttemptQuestionRepository;
     private final UserRepository userRepository;
@@ -498,6 +503,286 @@ private Integer normalizeQuestionsPerAttempt(Integer requested, List<Question> q
         quizAttemptQuestionRepository.deleteByAttempt_Quiz_QuizId(quizId);
         quizAttemptRepository.deleteByQuiz_QuizId(quizId);
         quizRepository.delete(quiz);
+    }
+
+    // ─── Level Quiz (Overall Quiz per course level) ────────────────────────
+
+    /**
+     * Saves an OVERALL QUIZ owned by a course level. The quiz carries NO module
+     * (module = null); only the level association drives the student flow. When a
+     * level quiz is saved with questions, each question's quiz back-reference is
+     * linked here so the directional relationship stays consistent.
+     */
+    @Transactional
+    @PreAuthorize("hasAuthority('MODULE_EDIT')")
+    public Quiz saveLevelQuiz(Long levelId, Quiz quiz, String instructorEmail) {
+        authorizationPolicyService.assertLevelOwner(levelId, instructorEmail);
+        CourseLevel level = courseLevelRepository.findById(levelId)
+            .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
+                "Level not found with id: " + levelId));
+
+        quiz.setLevel(level);
+        quiz.setModule(null);
+
+        if (quiz.getQuestions() != null) {
+            for (Question q : quiz.getQuestions()) {
+                q.setQuiz(quiz);
+            }
+        }
+
+        // Normalize every instructor save path, including the JSON create path.
+        quiz.setQuestionsPerAttempt(normalizeQuestionsPerAttempt(
+                quiz.getQuestionsPerAttempt(), quiz.getQuestions()));
+
+        return quizRepository.save(quiz);
+    }
+
+    /** Lists the level's quizzes (with their question pool for instructor/admin). */
+    public List<Quiz> getQuizzesByLevel(Long levelId, String instructorEmail) {
+        authorizationPolicyService.assertLevelOwner(levelId, instructorEmail);
+        return quizRepository.findByLevel_LevelId(levelId);
+    }
+
+    /**
+     * Updates an existing level quiz's title / description / QPA / Duration /
+     * Published / Marks / Passing %. Mirrors updateQuizSettings but validates the
+     * quiz belongs to the given LEVEL (measured by level_id).
+     */
+    @Transactional
+    @PreAuthorize("hasAuthority('MODULE_EDIT')")
+    public Quiz updateLevelQuizSettings(Long levelId, Long quizId, String title, String description,
+                                        Integer questionsPerAttempt, Integer durationMinutes,
+                                        Boolean published, Integer marksPerQuestion, Double passingPercentage,
+                                        String instructorEmail) {
+        authorizationPolicyService.assertQuizOwner(quizId, instructorEmail);
+        Quiz quiz = findQuiz(quizId);
+
+        if (quiz.getLevel() == null || !levelId.equals(quiz.getLevel().getLevelId())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                "Quiz " + quizId + " does not belong to level " + levelId);
+        }
+
+        if (title != null && !title.isBlank()) {
+            quiz.setTitle(title.trim());
+        }
+        if (description != null) {
+            quiz.setDescription(description.trim());
+        }
+        if (questionsPerAttempt != null) {
+            quiz.setQuestionsPerAttempt(normalizeQuestionsPerAttempt(
+                    questionsPerAttempt, quiz.getQuestions()));
+        }
+        if (durationMinutes != null) {
+            if (durationMinutes <= 0) {
+                quiz.setDurationMinutes(null);
+            } else {
+                quiz.setDurationMinutes(durationMinutes);
+            }
+        }
+        if (published != null) {
+            quiz.setPublished(published);
+        }
+        if (marksPerQuestion != null && marksPerQuestion > 0) {
+            quiz.setMarksPerQuestion(marksPerQuestion);
+        }
+        if (passingPercentage != null && passingPercentage >= 0 && passingPercentage <= 100) {
+            quiz.setPassingPercentage(passingPercentage);
+
+            // The level's quizPassPercent is the authoritative pass threshold
+            // for progression (evaluateLevelQuiz, submitLevelQuizAttempt, and the
+            // student dashboards all read level.quizPassPercent). Write the quiz
+            // setting through to the level so an instructor's pass-% edit for the
+            // overall quiz actually takes effect.
+            CourseLevel level = quiz.getLevel();
+            if (level != null) {
+                level.setQuizPassPercent(passingPercentage);
+                courseLevelRepository.save(level);
+            }
+        }
+
+        return quizRepository.save(quiz);
+    }
+
+    @Transactional
+    @PreAuthorize("hasAuthority('MODULE_EDIT')")
+    public Quiz toggleLevelQuizPublish(Long levelId, Long quizId, boolean published, String instructorEmail) {
+        authorizationPolicyService.assertQuizOwner(quizId, instructorEmail);
+        Quiz quiz = findQuiz(quizId);
+
+        if (quiz.getLevel() == null || !levelId.equals(quiz.getLevel().getLevelId())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                "Quiz " + quizId + " does not belong to level " + levelId);
+        }
+
+        quiz.setPublished(published);
+        return quizRepository.save(quiz);
+    }
+
+    @Transactional
+    @PreAuthorize("hasAuthority('MODULE_EDIT')")
+    public void deleteLevelQuiz(Long levelId, Long quizId, String instructorEmail) {
+        authorizationPolicyService.assertQuizOwner(quizId, instructorEmail);
+        Quiz quiz = quizRepository.findById(quizId)
+            .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
+                "Quiz not found with id: " + quizId));
+
+        if (quiz.getLevel() == null || !levelId.equals(quiz.getLevel().getLevelId())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                "Quiz " + quizId + " does not belong to level " + levelId);
+        }
+
+        // Frozen per-attempt question rows reference quiz_attempts and must be
+        // removed before the attempts (and finally the quiz) can be deleted.
+        quizAttemptQuestionRepository.deleteByAttempt_Quiz_QuizId(quizId);
+        quizAttemptRepository.deleteByQuiz_QuizId(quizId);
+        quizRepository.delete(quiz);
+    }
+
+    // ─── Level Quiz Question CRUD ────────────────────────────────────────
+    // Individual question management (add / edit / delete one question at a
+    // time) for the level's OVERALL QUIZ. Mirrors the CSV upload's validation
+    // and answers the missing "Management UI" half of the quiz flow.
+
+    /**
+     * Adds a single question to a level quiz. Question flags mirror the CSV
+     * upload contract: non-empty stem, 4 non-empty options, and a normalized
+     * correct option (A-D, 1-4, "Option N", or exact option text allowed).
+     */
+    @Transactional
+    @PreAuthorize("hasAuthority('MODULE_EDIT')")
+    public Question addLevelQuizQuestion(Long levelId, Long quizId, Question request, String instructorEmail) {
+        authorizationPolicyService.assertQuizOwner(quizId, instructorEmail);
+        Quiz quiz = requireLevelQuiz(levelId, quizId);
+
+        Question question = new Question();
+        question.setQuiz(quiz);
+        applyQuestionPayload(question, request);
+
+        return questionRepository.save(question);
+    }
+
+    /**
+     * Updates a single question of a level quiz. Non-null fields are applied
+     * selectively so a partial payload can never blank a required field.
+     */
+    @Transactional
+    @PreAuthorize("hasAuthority('MODULE_EDIT')")
+    public Question updateLevelQuizQuestion(Long levelId, Long quizId, Long questionId,
+                                            Question request, String instructorEmail) {
+        authorizationPolicyService.assertQuizOwner(quizId, instructorEmail);
+        Quiz quiz = requireLevelQuiz(levelId, quizId);
+
+        Question question = questionRepository.findById(questionId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
+                        "Question not found with id: " + questionId));
+
+        if (question.getQuiz() == null || !quizId.equals(question.getQuiz().getQuizId())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Question " + questionId + " does not belong to quiz " + quizId);
+        }
+
+        applyQuestionPayload(question, request);
+        return questionRepository.save(question);
+    }
+
+    /** Deletes a single question from a level quiz (frozen attempt rows are unrelated). */
+    @Transactional
+    @PreAuthorize("hasAuthority('MODULE_EDIT')")
+    public void deleteLevelQuizQuestion(Long levelId, Long quizId, Long questionId,
+                                        String instructorEmail) {
+        authorizationPolicyService.assertQuizOwner(quizId, instructorEmail);
+        Quiz quiz = requireLevelQuiz(levelId, quizId);
+
+        Question question = questionRepository.findById(questionId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
+                        "Question not found with id: " + questionId));
+
+        if (question.getQuiz() == null || !quizId.equals(question.getQuiz().getQuizId())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Question " + questionId + " does not belong to quiz " + quizId);
+        }
+
+        questionRepository.delete(question);
+    }
+
+    /** Loads the quiz and verifies it belongs to the given level. */
+    private Quiz requireLevelQuiz(Long levelId, Long quizId) {
+        Quiz quiz = findQuiz(quizId);
+        if (quiz.getLevel() == null || !levelId.equals(quiz.getLevel().getLevelId())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Quiz " + quizId + " does not belong to level " + levelId);
+        }
+        return quiz;
+    }
+
+    /**
+     * Copies validated question fields from a request onto a managed question.
+     * Validation mirrors QuizUploadService.parseCSV: stem required, all four
+     * options required, correct answer required and normalized to a letter.
+     */
+    private void applyQuestionPayload(Question target, Question request) {
+        String text = request.getQuestionText();
+        if (text == null || text.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Question text is required.");
+        }
+        target.setQuestionText(text.trim());
+
+        String code = request.getCode();
+        target.setCode(code == null || code.isBlank() ? null : code.trim());
+
+        String optionA = request.getOptionA();
+        String optionB = request.getOptionB();
+        String optionC = request.getOptionC();
+        String optionD = request.getOptionD();
+        if (isBlank(optionA) || isBlank(optionB) || isBlank(optionC) || isBlank(optionD)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "All four options are required.");
+        }
+        target.setOptionA(optionA.trim());
+        target.setOptionB(optionB.trim());
+        target.setOptionC(optionC.trim());
+        target.setOptionD(optionD.trim());
+
+        String correct = normalizeCorrectOption(request.getCorrectOption(), target);
+        if (correct == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Correct answer is required. Use option letter A-D (or the option text).");
+        }
+        target.setCorrectOption(correct);
+
+        Integer marks = request.getMarks();
+        target.setMarks(marks != null && marks > 0 ? marks : 1);
+    }
+
+    private boolean isBlank(String value) {
+        return value == null || value.isBlank();
+    }
+
+    /**
+     * Normalizes the correct-answer field to a single option letter (A-D), the
+     * format QuestionService stores and the exam resolves. Accepts the same
+     * forms the upload parser does: "A"-"D", "1"-"4", "Option N", or the exact
+     * option text from the (already normalized) target options.
+     */
+    private String normalizeCorrectOption(String answer, Question target) {
+        if (answer == null || answer.isBlank()) {
+            return null;
+        }
+        String compact = answer.trim().toUpperCase().replaceAll("\\s+", " ");
+        if (compact.matches("^[A-D]$")) {
+            return compact;
+        }
+        if (compact.matches("^(?:OPTION\\s+)?[A-D]$")) {
+            return String.valueOf(compact.charAt(compact.length() - 1));
+        }
+        if (compact.matches("^[1-4]$")) {
+            return String.valueOf((char) ('A' + Integer.parseInt(compact) - 1));
+        }
+        if (answer.trim().equalsIgnoreCase(target.getOptionA())) return "A";
+        if (answer.trim().equalsIgnoreCase(target.getOptionB())) return "B";
+        if (answer.trim().equalsIgnoreCase(target.getOptionC())) return "C";
+        if (answer.trim().equalsIgnoreCase(target.getOptionD())) return "D";
+        return null;
     }
 
     private int resolveDrawCount(Quiz quiz, int poolSize) {

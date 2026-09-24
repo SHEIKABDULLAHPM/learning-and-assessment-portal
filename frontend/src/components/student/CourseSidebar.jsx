@@ -1,8 +1,7 @@
-import { useMemo } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import {
-  BookOpen, X, ChevronUp, ChevronDown, Lock, Video, FileText, File,
-  PlayCircle, CheckCircle2, Circle, ClipboardCheck, HelpCircle, ArrowLeft,
+  BookOpen, X, Lock, Video, FileText, File,
+  PlayCircle, CheckCircle2, Circle, ClipboardCheck, HelpCircle,
   Presentation, ChevronRight, Calendar
 } from 'lucide-react';
 import { cn } from '../../lib/utils';
@@ -15,7 +14,8 @@ import { cn } from '../../lib/utils';
  * - Categorized sub-sections: VIDEOS (purple), SLIDES (amber with > symbol), and NOTES & RESOURCES (green).
  * - Active item indicator with purple/amber left border accent and background fill.
  * - Right-aligned status indicators (Green Checkmark for completed, Grey Circle for incomplete).
- * - Styled Quiz Cards: Passed (green badge), Ready (purple interactive action), Locked (dashed border).
+ * - Level Progression footer: one Level Quiz card (when the level has a quiz) plus the
+ *   assessment booking gate, unlocked once all level lessons are completed and the quiz passed.
  * - Locked Module state with lock icon and disabled accordion behavior.
  */
 export default function CourseSidebar({
@@ -29,12 +29,8 @@ export default function CourseSidebar({
   completedLessons = new Set(),
   toggleLessonComplete,
   isModuleUnlocked,
-  areAllLessonsComplete,
-  getBestScore,
   allLessonsCount,
-  onTakeQuiz,
   courseLevelsData,
-  moduleQuizzes = {},
   backPath = '/student/courses',
   backLabel = 'All Courses',
 }) {
@@ -50,32 +46,10 @@ export default function CourseSidebar({
   const totalLessons = allLessonsCount || modules.reduce((acc, m) => acc + (m.lessons?.length || 0), 0);
   const progressPct = totalLessons > 0 ? Math.round((completedCount / totalLessons) * 100) : 0;
 
-  // Strict check: ALL modules must have completed lessons AND passed quizzes (if published quiz exists)
-  const allModulesAndQuizzesCompleted = useMemo(() => {
-    if (!modules || modules.length === 0) return false;
-    return modules.every((m) => {
-      const mLessons = m.lessons || [];
-      const mLessonsDone = typeof areAllLessonsComplete === 'function'
-        ? areAllLessonsComplete(m)
-        : (mLessons.length === 0 || mLessons.every((l) => completedLessons?.has ? completedLessons.has(l.lessonId) : l.completed));
-      
-      const mId = m.moduleId || m.levelId;
-      const modQuizzes = moduleQuizzes?.[mId] || [];
-      const publishedQuiz = modQuizzes.find((q) => q.published !== false);
-
-      // If no published quiz exists for this module, lesson completion alone satisfies this module
-      if (!publishedQuiz) {
-        return mLessonsDone;
-      }
-
-      const mScore = typeof getBestScore === 'function' ? getBestScore(mId) : (m.lastScore ?? null);
-      const passPercent = publishedQuiz.passingPercentage || 50;
-      const mQuizPassed = m.quizStatus === 'PASSED' || (mScore !== null && mScore >= passPercent);
-
-      return mLessonsDone && mQuizPassed;
-    });
-  }, [modules, completedLessons, areAllLessonsComplete, getBestScore, moduleQuizzes]);
-
+  // Unified per-level model: learning = lessons of the level's linked module(s),
+  // one overall Level Quiz, then the assessment. The Level Quiz card and the
+  // Assessment section at the bottom are driven by the FIRST level (the active
+  // learning level); the module accordion surface plays all of that level's lessons.
   const targetLevelId =
     courseLevelsData?.levels?.[0]?.levelId ||
     modules[0]?.level?.levelId ||
@@ -84,9 +58,24 @@ export default function CourseSidebar({
     modules[modules.length - 1]?.moduleId ||
     course?.courseId;
 
+  const targetLevel = courseLevelsData?.levels?.find((l) => l.levelId === targetLevelId) || null;
+
+  const learningDone = targetLevel?.learningStatus === 'COMPLETED';
+  const hasLevelQuiz = Boolean(targetLevel?.hasQuiz);
+  const levelQuizStatus = targetLevel?.quizStatus;
+  const quizPassed = levelQuizStatus === 'PASSED';
+  const quizFailed = levelQuizStatus === 'FAILED';
+  const quizInProgress = levelQuizStatus === 'IN_PROGRESS';
+  const quizReady = hasLevelQuiz && (levelQuizStatus === 'AVAILABLE' || quizInProgress || quizFailed);
+  const assessmentEligible = learningDone && (!hasLevelQuiz || quizPassed);
+
   const assessPath = backPath?.includes('my-courses')
     ? `/student/my-courses/${course?.courseId}/levels/${targetLevelId}/assessment`
     : `/student/courses/${course?.courseId}/levels/${targetLevelId}/assessment`;
+
+  const quizPath = backPath?.includes('my-courses')
+    ? `/student/my-courses/${course?.courseId}/levels/${targetLevelId}/quiz`
+    : `/student/courses/${course?.courseId}/levels/${targetLevelId}/quiz`;
 
   const isAssessmentBooked =
     courseLevelsData?.levels?.some((l) => l.assessmentStatus === 'BOOKED') ||
@@ -152,19 +141,6 @@ export default function CourseSidebar({
           const slideLessons = lessons.filter(l => l.contentType === 'SLIDE' || l.contentType === 'SLIDES' || l.contentType === 'PRESENTATION');
           const notesLessons = lessons.filter(l => l.contentType === 'PDF' || l.contentType === 'TEXT' || l.contentType === 'IMAGE' || (!l.contentType && l.contentType !== 'SLIDE' && l.contentType !== 'VIDEO'));
 
-          
-          const modQuizzes = moduleQuizzes?.[moduleId] || [];
-          const publishedQuiz = modQuizzes.find((q) => q.published !== false);
-          const hasPublishedQuiz = Boolean(publishedQuiz);
-          const passPercent = publishedQuiz?.passingPercentage || 50;
-
-          const allDone = typeof areAllLessonsComplete === 'function'
-            ? areAllLessonsComplete(module)
-            : (lessons.length > 0 && lessons.every(l => completedLessons?.has ? completedLessons.has(l.lessonId) : l.completed));
-            
-          const score = typeof getBestScore === 'function' ? getBestScore(moduleId) : (module.lastScore ?? null);
-          const isQuizPassed = hasPublishedQuiz && (module.quizStatus === 'PASSED' || (score !== null && score >= passPercent));
-
           return (
             <div key={moduleId} className="bg-white">
               {/* Module Header Button */}
@@ -183,7 +159,7 @@ export default function CourseSidebar({
                     <span
                       className={cn(
                         'text-[11px] font-extrabold uppercase tracking-wider block mb-0.5',
-                        !isUnlocked ? 'text-gray-400' : isQuizPassed ? 'text-emerald-600' : 'text-indigo-600'
+                        !isUnlocked ? 'text-gray-400' : 'text-indigo-600'
                       )}
                     >
                       MODULE {module.moduleOrder || module.levelNumber || (idx + 1)}
@@ -420,80 +396,6 @@ export default function CourseSidebar({
                       </div>
                     </div>
                   )}
-
-                  {/* QUIZ CARD SECTION */}
-                  <div className="p-3 space-y-3">
-                    {hasPublishedQuiz ? (
-                      isQuizPassed ? (
-                        <div className="bg-emerald-50/80 border border-emerald-200 rounded-xl p-3 flex items-center justify-between shadow-xs">
-                          <div className="flex items-center gap-2.5">
-                            <div className="h-7 w-7 rounded-lg bg-emerald-100 flex items-center justify-center text-emerald-700 shrink-0">
-                              <ClipboardCheck className="h-4 w-4" />
-                            </div>
-                            <div>
-                              <span className="text-xs font-bold text-emerald-900 block">Quiz Passed</span>
-                              <span className="text-[10px] text-emerald-600">Pass requirement: {passPercent}%</span>
-                            </div>
-                          </div>
-                          <span className="text-xs font-extrabold text-emerald-700 bg-emerald-100 px-2.5 py-1 rounded-md">
-                            {score !== null ? `${score}%` : 'Passed'}
-                          </span>
-                        </div>
-                      ) : allDone ? (
-                        <div
-                          onClick={() => {
-                            if (onTakeQuiz) {
-                              onTakeQuiz(module);
-                            } else if (course?.courseId && moduleId) {
-                              const quizPath = backPath?.includes('my-courses')
-                                ? `/student/my-courses/${course.courseId}/modules/${moduleId}/quiz`
-                                : `/student/courses/${course.courseId}/modules/${moduleId}/quiz`;
-                              navigate(quizPath);
-                            }
-                          }}
-                          className="bg-indigo-50/60 border border-indigo-200 hover:border-indigo-300 hover:bg-indigo-50/90 transition-all rounded-xl p-3 flex items-center justify-between cursor-pointer group shadow-xs"
-                        >
-                          <div className="flex items-center gap-2.5 min-w-0">
-                            <div className="h-7 w-7 rounded-lg bg-indigo-100 flex items-center justify-center text-indigo-600 shrink-0 group-hover:scale-105 transition-transform">
-                              <HelpCircle className="h-4 w-4" />
-                            </div>
-                            <div className="min-w-0">
-                              <span className="text-xs font-bold text-indigo-900 truncate block">
-                                {publishedQuiz.title || 'Take Quiz'}
-                              </span>
-                              <span className="text-[10px] text-indigo-600 block">
-                                {(publishedQuiz.questionsPerAttempt && publishedQuiz.questionsPerAttempt > 0 ? publishedQuiz.questionsPerAttempt : (publishedQuiz.questions?.length || 0))} questions · {publishedQuiz.durationMinutes ? `${publishedQuiz.durationMinutes}m` : 'No limit'} · {passPercent}% to pass
-                              </span>
-                            </div>
-                          </div>
-                          <span className="text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 px-2.5 py-1 rounded-lg transition-colors shrink-0">
-                            Start Quiz →
-                          </span>
-                        </div>
-                      ) : (
-                        <div className="border border-dashed border-gray-200 bg-gray-50/50 rounded-xl p-3 flex items-center justify-between text-gray-400">
-                          <div className="flex items-center gap-2.5">
-                            <Lock className="h-4 w-4 text-gray-400 shrink-0" />
-                            <div>
-                              <span className="text-xs font-semibold text-gray-500 block">Take Quiz</span>
-                              <span className="text-[10px] text-gray-400">{passPercent}% required to pass</span>
-                            </div>
-                          </div>
-                          <span className="text-[11px] text-gray-400 font-medium">
-                            Complete all lessons first
-                          </span>
-                        </div>
-                      )
-                    ) : (
-                      <div className="px-3 py-2.5 rounded-xl border border-dashed border-gray-200 bg-gray-50/40 flex items-center justify-between text-gray-400">
-                        <div className="flex items-center gap-2">
-                          <CheckCircle2 className="h-3.5 w-3.5 text-gray-400" />
-                          <span className="text-xs font-medium text-gray-500">No Quiz Required</span>
-                        </div>
-                        <span className="text-[10px] text-gray-400">Lessons only</span>
-                      </div>
-                    )}
-                  </div>
                 </div>
               )}
             </div>
@@ -501,31 +403,84 @@ export default function CourseSidebar({
         })}
       </div>
 
-      {/* Dedicated Assessment Section at bottom of sidebar — ONLY enabled after completing ALL modules and quizzes, otherwise hidden */}
-      {allModulesAndQuizzesCompleted && (
-        <div className="p-4 border-t border-indigo-100 bg-gradient-to-b from-indigo-50/80 via-white to-white shrink-0 shadow-lg animate-fadeIn">
-          <div className="flex items-center gap-2 mb-1.5">
-            <div className="h-6 w-6 rounded-lg bg-emerald-100 text-emerald-600 flex items-center justify-center shrink-0">
-              <CheckCircle2 className="h-4 w-4" />
+      {/* Level Progression Actions at bottom of sidebar: one overall Level Quiz
+          (when the level has one), then the assessment once all level lessons are
+          done and the quiz (if any) is passed. */}
+      <div className="shrink-0 border-t border-gray-100 bg-gray-50/40 p-3 space-y-3">
+        {hasLevelQuiz && (
+          quizPassed ? (
+            <div className="bg-emerald-50/80 border border-emerald-200 rounded-xl p-3 flex items-center justify-between shadow-xs">
+              <div className="flex items-center gap-2.5">
+                <div className="h-7 w-7 rounded-lg bg-emerald-100 flex items-center justify-center text-emerald-700 shrink-0">
+                  <ClipboardCheck className="h-4 w-4" />
+                </div>
+                <div>
+                  <span className="text-xs font-bold text-emerald-900 block">Level Quiz Passed</span>
+                  <span className="text-[10px] text-emerald-600">Assessment unlocked</span>
+                </div>
+              </div>
             </div>
-            <span className="text-xs font-bold text-emerald-900 tracking-tight">
-              All Modules & Quizzes Completed!
-            </span>
+          ) : quizReady ? (
+            <div
+              onClick={() => navigate(quizPath)}
+              className="bg-indigo-50/60 border border-indigo-200 hover:border-indigo-300 hover:bg-indigo-50/90 transition-all rounded-xl p-3 flex items-center justify-between cursor-pointer group shadow-xs"
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="h-7 w-7 rounded-lg bg-indigo-100 flex items-center justify-center text-indigo-600 shrink-0 group-hover:scale-105 transition-transform">
+                  <HelpCircle className="h-4 w-4" />
+                </div>
+                <div className="min-w-0">
+                  <span className="text-xs font-bold text-indigo-900 truncate block">Level Quiz</span>
+                  <span className="text-[10px] text-indigo-600 block">
+                    {quizFailed ? 'Retake the quiz to qualify' : quizInProgress ? 'Continue your quiz' : 'Take the quiz to unlock the assessment'}
+                  </span>
+                </div>
+              </div>
+              <span className="text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 px-2.5 py-1 rounded-lg transition-colors shrink-0">
+                {quizFailed ? 'Retake Quiz →' : 'Start Quiz →'}
+              </span>
+            </div>
+          ) : (
+            <div className="border border-dashed border-gray-200 bg-white/60 rounded-xl p-3 flex items-center justify-between text-gray-400">
+              <div className="flex items-center gap-2.5">
+                <Lock className="h-4 w-4 text-gray-400 shrink-0" />
+                <div>
+                  <span className="text-xs font-semibold text-gray-500 block">Level Quiz Locked</span>
+                  <span className="text-[10px] text-gray-400">Pass requirement to unlock the assessment</span>
+                </div>
+              </div>
+              <span className="text-[11px] text-gray-400 font-medium">
+                Complete all lessons first
+              </span>
+            </div>
+          )
+        )}
+
+        {assessmentEligible && (
+          <div className="p-3 rounded-xl border border-indigo-100 bg-gradient-to-b from-indigo-50/80 via-white to-white shadow-sm animate-fadeIn">
+            <div className="flex items-center gap-2 mb-1.5">
+              <div className="h-6 w-6 rounded-lg bg-emerald-100 text-emerald-600 flex items-center justify-center shrink-0">
+                <CheckCircle2 className="h-4 w-4" />
+              </div>
+              <span className="text-xs font-bold text-emerald-900 tracking-tight">
+                {hasLevelQuiz ? 'Quiz Passed — Ready for Assessment' : 'Learning Complete — Ready for Assessment'}
+              </span>
+            </div>
+            <p className="text-[11px] text-gray-500 mb-3 leading-relaxed">
+              You are now eligible to book your assessment slot.
+            </p>
+            <button
+              type="button"
+              onClick={() => navigate(assessPath)}
+              className="w-full bg-indigo-600 hover:bg-indigo-700 active:bg-indigo-800 text-white font-bold text-xs py-2.5 px-3 rounded-xl flex items-center justify-center gap-2 shadow-md hover:shadow-indigo-500/25 transition-all cursor-pointer group"
+            >
+              <Calendar className="h-4 w-4" />
+              <span>{isAssessmentBooked ? 'View Booked Slot' : 'Book Assessment Slot'}</span>
+              <ChevronRight className="h-4 w-4 group-hover:translate-x-1 transition-transform" />
+            </button>
           </div>
-          <p className="text-[11px] text-gray-500 mb-3 leading-relaxed">
-            You are now eligible to book your assessment slot.
-          </p>
-          <button
-            type="button"
-            onClick={() => navigate(assessPath)}
-            className="w-full bg-indigo-600 hover:bg-indigo-700 active:bg-indigo-800 text-white font-bold text-xs py-2.5 px-3 rounded-xl flex items-center justify-center gap-2 shadow-md hover:shadow-indigo-500/25 transition-all cursor-pointer group"
-          >
-            <Calendar className="h-4 w-4" />
-            <span>{isAssessmentBooked ? 'View Booked Slot' : 'Book Assessment Slot'}</span>
-            <ChevronRight className="h-4 w-4 group-hover:translate-x-1 transition-transform" />
-          </button>
-        </div>
-      )}
+        )}
+      </div>
 
       </div>
     </aside>

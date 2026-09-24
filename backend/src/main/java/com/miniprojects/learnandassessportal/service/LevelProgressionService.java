@@ -209,6 +209,89 @@ public class LevelProgressionService {
         return progress != null && progress.getLearningStatus() == LevelProgress.LearningStatus.COMPLETED;
     }
 
+    /**
+     * True when the level (directly via Quiz.level, or via any module linked to
+     * this level) has at least one published quiz. A level with no published quiz
+     * has no quiz gate — passing/attempting a quiz is not required to reach the
+     * assessment.
+     */
+    @Transactional(readOnly = true)
+    public boolean levelHasPublishedQuiz(Long levelId) {
+        boolean direct = quizRepository.findByLevel_LevelId(levelId).stream()
+                .anyMatch(q -> Boolean.TRUE.equals(q.getPublished()));
+        if (direct) return true;
+        return getLevelModules(levelId).stream()
+                .flatMap(mod -> quizRepository.findByModule_ModuleId(mod.getModuleId()).stream())
+                .anyMatch(q -> Boolean.TRUE.equals(q.getPublished()));
+    }
+
+    /**
+     * True when every lesson of every module linked to this level is marked
+     * complete by the student. A level with no modules/lessons is considered
+     * complete (vacuous truth).
+     */
+    @Transactional(readOnly = true)
+    public boolean areAllLevelLessonsCompleted(Integer studentId, Long levelId) {
+        for (Module mod : getLevelModules(levelId)) {
+            if (mod.getLessons() == null || mod.getLessons().isEmpty()) continue;
+            for (Lesson l : mod.getLessons()) {
+                if (!lessonProgressRepository.existsByStudent_UserIdAndLesson_LessonId(studentId, l.getLessonId())) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Reconcile a level's learning phase from the actual lesson-completion state.
+     * Called from {@link LessonProgressService#setCompleted} after every lesson
+     * toggle: when all lessons of the level's linked module(s) are done, learning
+     * becomes COMPLETED and the quiz unlocks (AVAILABLE); when lessons are
+     * unmarked, learning reverts to NOT_STARTED and the unlocked quiz back to
+     * LOCKED — but a PASSED quiz is never downgraded.
+     *
+     * @return the updated progress, or null when the student has no row for the level
+     */
+    @Transactional
+    public LevelProgress reconcileLevelLearningProgress(Integer studentId, Long levelId) {
+        LevelProgress progress = levelProgressRepository.findByLevel_LevelIdAndStudent_UserId(levelId, studentId).orElse(null);
+        if (progress == null) return null;
+        if (progress.getProgressStatus() == LevelProgress.ProgressStatus.BLOCKED) return progress;
+        if (progress.getLevelStatus() == LevelProgress.LevelOverallStatus.LOCKED) return progress;
+        if (progress.getLevelStatus() == LevelProgress.LevelOverallStatus.COMPLETED) return progress;
+        if (progress.getLevelStatus() == LevelProgress.LevelOverallStatus.FAILED) return progress;
+
+        boolean allLessonsDone = areAllLevelLessonsCompleted(studentId, levelId);
+        boolean quizPassed = progress.getQuizStatus() == LevelProgress.QuizStatus.PASSED;
+
+        if (allLessonsDone) {
+            if (progress.getLearningStatus() != LevelProgress.LearningStatus.COMPLETED) {
+                progress.setLearningStatus(LevelProgress.LearningStatus.COMPLETED);
+                progress.setLevelStatus(LevelProgress.LevelOverallStatus.IN_PROGRESS);
+                progress.setOverallStatus(LevelProgress.OverallStatus.IN_PROGRESS);
+                progress.setUpdatedAt(LocalDateTime.now());
+            }
+            // Unlock the quiz when the level actually owns one and it is still gated.
+            if (!quizPassed && progress.getQuizStatus() == LevelProgress.QuizStatus.LOCKED
+                    && levelHasPublishedQuiz(levelId)) {
+                progress.setQuizStatus(LevelProgress.QuizStatus.AVAILABLE);
+                progress.setUpdatedAt(LocalDateTime.now());
+            }
+        } else if (!quizPassed
+                && progress.getLearningStatus() == LevelProgress.LearningStatus.COMPLETED) {
+            // Lessons unmarked before the quiz was passed → reopen learning.
+            progress.setLearningStatus(LevelProgress.LearningStatus.NOT_STARTED);
+            if (progress.getQuizStatus() == LevelProgress.QuizStatus.AVAILABLE
+                    || progress.getQuizStatus() == LevelProgress.QuizStatus.IN_PROGRESS) {
+                progress.setQuizStatus(LevelProgress.QuizStatus.LOCKED);
+            }
+            progress.setUpdatedAt(LocalDateTime.now());
+        }
+
+        return levelProgressRepository.save(progress);
+    }
+
     // ────────────────────────────────────────────────────────────────
     // Quiz Progress
     // ────────────────────────────────────────────────────────────────
@@ -298,7 +381,8 @@ public class LevelProgressionService {
 
     /**
      * Validate assessment eligibility server-side.
-     * Returns true only if learning is completed AND quiz is passed AND assessment status allows booking.
+     * Returns true only if learning is completed AND quiz is passed (or the level
+     * has no published quiz) AND assessment status allows booking.
      */
     @Transactional(readOnly = true)
     public boolean isAssessmentEligible(Integer studentId, Long levelId) {
@@ -306,38 +390,17 @@ public class LevelProgressionService {
         if (progress == null) return false;
         if (progress.getProgressStatus() == LevelProgress.ProgressStatus.BLOCKED) return false;
         if (progress.getLevelStatus() == LevelProgress.LevelOverallStatus.LOCKED) return false;
+        boolean hasQuiz = levelHasPublishedQuiz(levelId);
         boolean levelStatusOk = progress.getLearningStatus() == LevelProgress.LearningStatus.COMPLETED
-                && progress.getQuizStatus() == LevelProgress.QuizStatus.PASSED
+                && (!hasQuiz || progress.getQuizStatus() == LevelProgress.QuizStatus.PASSED)
                 && (progress.getAssessmentStatus() == LevelProgress.AssessmentStatus.ELIGIBLE
                     || progress.getAssessmentStatus() == LevelProgress.AssessmentStatus.BOOKING_REQUIRED);
         if (!levelStatusOk) {
             return false;
         }
-
-        // Verify that all modules and quizzes are completed for this course
-        Integer courseId = progress.getLevel().getCourse().getCourseId();
-        List<Module> courseModules = moduleRepository.findByCourse_CourseIdOrderByModuleOrderAsc(courseId);
-        if (!courseModules.isEmpty()) {
-            for (Module mod : courseModules) {
-                if (mod.getLessons() != null && !mod.getLessons().isEmpty()) {
-                    for (Lesson l : mod.getLessons()) {
-                        if (!lessonProgressRepository.existsByStudent_UserIdAndLesson_LessonId(studentId, l.getLessonId())) {
-                            return false;
-                        }
-                    }
-                }
-                List<Quiz> quizzes = quizRepository.findByModule_ModuleId(mod.getModuleId()).stream()
-                        .filter(q -> Boolean.TRUE.equals(q.getPublished()))
-                        .toList();
-                if (!quizzes.isEmpty()) {
-                    boolean passed = quizAttemptRepository.existsByStudent_UserIdAndQuiz_Module_ModuleIdAndPercentageGreaterThanEqual(studentId, mod.getModuleId(), 50.0);
-                    if (!passed) {
-                        return false;
-                    }
-                }
-            }
+        if (!areAllLevelLessonsCompleted(studentId, levelId)) {
+            return false;
         }
-
         return true;
     }
 
@@ -646,6 +709,7 @@ public class LevelProgressionService {
             levelInfo.put("title", level.getTitle());
             levelInfo.put("description", level.getDescription());
             levelInfo.put("concepts", level.getConcepts());
+            levelInfo.put("hasQuiz", levelHasPublishedQuiz(level.getLevelId()));
 
             if (progress != null) {
                 levelInfo.put("levelStatus", progress.getLevelStatus().name());
@@ -687,6 +751,15 @@ public class LevelProgressionService {
     // ────────────────────────────────────────────────────────────────
     // Private helpers
     // ────────────────────────────────────────────────────────────────
+
+    /**
+     * Modules whose learning content belongs to the given level (Module.level FK).
+     * A level is parented over its linked modules; its lessons are the union of
+     * those modules' lessons under the unified per-level learning model.
+     */
+    private List<Module> getLevelModules(Long levelId) {
+        return moduleRepository.findByLevel_LevelId(levelId);
+    }
 
     /**
      * Get progress record that the student is allowed to modify.

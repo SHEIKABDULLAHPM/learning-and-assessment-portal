@@ -56,7 +56,7 @@ function LevelRow({ lv, cid, idx, expanded, toggle }) {
               Learning: {lv.learningStatus === 'COMPLETED' ? '✓' : lv.learningStatus === 'IN_PROGRESS' ? '●' : '○'}
             </span>
             <span className={cn('text-[11px] font-medium', lv.quizStatus === 'PASSED' ? 'text-emerald-600' : lv.quizStatus === 'FAILED' ? 'text-red-500' : lv.quizStatus === 'AVAILABLE' ? 'text-blue-600' : 'text-gray-400')}>
-              Quiz: {lv.quizStatus === 'PASSED' ? '✓' : lv.quizStatus === 'FAILED' ? '✕' : lv.quizStatus === 'AVAILABLE' ? '→' : '○'}
+              Quiz: {!lv.hasQuiz ? '—' : lv.quizStatus === 'PASSED' ? '✓' : lv.quizStatus === 'FAILED' ? '✕' : lv.quizStatus === 'AVAILABLE' ? '→' : '○'}
             </span>
             <span className={cn('text-[11px] font-medium', lv.assessmentStatus === 'PASSED' ? 'text-emerald-600' : lv.assessmentStatus === 'FAILED' ? 'text-red-500' : (lv.assessmentStatus === 'ELIGIBLE' || lv.assessmentStatus === 'BOOKED') ? 'text-blue-600' : 'text-gray-400')}>
               Assessment: {lv.assessmentStatus === 'PASSED' ? '✓' : lv.assessmentStatus === 'FAILED' ? '✕' : (lv.assessmentStatus === 'ELIGIBLE' || lv.assessmentStatus === 'BOOKED') ? '→' : '○'}
@@ -88,11 +88,22 @@ function LevelRow({ lv, cid, idx, expanded, toggle }) {
               <p className="text-xs font-semibold text-gray-700">Learning</p>
               <p className="text-[10px] text-gray-400 mt-0.5">{lv.learningStatus === 'COMPLETED' ? 'Completed' : lv.learningStatus === 'IN_PROGRESS' ? 'In Progress' : 'Not Started'}</p>
             </Link>
-            <div className={cn('rounded-lg border p-3 text-center', lv.quizStatus === 'PASSED' ? 'border-emerald-200 bg-emerald-50/30' : lv.quizStatus === 'FAILED' ? 'border-red-200 bg-red-50/30' : 'border-gray-100 bg-gray-50/30')}>
-              <HelpCircle className={cn('h-5 w-5 mx-auto mb-1', lv.quizStatus === 'PASSED' ? 'text-emerald-500' : lv.quizStatus === 'FAILED' ? 'text-red-500' : 'text-gray-400')} />
-              <p className="text-xs font-semibold text-gray-700">Quiz</p>
-              <p className="text-[10px] text-gray-400 mt-0.5">{lv.quizStatus === 'PASSED' ? 'Passed' : lv.quizStatus === 'FAILED' ? 'Failed' : lv.quizStatus === 'AVAILABLE' ? 'Ready' : 'Pending'}</p>
-            </div>
+            {lv.hasQuiz && (lv.quizStatus === 'AVAILABLE' || lv.quizStatus === 'IN_PROGRESS' || lv.quizStatus === 'FAILED') ? (
+              <Link
+                to={`/student/my-courses/${cid}/levels/${lv.levelId}/quiz`}
+                className={cn('rounded-lg border p-3 text-center transition-all cursor-pointer hover:border-indigo-300', lv.quizStatus === 'FAILED' ? 'border-red-200 bg-red-50/30' : 'border-indigo-200 bg-indigo-50/30')}
+              >
+                <HelpCircle className={cn('h-5 w-5 mx-auto mb-1', lv.quizStatus === 'FAILED' ? 'text-red-500' : 'text-indigo-500')} />
+                <p className="text-xs font-semibold text-gray-700">Quiz</p>
+                <p className="text-[10px] text-gray-400 mt-0.5">{lv.quizStatus === 'FAILED' ? 'Retake' : lv.quizStatus === 'IN_PROGRESS' ? 'Continue' : 'Ready'}</p>
+              </Link>
+            ) : (
+              <div className={cn('rounded-lg border p-3 text-center', lv.quizStatus === 'PASSED' ? 'border-emerald-200 bg-emerald-50/30' : 'border-gray-100 bg-gray-50/30')}>
+                <HelpCircle className={cn('h-5 w-5 mx-auto mb-1', lv.quizStatus === 'PASSED' ? 'text-emerald-500' : 'text-gray-400')} />
+                <p className="text-xs font-semibold text-gray-700">Quiz</p>
+                <p className="text-[10px] text-gray-400 mt-0.5">{lv.quizStatus === 'PASSED' ? 'Passed' : !lv.hasQuiz ? 'No Quiz' : 'Locked'}</p>
+              </div>
+            )}
             <div className={cn('rounded-lg border p-3 text-center', lv.assessmentStatus === 'PASSED' ? 'border-emerald-200 bg-emerald-50/30' : lv.assessmentStatus === 'FAILED' ? 'border-red-200 bg-red-50/30' : 'border-gray-100 bg-gray-50/30')}>
               <ClipboardCheck className={cn('h-5 w-5 mx-auto mb-1', lv.assessmentStatus === 'PASSED' ? 'text-emerald-500' : lv.assessmentStatus === 'FAILED' ? 'text-red-500' : 'text-gray-400')} />
               <p className="text-xs font-semibold text-gray-700">Assessment</p>

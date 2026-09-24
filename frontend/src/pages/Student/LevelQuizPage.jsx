@@ -164,7 +164,7 @@ export default function LevelQuizPage() {
       window.removeEventListener('beforeunload', handleBeforeUnload);
       window.removeEventListener('popstate', handlePopState);
     };
-  }, [phase, submitQuiz.isPending]);
+  }, [phase]);
 
   const { data: quizData, isLoading, isError, refetch } = useQuery({
     queryKey: ['level-quiz', levelId],
@@ -199,6 +199,7 @@ export default function LevelQuizPage() {
           quizId: quizData.quizId,
         });
         queryClient.invalidateQueries({ queryKey: ['level-dashboard', levelId] });
+        queryClient.invalidateQueries({ queryKey: ['course-levels', courseId] });
 
         if (levelRes.data.passed) {
           toast.success('Quiz passed! Assessment is now available.');

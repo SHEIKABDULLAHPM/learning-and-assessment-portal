@@ -4,6 +4,8 @@ import com.miniprojects.learnandassessportal.model.*;
 import com.miniprojects.learnandassessportal.repository.*;
 import com.miniprojects.learnandassessportal.service.AuditLogService;
 import com.miniprojects.learnandassessportal.service.LevelProgressionService;
+import com.miniprojects.learnandassessportal.service.QuizService;
+import com.miniprojects.learnandassessportal.service.QuizUploadService;
 import com.miniprojects.learnandassessportal.security.AuthorizationPolicyService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
@@ -11,6 +13,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.util.*;
@@ -31,6 +34,8 @@ public class InstructorLevelController {
     private final CourseEnrollmentRepository courseEnrollmentRepository;
     private final AuthorizationPolicyService authorizationPolicyService;
     private final AuditLogService auditLogService;
+    private final QuizService quizService;
+    private final QuizUploadService quizUploadService;
 
     // ─── Level Management ────────────────────────────────────────────
 
@@ -158,5 +163,226 @@ public class InstructorLevelController {
         }
 
         return ResponseEntity.ok(result);
+    }
+
+    // ─── Level Quiz (Overall Quiz per course level) ───────────────────
+
+    /**
+     * GET /api/instructor/levels/{levelId}/quiz
+     * List all quizzes owned by the level (instructor/admin management view).
+     */
+    @GetMapping("/{levelId}/quiz")
+    public ResponseEntity<List<Quiz>> getLevelQuizzes(
+            @PathVariable Long levelId,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        if (userDetails == null) throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        List<Quiz> quizzes = quizService.getQuizzesByLevel(levelId, userDetails.getUsername());
+        return ResponseEntity.ok(quizzes);
+    }
+
+    /**
+     * POST /api/instructor/levels/{levelId}/quiz
+     * Create an Overall Quiz bound to the level (module = null).
+     */
+    @PostMapping("/{levelId}/quiz")
+    public ResponseEntity<Quiz> saveLevelQuiz(
+            @PathVariable Long levelId,
+            @RequestBody Quiz quiz,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        if (userDetails == null) throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        Quiz saved = quizService.saveLevelQuiz(levelId, quiz, userDetails.getUsername());
+        return ResponseEntity.status(HttpStatus.CREATED).body(saved);
+    }
+
+    /**
+     * POST /api/instructor/levels/{levelId}/quiz/upload
+     * Bulk upload level-quiz questions from a CSV file (mirrors the module upload).
+     */
+    @PostMapping("/{levelId}/quiz/upload")
+    public ResponseEntity<?> uploadLevelQuizFile(
+            @PathVariable Long levelId,
+            @RequestParam("file") MultipartFile file,
+            @RequestParam(value = "title", defaultValue = "Overall Quiz") String title,
+            @RequestParam(value = "description", defaultValue = "Uploaded Quiz") String description,
+            @RequestParam(value = "questionsPerAttempt", required = false) Integer questionsPerAttempt,
+            @RequestParam(value = "durationMinutes", required = false) Integer durationMinutes,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        if (userDetails == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        }
+        try {
+            List<Question> questions = quizUploadService.processUploadedFile(file);
+
+            Quiz quiz = new Quiz();
+            quiz.setTitle(title);
+            quiz.setDescription(description);
+            quiz.setQuestions(questions);
+            if (questionsPerAttempt != null && questionsPerAttempt > 0) {
+                quiz.setQuestionsPerAttempt(Math.min(questionsPerAttempt, questions.size()));
+            }
+            if (durationMinutes != null && durationMinutes > 0) {
+                quiz.setDurationMinutes(durationMinutes);
+            }
+
+            Quiz savedQuiz = quizService.saveLevelQuiz(levelId, quiz, userDetails.getUsername());
+
+            return ResponseEntity.ok(Map.of(
+                    "quiz", savedQuiz,
+                    "questionsCount", questions.size(),
+                    "message", "Successfully uploaded " + questions.size() + " questions."));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(Map.of("error", e.getMessage()));
+        } catch (Exception e) {
+            return ResponseEntity.internalServerError().body(Map.of(
+                    "error", "Failed to process the uploaded file"));
+        }
+    }
+
+    /**
+     * POST /api/instructor/levels/{levelId}/quiz/upload/preview
+     * Preview parsed questions from a CSV file without saving.
+     */
+    @PostMapping("/{levelId}/quiz/upload/preview")
+    public ResponseEntity<?> previewLevelQuizUpload(
+            @PathVariable Long levelId,
+            @RequestParam("file") MultipartFile file,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        if (userDetails == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        }
+        try {
+            List<Question> questions = quizUploadService.processUploadedFile(file);
+            return ResponseEntity.ok(Map.of(
+                    "questions", questions,
+                    "questionsCount", questions.size()));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(Map.of("error", e.getMessage()));
+        } catch (Exception e) {
+            return ResponseEntity.internalServerError().body(Map.of(
+                    "error", "Failed to process the uploaded file"));
+        }
+    }
+
+    /**
+     * PUT /api/instructor/levels/{levelId}/quiz/{quizId}
+     * Update a level quiz's settings (title, description, QPA, duration, publish,
+     * marks, passing %). Fields are applied selectively (non-null only).
+     */
+    @PutMapping("/{levelId}/quiz/{quizId}")
+    public ResponseEntity<Quiz> updateLevelQuizSettings(
+            @PathVariable Long levelId,
+            @PathVariable Long quizId,
+            @RequestBody Map<String, Object> body,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        if (userDetails == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        }
+        Boolean published = body.get("published") != null
+                ? Boolean.valueOf(body.get("published").toString())
+                : null;
+        Integer marksPerQuestion = body.get("marksPerQuestion") != null
+                ? ((Number) body.get("marksPerQuestion")).intValue()
+                : null;
+        Double passingPercentage = body.get("passingPercentage") != null
+                ? ((Number) body.get("passingPercentage")).doubleValue()
+                : null;
+
+        Quiz updated = quizService.updateLevelQuizSettings(
+                levelId,
+                quizId,
+                body.get("title") != null ? body.get("title").toString() : null,
+                body.get("description") != null ? body.get("description").toString() : null,
+                body.get("questionsPerAttempt") != null
+                        ? ((Number) body.get("questionsPerAttempt")).intValue()
+                        : null,
+                body.get("durationMinutes") != null
+                        ? ((Number) body.get("durationMinutes")).intValue()
+                        : null,
+                published,
+                marksPerQuestion,
+                passingPercentage,
+                userDetails.getUsername());
+        return ResponseEntity.ok(updated);
+    }
+
+    @PatchMapping("/{levelId}/quiz/{quizId}/publish")
+    public ResponseEntity<Quiz> toggleLevelQuizPublish(
+            @PathVariable Long levelId,
+            @PathVariable Long quizId,
+            @RequestParam boolean published,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        if (userDetails == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        }
+        Quiz updated = quizService.toggleLevelQuizPublish(levelId, quizId, published, userDetails.getUsername());
+        return ResponseEntity.ok(updated);
+    }
+
+    @DeleteMapping("/{levelId}/quiz/{quizId}")
+    public ResponseEntity<Void> deleteLevelQuiz(
+            @PathVariable Long levelId,
+            @PathVariable Long quizId,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        if (userDetails == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        }
+        quizService.deleteLevelQuiz(levelId, quizId, userDetails.getUsername());
+        return ResponseEntity.noContent().build();
+    }
+
+    // ─── Level Quiz Question CRUD ───────────────────────────────────────
+    // Individual question management (add / edit / delete one question at a
+    // time) for the level's OVERALL QUIZ.
+
+    /**
+     * POST /api/instructor/levels/{levelId}/quiz/{quizId}/questions
+     * Add a single question to an overall quiz managed by this level.
+     */
+    @PostMapping("/{levelId}/quiz/{quizId}/questions")
+    public ResponseEntity<Question> addLevelQuizQuestion(
+            @PathVariable Long levelId,
+            @PathVariable Long quizId,
+            @RequestBody Question request,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        if (userDetails == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        }
+        Question saved = quizService.addLevelQuizQuestion(levelId, quizId, request, userDetails.getUsername());
+        return ResponseEntity.status(HttpStatus.CREATED).body(saved);
+    }
+
+    /**
+     * PUT /api/instructor/levels/{levelId}/quiz/{quizId}/questions/{questionId}
+     * Update a single question of the level's overall quiz.
+     */
+    @PutMapping("/{levelId}/quiz/{quizId}/questions/{questionId}")
+    public ResponseEntity<Question> updateLevelQuizQuestion(
+            @PathVariable Long levelId,
+            @PathVariable Long quizId,
+            @PathVariable Long questionId,
+            @RequestBody Question request,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        if (userDetails == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        }
+        Question updated = quizService.updateLevelQuizQuestion(levelId, quizId, questionId, request, userDetails.getUsername());
+        return ResponseEntity.ok(updated);
+    }
+
+    /**
+     * DELETE /api/instructor/levels/{levelId}/quiz/{quizId}/questions/{questionId}
+     * Remove a single question from the level's overall quiz.
+     */
+    @DeleteMapping("/{levelId}/quiz/{quizId}/questions/{questionId}")
+    public ResponseEntity<Void> deleteLevelQuizQuestion(
+            @PathVariable Long levelId,
+            @PathVariable Long quizId,
+            @PathVariable Long questionId,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        if (userDetails == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        }
+        quizService.deleteLevelQuizQuestion(levelId, quizId, questionId, userDetails.getUsername());
+        return ResponseEntity.noContent().build();
     }
 }

@@ -1,12 +1,14 @@
 package com.miniprojects.learnandassessportal.security;
 
 import com.miniprojects.learnandassessportal.model.Course;
+import com.miniprojects.learnandassessportal.model.CourseLevel;
 import com.miniprojects.learnandassessportal.model.Module;
 import com.miniprojects.learnandassessportal.model.Quiz;
 import com.miniprojects.learnandassessportal.model.Assessment;
 import com.miniprojects.learnandassessportal.model.Lesson;
 import com.miniprojects.learnandassessportal.model.User;
 import com.miniprojects.learnandassessportal.repository.AssessmentRepository;
+import com.miniprojects.learnandassessportal.repository.CourseLevelRepository;
 import com.miniprojects.learnandassessportal.repository.CourseRepository;
 import com.miniprojects.learnandassessportal.repository.CourseEnrollmentRepository;
 import com.miniprojects.learnandassessportal.repository.LessonRepository;
@@ -25,6 +27,7 @@ public class AuthorizationPolicyService {
 
     private final UserRepository userRepository;
     private final CourseRepository courseRepository;
+    private final CourseLevelRepository courseLevelRepository;
     private final ModuleRepository moduleRepository;
     private final LessonRepository lessonRepository;
     private final QuizRepository quizRepository;
@@ -35,6 +38,7 @@ public class AuthorizationPolicyService {
     public AuthorizationPolicyService(
             UserRepository userRepository,
             CourseRepository courseRepository,
+            CourseLevelRepository courseLevelRepository,
             ModuleRepository moduleRepository,
             LessonRepository lessonRepository,
             QuizRepository quizRepository,
@@ -43,6 +47,7 @@ public class AuthorizationPolicyService {
             QuizAttemptRepository quizAttemptRepository) {
         this.userRepository = userRepository;
         this.courseRepository = courseRepository;
+        this.courseLevelRepository = courseLevelRepository;
         this.moduleRepository = moduleRepository;
         this.lessonRepository = lessonRepository;
         this.quizRepository = quizRepository;
@@ -219,11 +224,26 @@ public class AuthorizationPolicyService {
         }
         Quiz quiz = quizRepository.findById(quizId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Quiz not found"));
+        if (quiz.getLevel() != null) {
+            assertLevelOwner(quiz.getLevel().getLevelId(), email);
+            return;
+        }
         if (quiz.getModule() == null || quiz.getModule().getCourse() == null
                 || quiz.getModule().getCourse().getInstructor() == null
                 || !email.equalsIgnoreCase(quiz.getModule().getCourse().getInstructor().getEmail())) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "You do not own this quiz");
         }
+    }
+
+    /** Level quizzes (and levels) are owned by the level's course instructor. */
+    public void assertLevelOwner(Long levelId, String email) {
+        User user = requireUser(email);
+        if (user.getRole() == User.Role.ADMIN) {
+            return;
+        }
+        CourseLevel level = courseLevelRepository.findById(levelId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Level not found"));
+        assertCourseOwner(level.getCourse().getCourseId(), email);
     }
 
     public void assertAssessmentOwner(Long assessmentId, String email) {

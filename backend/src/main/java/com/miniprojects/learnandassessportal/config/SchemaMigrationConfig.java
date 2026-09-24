@@ -420,6 +420,9 @@ public class SchemaMigrationConfig {
                 ensureColumn(jdbcTemplate, "quizattempts", "started_at", "DATETIME NULL");
                 ensureColumn(jdbcTemplate, "quizattempts", "deadline_at", "DATETIME NULL");
 
+                // V064: Level quizzes have no module — allow Quizzes.module_id to be NULL.
+                ensureColumnNullable(jdbcTemplate, "quizzes", "module_id", "INT");
+
                 // V038: per-attempt frozen question set
                 jdbcTemplate.execute("CREATE TABLE IF NOT EXISTS quiz_attempt_questions (" +
                     "id BIGINT NOT NULL AUTO_INCREMENT, " +
