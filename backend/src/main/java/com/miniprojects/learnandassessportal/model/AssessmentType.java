@@ -53,9 +53,9 @@ public class AssessmentType {
             return java.util.Collections.emptyList();
         }
         return java.util.Arrays.stream(allowedCompilers.split(","))
-                .map(String::trim)
+                .map(s -> s.trim())
                 .filter(s -> !s.isEmpty())
-                .map(String::toLowerCase)
+                .map(s -> s.toLowerCase())
                 .distinct()
                 .collect(java.util.stream.Collectors.toList());
     }

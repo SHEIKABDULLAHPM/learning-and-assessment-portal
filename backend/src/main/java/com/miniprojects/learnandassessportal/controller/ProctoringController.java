@@ -1,7 +1,6 @@
 package com.miniprojects.learnandassessportal.controller;
 
 import com.miniprojects.learnandassessportal.dto.*;
-import com.miniprojects.learnandassessportal.security.AiIngestSecurityService;
 import com.miniprojects.learnandassessportal.service.ProctoringService;
 import com.miniprojects.learnandassessportal.service.RateLimiterService;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -23,7 +22,6 @@ import java.util.Map;
 public class ProctoringController {
 
     private final ProctoringService proctoringService;
-    private final AiIngestSecurityService aiIngestSecurityService;
     private final RateLimiterService rateLimiterService;
     private final ObjectMapper objectMapper;
 
@@ -44,11 +42,9 @@ public class ProctoringController {
 
     public ProctoringController(
             ProctoringService proctoringService,
-            AiIngestSecurityService aiIngestSecurityService,
             RateLimiterService rateLimiterService,
             ObjectMapper objectMapper) {
         this.proctoringService = proctoringService;
-        this.aiIngestSecurityService = aiIngestSecurityService;
         this.rateLimiterService = rateLimiterService;
         this.objectMapper = objectMapper;
     }

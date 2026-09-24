@@ -25,7 +25,6 @@ import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
-import java.time.LocalTime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -649,6 +648,14 @@ public class LinuxEnvironmentService {
         }
         try {
             session.stdin.close();
+        } catch (Exception ignored) {
+        }
+        try {
+            session.stdinReader.close();
+        } catch (Exception ignored) {
+        }
+        try {
+            session.stderrReader.close();
         } catch (Exception ignored) {
         }
     }

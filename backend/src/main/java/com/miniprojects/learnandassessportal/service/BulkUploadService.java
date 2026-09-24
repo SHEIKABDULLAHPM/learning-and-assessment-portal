@@ -11,7 +11,7 @@ import com.miniprojects.learnandassessportal.repository.ModuleRepository;
 import org.apache.commons.csv.CSVFormat;
 import org.apache.commons.csv.CSVParser;
 import org.apache.commons.csv.CSVRecord;
-import org.springframework.beans.factory.annotation.Autowired;
+import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -25,12 +25,13 @@ import java.util.List;
 import java.util.Map;
 
 @Service
+@RequiredArgsConstructor
 public class BulkUploadService {
 
-    @Autowired private CourseRepository courseRepository;
-    @Autowired private ModuleRepository moduleRepository;
-    @Autowired private LessonRepository lessonRepository;
-    @Autowired private CourseLevelRepository courseLevelRepository;
+    private final CourseRepository courseRepository;
+    private final ModuleRepository moduleRepository;
+    private final LessonRepository lessonRepository;
+    private final CourseLevelRepository courseLevelRepository;
 
     @Transactional
     public void processCsvBulkUpload(Integer courseId, MultipartFile file, Long levelId) {
@@ -65,7 +66,7 @@ public class BulkUploadService {
                     .toList()
                 : moduleRepository.findByCourse_CourseIdOrderByModuleOrderAsc(courseId);
         int moduleOrderCounter = existingModules.stream()
-                .mapToInt(Module::getModuleOrder).max().orElse(0) + 1;
+                .mapToInt(m -> m.getModuleOrder()).max().orElse(0) + 1;
 
         Map<String, Module> moduleCache = new HashMap<>();
 

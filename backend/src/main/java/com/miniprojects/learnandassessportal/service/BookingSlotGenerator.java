@@ -41,7 +41,6 @@ public class BookingSlotGenerator {
     private final BookingSlotRepository slotRepository;
     private final BookingSlotAllocationRepository slotAllocationRepository;
     private final BookingSlotEligibilityRepository slotEligibilityRepository;
-    private final VenueAllocationRepository allocationRepository;
     private final AllocationEligibilityRepository allocationEligibilityRepository;
     private final AllocationScheduleRepository scheduleRepository;
 
@@ -165,6 +164,9 @@ public class BookingSlotGenerator {
             LocalDate today,
             List<LocalDate> selectedDates) {
         if (schedules.isEmpty()) return 0;
+        if (selectedDates == null) {
+            selectedDates = new ArrayList<>();
+        }
 
         // Use the first schedule as reference for time window parameters
         AllocationSchedule refSchedule = schedules.get(0);
@@ -186,12 +188,12 @@ public class BookingSlotGenerator {
                 .collect(Collectors.toList());
 
         LocalDate minStartDate = datedSchedules.stream()
-                .map(AllocationSchedule::getStartDate)
-                .min(LocalDate::compareTo)
+                .map(s -> s.getStartDate())
+                .min((a, b) -> a.compareTo(b))
                 .orElse(today);
         LocalDate maxEndDate = datedSchedules.stream()
-                .map(AllocationSchedule::getEndDate)
-                .max(LocalDate::compareTo)
+                .map(s -> s.getEndDate())
+                .max((a, b) -> a.compareTo(b))
                 .orElse(today);
 
         boolean hasSelectedDates = selectedDates != null && !selectedDates.isEmpty();
@@ -205,8 +207,8 @@ public class BookingSlotGenerator {
 
         // Use the earliest bookingOpensAt from all schedules
         LocalDateTime bookingOpensAt = schedules.stream()
-                .map(AllocationSchedule::getBookingOpensAt)
-                .min(LocalDateTime::compareTo)
+                .map(s -> s.getBookingOpensAt())
+                .min((a, b) -> a.compareTo(b))
                 .orElse(now);
 
         // Collect all eligible allocations across all schedules in this group
@@ -347,7 +349,6 @@ public class BookingSlotGenerator {
                         // Map to all eligible courses/levels/assessments from allocations covering this date
                         Set<String> eligibilityKeys = new HashSet<>();
                         for (Long allocationId : dateEligibleIds) {
-                            VenueAllocation allocation = allocationMap.get(allocationId);
                             List<AllocationEligibility> allocEligibilities =
                                     allocationEligibilityRepository.findByAllocation_AllocationId(allocationId);
 

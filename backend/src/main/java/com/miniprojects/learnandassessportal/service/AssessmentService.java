@@ -77,9 +77,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.StringWriter;
 import java.nio.charset.StandardCharsets;
-import java.time.LocalDate;
 import java.time.LocalDateTime;
-import java.time.LocalTime;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -96,19 +94,16 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
-import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.context.annotation.Lazy;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.scheduling.annotation.Async;
-import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.hibernate.Hibernate;
@@ -219,27 +214,18 @@ public class AssessmentService {
     private final LinuxEnvironmentService linuxEnvironmentService;
     private final ExecutionSchedulerService executionSchedulerService;
     private final ExecutionJobRepository executionJobRepository;
-    @Autowired
-    @Lazy
-    private ProctoringService proctoringService;
-    @Autowired
-    @Lazy
-    private LevelProgressionService levelProgressionService;
-    @Autowired
-    @Lazy
-    private StudentProgressionService studentProgressionService;
+    private final ObjectProvider<ProctoringService> proctoringServiceProvider;
+    private final ObjectProvider<LevelProgressionService> levelProgressionServiceProvider;
+    private final ObjectProvider<StudentProgressionService> studentProgressionServiceProvider;
     /**
      * Bounded manual transaction used by the finish path: the 120s docker
      * marked-sheet evaluation must never hold a pooled connection, so only the
      * short DB commit runs inside a real transaction (see {@link #finishAssessment}).
      */
-    @Autowired
-    @Lazy
-    private TransactionTemplate transactionTemplate;
+    private final ObjectProvider<TransactionTemplate> transactionTemplateProvider;
     private final AssessmentSectionRepository assessmentSectionRepository;
     private final AllocationEligibilityRepository allocationEligibilityRepository;
     private final BookingSlotEligibilityRepository bookingSlotEligibilityRepository;
-    private final Map<String, Object> resultFinalizationLocks = new ConcurrentHashMap<String, Object>();
     private static final List<ProctoringSession.SessionStatus> POLICY_LOCK_STATUSES = List.of(ProctoringSession.SessionStatus.PENDING_APPROVAL, ProctoringSession.SessionStatus.APPROVED, ProctoringSession.SessionStatus.IN_PROGRESS, ProctoringSession.SessionStatus.RECONNECTED);
 
     private Assessment.ResultVisibility parseResultVisibility(String value) {
@@ -323,7 +309,7 @@ public class AssessmentService {
         }
         String allowedCompilers = null;
         if (request.getAllowedCompilers() != null && !request.getAllowedCompilers().isBlank()) {
-            allowedCompilers = Arrays.stream(request.getAllowedCompilers().split(",")).map(String::trim).map(String::toLowerCase).distinct().collect(Collectors.joining(","));
+            allowedCompilers = Arrays.stream(request.getAllowedCompilers().split(",")).map(s -> s.trim()).map(s -> s.toLowerCase()).distinct().collect(Collectors.joining(","));
         }
         this.validateCompilersWithinType(type, allowedCompilers);
         // When an ADMIN creates an assessment, assign ownership to the course's
@@ -537,7 +523,7 @@ public class AssessmentService {
     @PreAuthorize(value="hasAuthority('COURSE_DELETE')")
     public void deleteAssessment(Long assessmentId, String instructorEmail) {
         this.authorizationPolicyService.assertAssessmentOwner(assessmentId, instructorEmail);
-        Assessment assessment = this.getAssessmentById(assessmentId);
+        this.getAssessmentById(assessmentId);
         // Delete children in FK-safe order so no parent-row constraint blocks the
         // assessment delete (all referenced tables use NO ACTION without cascade).
         this.executionJobRepository.deleteByAssessment_AssessmentId(assessmentId);
@@ -574,9 +560,8 @@ public class AssessmentService {
         Assessment assessment = this.getAssessmentById(assessmentId);
         User caller = this.authorizationPolicyService.requireUser(instructorEmail);
         if (caller.getRole() != User.Role.ADMIN && (request.getCategoryId() != null || request.getTypeId() != null)) {
-            boolean typeChanged;
+            boolean typeChanged = request.getTypeId() != null && (assessment.getType() == null || !assessment.getType().getTypeId().equals(request.getTypeId()));
             boolean categoryChanged = request.getCategoryId() != null && (assessment.getCategory() == null || !assessment.getCategory().getCategoryId().equals(request.getCategoryId()));
-            boolean bl = typeChanged = request.getTypeId() != null && (assessment.getType() == null || !assessment.getType().getTypeId().equals(request.getTypeId()));
             if (categoryChanged || typeChanged) {
                 throw new ResponseStatusException((HttpStatusCode)HttpStatus.FORBIDDEN, "Only administrators can change the assessment category and subtype. Contact your administrator.");
             }
@@ -608,7 +593,7 @@ public class AssessmentService {
             if (request.getAllowedCompilers().isBlank()) {
                 assessment.setAllowedCompilers(null);
             } else {
-                String allowedCompilers = Arrays.stream(request.getAllowedCompilers().split(",")).map(String::trim).map(String::toLowerCase).distinct().collect(Collectors.joining(","));
+                String allowedCompilers = Arrays.stream(request.getAllowedCompilers().split(",")).map(s -> s.trim()).map(s -> s.toLowerCase()).distinct().collect(Collectors.joining(","));
                 assessment.setAllowedCompilers(allowedCompilers);
             }
         }
@@ -829,7 +814,7 @@ public class AssessmentService {
         }
         Set<Long> questionIds = questions.stream()
                 .filter(q -> q != null && q.getQuestionId() != null)
-                .map(AssessmentQuestion::getQuestionId)
+                .map(q -> q.getQuestionId())
                 .collect(Collectors.toSet());
         if (questionIds.isEmpty()) {
             return;
@@ -926,18 +911,6 @@ public class AssessmentService {
         return difficulty == null ? null : String.valueOf(difficulty);
     }
 
-    /** Marks of a submission's question, falling back to the detached snapshot (default 1). */
-    private double resolveQuestionMarks(AssessmentSubmission sub) {
-        if (sub.getQuestion() != null && sub.getQuestion().getMarks() != null && sub.getQuestion().getMarks() > 0) {
-            return sub.getQuestion().getMarks().doubleValue();
-        }
-        Map<String, Object> snap = this.parseQuestionSnapshot(sub.getQuestionSnapshot());
-        Object marks = snap == null ? null : snap.get("marks");
-        if (marks instanceof Number n && n.intValue() > 0) {
-            return n.doubleValue();
-        }
-        return 1.0;
-    }
 
     /** True when the submission still references a live question OR carries a detached snapshot. */
     private boolean submissionQuestionResolvable(AssessmentSubmission sub) {
@@ -1001,7 +974,7 @@ public class AssessmentService {
         // silently ignored — instructors editing MCQ options or the answer lost the change).
         String updateKind = this.determineAssessmentKind(question.getAssessment());
         boolean updateTyped = question.getAssessment().getCategory() != null || question.getAssessment().getType() != null;
-        List<String> updateOptions = request.getOptions();
+        List<String> updateOptions = request.getOptions() != null ? request.getOptions() : List.of();
         boolean updateHasOptions = updateOptions != null && !updateOptions.isEmpty();
         boolean updateHasAnswer = request.getCorrectAnswer() != null && !request.getCorrectAnswer().isBlank();
         if (updateTyped) {
@@ -1308,15 +1281,15 @@ public class AssessmentService {
                 assigned.add(mediumQuestions.get(random.nextInt(mediumQuestions.size())));
             }
         } else {
-            easyQuestions.stream().min(Comparator.comparing(AssessmentQuestion::getQuestionId)).ifPresent(assigned::add);
-            mediumQuestions.stream().min(Comparator.comparing(AssessmentQuestion::getQuestionId)).ifPresent(assigned::add);
+            easyQuestions.stream().min(Comparator.comparing(q -> q.getQuestionId())).ifPresent(assigned::add);
+            mediumQuestions.stream().min(Comparator.comparing(q -> q.getQuestionId())).ifPresent(assigned::add);
         }
         return this.orderBySection(assigned);
     }
 
     private void freezeQuestionSet(AssessmentAttempt attempt, List<AssessmentQuestion> draw) {
         try {
-            List<Long> ids = draw.stream().map(AssessmentQuestion::getQuestionId).toList();
+            List<Long> ids = draw.stream().map(q -> q.getQuestionId()).toList();
             attempt.setQuestionSetJson(this.objectMapper.writeValueAsString(ids));
             this.attemptRepository.save(attempt);
         } catch (Exception ex) {
@@ -1420,7 +1393,7 @@ public class AssessmentService {
     private List<AssessmentQuestion> orderBySection(List<AssessmentQuestion> input) {
         if (input == null || input.isEmpty()) return input;
         List<AssessmentQuestion> byId = new ArrayList<>(input);
-        byId.sort(Comparator.comparing(AssessmentQuestion::getQuestionId));
+        byId.sort(Comparator.comparing(q -> q.getQuestionId()));
         Map<String, Integer> rank = new HashMap<>();
         for (AssessmentQuestion q : byId) {
             String section = effectiveSectionName(q);
@@ -1430,7 +1403,7 @@ public class AssessmentService {
         }
         List<AssessmentQuestion> ordered = new ArrayList<AssessmentQuestion>(input);
         ordered.sort(Comparator.comparingInt((AssessmentQuestion q) -> rank.get(effectiveSectionName(q)).intValue())
-                .thenComparing(AssessmentQuestion::getQuestionId));
+                .thenComparing(q -> q.getQuestionId()));
         return ordered;
     }
 
@@ -1471,7 +1444,7 @@ public class AssessmentService {
     }
 
     private AssessmentQuestion toStudentSafeQuestion(AssessmentQuestion question) {
-        List visibleCases = this.testCaseRepository.findByQuestion_QuestionIdAndIsHiddenOrderByTestCaseOrderAsc(question.getQuestionId(), false).stream().map(tc -> AssessmentTestCase.builder().testCaseId(tc.getTestCaseId()).input(tc.getInput()).expectedOutput(tc.getExpectedOutput()).isHidden(false).testCaseOrder(tc.getTestCaseOrder()).build()).toList();
+        List<AssessmentTestCase> visibleCases = this.testCaseRepository.findByQuestion_QuestionIdAndIsHiddenOrderByTestCaseOrderAsc(question.getQuestionId(), false).stream().map(tc -> AssessmentTestCase.builder().testCaseId(tc.getTestCaseId()).input(tc.getInput()).expectedOutput(tc.getExpectedOutput()).isHidden(false).testCaseOrder(tc.getTestCaseOrder()).build()).toList();
         AssessmentQuestion safeQuestion = new AssessmentQuestion();
         safeQuestion.setQuestionId(question.getQuestionId());
         safeQuestion.setTitle(question.getTitle());
@@ -1510,9 +1483,9 @@ public class AssessmentService {
             return Map.of("unlocked", false, "reason", "You must enroll in the course first");
         }
         // CRITICAL: If assessment is linked to a level, check level-wise progression
-        if (assessment.getLevel() != null && this.levelProgressionService != null) {
+        if (assessment.getLevel() != null && levelProgressionServiceProvider.getIfAvailable() != null) {
             Long levelId = assessment.getLevel().getLevelId();
-            if (!this.levelProgressionService.isAssessmentEligible(userId, levelId)) {
+            if (!this.levelProgressionServiceProvider.getObject().isAssessmentEligible(userId, levelId)) {
                 return Map.of("unlocked", false, "reason", "Complete the level prerequisites (learning and quiz) before booking this assessment.");
             }
             return Map.of("unlocked", true, "reason", "All prerequisites met");
@@ -1521,9 +1494,8 @@ public class AssessmentService {
         List<Module> modules = this.moduleRepository.findByCourse_CourseIdOrderByModuleOrderAsc(course.getCourseId());
         if (!modules.isEmpty()) {
             for (Module module : modules) {
-                boolean passed;
                 List<Quiz> quizzes = this.quizRepository.findByModule_ModuleId(module.getModuleId());
-                if (quizzes.isEmpty() || (passed = this.quizAttemptRepository.existsByStudent_UserIdAndQuiz_Module_ModuleIdAndPercentageGreaterThanEqual(userId, module.getModuleId(), 50.0))) continue;
+                if (quizzes.isEmpty() || this.quizAttemptRepository.existsByStudent_UserIdAndQuiz_Module_ModuleIdAndPercentageGreaterThanEqual(userId, module.getModuleId(), 50.0)) continue;
                 return Map.of("unlocked", false, "reason", "You must pass the quiz for module: " + module.getTitle());
             }
         }
@@ -1549,7 +1521,7 @@ public class AssessmentService {
         // Register this attempt against the (student, level) cycle counters (V062).
         // Whether the attempt was created here (lazy claim, legacy bookings) we must
         // only reach this code when no attempt exists, so no double increment.
-        int attemptCycle = levelProgressionService.registerAssessmentAttempt(
+        int attemptCycle = levelProgressionServiceProvider.getObject().registerAssessmentAttempt(
                 student.getUserId(),
                 assessment.getLevel() != null ? assessment.getLevel().getLevelId() : null);
         LocalDateTime deadline = (booking.getSlot() != null) ? booking.getSlot().getEndDateTime() : null;
@@ -1928,54 +1900,6 @@ public class AssessmentService {
 
 
 
-    /*
-     * WARNING - Removed try catching itself - possible behaviour change.
-     */
-    private void finalizeResultFromSubmissions(Assessment assessment, User student) {
-        Long assessmentId = assessment.getAssessmentId();
-        Integer userId = student.getUserId();
-        String lockKey = assessmentId + "|" + userId;
-        Object object = this.resultFinalizationLocks.computeIfAbsent(lockKey, k -> new Object());
-        synchronized (object) {
-            if (this.resultRepository.findTopByAssessment_AssessmentIdAndStudent_UserIdOrderByAttemptNumberDesc(assessmentId, userId).isPresent()) {
-                return;
-            }
-            AssessmentAttempt attempt = this.resolveCurrentAttempt(assessmentId, userId);
-            Long attemptId = attempt != null ? attempt.getAttemptId() : null;
-            List<AssessmentSubmission> submissions = this.submissionsForAttempt(assessmentId, userId, attemptId);
-            LinkedHashMap<Long, AssessmentSubmission> latestPerQuestion = new LinkedHashMap<Long, AssessmentSubmission>();
-            for (AssessmentSubmission sub : submissions) {
-                // Detached historical answers (question deleted by the instructor)
-                // can no longer be scored — skip them so no NPE and no stale scoring.
-                if (sub.getQuestion() == null) continue;
-                latestPerQuestion.putIfAbsent(sub.getQuestion().getQuestionId(), sub);
-            }
-            // Auto-score Linux script answers from the assessment's marked sheet
-            // evaluated against the student's container state (best-effort: if the
-            // container is gone the submissions stay PENDING and remain excluded,
-            // exactly like the manual-review fallback).
-            this.evaluateLinuxMarkedSheet(assessment, student, latestPerQuestion);
-            // Re-score MCQs and exclude unevaluated script answers exactly like finishAssessment.
-            ScoredSubmissions scored = scoreLatestSubmissions(assessmentId, userId, latestPerQuestion);
-            double totalScore = scored.totalScore;
-            double maxScore = scored.scorable;
-            // Negative marking can push totalScore below zero — clamp the displayed
-            // percentage at 0 (the student can't score below zero on the report).
-            double percentage = maxScore > 0.0 ? Math.max(0.0, totalScore / maxScore * 100.0) : 0.0;
-            long existingAttempts = this.resultRepository.countByAssessment_AssessmentIdAndStudent_UserId(assessmentId, userId);
-            int attemptNumber = attempt != null && attempt.getAttemptNumber() != null
-                    ? attempt.getAttemptNumber()
-                    : (int)existingAttempts + 1;
-            AssessmentResult result = AssessmentResult.builder().assessment(assessment).student(student).attempt(attempt).attemptNumber(attemptNumber).totalScore(totalScore).maxScore(maxScore).percentage(percentage).codeReviewEligible(isCodeReviewEligible(percentage)).published(assessment.getResultVisibility() == Assessment.ResultVisibility.IMMEDIATE).build();
-            this.resultRepository.save(result);
-            if (attempt != null) {
-                attempt.setResult(result);
-                attempt.setStatus(AssessmentAttempt.AttemptStatus.COMPLETED);
-                attempt.setCompletedAt(AssessmentSlotTimeUtil.nowDateTime());
-                this.attemptRepository.save(attempt);
-            }
-        }
-    }
 
     /**
      * Auto-scores a Linux assessment by evaluating each question's verification
@@ -2199,8 +2123,7 @@ public class AssessmentService {
                                        AssessmentSubmission.SubmissionStatus status, double score,
                                        String output, List<LinuxCheck> checks) {
         AssessmentSubmission sub = latestPerQuestion.get(question.getQuestionId());
-        boolean isNew = sub == null;
-        if (isNew) {
+        if (sub == null) {
             sub = AssessmentSubmission.builder().assessment(assessment).question(question).student(student).build();
         }
         int totalChecks = checks == null ? 1 : checks.size();
@@ -2402,13 +2325,12 @@ public class AssessmentService {
     }
 
     public AssessmentCodeRunResponse runCode(AssessmentCodeSubmitRequest request) {
-        boolean belongs;
         if (request.getAssessmentId() == null) {
             throw new ResponseStatusException((HttpStatusCode)HttpStatus.BAD_REQUEST, "assessmentId is required to run code");
         }
         Assessment assessment = this.getAssessmentById(request.getAssessmentId());
         AssessmentQuestion question = (AssessmentQuestion)this.questionRepository.findById(request.getQuestionId()).orElseThrow(() -> new ResponseStatusException((HttpStatusCode)HttpStatus.NOT_FOUND, QUESTION_NOT_FOUND));
-        boolean bl = belongs = question.getAssessment() != null && question.getAssessment().getAssessmentId().equals(request.getAssessmentId());
+        boolean belongs = question.getAssessment() != null && question.getAssessment().getAssessmentId().equals(request.getAssessmentId());
         if (!belongs) {
             throw new ResponseStatusException((HttpStatusCode)HttpStatus.FORBIDDEN, "The question does not belong to the given assessment");
         }
@@ -2689,7 +2611,7 @@ public class AssessmentService {
                     break;
                 case "PARTIAL":
                     partial++;
-                    questionMarks = sub.getScore() != null ? marks * sub.getScore() / 100.0 : 0.0;
+                    questionMarks = sub != null && sub.getScore() != null ? marks * sub.getScore() / 100.0 : 0.0;
                     obtained += questionMarks;
                     break;
                 case "FAILED":
@@ -2752,8 +2674,7 @@ public class AssessmentService {
 
     @Transactional
     public AssessmentCodeRunResponse submitCode(AssessmentCodeSubmitRequest request) {
-        Object submitLock;
-        Object object = submitLock = SUBMIT_LOCKS.computeIfAbsent(request.getAssessmentId() + ":" + request.getQuestionId() + ":" + request.getUserId(), k -> new Object());
+        Object object = SUBMIT_LOCKS.computeIfAbsent(request.getAssessmentId() + ":" + request.getQuestionId() + ":" + request.getUserId(), k -> new Object());
         synchronized (object) {
             Assessment assessment = this.getAssessmentById(request.getAssessmentId());
             AssessmentQuestion question = (AssessmentQuestion)this.questionRepository.findById(request.getQuestionId()).orElseThrow(() -> new ResponseStatusException((HttpStatusCode)HttpStatus.NOT_FOUND, QUESTION_NOT_FOUND));
@@ -2872,7 +2793,7 @@ public class AssessmentService {
         Object finishLock = FINISH_LOCKS.computeIfAbsent(assessmentId + ":" + userId, k -> new Object());
         synchronized (finishLock) {
             AssessmentResult existingResult = (AssessmentResult)this.resultRepository.findTopByAssessment_AssessmentIdAndStudent_UserIdOrderByAttemptNumberDesc(assessmentId, userId).orElse(null);
-            // Double-finish guard, keyed on the ATTEMPT (not the booking): the same
+// Double-finish guard, keyed on the ATTEMPT (not the booking): the same
             // attempt finishing twice (racing tabs / retried client) must return the
             // already-written result instead of creating a duplicate. A prior result
             // plus an ACTIVE booking does NOT prove a double-finish — after a
@@ -2882,11 +2803,10 @@ public class AssessmentService {
             // attempt with the attempt this finish would grade keeps those reattempts
             // functional while still short-circuiting a genuine same-attempt repeat.
             AssessmentAttempt pendingAttempt = this.resolveCurrentAttempt(assessmentId, userId);
-            boolean alreadyFinished = existingResult != null
+            if (existingResult != null
                     && pendingAttempt != null
                     && existingResult.getAttempt() != null
-                    && existingResult.getAttempt().getAttemptId().equals(pendingAttempt.getAttemptId());
-            if (alreadyFinished) {
+                    && existingResult.getAttempt().getAttemptId().equals(pendingAttempt.getAttemptId())) {
                 return this.buildResultResponse(existingResult, assessment, this.buildQuestionDetails(assessmentId, userId, existingResult.getAttempt() != null ? existingResult.getAttempt().getAttemptId() : null));
             }
             // A TERMINATED or INVALIDATED attempt is locked — no result should be
@@ -2904,9 +2824,9 @@ public class AssessmentService {
                 // CRITICAL: Update level progression for terminated/invalidated attempts
                 // so the student's level status reflects the termination and the reattempt
                 // policy is evaluated. Without this, the level stays stuck at BOOKED/IN_PROGRESS.
-                if (assessment.getLevel() != null && this.levelProgressionService != null) {
+                if (assessment.getLevel() != null && levelProgressionServiceProvider.getIfAvailable() != null) {
                     try {
-                        this.levelProgressionService.evaluateLevelAssessment(
+                        this.levelProgressionServiceProvider.getObject().evaluateLevelAssessment(
                                 userId, assessment.getLevel().getLevelId(), false);
                         log.info("Level progression updated for terminated attempt: levelId={}, student={}",
                                 assessment.getLevel().getLevelId(), userId);
@@ -2917,7 +2837,7 @@ public class AssessmentService {
                 }
                 // Canonical: a terminated/invalidated attempt never clears the level.
                 // NOT_CLEARED is idempotent and never regresses an already-CLEARED level.
-                if (assessment.getLevel() != null && studentProgressionService != null) {
+                if (assessment.getLevel() != null && studentProgressionServiceProvider.getIfAvailable() != null) {
                     try {
                         Long relLevelId = assessment.getLevel().getLevelId();
                         boolean alreadyCleared = levelProgressRepository
@@ -2925,7 +2845,7 @@ public class AssessmentService {
                                 .map(p -> p.getProgressStatus() == LevelProgress.ProgressStatus.CLEARED)
                                 .orElse(false);
                         if (!alreadyCleared) {
-                            studentProgressionService.markNotCleared(
+                            studentProgressionServiceProvider.getObject().markNotCleared(
                                     userId, relLevelId,
                                     StudentLevelStatusHistory.ChangeSource.ASSESSMENT,
                                     null, "Attempt terminated/invalidated (not cleared)");
@@ -3000,7 +2920,7 @@ public class AssessmentService {
                 this.attemptRepository.save(attempt);
             }
             // Phase B — atomic commit.
-            AssessmentResultResponse finishResult = this.transactionTemplate.execute(status -> {
+            AssessmentResultResponse finishResult = this.transactionTemplateProvider.getObject().execute(status -> {
                 if (attemptLimit != null && this.resultRepository.countByAssessment_AssessmentIdAndStudent_UserId(assessmentId, userId) >= (long)attemptLimit.intValue()) {
                     throw new ResponseStatusException((HttpStatusCode)HttpStatus.FORBIDDEN, "Attempt limit reached. You have used all " + attemptLimit + " allowed attempt(s).");
                 }
@@ -3050,13 +2970,13 @@ public class AssessmentService {
                 // at finish: the level is suspended at SUBMITTED so the booking gate stays
                 // closed, nothing is Cleared/unlocked, and the student sees Result Pending
                 // until the instructor verdict (markCleared/markNotCleared/markBlocked).
-                if (assessment.getLevel() != null && this.levelProgressionService != null) {
+                if (assessment.getLevel() != null && levelProgressionServiceProvider.getIfAvailable() != null) {
                     try {
                         Long relLevelId = assessment.getLevel().getLevelId();
                         if (manualCorrection) {
-                            this.levelProgressionService.suspendAssessmentAtSubmission(userId, relLevelId);
+                            this.levelProgressionServiceProvider.getObject().suspendAssessmentAtSubmission(userId, relLevelId);
                         } else {
-                            this.levelProgressionService.evaluateLevelAssessment(
+                            this.levelProgressionServiceProvider.getObject().evaluateLevelAssessment(
                                     userId, relLevelId, passed);
                         }
                         log.info("Level progression updated: levelId={}, student={}, passed={}, manualCorrection={}",
@@ -3072,11 +2992,11 @@ public class AssessmentService {
                 // decision overrides it). Manual Correction makes NO canonical decision
                 // here — the level stays NOT_CLEARED (no history row = pending) until the
                 // instructor verdict. Wrap in the same transactional lambda.
-                if (assessment.getLevel() != null && studentProgressionService != null && !manualCorrection) {
+                if (assessment.getLevel() != null && studentProgressionServiceProvider.getIfAvailable() != null && !manualCorrection) {
                     try {
                         Long relLevelId = assessment.getLevel().getLevelId();
                         if (passed) {
-                            studentProgressionService.markCleared(
+                            studentProgressionServiceProvider.getObject().markCleared(
                                     userId, relLevelId,
                                     StudentLevelStatusHistory.ChangeSource.ASSESSMENT,
                                     null, "Assessment passed (finish)");
@@ -3086,7 +3006,7 @@ public class AssessmentService {
                                     .map(p -> p.getProgressStatus() == LevelProgress.ProgressStatus.CLEARED)
                                     .orElse(false);
                             if (!alreadyCleared) {
-                                studentProgressionService.markNotCleared(
+                                studentProgressionServiceProvider.getObject().markNotCleared(
                                         userId, relLevelId,
                                         StudentLevelStatusHistory.ChangeSource.ASSESSMENT,
                                         null, "Assessment not cleared (finish)");
@@ -3124,9 +3044,6 @@ public class AssessmentService {
         }
     }
 
-    private AssessmentResultResponse buildResultResponse(AssessmentResult result, Assessment assessment) {
-        return this.buildResultResponse(result, assessment, null);
-    }
 
     private ArrayList<AssessmentResultResponse.QuestionSubmissionDetail> buildQuestionDetails(Long assessmentId, Integer userId, Long attemptId) {
         ArrayList<AssessmentResultResponse.QuestionSubmissionDetail> details = new ArrayList<AssessmentResultResponse.QuestionSubmissionDetail>();
@@ -3152,7 +3069,7 @@ public class AssessmentService {
         if (details == null) {
             return null;
         }
-        Assessment assessment = this.getAssessmentById(assessmentId);
+        this.getAssessmentById(assessmentId);
         List<AssessmentQuestion> assignedQuestions = this.getAssignedQuestions(assessmentId, userId);
         int totalQuestions = assignedQuestions.size();
         // Build a lookup from submission details for quick access
@@ -3260,9 +3177,9 @@ public class AssessmentService {
             if (!this.submissionQuestionResolvable(sub2)) continue;
             latest.putIfAbsent(this.resolveQuestionId(sub2), sub2);
         }
-        List details = latest.values().stream().map(sub -> AssessmentResultResponse.QuestionSubmissionDetail.builder().questionId(this.resolveQuestionId(sub)).questionTitle(this.resolveQuestionTitle(sub)).difficulty(this.resolveDifficultyName(sub)).sourceCode(sub.getSourceCode()).language(sub.getLanguage()).totalTestCases(sub.getTotalTestCases()).totalPassed(sub.getTotalPassed()).score(sub.getScore()).status(sub.getStatus().name()).build()).toList();
+        List<AssessmentResultResponse.QuestionSubmissionDetail> details = latest.values().stream().map(sub -> AssessmentResultResponse.QuestionSubmissionDetail.builder().questionId(this.resolveQuestionId(sub)).questionTitle(this.resolveQuestionTitle(sub)).difficulty(this.resolveDifficultyName(sub)).sourceCode(sub.getSourceCode()).language(sub.getLanguage()).totalTestCases(sub.getTotalTestCases()).totalPassed(sub.getTotalPassed()).score(sub.getScore()).status(sub.getStatus().name()).build()).toList();
         Long durationSeconds = null;
-        ProctoringDetailsDto proctoring = this.proctoringService.getStudentProctoringDetails(assessmentId, userId);
+        ProctoringDetailsDto proctoring = this.proctoringServiceProvider.getObject().getStudentProctoringDetails(assessmentId, userId);
         if (proctoring != null) {
             durationSeconds = proctoring.getDurationSeconds();
         }
@@ -3290,7 +3207,7 @@ public class AssessmentService {
         ArrayList<AssessmentReportResponse.ReportQuestionDetail> questionDetails = new ArrayList<AssessmentReportResponse.ReportQuestionDetail>();
         for (AssessmentQuestion question : questions) {
             AssessmentReportResponse.ReportQuestionDetail.ReportQuestionDetailBuilder detail = AssessmentReportResponse.ReportQuestionDetail.builder().questionId(question.getQuestionId()).questionTitle(question.getTitle()).difficulty(question.getDifficulty().name()).description(question.getDescription()).inputFormat(question.getInputFormat()).outputFormat(question.getOutputFormat()).constraints(question.getConstraints()).sampleInput(question.getSampleInput()).sampleOutput(question.getSampleOutput()).starterCode(question.getStarterCode());
-            List expectedTestCases = this.testCaseRepository.findByQuestion_QuestionIdOrderByTestCaseOrderAsc(question.getQuestionId()).stream().map(tc -> AssessmentReportResponse.ExpectedTestCase.builder().testCaseId(tc.getTestCaseId()).input(tc.getInput()).expectedOutput(tc.getExpectedOutput()).hidden(tc.getIsHidden()).testCaseOrder(tc.getTestCaseOrder()).build()).toList();
+            List<AssessmentReportResponse.ExpectedTestCase> expectedTestCases = this.testCaseRepository.findByQuestion_QuestionIdOrderByTestCaseOrderAsc(question.getQuestionId()).stream().map(tc -> AssessmentReportResponse.ExpectedTestCase.builder().testCaseId(tc.getTestCaseId()).input(tc.getInput()).expectedOutput(tc.getExpectedOutput()).hidden(tc.getIsHidden()).testCaseOrder(tc.getTestCaseOrder()).build()).toList();
             detail.expectedTestCases(expectedTestCases);
             AssessmentSubmission sub3 = (AssessmentSubmission)latestSubmissions.get(question.getQuestionId());
             if (sub3 != null) {
@@ -3326,7 +3243,7 @@ public class AssessmentService {
                     .submittedAt(sub.getSubmittedAt());
             questionDetails.add(detail.build());
         }
-        ProctoringDetailsDto proctoring = this.proctoringService.getStudentProctoringDetails(assessmentId, studentId);
+        ProctoringDetailsDto proctoring = this.proctoringServiceProvider.getObject().getStudentProctoringDetails(assessmentId, studentId);
         // Per-student timeline: the assessment start/end come from the student's own
         // booked slot (falling back to the scheduled time for non-slot assessments);
         // the submission time is when the student finished.
@@ -3343,7 +3260,7 @@ public class AssessmentService {
         LocalDateTime submittedAt = result != null ? result.getCompletedAt() : null;
         AssessmentResultResponse resultResponse = null;
         if (result != null) {
-            List detailList = latestSubmissions.values().stream().map(sub -> AssessmentResultResponse.QuestionSubmissionDetail.builder().questionId(this.resolveQuestionId(sub)).questionTitle(this.resolveQuestionTitle(sub)).difficulty(this.resolveDifficultyName(sub)).sourceCode(sub.getSourceCode()).language(sub.getLanguage()).totalTestCases(sub.getTotalTestCases()).totalPassed(sub.getTotalPassed()).score(sub.getScore()).status(sub.getStatus().name()).build()).toList();
+            List<AssessmentResultResponse.QuestionSubmissionDetail> detailList = latestSubmissions.values().stream().map(sub -> AssessmentResultResponse.QuestionSubmissionDetail.builder().questionId(this.resolveQuestionId(sub)).questionTitle(this.resolveQuestionTitle(sub)).difficulty(this.resolveDifficultyName(sub)).sourceCode(sub.getSourceCode()).language(sub.getLanguage()).totalTestCases(sub.getTotalTestCases()).totalPassed(sub.getTotalPassed()).score(sub.getScore()).status(sub.getStatus().name()).build()).toList();
             resultResponse = this.buildResultResponse(result, assessment, detailList);
             resultResponse.setDurationSeconds(proctoring != null ? proctoring.getDurationSeconds() : null);
         }
@@ -3447,7 +3364,7 @@ public class AssessmentService {
                     "BLOCKED is not a valid correction verdict. Use CLEARED or NOT_CLEARED (blocking is Admin-only).");
         }
         Integer instructorId = this.userRepository.findByEmail(instructorEmail)
-                .map(User::getUserId)
+                .map(u -> u.getUserId())
                 .orElse(null);
 
         result.setFinalStatus(finalStatus);
@@ -3462,13 +3379,13 @@ public class AssessmentService {
             try {
                 switch (finalStatus) {
                     case CLEARED -> {
-                        this.levelProgressionService.evaluateLevelAssessment(studentId, levelId, true);
-                        this.studentProgressionService.markCleared(studentId, levelId,
+                        this.levelProgressionServiceProvider.getObject().evaluateLevelAssessment(studentId, levelId, true);
+                        this.studentProgressionServiceProvider.getObject().markCleared(studentId, levelId,
                                 StudentLevelStatusHistory.ChangeSource.INSTRUCTOR, instructorId, reason);
                     }
                     case NOT_CLEARED -> {
-                        this.levelProgressionService.evaluateLevelAssessment(studentId, levelId, false);
-                        this.studentProgressionService.markNotCleared(studentId, levelId,
+                        this.levelProgressionServiceProvider.getObject().evaluateLevelAssessment(studentId, levelId, false);
+                        this.studentProgressionServiceProvider.getObject().markNotCleared(studentId, levelId,
                                 StudentLevelStatusHistory.ChangeSource.INSTRUCTOR, instructorId, reason);
                     }
                     default -> { }
@@ -3570,25 +3487,26 @@ public class AssessmentService {
         Assessment assessment = this.getAssessmentById(assessmentId);
         try {
             StringWriter out = new StringWriter();
-            CSVPrinter printer = new CSVPrinter(out, CSVFormat.DEFAULT.builder()
+            try (CSVPrinter printer = new CSVPrinter(out, CSVFormat.DEFAULT.builder()
                     .setHeader("Assessment", "Student Name", "Student Email", "Attempt", "Total Score", "Max Score", "Percentage (%)", "Passed", "Code Review Eligible", "Review Status", "Published", "Completed At")
-                    .build());
-            for (AssessmentResult r : results) {
-                printer.printRecord(
-                        assessment.getTitle(),
-                        r.getStudent() != null ? r.getStudent().getFullName() : "",
-                        r.getStudent() != null ? r.getStudent().getEmail() : "",
-                        r.getAttemptNumber(),
-                        r.getTotalScore() == null ? "" : r.getTotalScore(),
-                        r.getMaxScore() == null ? "" : r.getMaxScore(),
-                        r.getPercentage() == null ? "" : r.getPercentage(),
-                        r.getPercentage() != null && assessment.getPassMarks() != null && r.getPercentage() >= assessment.getPassMarks(),
-                        Boolean.TRUE.equals(r.getCodeReviewEligible()),
-                        r.getReviewStatus() == null ? "" : r.getReviewStatus().name(),
-                        Boolean.TRUE.equals(r.getPublished()),
-                        r.getCompletedAt() == null ? "" : r.getCompletedAt().toString());
+                    .build())) {
+                for (AssessmentResult r : results) {
+                    printer.printRecord(
+                            assessment.getTitle(),
+                            r.getStudent() != null ? r.getStudent().getFullName() : "",
+                            r.getStudent() != null ? r.getStudent().getEmail() : "",
+                            r.getAttemptNumber(),
+                            r.getTotalScore() == null ? "" : r.getTotalScore(),
+                            r.getMaxScore() == null ? "" : r.getMaxScore(),
+                            r.getPercentage() == null ? "" : r.getPercentage(),
+                            r.getPercentage() != null && assessment.getPassMarks() != null && r.getPercentage() >= assessment.getPassMarks(),
+                            Boolean.TRUE.equals(r.getCodeReviewEligible()),
+                            r.getReviewStatus() == null ? "" : r.getReviewStatus().name(),
+                            Boolean.TRUE.equals(r.getPublished()),
+                            r.getCompletedAt() == null ? "" : r.getCompletedAt().toString());
+                }
+                printer.flush();
             }
-            printer.flush();
             return out.toString();
         } catch (IOException e) {
             throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "Failed to generate CSV export");
@@ -3816,7 +3734,7 @@ public class AssessmentService {
 
     @Transactional(readOnly = true)
     public ProctoringPolicy getOrCreateProctoringPolicy(Long assessmentId) {
-        Assessment assessment = this.getAssessmentById(assessmentId);
+        this.getAssessmentById(assessmentId);
         return this.proctoringPolicyRepository.findByAssessment_AssessmentId(assessmentId).orElse(this.buildDefaultPolicy());
     }
 
@@ -4302,7 +4220,6 @@ public class AssessmentService {
     private AssessmentCodeRunResponse executeAgainstTestCases(String sourceCode, String language, List<AssessmentTestCase> testCases, boolean includeHidden) {
         ArrayList<AssessmentCodeRunResponse.TestCaseResult> results = new ArrayList<AssessmentCodeRunResponse.TestCaseResult>();
         int passed = 0;
-        int skipped = 0;
         String lastOutput = "";
         String lastError = "";
         String maxCpuTime = null;
@@ -4311,7 +4228,6 @@ public class AssessmentService {
         int executed = 0;
         for (AssessmentTestCase tc : testCases) {
             if (executed >= maxTests) {
-                ++skipped;
                 AssessmentCodeRunResponse.TestCaseResult skippedRes = AssessmentCodeRunResponse.TestCaseResult.builder().testCaseId(tc.getTestCaseId()).testCaseOrder(tc.getTestCaseOrder()).isHidden(tc.getIsHidden()).passed(false).skipped(true).expectedOutput(Boolean.TRUE.equals(tc.getIsHidden()) ? "Hidden" : tc.getExpectedOutput()).actualOutput("").build();
                 results.add(skippedRes);
                 continue;
@@ -4379,14 +4295,6 @@ public class AssessmentService {
         return AssessmentSubmission.SubmissionStatus.FAILED;
     }
 
-
-
-
-
-    private int effectiveSlotMinutes(Assessment assessment) {
-        return assessment.getDurationMinutes() != null && assessment.getDurationMinutes() > 0 ? assessment.getDurationMinutes() : 60;
-    }
-
     private void enforceSlotTimeOrProctoring(Assessment assessment, Integer userId) {
         this.enforceSlotTimeOrProctoring(assessment, userId, 0L);
     }
@@ -4443,7 +4351,7 @@ public class AssessmentService {
             return;
         }
         List<String> permitted = type.getAllowedCompilerList();
-        List<String> chosen = Arrays.stream(allowedCompilers.split(",")).map(String::trim).filter(s -> !s.isEmpty()).collect(Collectors.toList());
+        List<String> chosen = Arrays.stream(allowedCompilers.split(",")).map(s -> s.trim()).filter(s -> !s.isEmpty()).collect(Collectors.toList());
         for (String c : chosen) {
             if (permitted.contains(c.toLowerCase())) continue;
             throw new ResponseStatusException((HttpStatusCode)HttpStatus.BAD_REQUEST, "Compiler not permitted for this assessment type (configured by Admin): " + c);

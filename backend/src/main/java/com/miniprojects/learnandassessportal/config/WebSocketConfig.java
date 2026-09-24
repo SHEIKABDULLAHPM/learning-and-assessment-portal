@@ -35,7 +35,7 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
     @Override
     public void registerStompEndpoints(StompEndpointRegistry registry) {
         String[] allowedOrigins = Arrays.stream(corsAllowedOrigins.split(","))
-            .map(String::trim)
+            .map(s -> s.trim())
             .filter(origin -> !origin.isBlank())
             .toArray(String[]::new);
 

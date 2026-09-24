@@ -6,9 +6,6 @@ import com.miniprojects.learnandassessportal.model.Course;
 import com.miniprojects.learnandassessportal.model.CourseEnrollment;
 import com.miniprojects.learnandassessportal.model.CourseLevel;
 import com.miniprojects.learnandassessportal.model.LevelProgress;
-import com.miniprojects.learnandassessportal.model.Lesson;
-import com.miniprojects.learnandassessportal.model.LessonProgress;
-import com.miniprojects.learnandassessportal.model.Module;
 import com.miniprojects.learnandassessportal.model.Quiz;
 import com.miniprojects.learnandassessportal.model.QuizAttempt;
 import com.miniprojects.learnandassessportal.model.QuizAttemptQuestion;
@@ -16,22 +13,16 @@ import com.miniprojects.learnandassessportal.model.Question;
 import com.miniprojects.learnandassessportal.model.User;
 import com.miniprojects.learnandassessportal.repository.AssessmentAttemptRepository;
 import com.miniprojects.learnandassessportal.repository.AssessmentRepository;
-import com.miniprojects.learnandassessportal.repository.AssessmentResultRepository;
 import com.miniprojects.learnandassessportal.repository.CourseEnrollmentRepository;
 import com.miniprojects.learnandassessportal.repository.CourseLevelRepository;
 import com.miniprojects.learnandassessportal.repository.CourseRepository;
-import com.miniprojects.learnandassessportal.repository.LessonProgressRepository;
-import com.miniprojects.learnandassessportal.repository.LessonRepository;
-import com.miniprojects.learnandassessportal.repository.LevelProgressRepository;
 import com.miniprojects.learnandassessportal.repository.ModuleRepository;
-import com.miniprojects.learnandassessportal.repository.QuizAttemptQuestionRepository;
 import com.miniprojects.learnandassessportal.repository.QuizAttemptRepository;
 import com.miniprojects.learnandassessportal.repository.QuizRepository;
 import com.miniprojects.learnandassessportal.repository.StudentBookingRepository;
 import com.miniprojects.learnandassessportal.repository.UserRepository;
 import com.miniprojects.learnandassessportal.service.LevelProgressionService;
 import com.miniprojects.learnandassessportal.service.QuizService;
-import com.miniprojects.learnandassessportal.security.AuthorizationPolicyService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -54,21 +45,16 @@ public class StudentLevelController {
 
     private final LevelProgressionService levelProgressionService;
     private final CourseLevelRepository courseLevelRepository;
-    private final LevelProgressRepository levelProgressRepository;
     private final CourseEnrollmentRepository courseEnrollmentRepository;
     private final CourseRepository courseRepository;
     private final ModuleRepository moduleRepository;
-    private final LessonRepository lessonRepository;
     private final QuizRepository quizRepository;
     private final QuizAttemptRepository quizAttemptRepository;
     private final AssessmentRepository assessmentRepository;
     private final AssessmentAttemptRepository assessmentAttemptRepository;
-    private final AssessmentResultRepository assessmentResultRepository;
     private final UserRepository userRepository;
-    private final AuthorizationPolicyService authorizationPolicyService;
     private final StudentBookingRepository studentBookingRepository;
     private final QuizService quizService;
-    private final QuizAttemptQuestionRepository quizAttemptQuestionRepository;
 
     // ─── Available Courses ────────────────────────────────────────────
 

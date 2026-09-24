@@ -19,18 +19,12 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * @deprecated This V1 controller is deprecated. The venue allocation functionality
- * is now managed internally by {@link BookingSlotController} and {@link VenueController}.
- *
- * The legacy system exposed venue allocations as a separate admin concept. The current system
- * manages venue capacity through the Venue entity and AllocationEligibility, with
- * venue allocation happening automatically at booking time.
- *
- * This controller remains functional for backward compatibility but should not be
- * used for new implementations. Use VenueController for venue management and
- * BookingSlotController for slot management.
+ * Admin venue-allocation management: venues, allocations, schedules and
+ * eligibility. The current system manages venue capacity through the Venue
+ * entity and AllocationEligibility, with venue allocation happening
+ * automatically at booking time (see {@link BookingSlotController} and
+ * {@link VenueController}).
  */
-@Deprecated
 @RestController
 @RequestMapping("/api/admin/venue-allocations")
 @RequiredArgsConstructor

@@ -72,7 +72,7 @@ public class ModuleService {
             List<Module> levelModules = moduleRepository.findByCourse_CourseIdOrderByModuleOrderAsc(courseId).stream()
                     .filter(m -> m.getLevel() != null && m.getLevel().getLevelId().equals(request.getLevelId()))
                     .toList();
-            int maxOrder = levelModules.stream().mapToInt(Module::getModuleOrder).max().orElse(0);
+            int maxOrder = levelModules.stream().mapToInt(m -> m.getModuleOrder()).max().orElse(0);
             module.setModuleOrder(maxOrder + 1);
         } else {
             List<Module> existing = moduleRepository.findByCourse_CourseIdOrderByModuleOrderAsc(courseId);

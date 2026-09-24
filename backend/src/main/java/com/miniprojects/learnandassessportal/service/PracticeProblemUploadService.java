@@ -5,7 +5,7 @@ import com.miniprojects.learnandassessportal.repository.PracticeProblemRepositor
 import org.apache.commons.csv.CSVFormat;
 import org.apache.commons.csv.CSVParser;
 import org.apache.commons.csv.CSVRecord;
-import org.springframework.beans.factory.annotation.Autowired;
+import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
@@ -16,13 +16,12 @@ import java.nio.charset.StandardCharsets;
 import java.util.*;
 
 @Service
+@RequiredArgsConstructor
 public class PracticeProblemUploadService {
 
-    @Autowired
-    private PracticeProblemRepository practiceProblemRepository;
+    private final PracticeProblemRepository practiceProblemRepository;
 
-    @Autowired
-    private com.miniprojects.learnandassessportal.repository.TestCaseRepository testCaseRepository;
+    private final com.miniprojects.learnandassessportal.repository.TestCaseRepository testCaseRepository;
 
     private static final Set<String> VALID_DIFFICULTIES = Set.of("EASY", "MEDIUM", "HARD");
     private static final Set<String> VALID_PLATFORMS = Set.of("LEETCODE", "HACKERRANK", "NEETCODE", "CUSTOM");

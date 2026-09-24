@@ -10,10 +10,10 @@ import com.miniprojects.learnandassessportal.repository.AssessmentSectionReposit
 import com.miniprojects.learnandassessportal.repository.AssessmentTestCaseRepository;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.miniprojects.learnandassessportal.security.AuthorizationPolicyService;
+import lombok.RequiredArgsConstructor;
 import org.apache.commons.csv.CSVFormat;
 import org.apache.commons.csv.CSVParser;
 import org.apache.commons.csv.CSVRecord;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -55,13 +55,14 @@ import java.util.stream.Collectors;
  */
 
 @Service
+@RequiredArgsConstructor
 public class AssessmentQuestionUploadService {
 
-    @Autowired private AssessmentRepository assessmentRepository;
-    @Autowired private AssessmentQuestionRepository questionRepository;
-    @Autowired private AssessmentTestCaseRepository testCaseRepository;
-    @Autowired private AssessmentSectionRepository sectionRepository;
-    @Autowired private AuthorizationPolicyService authorizationPolicyService;
+    private final AssessmentRepository assessmentRepository;
+    private final AssessmentQuestionRepository questionRepository;
+    private final AssessmentTestCaseRepository testCaseRepository;
+    private final AssessmentSectionRepository sectionRepository;
+    private final AuthorizationPolicyService authorizationPolicyService;
 
     private static final Set<String> VALID_DIFFICULTIES = Set.of("EASY", "MEDIUM", "HARD");
 
@@ -228,10 +229,6 @@ public class AssessmentQuestionUploadService {
         return header + "\n" + row + "\n";
     }
 
-    private String getCodingTemplateCsv() {
-        return getTemplateCsv("coding");
-    }
-
     private String getMixedTemplateCsv() {
         String header = String.join(",", List.of(
                 "Section", "Question Title", "Difficulty Level", "Problem Description",
@@ -314,7 +311,7 @@ public class AssessmentQuestionUploadService {
 
         ParseResult parsed = parseUpload(assessment, file);
         Map<String, Object> result = parsed.summary();
-        result.put("rows", parsed.rows.stream().map(ParsedRow::toPreviewMap).toList());
+        result.put("rows", parsed.rows.stream().map(r -> r.toPreviewMap()).toList());
         return result;
     }
 
@@ -434,7 +431,7 @@ public class AssessmentQuestionUploadService {
                         if (section == null) {
                             String availableSections = String.join(", ",
                                     sectionMap.values().stream()
-                                            .map(AssessmentSection::getTitle)
+                                            .map(sec -> sec.getTitle())
                                             .toList());
                             throw new IllegalArgumentException(
                                     "Section '" + sectionName + "' not found in this assessment. "
@@ -456,7 +453,7 @@ public class AssessmentQuestionUploadService {
                         // Multi-section but Section column is missing or blank
                         String availableSections = String.join(", ",
                                 sectionMap.values().stream()
-                                        .map(AssessmentSection::getTitle)
+                                        .map(sec -> sec.getTitle())
                                         .toList());
                         throw new IllegalArgumentException(
                                 "This assessment has multiple sections. "

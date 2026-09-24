@@ -14,7 +14,7 @@ import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
-import org.springframework.beans.factory.annotation.Autowired;
+import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -24,26 +24,19 @@ import java.util.Map;
 import java.util.Objects;
 
 @RestController
+@RequiredArgsConstructor
 @RequestMapping("/api/auth")
 public class AuthController {
 
-    @Autowired
-    private AuthService authService;
-    @Autowired
-    private RefreshTokenService refreshTokenService;
-    @Autowired
-    private ProctoringService proctoringService;
-    @Autowired
-    private JwtUtils jwtUtils;
-    @Autowired
-    private AuditLogService auditLogService;
-    @Autowired
-    private RateLimiterService rateLimiterService;
-    @Autowired
-    private PasswordResetService passwordResetService;
+    private final AuthService authService;
+    private final RefreshTokenService refreshTokenService;
+    private final ProctoringService proctoringService;
+    private final JwtUtils jwtUtils;
+    private final AuditLogService auditLogService;
+    private final RateLimiterService rateLimiterService;
+    private final PasswordResetService passwordResetService;
 
-    @Autowired
-    private ActiveSessionRegistry activeSessionRegistry;
+    private final ActiveSessionRegistry activeSessionRegistry;
 
     @Value("${jwt.access-minutes:15}")
     private long accessMinutes;

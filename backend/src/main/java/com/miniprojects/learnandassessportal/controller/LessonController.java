@@ -5,7 +5,7 @@ import com.miniprojects.learnandassessportal.model.User;
 import com.miniprojects.learnandassessportal.service.LessonService;
 import com.miniprojects.learnandassessportal.service.LevelProgressionService;
 import com.miniprojects.learnandassessportal.security.AuthorizationPolicyService;
-import org.springframework.beans.factory.annotation.Autowired;
+import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -16,15 +16,13 @@ import org.springframework.web.server.ResponseStatusException;
 import java.util.List;
 
 @RestController
+@RequiredArgsConstructor
 @RequestMapping("/api/modules/{moduleId}/lessons")
 public class LessonController {
 
-    @Autowired
-    private LessonService lessonService;
-    @Autowired
-    private AuthorizationPolicyService authorizationPolicyService;
-    @Autowired
-    private LevelProgressionService levelProgressionService;
+    private final LessonService lessonService;
+    private final AuthorizationPolicyService authorizationPolicyService;
+    private final LevelProgressionService levelProgressionService;
 
     @PostMapping
     public ResponseEntity<Lesson> addLesson(

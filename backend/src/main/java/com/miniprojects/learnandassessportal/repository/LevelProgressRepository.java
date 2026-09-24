@@ -1,6 +1,5 @@
 package com.miniprojects.learnandassessportal.repository;
 
-import com.miniprojects.learnandassessportal.model.CourseLevel;
 import com.miniprojects.learnandassessportal.model.LevelProgress;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;

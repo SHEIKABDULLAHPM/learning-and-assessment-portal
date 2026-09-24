@@ -176,8 +176,8 @@ public class Assessment {
             return List.of();
         }
         return Arrays.stream(this.allowedCompilers.split(","))
-                .map(String::trim)
-                .map(String::toLowerCase)
+                .map(s -> s.trim())
+                .map(s -> s.toLowerCase())
                 .toList();
     }
 

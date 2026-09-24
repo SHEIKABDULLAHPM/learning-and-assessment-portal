@@ -11,7 +11,7 @@ import com.miniprojects.learnandassessportal.service.AssessmentQuestionUploadSer
 import com.miniprojects.learnandassessportal.service.ExecutionSchedulerService;
 import com.miniprojects.learnandassessportal.service.ExecutionPoolManager;
 import com.miniprojects.learnandassessportal.service.LinuxEnvironmentService;
-import org.springframework.beans.factory.annotation.Autowired;
+import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -24,46 +24,35 @@ import org.springframework.web.server.ResponseStatusException;
 import com.miniprojects.learnandassessportal.model.User;
 import com.miniprojects.learnandassessportal.service.LevelProgressionService;
 
-import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
 
 @RestController
+@RequiredArgsConstructor
 @RequestMapping("/api/assessments")
 public class AssessmentController {
 
-    @Autowired
-    private AssessmentService assessmentService;
+    private final AssessmentService assessmentService;
 
-    @Autowired
-    private AssessmentQuestionUploadService assessmentQuestionUploadService;
+    private final AssessmentQuestionUploadService assessmentQuestionUploadService;
 
-    @Autowired
-    private LinuxEnvironmentService linuxEnvironmentService;
+    private final LinuxEnvironmentService linuxEnvironmentService;
 
-    @Autowired
-    private UserRepository userRepository;
+    private final UserRepository userRepository;
 
-    @Autowired
-    private AssessmentCategoryRepository assessmentCategoryRepository;
+    private final AssessmentCategoryRepository assessmentCategoryRepository;
 
-    @Autowired
-    private AssessmentTypeRepository assessmentTypeRepository;
+    private final AssessmentTypeRepository assessmentTypeRepository;
 
-    @Autowired
-    private com.miniprojects.learnandassessportal.repository.InstructorTypeAssignmentRepository instructorTypeAssignmentRepository;
+    private final com.miniprojects.learnandassessportal.repository.InstructorTypeAssignmentRepository instructorTypeAssignmentRepository;
 
-    @Autowired
-    private ExecutionSchedulerService executionSchedulerService;
+    private final ExecutionSchedulerService executionSchedulerService;
 
-    @Autowired
-    private ExecutionPoolManager executionPoolManager;
+    private final ExecutionPoolManager executionPoolManager;
 
-    @Autowired
-    private ExecutionJobRepository executionJobRepository;
+    private final ExecutionJobRepository executionJobRepository;
 
-    @Autowired
-    private LevelProgressionService levelProgressionService;
+    private final LevelProgressionService levelProgressionService;
 
     // ─── Assessment Category & Type (Instructor-accessible reads) ───
 

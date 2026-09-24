@@ -83,7 +83,7 @@ public class ExecutionPoolManager {
         try {
             boolean acquired = semaphore.tryAcquire();
             if (acquired) {
-                activeWorkers.merge(pool, 1, Integer::sum);
+                activeWorkers.merge(pool, 1, (a, b) -> a + b);
                 log.debug("Acquired permit for pool {}: {}/{} active",
                         pool, activeWorkers.get(pool), getMaxForPool(pool));
             }

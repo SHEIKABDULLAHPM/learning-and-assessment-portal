@@ -10,7 +10,6 @@ import com.miniprojects.learnandassessportal.repository.CourseRepository;
 import com.miniprojects.learnandassessportal.repository.ProctoringViolationRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
-import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -39,7 +38,7 @@ public class InstructorController {
                 .sum();
         long totalStudents = myCourses.stream()
                 .flatMap(c -> courseEnrollmentRepository.findByCourse_CourseId(c.getCourseId()).stream())
-                .map(CourseEnrollment::getStudent)
+                .map(ce -> ce.getStudent())
                 .distinct()
                 .count();
         List<Assessment> myAssessments = assessmentRepository.findByInstructor_EmailOrderByScheduledAtDesc(email);

@@ -704,26 +704,4 @@ public class SchemaMigrationConfig {
         };
         return Boolean.TRUE.equals(jdbcTemplate.execute(callback));
     }
-
-    /**
-     * V050: drop an obsolete column if present. When {@code withLegacyCourseFk} is true,
-     * also drops the legacy FK (fk_bs_course) and index (idx_bs_course) that reference it.
-     */
-    private void dropColumnIfExists(JdbcTemplate jdbcTemplate, String table, String column, boolean withLegacyCourseFk) {
-        if (!columnExists(jdbcTemplate, table, column)) {
-            return;
-        }
-        try {
-            if (withLegacyCourseFk) {
-                jdbcTemplate.execute("ALTER TABLE " + table + " DROP FOREIGN KEY IF EXISTS fk_bs_course");
-                if (indexExists(jdbcTemplate, table, "idx_bs_course")) {
-                    jdbcTemplate.execute("ALTER TABLE " + table + " DROP INDEX idx_bs_course");
-                }
-            }
-            jdbcTemplate.execute("ALTER TABLE " + table + " DROP COLUMN " + column);
-            log.info("Dropped obsolete column {}.{}", table, column);
-        } catch (Exception ex) {
-            log.warn("Could not drop column {}.{}: {}", table, column, ex.getMessage());
-        }
-    }
 }

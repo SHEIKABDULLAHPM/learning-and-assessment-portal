@@ -390,7 +390,7 @@ public class AdminController {
         }
         // Resolve the acting admin id for the audit trail.
         Integer adminId = userDetails == null ? null
-                : userRepository.findByEmail(userDetails.getUsername()).map(User::getUserId).orElse(null);
+                : userRepository.findByEmail(userDetails.getUsername()).map(u -> u.getUserId()).orElse(null);
         return studentManagementService.setLevelStatus(adminId, studentId, courseId, levelId, status, reason);
     }
 
@@ -620,9 +620,9 @@ public class AdminController {
             return null;
         }
         return java.util.Arrays.stream(raw.split(","))
-                .map(String::trim)
+                .map(s -> s.trim())
                 .filter(s -> !s.isEmpty())
-                .map(String::toLowerCase)
+                .map(s -> s.toLowerCase())
                 .distinct()
                 .collect(java.util.stream.Collectors.joining(","));
     }

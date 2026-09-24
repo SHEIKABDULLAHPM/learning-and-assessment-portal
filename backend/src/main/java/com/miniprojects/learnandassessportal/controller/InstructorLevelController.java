@@ -29,8 +29,6 @@ import java.util.*;
 public class InstructorLevelController {
 
     private final LevelProgressionService levelProgressionService;
-    private final CourseLevelRepository courseLevelRepository;
-    private final LevelProgressRepository levelProgressRepository;
     private final CourseEnrollmentRepository courseEnrollmentRepository;
     private final AuthorizationPolicyService authorizationPolicyService;
     private final AuditLogService auditLogService;

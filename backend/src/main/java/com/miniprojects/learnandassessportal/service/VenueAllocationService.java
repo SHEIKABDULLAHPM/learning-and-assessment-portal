@@ -50,7 +50,7 @@ public class VenueAllocationService {
 
         // Validate allocation capacity doesn't exceed venue physical capacity
         long existingCapacity = allocationRepository.findByVenue_VenueId(request.getVenueId()).stream()
-                .mapToLong(VenueAllocation::getCapacity)
+                .mapToLong(v -> v.getCapacity())
                 .sum();
         if (existingCapacity + request.getCapacity() > venue.getPhysicalCapacity()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
@@ -83,7 +83,7 @@ public class VenueAllocationService {
             Venue venue = allocation.getVenue();
             long otherAllocationsCapacity = allocationRepository.findByVenue_VenueId(venue.getVenueId()).stream()
                     .filter(a -> !a.getAllocationId().equals(allocationId))
-                    .mapToLong(VenueAllocation::getCapacity)
+                    .mapToLong(v -> v.getCapacity())
                     .sum();
             if (otherAllocationsCapacity + request.getCapacity() > venue.getPhysicalCapacity()) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST,

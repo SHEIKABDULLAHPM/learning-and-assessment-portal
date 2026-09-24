@@ -218,10 +218,10 @@ private Integer normalizeQuestionsPerAttempt(Integer requested, List<Question> q
         // path consistent with the level-quiz path, which already draws exactly QPA
         // questions per attempt. Falls back to the requested numQuestions otherwise.
         int configuredQpa = quizzes.stream()
-                .map(Quiz::getQuestionsPerAttempt)
+                .map(q -> q.getQuestionsPerAttempt())
                 .filter(Objects::nonNull)
                 .filter(v -> v > 0)
-                .mapToInt(Integer::intValue)
+                .mapToInt(v -> v.intValue())
                 .max()
                 .orElse(0);
         int drawCount = configuredQpa > 0
@@ -670,7 +670,7 @@ private Integer normalizeQuestionsPerAttempt(Integer requested, List<Question> q
     public Question updateLevelQuizQuestion(Long levelId, Long quizId, Long questionId,
                                             Question request, String instructorEmail) {
         authorizationPolicyService.assertQuizOwner(quizId, instructorEmail);
-        Quiz quiz = requireLevelQuiz(levelId, quizId);
+        requireLevelQuiz(levelId, quizId);
 
         Question question = questionRepository.findById(questionId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
@@ -691,7 +691,7 @@ private Integer normalizeQuestionsPerAttempt(Integer requested, List<Question> q
     public void deleteLevelQuizQuestion(Long levelId, Long quizId, Long questionId,
                                         String instructorEmail) {
         authorizationPolicyService.assertQuizOwner(quizId, instructorEmail);
-        Quiz quiz = requireLevelQuiz(levelId, quizId);
+        requireLevelQuiz(levelId, quizId);
 
         Question question = questionRepository.findById(questionId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,

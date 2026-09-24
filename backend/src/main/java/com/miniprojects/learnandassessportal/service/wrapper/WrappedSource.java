@@ -24,11 +24,6 @@ public class WrappedSource {
             Pattern.CASE_INSENSITIVE
     );
 
-    private static final Pattern GENERIC_LINE_PATTERN = Pattern.compile(
-            "(?:line\\s+|:)(\\d+)(?::(\\d+))?",
-            Pattern.CASE_INSENSITIVE
-    );
-
     /**
      * Translates compiler errors containing internal generated file line numbers
      * back to the corresponding student code line numbers.

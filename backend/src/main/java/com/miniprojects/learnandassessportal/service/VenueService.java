@@ -101,7 +101,7 @@ public class VenueService {
         List<VenueAllocation> allocations = venueAllocationRepository.findByVenue_VenueId(venueId);
         if (!allocations.isEmpty()) {
             Set<Long> allocationIds = allocations.stream()
-                    .map(VenueAllocation::getAllocationId)
+                    .map(v -> v.getAllocationId())
                     .collect(Collectors.toSet());
             long activeBookings = studentBookingRepository.countByAllocatedAllocationIdsAndStatusIn(
                     allocationIds, Set.of(

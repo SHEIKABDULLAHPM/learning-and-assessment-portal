@@ -11,7 +11,7 @@ import com.miniprojects.learnandassessportal.service.BulkUploadService;
 import com.miniprojects.learnandassessportal.service.CourseService;
 import com.miniprojects.learnandassessportal.service.LevelProgressionService;
 import com.miniprojects.learnandassessportal.security.AuthorizationPolicyService;
-import org.springframework.beans.factory.annotation.Autowired;
+import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -32,25 +32,18 @@ import java.util.Map;
 import java.util.UUID;
 
 @RestController
+@RequiredArgsConstructor
 @RequestMapping("/api/courses")
 public class CourseController {
 
-    @Autowired
-    private CourseService courseService;
-    @Autowired
-    private BulkUploadService bulkUploadService;
-    @Autowired
-    private AuthorizationPolicyService authorizationPolicyService;
-    @Autowired
-    private CourseEnrollmentRepository courseEnrollmentRepository;
-    @Autowired
-    private UserRepository userRepository;
-    @Autowired
-    private CourseLevelRepository courseLevelRepository;
-    @Autowired
-    private LevelProgressionService levelProgressionService;
-    @Autowired
-    private CourseRepository courseRepository;
+    private final CourseService courseService;
+    private final BulkUploadService bulkUploadService;
+    private final AuthorizationPolicyService authorizationPolicyService;
+    private final CourseEnrollmentRepository courseEnrollmentRepository;
+    private final UserRepository userRepository;
+    private final CourseLevelRepository courseLevelRepository;
+    private final LevelProgressionService levelProgressionService;
+    private final CourseRepository courseRepository;
 
     @Value("${app.upload-dir:uploads}")
     private String uploadDir;

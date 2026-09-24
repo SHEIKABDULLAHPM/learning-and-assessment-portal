@@ -57,13 +57,13 @@ public class AuthService {
 
     private boolean isSelfRegistrationEnabled() {
         return systemSettingRepository.findById(1)
-                .map(SystemSetting::getEnableSelfRegistration)
+                .map(s -> s.getEnableSelfRegistration())
                 .orElse(true);
     }
 
     private boolean isGoogleAuthEnabled() {
         return systemSettingRepository.findById(1)
-                .map(SystemSetting::getEnableGoogleAuth)
+                .map(s -> s.getEnableGoogleAuth())
                 .orElse(false);
     }
 

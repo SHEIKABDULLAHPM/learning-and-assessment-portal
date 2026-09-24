@@ -29,7 +29,7 @@ public class AssessmentSectionService {
     /** Get all sections for an assessment, ordered by display_order. */
     @Transactional
     public List<SectionResponse> getSections(Long assessmentId, String callerEmail) {
-        Assessment assessment = getOwnedAssessment(assessmentId, callerEmail);
+        getOwnedAssessment(assessmentId, callerEmail);
         // Multi-section invariant: every assessment has at least one (default) section.
         // Existing assessments created before default sections were introduced may have
         // none — lazily backfill the default so the UI never shows a phantom "no sections"

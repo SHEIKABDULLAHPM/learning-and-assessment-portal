@@ -10,7 +10,6 @@ import com.miniprojects.learnandassessportal.repository.AssessmentAttemptReposit
 import com.miniprojects.learnandassessportal.repository.AssessmentRepository;
 import com.miniprojects.learnandassessportal.repository.AssessmentSubmissionRepository;
 import com.miniprojects.learnandassessportal.repository.ExecutionJobRepository;
-import com.miniprojects.learnandassessportal.repository.UserRepository;
 import com.miniprojects.learnandassessportal.util.AssessmentSlotTimeUtil;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
@@ -52,7 +51,6 @@ public class ExecutionSchedulerService {
     private final AssessmentRepository assessmentRepository;
     private final AssessmentAttemptRepository attemptRepository;
     private final AssessmentSubmissionRepository submissionRepository;
-    private final UserRepository userRepository;
     private final ApplicationContext applicationContext;
 
     // ─── Pool executor registry (lazy-loaded to avoid circular dependency) ──
@@ -91,14 +89,12 @@ public class ExecutionSchedulerService {
             AssessmentRepository assessmentRepository,
             AssessmentAttemptRepository attemptRepository,
             AssessmentSubmissionRepository submissionRepository,
-            UserRepository userRepository,
             ApplicationContext applicationContext) {
         this.executionJobRepository = executionJobRepository;
         this.messagingTemplate = messagingTemplate;
         this.assessmentRepository = assessmentRepository;
         this.attemptRepository = attemptRepository;
         this.submissionRepository = submissionRepository;
-        this.userRepository = userRepository;
         this.applicationContext = applicationContext;
     }
 
@@ -662,7 +658,7 @@ public class ExecutionSchedulerService {
     }
 
     private void incrementPoolCounter(ExecutionJob.ExecutionPool pool) {
-        runningCounters.merge(pool, 1, Integer::sum);
+        runningCounters.merge(pool, 1, (a, b) -> a + b);
     }
 
     private void decrementPoolCounter(ExecutionJob.ExecutionPool pool) {

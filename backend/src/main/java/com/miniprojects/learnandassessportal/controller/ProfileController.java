@@ -8,11 +8,9 @@ import com.miniprojects.learnandassessportal.repository.*;
 import com.miniprojects.learnandassessportal.service.CodingProfileService;
 import com.miniprojects.learnandassessportal.utils.JwtUtils;
 import jakarta.servlet.http.HttpServletRequest;
-import jakarta.servlet.http.HttpServletResponse;
-import org.springframework.beans.factory.annotation.Autowired;
+import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
-import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.web.bind.annotation.*;
@@ -26,42 +24,27 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.StandardCopyOption;
 import java.time.LocalDate;
-import java.time.LocalDateTime;
 import java.util.*;
 import java.util.stream.Collectors;
 import com.miniprojects.learnandassessportal.util.AssessmentSlotTimeUtil;
 
 @RestController
 @RequestMapping("/api/profile")
+@RequiredArgsConstructor
 @lombok.extern.slf4j.Slf4j
 public class ProfileController {
 
-    @Autowired
-    private UserRepository userRepository;
-    @Autowired
-    private CourseRepository courseRepository;
-    @Autowired
-    private CourseEnrollmentRepository enrollmentRepository;
-    @Autowired
-    private AssessmentRepository assessmentRepository;
-    @Autowired
-    private AssessmentResultRepository assessmentResultRepository;
-    @Autowired
-    private QuizAttemptRepository quizAttemptRepository;
-    @Autowired
-    private JwtUtils jwtUtils;
-    @Autowired
-    private PasswordEncoder passwordEncoder;
-    @Autowired
-    private CodingProfileService codingProfileService;
-    @Autowired
-    private CodingProfileRepository codingProfileRepository;
-    @Autowired
-    private StudentBookingRepository studentBookingRepository;
-    @Autowired
-    private ProctoringSessionRepository proctoringSessionRepository;
-    @Autowired
-    private ProctoringViolationRepository proctoringViolationRepository;
+    private final UserRepository userRepository;
+    private final CourseRepository courseRepository;
+    private final CourseEnrollmentRepository enrollmentRepository;
+    private final AssessmentRepository assessmentRepository;
+    private final AssessmentResultRepository assessmentResultRepository;
+    private final QuizAttemptRepository quizAttemptRepository;
+    private final JwtUtils jwtUtils;
+    private final PasswordEncoder passwordEncoder;
+    private final CodingProfileService codingProfileService;
+    private final StudentBookingRepository studentBookingRepository;
+    private final ProctoringSessionRepository proctoringSessionRepository;
 
     @Value("${app.upload-dir:uploads}")
     private String uploadDir;
@@ -338,7 +321,7 @@ public class ProfileController {
         String leetcode = body.get("leetcodeUsername");
         String github = body.get("githubUsername");
         String linkedin = body.get("linkedinUrl");
-        CodingProfile cp = codingProfileService.updateUsernames(user, leetcode, github, linkedin);
+        codingProfileService.updateUsernames(user, leetcode, github, linkedin);
         return ResponseEntity.ok(Map.of("message", "Coding profiles updated"));
     }
 
@@ -346,7 +329,7 @@ public class ProfileController {
     public ResponseEntity<?> refreshLeetCode(HttpServletRequest request) {
         User user = authenticate(request);
         try {
-            CodingProfile cp = codingProfileService.refreshLeetCode(user);
+            codingProfileService.refreshLeetCode(user);
             return ResponseEntity.ok(Map.of("message", "LeetCode data refreshed"));
         } catch (IllegalStateException e) {
             return ResponseEntity.badRequest().body(Map.of("message", "Unable to refresh LeetCode data"));
@@ -361,7 +344,7 @@ public class ProfileController {
     public ResponseEntity<?> refreshGitHub(HttpServletRequest request) {
         User user = authenticate(request);
         try {
-            CodingProfile cp = codingProfileService.refreshGitHub(user);
+            codingProfileService.refreshGitHub(user);
             return ResponseEntity.ok(Map.of("message", "GitHub data refreshed"));
         } catch (IllegalStateException e) {
             return ResponseEntity.badRequest().body(Map.of("message", "Unable to refresh GitHub data"));
@@ -383,12 +366,12 @@ public class ProfileController {
 
         List<CourseEnrollment> enrollments = enrollmentRepository.findByStudent_UserId(user.getUserId());
         long enrolled = enrollments.size();
-        long completed = enrollments.stream().filter(CourseEnrollment::getCompleted).count();
+        long completed = enrollments.stream().filter(ce -> ce.getCompleted()).count();
         double progress = enrolled > 0 ? (completed * 100.0 / enrolled) : 0;
 
         List<QuizAttempt> quizAttempts = quizAttemptRepository.findByStudent_UserIdOrderByAttemptDateDesc(user.getUserId());
         int practiceSessions = (int) quizAttempts.stream()
-                .map(QuizAttempt::getAttemptDate)
+                .map(qa -> qa.getAttemptDate())
                 .distinct()
                 .count();
 
@@ -412,8 +395,8 @@ public class ProfileController {
 
         List<AssessmentResult> results = assessmentResultRepository.findByStudent_UserIdOrderByCompletedAtDesc(user.getUserId());
         long totalTaken = results.size();
-        double avgScore = results.stream().mapToDouble(AssessmentResult::getPercentage).average().orElse(0);
-        double highestScore = results.stream().mapToDouble(AssessmentResult::getPercentage).max().orElse(0);
+        double avgScore = results.stream().mapToDouble(r -> r.getPercentage()).average().orElse(0);
+        double highestScore = results.stream().mapToDouble(r -> r.getPercentage()).max().orElse(0);
         // Each assessment defines its own passMarks; pass = score >= that assessment's passMarks.
         long passed = results.stream()
                 .filter(r -> r.getAssessment() != null
@@ -422,7 +405,7 @@ public class ProfileController {
                                 .doubleValue())
                 .count();
         double passRate = totalTaken > 0 ? (passed * 100.0 / totalTaken) : 0;
-        int totalAttempts = results.stream().mapToInt(AssessmentResult::getAttemptNumber).sum();
+        int totalAttempts = results.stream().mapToInt(r -> r.getAttemptNumber()).sum();
 
         List<StudentBooking> upcomingBookings = studentBookingRepository.findByStudent_UserIdAndStatusIn(
                 user.getUserId(), java.util.Set.of(StudentBooking.BookingStatus.BOOKED, StudentBooking.BookingStatus.CONFIRMED))
@@ -465,7 +448,7 @@ public class ProfileController {
         }
 
         long cleanSessions = sessions.stream().filter(s -> s.getTotalViolations() == null || s.getTotalViolations() == 0).count();
-        long suspiciousSessions = sessions.stream().filter(ProctoringSession::getFlagged).count();
+        long suspiciousSessions = sessions.stream().filter(s -> s.getFlagged()).count();
         int totalViolations = sessions.stream().mapToInt(s -> s.getTotalViolations() != null ? s.getTotalViolations() : 0).sum();
 
         double totalRisk = sessions.stream().mapToDouble(s -> s.getRiskScore() != null ? s.getRiskScore() : 0).sum();
@@ -473,7 +456,7 @@ public class ProfileController {
 
         String lastProctored = sessions.stream()
                 .filter(s -> s.getEndedAt() != null)
-                .max(Comparator.comparing(ProctoringSession::getEndedAt))
+                .max(Comparator.comparing(s -> s.getEndedAt()))
                 .map(s -> s.getEndedAt().toString())
                 .orElse(null);
 
@@ -497,7 +480,7 @@ public class ProfileController {
         }
 
         List<CourseEnrollment> enrollments = enrollmentRepository.findByStudent_UserId(user.getUserId());
-        long completedCourses = enrollments.stream().filter(CourseEnrollment::getCompleted).count();
+        long completedCourses = enrollments.stream().filter(ce -> ce.getCompleted()).count();
 
         List<QuizAttempt> quizAttempts = quizAttemptRepository.findByStudent_UserIdOrderByAttemptDateDesc(user.getUserId());
         // Canonical quiz pass threshold — must match QuizService (percentage >= 50).

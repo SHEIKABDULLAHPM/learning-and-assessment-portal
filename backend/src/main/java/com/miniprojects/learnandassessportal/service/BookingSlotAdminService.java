@@ -368,13 +368,6 @@ public class BookingSlotAdminService {
         return data;
     }
 
-    private Long getRequiredLong(Map<String, Object> map, String key) {
-        Object val = map.get(key);
-        if (val == null) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, key + " is required");
-        if (val instanceof Number) return ((Number) val).longValue();
-        try { return Long.parseLong(val.toString()); }
-        catch (NumberFormatException e) { throw new ResponseStatusException(HttpStatus.BAD_REQUEST, key + " must be a number"); }
-    }
 
     private Integer getRequiredInt(Map<String, Object> map, String key) {
         Object val = map.get(key);
@@ -441,22 +434,6 @@ public class BookingSlotAdminService {
             }
         }
         return list;
-    }
-
-    /** Sum of the capacities of the selected (enabled) venue allocations. */
-    private int resolveAllocationCapacitySum(List<Long> allocationIds) {
-        int sum = 0;
-        for (Long allocationId : new LinkedHashSet<>(allocationIds)) {
-            VenueAllocation allocation = venueAllocationRepository.findById(allocationId)
-                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
-                            "Venue allocation not found: " + allocationId));
-            if (!Boolean.TRUE.equals(allocation.getEnabled())) {
-                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                        "Venue allocation " + allocationId + " is disabled and cannot be bound to a slot");
-            }
-            sum += allocation.getCapacity() != null ? allocation.getCapacity() : 0;
-        }
-        return sum;
     }
 
     /**

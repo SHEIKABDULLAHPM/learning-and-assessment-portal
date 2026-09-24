@@ -32,16 +32,11 @@ public class LevelProgressionService {
     private final CourseEnrollmentRepository courseEnrollmentRepository;
     private final CourseRepository courseRepository;
     private final ModuleRepository moduleRepository;
-    private final LessonRepository lessonRepository;
     private final LessonProgressRepository lessonProgressRepository;
     private final QuizRepository quizRepository;
     private final QuizAttemptRepository quizAttemptRepository;
-    private final AssessmentRepository assessmentRepository;
-    private final AssessmentAttemptRepository assessmentAttemptRepository;
-    private final AssessmentResultRepository assessmentResultRepository;
     private final StudentBookingRepository studentBookingRepository;
     private final UserRepository userRepository;
-    private final AuthorizationPolicyService authorizationPolicyService;
 
     // ────────────────────────────────────────────────────────────────
     // Level CRUD
@@ -342,13 +337,6 @@ public class LevelProgressionService {
             progress.setAssessmentStatus(LevelProgress.AssessmentStatus.ELIGIBLE);
         } else {
             progress.setQuizStatus(LevelProgress.QuizStatus.FAILED);
-            // Check if attempts are exhausted
-            if (quizId != null) {
-                List<QuizAttempt> attempts = quizAttemptRepository
-                        .findByStudent_UserIdAndQuiz_QuizIdAndSubmittedAtIsNotNullOrderByAttemptDateDesc(studentId, quizId);
-                // Quiz attempts are tracked per quiz, not per level — keep FAILED status
-                // The frontend will handle attempt limit display
-            }
         }
 
         progress.setUpdatedAt(LocalDateTime.now());

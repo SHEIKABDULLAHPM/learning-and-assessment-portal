@@ -3,7 +3,7 @@ package com.miniprojects.learnandassessportal.controller;
 import com.miniprojects.learnandassessportal.model.User;
 import com.miniprojects.learnandassessportal.repository.UserRepository;
 import com.miniprojects.learnandassessportal.service.LinuxEnvironmentService;
-import org.springframework.beans.factory.annotation.Autowired;
+import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -24,16 +24,15 @@ import java.util.Map;
  * and stop (clean up) the environment.
  */
 @RestController
-@RequestMapping("/api/linux-env")
+@RequiredArgsConstructor
+@RequestMapping("/api/linux-env/{assessmentId}")
 public class LinuxEnvironmentController {
 
-    @Autowired
-    private LinuxEnvironmentService linuxEnvironmentService;
+    private final LinuxEnvironmentService linuxEnvironmentService;
 
-    @Autowired
-    private UserRepository userRepository;
+    private final UserRepository userRepository;
 
-    @PostMapping("/{assessmentId}/start")
+    @PostMapping("/start")
     public ResponseEntity<Map<String, Object>> start(
             @PathVariable Long assessmentId,
             @AuthenticationPrincipal UserDetails userDetails) {
@@ -41,7 +40,7 @@ public class LinuxEnvironmentController {
                 linuxEnvironmentService.ensureEnvironment(assessmentId, resolveStudentId(userDetails)));
     }
 
-    @PostMapping("/{assessmentId}/exec")
+    @PostMapping("/exec")
     public ResponseEntity<Map<String, Object>> exec(
             @PathVariable Long assessmentId,
             @RequestBody(required = false) Map<String, String> body,
@@ -51,7 +50,7 @@ public class LinuxEnvironmentController {
                 linuxEnvironmentService.executeCommand(assessmentId, resolveStudentId(userDetails), command));
     }
 
-    @GetMapping("/{assessmentId}/status")
+    @GetMapping("/status")
     public ResponseEntity<Map<String, Object>> status(
             @PathVariable Long assessmentId,
             @AuthenticationPrincipal UserDetails userDetails) {
@@ -59,7 +58,7 @@ public class LinuxEnvironmentController {
                 linuxEnvironmentService.getStatus(assessmentId, resolveStudentId(userDetails)));
     }
 
-    @PostMapping("/{assessmentId}/stop")
+    @PostMapping("/stop")
     public ResponseEntity<Map<String, Object>> stop(
             @PathVariable Long assessmentId,
             @AuthenticationPrincipal UserDetails userDetails) {

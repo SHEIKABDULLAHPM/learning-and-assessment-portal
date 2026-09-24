@@ -11,7 +11,7 @@ import com.miniprojects.learnandassessportal.repository.UserRepository;
 import com.miniprojects.learnandassessportal.service.QuizService;
 import com.miniprojects.learnandassessportal.service.QuizUploadService;
 import com.miniprojects.learnandassessportal.security.AuthorizationPolicyService;
-import org.springframework.beans.factory.annotation.Autowired;
+import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -24,20 +24,17 @@ import java.util.List;
 import java.util.Map;
 
 @RestController
+@RequiredArgsConstructor
 @RequestMapping("/api/modules/{moduleId}/quizzes")
 public class QuizController {
 
-    @Autowired
-    private QuizService quizService;
+    private final QuizService quizService;
 
-    @Autowired
-    private QuizUploadService quizUploadService;
+    private final QuizUploadService quizUploadService;
 
-    @Autowired
-    private UserRepository userRepository;
+    private final UserRepository userRepository;
 
-    @Autowired
-    private AuthorizationPolicyService authorizationPolicyService;
+    private final AuthorizationPolicyService authorizationPolicyService;
 
     /**
      * Bulk upload quiz questions from a CSV file.

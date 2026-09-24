@@ -14,16 +14,13 @@ import com.miniprojects.learnandassessportal.model.ViolationSeverity;
 import com.miniprojects.learnandassessportal.model.ViolationTypes;
 import com.miniprojects.learnandassessportal.repository.AssessmentAttemptRepository;
 import com.miniprojects.learnandassessportal.repository.AssessmentRepository;
-import com.miniprojects.learnandassessportal.repository.AssessmentResultRepository;
-import com.miniprojects.learnandassessportal.repository.AssessmentSubmissionRepository;
-import com.miniprojects.learnandassessportal.repository.StudentBookingRepository;
 import com.miniprojects.learnandassessportal.repository.ProctoringSessionRepository;
 import com.miniprojects.learnandassessportal.repository.ProctoringViolationRepository;
+import com.miniprojects.learnandassessportal.repository.StudentBookingRepository;
 import com.miniprojects.learnandassessportal.repository.UserRepository;
 import com.miniprojects.learnandassessportal.repository.ProctoringActionApprovalRepository;
 import com.miniprojects.learnandassessportal.security.AuthorizationPolicyService;
 import com.miniprojects.learnandassessportal.model.ProctoringActionApproval;
-import com.miniprojects.learnandassessportal.model.StudentLevelStatusHistory;
 import com.miniprojects.learnandassessportal.service.ai.AiProctoringGateway;
 import com.miniprojects.learnandassessportal.util.UserAgentParser;
 import lombok.RequiredArgsConstructor;
@@ -49,13 +46,10 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
-import java.time.LocalDate;
 import java.time.LocalDateTime;
-import java.time.LocalTime;
 import java.time.Duration;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
-import java.time.ZoneOffset;
 import com.miniprojects.learnandassessportal.util.AssessmentSlotTimeUtil;
 
 @Service
@@ -72,8 +66,6 @@ public class ProctoringService {
     private final SimpMessagingTemplate messagingTemplate;
     private final FrameCacheService frameCacheService;
     private final AiProctoringGateway aiProctoringGateway;
-    private final AssessmentResultRepository assessmentResultRepository;
-    private final AssessmentSubmissionRepository assessmentSubmissionRepository;
     private final AssessmentService assessmentService;
     private final AuditLogService auditLogService;
     private final AuthorizationPolicyService authorizationPolicyService;
@@ -81,7 +73,6 @@ public class ProctoringService {
     private final AiCapacityService aiCapacityService;
     private final AssessmentAttemptRepository attemptRepository;
     private final ExecutionSchedulerService executionSchedulerService;
-    private final StudentProgressionService studentProgressionService;
 
     @Value("${proctoring.heartbeat-timeout-seconds:45}")
     private long heartbeatTimeoutSeconds;
@@ -165,9 +156,6 @@ public class ProctoringService {
     private static final String INSTRUCTOR_REJOIN_ALLOWED_REASON = "INSTRUCTOR_REJOIN_ALLOWED";
     private static final String REATTEMPT_ALLOWED_REASON = "REATTEMPT_ALLOWED";
     private static final Set<String> INSTRUCTOR_VISIBLE_TERMINATION_REASONS = REJOIN_BLOCK_TERMINATION_REASONS;
-    private static final Set<String> AUTO_TERMINATION_EXCLUDED_VIOLATIONS = Set.of(
-            "AI_SERVICE_UNAVAILABLE",
-            "WARNING_INSTRUCTOR_MESSAGE");
     private static final Set<String> AUTO_SUBMIT_TERMINATION_REASONS = Set.of(
             "INACTIVITY_TIMEOUT",
             "SESSION_LEFT",
@@ -205,7 +193,6 @@ public class ProctoringService {
         volatile boolean open;
         volatile int consecutiveFailures;
         volatile long openedAt;
-        volatile long lastFailureAt;
     }
 
     private static Set<String> mergeTerminationReasons(Set<String> baseReasons, String... additionalReasons) {
@@ -239,7 +226,6 @@ public class ProctoringService {
     private void recordAiFailure(String sessionId) {
         AiCircuitBreakerState state = aiCircuitBreakers.computeIfAbsent(sessionId, k -> new AiCircuitBreakerState());
         state.consecutiveFailures++;
-        state.lastFailureAt = System.currentTimeMillis();
         if (state.consecutiveFailures >= circuitBreakerFailureThreshold) {
             state.open = true;
             state.openedAt = System.currentTimeMillis();
@@ -422,10 +408,6 @@ public class ProctoringService {
         }
 
         // Find the student's active booking via the new booking system.
-        Set<StudentBooking.BookingStatus> activeBookingStatuses = Set.of(
-                StudentBooking.BookingStatus.BOOKED,
-                StudentBooking.BookingStatus.CONFIRMED,
-                StudentBooking.BookingStatus.CHECKED_IN);
         StudentBooking studentBooking = studentBookingRepository
                 .findActiveBooking(student.getUserId(), assessment.getAssessmentId())
                 .stream().findFirst()
@@ -1087,7 +1069,7 @@ public class ProctoringService {
         List<ProctoringSession> deduplicated = List.copyOf(latestPerStudent.values());
 
         // Fetch latest violation per session in one query
-        List<String> sessionIds = deduplicated.stream().map(ProctoringSession::getSessionId).toList();
+        List<String> sessionIds = deduplicated.stream().map(s -> s.getSessionId()).toList();
         Map<String, ProctoringViolation> latestViolations = new HashMap<>();
         if (!sessionIds.isEmpty()) {
             List<ProctoringViolation> violations = violationRepository
@@ -2513,46 +2495,6 @@ session.setSessionTokenIssuedAt(null);
         return payload;
     }
 
-    private void terminateAnyActiveStudentSession(Long assessmentId, Integer studentId) {
-        List<ProctoringSession> existingSessions = sessionRepository
-                .findByAssessment_AssessmentIdOrderByStartedAtDesc(assessmentId)
-                .stream()
-                .filter(s -> Objects.equals(s.getStudent().getUserId(), studentId))
-                .filter(s -> s.getStatus() == ProctoringSession.SessionStatus.PENDING_APPROVAL
-                        || s.getStatus() == ProctoringSession.SessionStatus.APPROVED
-                        || s.getStatus() == ProctoringSession.SessionStatus.IN_PROGRESS
-                        || s.getStatus() == ProctoringSession.SessionStatus.RECONNECTED)
-                .toList();
-
-        if (existingSessions.isEmpty()) {
-            return;
-        }
-
-        for (ProctoringSession existing : existingSessions) {
-            existing.setStatus(ProctoringSession.SessionStatus.TERMINATED);
-            existing.setEndedAt(LocalDateTime.now());
-            existing.setSessionTokenHash(null);
-            existing.setRejectionReason("NEW_SESSION_STARTED");
-            sessionRepository.save(existing);
-            frameCacheService.removeSession(existing.getSessionId());
-            releaseAiSession(existing);
-            publishSessionState(existing, "TERMINATED");
-        }
-    }
-
-    private void enforceNoRejoinAfterViolationTermination(Long assessmentId, Integer studentId) {
-        boolean blocked = sessionRepository.findByAssessment_AssessmentIdOrderByStartedAtDesc(assessmentId)
-                .stream()
-                .filter(s -> Objects.equals(s.getStudent().getUserId(), studentId))
-                .anyMatch(this::isRejoinBlockedTermination);
-
-        if (blocked) {
-            throw new ResponseStatusException(
-                    HttpStatus.FORBIDDEN,
-                    "Your assessment session was ended by an instructor. A reattempt must be granted before you can start again.");
-        }
-    }
-
     private void enforceImmediateTerminationOnDetectedViolations(
             ProctoringSession session,
             List<ProctoringViolationDto> detectedViolations,
@@ -2653,6 +2595,19 @@ session.setSessionTokenIssuedAt(null);
                 .stream()
                 .filter(s -> Objects.equals(s.getStudent().getUserId(), studentId))
                 .anyMatch(this::isRejoinBlockedTermination);
+    }
+
+    private void enforceNoRejoinAfterViolationTermination(Long assessmentId, Integer studentId) {
+        boolean blocked = sessionRepository.findByAssessment_AssessmentIdOrderByStartedAtDesc(assessmentId)
+                .stream()
+                .filter(s -> Objects.equals(s.getStudent().getUserId(), studentId))
+                .anyMatch(this::isRejoinBlockedTermination);
+
+        if (blocked) {
+            throw new ResponseStatusException(
+                    HttpStatus.FORBIDDEN,
+                    "Your assessment session was ended by an instructor. A reattempt must be granted before you can start again.");
+        }
     }
 
     private ProctoringSession terminateSessionWithReason(ProctoringSession session, String reason, String event) {

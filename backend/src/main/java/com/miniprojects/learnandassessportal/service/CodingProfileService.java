@@ -7,7 +7,7 @@ import com.miniprojects.learnandassessportal.model.User;
 import com.miniprojects.learnandassessportal.repository.CodingProfileRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Autowired;
+import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.*;
 import org.springframework.stereotype.Service;
@@ -18,12 +18,12 @@ import java.time.LocalDateTime;
 import java.util.*;
 
 @Service
+@RequiredArgsConstructor
 public class CodingProfileService {
 
     private static final Logger logger = LoggerFactory.getLogger(CodingProfileService.class);
 
-    @Autowired
-    private CodingProfileRepository codingProfileRepository;
+    private final CodingProfileRepository codingProfileRepository;
 
     @Value("${github.token:}")
     private String githubToken;
@@ -306,7 +306,7 @@ public class CodingProfileService {
                             for (JsonNode repo : repos) {
                                 String lang = repo.has("language") && !repo.get("language").isNull()
                                         ? repo.get("language").asText() : "Unknown";
-                                langCounts.merge(lang, 1, Integer::sum);
+                                langCounts.merge(lang, 1, (a, b) -> a + b);
                             }
                         }
                         List<Map<String, Object>> languages = new ArrayList<>();

@@ -2,7 +2,7 @@ package com.miniprojects.learnandassessportal.controller;
 
 import com.miniprojects.learnandassessportal.dto.LessonProgressRequest;
 import com.miniprojects.learnandassessportal.service.LessonProgressService;
-import org.springframework.beans.factory.annotation.Autowired;
+import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.core.userdetails.UserDetails;
@@ -13,11 +13,11 @@ import org.springframework.http.HttpStatus;
 import java.util.List;
 
 @RestController
+@RequiredArgsConstructor
 @RequestMapping("/api")
 public class LessonProgressController {
 
-    @Autowired
-    private LessonProgressService lessonProgressService;
+    private final LessonProgressService lessonProgressService;
 
     /** Completed lesson IDs for the authenticated user within a course. */
     @GetMapping("/courses/{courseId}/lesson-progress")

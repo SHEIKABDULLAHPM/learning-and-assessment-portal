@@ -103,7 +103,7 @@ public class ActiveSessionRegistry {
             return null;
         }
         return userRepository.findById(userId.intValue())
-                .map(User::getSessionEpoch)
+                .map(u -> u.getSessionEpoch())
                 .orElse(null);
     }
 }

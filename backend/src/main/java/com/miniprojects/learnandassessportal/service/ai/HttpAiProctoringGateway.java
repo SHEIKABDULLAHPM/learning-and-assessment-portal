@@ -1,5 +1,6 @@
 package com.miniprojects.learnandassessportal.service.ai;
 
+import com.fasterxml.jackson.core.type.TypeReference;
 import jakarta.annotation.PostConstruct;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -15,12 +16,9 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestTemplate;
 
-import java.net.URI;
-import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.atomic.AtomicInteger;
 
 @Component
 public class HttpAiProctoringGateway implements AiProctoringGateway {
@@ -93,17 +91,6 @@ public class HttpAiProctoringGateway implements AiProctoringGateway {
         return serviceUrls;
     }
 
-    private void markCurrentUrlFailed() {
-        List<String> urls = getServiceUrls();
-        if (urls.size() > 1) {
-            currentUrlIndex = (currentUrlIndex + 1) % urls.size();
-        }
-    }
-
-    private void resetUrlIndex() {
-        currentUrlIndex = 0;
-    }
-
     /**
      * Attempts an HTTP POST against all configured service URLs in order.
      * If the primary fails, falls back to the next URL. On success, the
@@ -153,7 +140,7 @@ public class HttpAiProctoringGateway implements AiProctoringGateway {
                         if (responseBody != null && !responseBody.isEmpty()) {
                             try {
                                 com.fasterxml.jackson.databind.ObjectMapper mapper = new com.fasterxml.jackson.databind.ObjectMapper();
-                                Map<String, Object> parsed = mapper.readValue(responseBody, Map.class);
+                                Map<String, Object> parsed = mapper.readValue(responseBody, new TypeReference<Map<String, Object>>() {});
                                 body.putAll(parsed);
                             } catch (Exception e) {
                                 body.put("error", ex.getStatusText());
@@ -184,7 +171,8 @@ public class HttpAiProctoringGateway implements AiProctoringGateway {
             }
         }
 
-        throw lastError;
+        if (lastError != null) throw lastError;
+        throw new IllegalStateException("No AI service URL responded");
     }
 
     /**
@@ -220,7 +208,8 @@ public class HttpAiProctoringGateway implements AiProctoringGateway {
                 }
             }
         }
-        throw lastError;
+        if (lastError != null) throw lastError;
+        throw new IllegalStateException("No AI service URL responded");
     }
 
     @Override

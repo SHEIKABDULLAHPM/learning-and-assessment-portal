@@ -3,8 +3,6 @@ package com.miniprojects.learnandassessportal.service;
 import com.miniprojects.learnandassessportal.model.*;
 import com.miniprojects.learnandassessportal.repository.*;
 import lombok.RequiredArgsConstructor;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -29,8 +27,6 @@ import java.util.Map;
 @Service
 @RequiredArgsConstructor
 public class AdminStudentManagementService {
-
-    private static final Logger log = LoggerFactory.getLogger(AdminStudentManagementService.class);
 
     private final UserRepository userRepository;
     private final CourseRepository courseRepository;

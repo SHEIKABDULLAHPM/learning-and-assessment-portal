@@ -180,7 +180,7 @@ public class Judge0Service {
 
             Map<String, Object> status = mapOf(result.get("status"));
             Integer statusId = status != null ? intOf(status.get("id")) : null;
-            String statusDescription = strOf(status.get("description"));
+            String statusDescription = status != null ? strOf(status.get("description")) : null;
             String stdout = decodeBase64(strOf(result.get("stdout")));
             String stderr = decodeBase64(strOf(result.get("stderr")));
             String compileOutput = decodeBase64(strOf(result.get("compile_output")));
@@ -287,7 +287,7 @@ public class Judge0Service {
 
             // If not finished immediately, poll by token
             if (initStatusId != null && (initStatusId == 1 || initStatusId == 2)) {
-                String token = strOf(result.get("token"));
+                String token = result != null ? strOf(result.get("token")) : null;
                 if (token != null && !token.isBlank()) {
                     long deadline = System.currentTimeMillis() + 45000L;
                     while (System.currentTimeMillis() < deadline) {
@@ -317,7 +317,7 @@ public class Judge0Service {
 
             Map<String, Object> status = mapOf(result.get("status"));
             Integer statusId = status != null ? intOf(status.get("id")) : null;
-            String statusDescription = strOf(status.get("description"));
+            String statusDescription = status != null ? strOf(status.get("description")) : null;
 
             String stdout = decodeBase64(strOf(result.get("stdout")));
             String stderr = decodeBase64(strOf(result.get("stderr")));
@@ -463,7 +463,10 @@ public class Judge0Service {
     }
 
     private static Map<String, Object> mapOf(Object o) {
-        return o instanceof Map<?, ?> m ? (Map<String, Object>) m : Map.of();
+        if (!(o instanceof Map<?, ?> m)) return Map.of();
+        Map<String, Object> out = new HashMap<>();
+        m.forEach((k, v) -> out.put(String.valueOf(k), v));
+        return out;
     }
 
     private static Integer intOf(Object o) {

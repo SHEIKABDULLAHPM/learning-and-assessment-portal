@@ -7,9 +7,8 @@ import com.miniprojects.learnandassessportal.repository.*;
 import com.miniprojects.learnandassessportal.util.AssessmentSlotTimeUtil;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.dao.CannotAcquireLockException;
 import org.springframework.dao.DataIntegrityViolationException;
-import org.springframework.dao.DeadlockLoserDataAccessException;
+import org.springframework.dao.PessimisticLockingFailureException;
 import org.springframework.http.HttpStatus;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
@@ -56,8 +55,6 @@ public class BookingEngine {
     private final BookingSlotEligibilityRepository slotEligibilityRepository;
     private final StudentBookingRepository studentBookingRepository;
     private final AssessmentRepository assessmentRepository;
-    private final CourseRepository courseRepository;
-    private final CourseLevelRepository levelRepository;
     private final CourseEnrollmentRepository courseEnrollmentRepository;
     private final AssessmentAttemptRepository attemptRepository;
     private final VenueAllocationRepository allocationRepository;
@@ -147,7 +144,7 @@ public class BookingEngine {
         }
 
         // Sort by start time
-        availableSlots.sort(Comparator.comparing(BookingSlotResponse::getStartDateTime));
+        availableSlots.sort(Comparator.comparing(b -> b.getStartDateTime()));
         return availableSlots;
     }
 
@@ -218,7 +215,7 @@ public class BookingEngine {
             slot = slotRepository.findByIdForUpdate(slotId)
                     .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
                             "Booking slot not found"));
-        } catch (CannotAcquireLockException | DeadlockLoserDataAccessException ex) {
+        } catch (PessimisticLockingFailureException ex) {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
                     "This slot is temporarily busy. Please try again.");
         }
@@ -275,7 +272,7 @@ public class BookingEngine {
                 try {
                     lockedAllocation = allocationRepository.findByIdForUpdate(allocation.getAllocationId())
                             .orElse(null);
-                } catch (CannotAcquireLockException | DeadlockLoserDataAccessException ex) {
+                } catch (PessimisticLockingFailureException ex) {
                     throw new ResponseStatusException(HttpStatus.CONFLICT,
                             "This slot is temporarily busy. Please try again.");
                 }
