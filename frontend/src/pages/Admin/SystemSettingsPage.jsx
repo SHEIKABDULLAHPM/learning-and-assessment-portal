@@ -11,6 +11,7 @@ export default function SystemSettingsPage() {
   const [settings, setSettings] = useState({
     enableSelfRegistration: true,
     enableGoogleAuth: false,
+    bookingSlotCleanupHours: 24,
   });
 
   const { data, isLoading } = useQuery({
@@ -23,6 +24,7 @@ export default function SystemSettingsPage() {
       setSettings({
         enableSelfRegistration: data.enableSelfRegistration ?? true,
         enableGoogleAuth: data.enableGoogleAuth ?? false,
+        bookingSlotCleanupHours: data.bookingSlotCleanupHours ?? 24,
       });
     }
   }, [data]);
@@ -77,6 +79,26 @@ export default function SystemSettingsPage() {
               <p className="text-xs text-gray-500 mt-0.5">Allow users to sign in with their Google account</p>
             </div>
           </label>
+
+          <div className="p-3 rounded-xl bg-gray-50/60 border border-gray-100 flex items-start gap-4">
+            <div className="flex-1">
+              <label htmlFor="booking-slot-cleanup-hours" className="text-sm font-medium text-gray-900">
+                Expired Booking Slot Cleanup Period (hours)
+              </label>
+              <p className="text-xs text-gray-500 mt-0.5">
+                Expired booking slots are automatically removed this many hours after their end time,
+                along with their stale student bookings. Set to 0 to keep expired slots (disabled).
+              </p>
+            </div>
+            <input
+              id="booking-slot-cleanup-hours"
+              type="number"
+              min={0}
+              value={settings.bookingSlotCleanupHours}
+              onChange={(e) => setSettings((s) => ({ ...s, bookingSlotCleanupHours: Math.max(0, Number(e.target.value)) }))}
+              className="h-9 w-24 rounded-lg border border-gray-300 px-3 text-sm focus:ring-indigo-500 focus:border-indigo-500"
+            />
+          </div>
 
           <div className="border-t border-gray-100 pt-5">
             <Button

@@ -402,7 +402,8 @@ public class AdminController {
                 .orElseGet(() -> systemSettingRepository.save(new SystemSetting()));
         return ResponseEntity.ok(Map.of(
                 "enableSelfRegistration", s.getEnableSelfRegistration(),
-                "enableGoogleAuth", s.getEnableGoogleAuth()
+                "enableGoogleAuth", s.getEnableGoogleAuth(),
+                "bookingSlotCleanupHours", s.getBookingSlotCleanupHours()
         ));
     }
 
@@ -416,11 +417,18 @@ public class AdminController {
         if (body.containsKey("enableGoogleAuth")) {
             s.setEnableGoogleAuth((Boolean) body.get("enableGoogleAuth"));
         }
+        if (body.containsKey("bookingSlotCleanupHours")) {
+            Object raw = body.get("bookingSlotCleanupHours");
+            Integer hours = raw instanceof Number ? ((Number) raw).intValue()
+                    : Integer.valueOf(String.valueOf(raw));
+            s.setBookingSlotCleanupHours(Math.max(hours, 0));
+        }
         systemSettingRepository.save(s);
         return ResponseEntity.ok(Map.of(
                 "message", "Settings saved",
                 "enableSelfRegistration", s.getEnableSelfRegistration(),
-                "enableGoogleAuth", s.getEnableGoogleAuth()
+                "enableGoogleAuth", s.getEnableGoogleAuth(),
+                "bookingSlotCleanupHours", s.getBookingSlotCleanupHours()
         ));
     }
 

@@ -290,6 +290,10 @@ public class SchemaMigrationConfig {
 
                 jdbcTemplate.execute("INSERT INTO system_settings (id, enable_self_registration, enable_google_auth) " +
                     "VALUES (1, 1, 0) ON DUPLICATE KEY UPDATE id = id");
+                // V065: Admin-configurable retention (hours) for auto-cleanup of EXPIRED
+                // booking slots + their student bookings. Read by BookingEngine's hourly
+                // cleanup sweep; 0/negative disables auto-cleanup.
+                ensureColumn(jdbcTemplate, "system_settings", "booking_slot_cleanup_hours", "INT NOT NULL DEFAULT 24");
 
                 // ─── V037: Level-wise Learning and Assessment Flow ──────────────
                 jdbcTemplate.execute("CREATE TABLE IF NOT EXISTS course_levels (" +

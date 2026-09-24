@@ -74,6 +74,11 @@ public interface StudentBookingRepository extends JpaRepository<StudentBooking, 
 
     void deleteByStudent_UserId(Integer userId);
 
+    /** Bulk-delete ALL bookings referencing a booking slot (used by expired-slot cleanup). */
+    @Modifying(flushAutomatically = true)
+    @Query("DELETE FROM StudentBooking sb WHERE sb.slot.slotId = :slotId")
+    void deleteBySlot_SlotId(@Param("slotId") Long slotId);
+
     /** Count active bookings that reference any of the given allocation IDs. */
     @Query("SELECT COUNT(sb) FROM StudentBooking sb " +
            "WHERE sb.allocatedAllocationId IN :allocationIds " +

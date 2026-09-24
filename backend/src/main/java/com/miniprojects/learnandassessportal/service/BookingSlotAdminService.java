@@ -237,16 +237,34 @@ public class BookingSlotAdminService {
     }
 
     /**
-     * Delete a booking slot (only if it has no active bookings).
+     * Delete a booking slot.
+     *
+     * <p>An EXPIRED slot (its time window has fully passed) may be deleted even
+     * when bookings still reference it — those bookings are stale and removed
+     * first in FK-safe order (NO ACTION FKs → delete student_bookings before
+     * the slot). This lets the auto-cleanup sweep and an admin delete an expired
+     * slot without having to manually cancel/expire each booking first. A
+     * non-expired slot with active bookings is still protected.
      */
     @Transactional
     public void deleteSlot(Long slotId) {
         BookingSlot slot = slotRepository.findById(slotId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Booking slot not found"));
 
-        if (slot.getBookedCount() > 0) {
+        boolean expired = slot.getStatus() == BookingSlot.SlotStatus.EXPIRED
+                || (slot.getEndDateTime() != null
+                    && slot.getEndDateTime().isBefore(AssessmentSlotTimeUtil.nowDateTime()));
+
+        // A non-expired slot with active bookings must not be deleted.
+        if (!expired && slot.getBookedCount() > 0) {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
                     "Cannot delete a booking slot with active bookings. Cancel or expire the bookings first.");
+        }
+
+        // EXPIRED slot → its bookings are stale; remove them before the slot
+        // (child table FKs to booking_slots are NO ACTION).
+        if (expired) {
+            studentBookingRepository.deleteBySlot_SlotId(slotId);
         }
 
         // Delete related eligibilities and allocations

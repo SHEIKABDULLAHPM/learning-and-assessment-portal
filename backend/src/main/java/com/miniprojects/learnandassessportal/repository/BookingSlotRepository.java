@@ -4,6 +4,7 @@ import com.miniprojects.learnandassessportal.model.BookingSlot;
 import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import java.time.LocalDateTime;
@@ -80,6 +81,30 @@ public interface BookingSlotRepository extends JpaRepository<BookingSlot, Long> 
      */
     List<BookingSlot> findByStatusAndEndDateTimeBefore(
             BookingSlot.SlotStatus status, LocalDateTime now);
+
+    /**
+     * Find only the IDs of slots matching a status whose end time is below a cutoff.
+     *
+     * <p>ID-only projection — deliberately does NOT return entities. The expired-slot
+     * cleanup sweep deletes child rows (bookings/allocations/eligibilities) with bulk
+     * JPQL, and materializing the {@code BookingSlot} entities into the same persistence
+     * context caused {@code TransientObjectException} on the next auto-flush (persistent
+     * entities referencing a bulk-orphaned {@code BookingSlot}). Working purely on IDs
+     * keeps the context empty for the sweep's delete-only work.
+     */
+    @Query("SELECT bs.slotId FROM BookingSlot bs "
+            + "WHERE bs.status = :status AND bs.endDateTime < :cutoff")
+    List<Long> findIdsByStatusAndEndDateTimeBefore(
+            @Param("status") BookingSlot.SlotStatus status,
+            @Param("cutoff") LocalDateTime cutoff);
+
+    /**
+     * Bulk-delete a booking slot row by ID (used as the final step of expired-slot cleanup,
+     * after its student_bookings/allocations/eligibilities have been bulk-deleted).
+     */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("DELETE FROM BookingSlot bs WHERE bs.slotId = :slotId")
+    void deleteSlotByIdBulk(@Param("slotId") Long slotId);
 
     /**
      * Count slots by status.

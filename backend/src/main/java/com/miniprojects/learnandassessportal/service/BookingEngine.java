@@ -61,6 +61,9 @@ public class BookingEngine {
     private final LevelProgressionService levelProgressionService;
     private final UserRepository userRepository;
 
+    /** System settings (reads the admin-configured expired-slot cleanup period). */
+    private final SystemSettingRepository systemSettingRepository;
+
     private static final DateTimeFormatter TIME_FORMAT = DateTimeFormatter.ofPattern("hh:mm a");
 
     // ─── Available Booking Times ─────────────────────────────────────
@@ -440,6 +443,60 @@ public class BookingEngine {
 
         log.info("Expired {} student bookings, recomputed seats for {} slot(s)",
                 allExpired.size(), slotsToRecompute.size());
+    }
+
+    /**
+     * Hourly: remove EXPIRED booking slots (and their student bookings) once the
+     * admin-configured retention period has elapsed after the slot's end time.
+     *
+     * <p>Lifecycle shaping is purely TIME-based (slot dates/times + booking status
+     * + the configured retention) — course/level/assessment progress statuses play
+     * no role, matching the "expired slot is just an old time window" model. The
+     * retention (hours after end_datetime) is read from
+     * system_settings.booking_slot_cleanup_hours (Admin-editable via
+     * GET/PUT /api/admin/settings); 0 disables auto-cleanup.
+     *
+     * <p>Delete order is FK-safe: every child table references booking_slots with
+     * NO ACTION delete rules, so student_bookings → booking_slot_allocations →
+     * booking_slot_eligibilities must be removed before the slot row itself.
+     */
+    @Scheduled(cron = "0 10 * * * *")
+    @Transactional
+    public void cleanupExpiredSlots() {
+        LocalDateTime now = AssessmentSlotTimeUtil.nowDateTime();
+
+        Integer cleanupHours = systemSettingRepository.findById(1)
+                .map(SystemSetting::getBookingSlotCleanupHours)
+                .orElse(24);
+        if (cleanupHours == null || cleanupHours <= 0) {
+            return;
+        }
+
+        LocalDateTime cutoff = now.minusHours(cleanupHours);
+        List<Long> staleIds = slotRepository
+                .findIdsByStatusAndEndDateTimeBefore(BookingSlot.SlotStatus.EXPIRED, cutoff);
+
+        if (staleIds.isEmpty()) {
+            return;
+        }
+
+        // Delete everything with bulk JPQL and work ONLY on slot IDs. Hibernate's
+        // persistence context must never see a materialized BookingSlot (or its children)
+        // while a bulk @Modifying delete orphans them mid-loop — the next auto-flush would
+        // throw TransientObjectException ("persistent instance references an unsaved
+        // transient instance of BookingSlot"). Count via COUNT query, delete via JPQL.
+        int bookingsDeleted = 0;
+        for (Long slotId : staleIds) {
+            bookingsDeleted += studentBookingRepository.countBySlot_SlotIdAndStatusIn(
+                    slotId, List.of(StudentBooking.BookingStatus.values()));
+            studentBookingRepository.deleteBySlot_SlotId(slotId);
+            slotAllocationRepository.deleteBySlotIdBulk(slotId);
+            slotEligibilityRepository.deleteBySlotIdBulk(slotId);
+            slotRepository.deleteSlotByIdBulk(slotId);
+        }
+
+        log.info("Auto-removed {} expired booking slots (+{} student bookings) older than {}h",
+                staleIds.size(), bookingsDeleted, cleanupHours);
     }
 
     // ─── Validation Helpers ──────────────────────────────────────────

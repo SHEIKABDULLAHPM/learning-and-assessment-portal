@@ -42,6 +42,15 @@ public interface BookingSlotEligibilityRepository extends JpaRepository<BookingS
     void deleteBySlot_SlotId(Long slotId);
 
     /**
+     * Bulk-delete all eligibilities referencing a booking slot (JPQL, no entity hydration).
+     * Used by the expired-slot cleanup sweep, which must stay bulk-only so the persistence
+     * context never materializes entities that a prior bulk delete would orphan.
+     */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("DELETE FROM BookingSlotEligibility e WHERE e.slot.slotId = :slotId")
+    void deleteBySlotIdBulk(@Param("slotId") Long slotId);
+
+    /**
      * Delete all eligibilities referencing the given assessment.
      */
     @Modifying(flushAutomatically = true)

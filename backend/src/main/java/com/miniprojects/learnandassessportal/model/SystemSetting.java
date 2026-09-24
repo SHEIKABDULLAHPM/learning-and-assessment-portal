@@ -22,4 +22,8 @@ public class SystemSetting {
     @Column(nullable = false)
     @Builder.Default
     private Boolean enableGoogleAuth = false;
+
+    @Column(name = "booking_slot_cleanup_hours", nullable = false)
+    @Builder.Default
+    private Integer bookingSlotCleanupHours = 24;
 }
