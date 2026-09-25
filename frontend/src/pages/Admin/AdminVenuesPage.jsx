@@ -38,6 +38,14 @@ function fmtDate(iso) {
   return d.toLocaleDateString('en-GB', { day: '2-digit', month: '2-digit', year: 'numeric' });
 }
 
+/** Full date + time (used for Booking Opens At, which always carries both). */
+function fmtDateTime(iso) {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return `${fmtDate(iso.slice(0, 10))}, ${fmtTime(iso.slice(11, 16))}`;
+}
+
 function toTimeInput(timeStr) {
   if (!timeStr) return '';
   return timeStr.substring(0, 5);
@@ -800,7 +808,7 @@ function AllocationConfigModal({
                         /* ── Display Row ── */
                         <div className="flex items-center justify-between">
                           <span>
-                            {sch.slotDurationMinutes}min {sch.slotIntervalMinutes > 0 ? `+ ${sch.slotIntervalMinutes}min break` : ''} • {fmtTime(sch.dailyStartTime)} – {fmtTime(sch.dailyEndTime)}
+                            {sch.slotDurationMinutes}min {sch.slotIntervalMinutes > 0 ? `+ ${sch.slotIntervalMinutes}min break` : ''} • Venue {fmtTime(sch.dailyStartTime)} – {fmtTime(sch.dailyEndTime)}{sch.bookingOpensAt ? ` • Booking opens ${fmtDateTime(sch.bookingOpensAt)}` : ''}
                             {sch.startDate && sch.endDate && ` • ${fmtDate(sch.startDate)} – ${fmtDate(sch.endDate)}`}
                             {!sch.startDate && !sch.endDate && (
                               <span className="ml-1 inline-flex items-center gap-1 px-1.5 py-0.5 bg-violet-50 text-violet-700 rounded-full text-xs font-medium">
@@ -834,6 +842,7 @@ function AllocationConfigModal({
                   ))}
                 </div>
               )}
+              <p className="text-[11px] uppercase tracking-wide text-gray-400 font-semibold mb-1.5">Slot pattern</p>
               <div className="grid grid-cols-3 gap-2 mb-2">
                 <div>
                   <label className="block text-xs font-medium text-gray-600 mb-1">Duration (min)</label>
@@ -846,26 +855,30 @@ function AllocationConfigModal({
                     className="w-full rounded-lg border border-gray-300 bg-white py-2 px-3 text-sm" />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-gray-600 mb-1">Opens At</label>
+                  <label className="block text-xs font-medium text-gray-600 mb-1">Booking Opens At</label>
                   <input type="datetime-local" value={schedForm.bookingOpensAt} onChange={(e) => setSchedForm({ ...schedForm, bookingOpensAt: e.target.value })}
                     className="w-full rounded-lg border border-gray-300 bg-white py-2 px-3 text-sm" />
                 </div>
               </div>
+              <p className="text-[11px] uppercase tracking-wide text-gray-400 font-semibold mb-1.5">Venue hours (operating window)</p>
               <div className="grid grid-cols-2 gap-2 mb-2">
                 <div>
-                  <label className="block text-xs font-medium text-gray-600 mb-1">Daily Start</label>
+                  <label className="block text-xs font-medium text-gray-600 mb-1">Daily Start (venue)</label>
                   <input type="time" value={schedForm.dailyStartTime} onChange={(e) => setSchedForm({ ...schedForm, dailyStartTime: e.target.value })}
                     className="w-full rounded-lg border border-gray-300 bg-white py-2 px-3 text-sm" />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-gray-600 mb-1">Daily End</label>
+                  <label className="block text-xs font-medium text-gray-600 mb-1">Daily End (venue)</label>
                   <input type="time" value={schedForm.dailyEndTime} onChange={(e) => setSchedForm({ ...schedForm, dailyEndTime: e.target.value })}
                     className="w-full rounded-lg border border-gray-300 bg-white py-2 px-3 text-sm" />
                 </div>
               </div>
               <p className="text-xs text-gray-500 mb-2">
-                Booking dates are set via <span className="font-medium text-gray-700">Bulk Slot Generation</span> on the Booking Slots
-                page (a schedule without dates is a recurring template and generates slots only for the dates you select there).
+                <span className="font-medium text-gray-700">Booking Opens At</span> decides when students may book;
+                <span className="font-medium text-gray-700"> Daily Start/End</span> are the venue's operating hours that every
+                generated slot must fit inside. Booking dates are set via{' '}
+                <span className="font-medium text-gray-700">Bulk Slot Generation</span> on the Booking Slots page (a schedule
+                without dates is a recurring template and generates slots only for the dates you select there).
               </p>
               <Button variant="primary" size="sm"
                 loading={addSchedMutation.isPending}
@@ -902,6 +915,7 @@ function ScheduleEditForm({ schedule, onSave, onCancel, loading }) {
 
   return (
     <div className="space-y-2">
+      <p className="text-[10px] uppercase tracking-wide text-gray-400 font-semibold">Slot pattern &amp; booking availability</p>
       <div className="grid grid-cols-3 gap-2">
         <div>
           <label className="block text-xs font-medium text-gray-600 mb-1">Duration (min)</label>
@@ -914,19 +928,20 @@ function ScheduleEditForm({ schedule, onSave, onCancel, loading }) {
             className="w-full rounded-lg border border-gray-300 bg-white py-1.5 px-2 text-xs" />
         </div>
         <div>
-          <label className="block text-xs font-medium text-gray-600 mb-1">Opens At</label>
+          <label className="block text-xs font-medium text-gray-600 mb-1">Booking Opens At</label>
           <input type="datetime-local" value={form.bookingOpensAt} onChange={(e) => setForm({ ...form, bookingOpensAt: e.target.value })}
             className="w-full rounded-lg border border-gray-300 bg-white py-1.5 px-2 text-xs" />
         </div>
       </div>
+      <p className="text-[10px] uppercase tracking-wide text-gray-400 font-semibold">Venue hours (operating window)</p>
       <div className="grid grid-cols-2 gap-2">
         <div>
-          <label className="block text-xs font-medium text-gray-600 mb-1">Daily Start</label>
+          <label className="block text-xs font-medium text-gray-600 mb-1">Daily Start (venue)</label>
           <input type="time" value={form.dailyStartTime} onChange={(e) => setForm({ ...form, dailyStartTime: e.target.value })}
             className="w-full rounded-lg border border-gray-300 bg-white py-1.5 px-2 text-xs" />
         </div>
         <div>
-          <label className="block text-xs font-medium text-gray-600 mb-1">Daily End</label>
+          <label className="block text-xs font-medium text-gray-600 mb-1">Daily End (venue)</label>
           <input type="time" value={form.dailyEndTime} onChange={(e) => setForm({ ...form, dailyEndTime: e.target.value })}
             className="w-full rounded-lg border border-gray-300 bg-white py-1.5 px-2 text-xs" />
         </div>

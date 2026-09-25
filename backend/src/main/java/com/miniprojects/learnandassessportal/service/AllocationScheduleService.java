@@ -13,7 +13,9 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.LocalTime;
 import java.util.List;
 
 @Slf4j
@@ -64,6 +66,10 @@ public class AllocationScheduleService {
         LocalDateTime bookingOpensAt = request.getBookingOpensAt() != null
                 ? request.getBookingOpensAt()
                 : AssessmentSlotTimeUtil.nowDateTime();
+        // Booking Availability must be before the schedule's slots can start — a value
+        // at/after the end of the range would make EVERY generated window dead.
+        validateScheduleOpenAt(bookingOpensAt, request.getStartDate(), request.getEndDate(),
+                request.getDailyEndTime());
 
         AllocationSchedule schedule = AllocationSchedule.builder()
                 .allocation(allocation)
@@ -143,6 +149,9 @@ public class AllocationScheduleService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                     "Provide both start date and end date, or neither (a date-less schedule is a recurring template)");
         }
+        // Booking Availability (Open At) must stay before the range's slots can start.
+        validateScheduleOpenAt(schedule.getBookingOpensAt(), schedule.getStartDate(),
+                schedule.getEndDate(), schedule.getDailyEndTime());
 
         return scheduleRepository.save(schedule);
     }
@@ -194,6 +203,38 @@ public class AllocationScheduleService {
         }
         if (hasStart && request.getStartDate().isAfter(request.getEndDate())) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Start date must be on or before end date");
+        }
+    }
+
+    /**
+     * Booking Availability (Open At) validation at the SCHEDULE level (spec §4).
+     *
+     * <p>For a dated schedule the Open At must be strictly before the end of the
+     * schedule's daily window on its last date — i.e. before the latest slot it
+     * could ever generate starts to be bookable. A later value would generate
+     * only dead windows (Open At never before slot start). The generator still
+     * enforces the strict per-slot check; this gives the admin an immediate 400
+     * instead of a silent run that skips everything.
+     *
+     * <p>Date-less template schedules cannot be checked here (no dates yet) —
+     * they are validated per slot during Bulk Slot Generation.
+     */
+    private void validateScheduleOpenAt(LocalDateTime opensAt, LocalDate startDate, LocalDate endDate,
+            LocalTime dailyEndTime) {
+        if (opensAt == null || startDate == null || endDate == null || dailyEndTime == null) {
+            return;
+        }
+        LocalDateTime lastSlotStartBound = endDate.atTime(dailyEndTime);
+        // A range that has already fully passed generates nothing — the Open At can
+        // no longer create a dead window, so don't block unrelated edits to it.
+        if (!lastSlotStartBound.isAfter(AssessmentSlotTimeUtil.nowDateTime())) {
+            return;
+        }
+        if (!opensAt.isBefore(lastSlotStartBound)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Booking Availability (Open At " + opensAt + ") must be before the schedule's last "
+                    + "slot window (" + lastSlotStartBound + "). A later Open At would leave every "
+                    + "generated slot unbookable.");
         }
     }
 }

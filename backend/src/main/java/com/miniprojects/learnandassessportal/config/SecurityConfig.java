@@ -123,7 +123,7 @@ public class SecurityConfig {
                             "/api/assessments/review/feedback"
                         ).hasAnyRole("INSTRUCTOR", "ADMIN")
                     .requestMatchers(HttpMethod.POST, "/api/assessments/*/book", "/api/assessments/run", "/api/assessments/submit", "/api/assessments/*/finish", "/api/assessments/review/request", "/api/assessments/*/questions/*/mcq-answer", "/api/assessments/*/questions/*/script-answer", "/api/assessments/*/linux-progress/evaluate").hasRole("STUDENT")
-                    // New venue-allocation booking system endpoints (/api/student/bookings fall through to anyRequest().authenticated())
+                    // Venue-allocation booking: student booking endpoints are covered by the /api/student/** matcher above (hasRole STUDENT)
                     // Execution architecture: student sees own jobs; instructor/admin sees all; pool status is instructor/admin only
                     .requestMatchers(HttpMethod.GET, "/api/assessments/pools/status").hasAnyRole("INSTRUCTOR", "ADMIN")
                     .requestMatchers(HttpMethod.GET, "/api/assessments/execution/system-status").hasAnyRole("INSTRUCTOR", "ADMIN")

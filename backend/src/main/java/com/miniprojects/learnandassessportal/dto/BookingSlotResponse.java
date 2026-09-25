@@ -22,4 +22,8 @@ public class BookingSlotResponse {
     private Integer maxCapacity;
     private Integer bookedCount;
     private Integer remainingCapacity;
+    /** Booking Availability: when students may start booking this window. */
+    private LocalDateTime opensAt;
+    /** Booking window expiry: null = open until the slot ends. */
+    private LocalDateTime closesAt;
 }

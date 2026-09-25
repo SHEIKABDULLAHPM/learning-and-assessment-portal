@@ -143,6 +143,8 @@ public class BookingEngine {
             response.setMaxCapacity(slot.getMaxCapacity());
             response.setBookedCount(slot.getBookedCount());
             response.setRemainingCapacity(slot.getRemainingCapacity());
+            response.setOpensAt(slot.getOpensAt());
+            response.setClosesAt(slot.getClosesAt());
             availableSlots.add(response);
         }
 

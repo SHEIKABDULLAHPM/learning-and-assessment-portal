@@ -389,6 +389,45 @@ public class SchemaMigrationConfig {
                 // next-key-lock deadlocks (SQL 1213) under concurrent multi-lane bursts.
                 ensureIndex(jdbcTemplate, "student_bookings", "idx_student_bookings_alloc_slot", "allocated_allocation_id");
 
+                // V066: Booking Availability (opens_at) + Booking Closes At (closes_at) on
+                // booking_slots. opens_at is the booking window's start (students may book
+                // only from opens_at), strictly separate from the slot's start_datetime
+                // (Slot Date) and the venue schedule's daily hours. Isolated in its own
+                // try so a missing/legacy booking_slots table cannot abort the other guards.
+                try {
+                    jdbcTemplate.execute("CREATE TABLE IF NOT EXISTS booking_slots (" +
+                        "slot_id BIGINT NOT NULL AUTO_INCREMENT, " +
+                        "start_datetime DATETIME NOT NULL, " +
+                        "end_datetime DATETIME NOT NULL, " +
+                        "duration_minutes INT NOT NULL, " +
+                        "max_capacity INT NOT NULL, " +
+                        "booked_count INT NOT NULL DEFAULT 0, " +
+                        "opens_at DATETIME NOT NULL, " +
+                        "closes_at DATETIME NULL, " +
+                        "status VARCHAR(20) NOT NULL DEFAULT 'ACTIVE', " +
+                        "created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, " +
+                        "updated_at DATETIME NULL, " +
+                        "PRIMARY KEY (slot_id), " +
+                        "UNIQUE KEY uq_booking_slot_window (start_datetime, end_datetime, duration_minutes), " +
+                        "KEY idx_bs_status (status)" +
+                        ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+                    ensureColumn(jdbcTemplate, "booking_slots", "opens_at", "DATETIME NULL");
+                    ensureColumn(jdbcTemplate, "booking_slots", "closes_at", "DATETIME NULL");
+                    // opens_at is NOT NULL in the entity — backfill any legacy null to the
+                    // slot's own start (open at start = immediately bookable) then tighten.
+                    jdbcTemplate.update("UPDATE booking_slots SET opens_at = start_datetime WHERE opens_at IS NULL");
+                    try {
+                        jdbcTemplate.execute("ALTER TABLE booking_slots MODIFY COLUMN opens_at DATETIME NOT NULL");
+                    } catch (Exception ex) {
+                        log.warn("Could not set NOT NULL on booking_slots.opens_at: {}", ex.getMessage());
+                    }
+                    // Availability queries filter (status, opens_at) against :now on every
+                    // student slot listing — index keeps that off a table scan.
+                    ensureIndex(jdbcTemplate, "booking_slots", "idx_bs_status_opens", "status, opens_at");
+                } catch (Exception ex) {
+                    log.warn("Could not ensure booking_slots Open At schema: {}", ex.getMessage());
+                }
+
                 jdbcTemplate.execute("CREATE TABLE IF NOT EXISTS student_level_status_history (" +
                     "history_id BIGINT NOT NULL AUTO_INCREMENT, " +
                     "student_id INT NOT NULL, " +
