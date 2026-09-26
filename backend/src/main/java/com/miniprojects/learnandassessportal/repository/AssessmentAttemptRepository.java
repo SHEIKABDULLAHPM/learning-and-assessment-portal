@@ -38,6 +38,17 @@ public interface AssessmentAttemptRepository extends JpaRepository<AssessmentAtt
     long countByAssessment_AssessmentIdAndStudent_UserIdAndStatusIn(
             Long assessmentId, Integer userId, Collection<AssessmentAttempt.AttemptStatus> statuses);
 
+    /**
+     * Every attempt on an assessment, grouped student-by-student with each student's
+     * LATEST attempt first. Used by the booked-students view to keep rendering a
+     * student's exam window even after the booking-slot retention sweep (V065) or a
+     * delete cascade has removed the student_bookings row.
+     */
+    @Query("SELECT a FROM AssessmentAttempt a " +
+            "WHERE a.assessment.id = :assessmentId " +
+            "ORDER BY a.student.id ASC, a.attemptNumber DESC")
+    List<AssessmentAttempt> findForAssessmentLatestPerStudent(@Param("assessmentId") Long assessmentId);
+
 
     /**
      * Bulk delete every attempt of an assessment. Only safe AFTER every NO ACTION child

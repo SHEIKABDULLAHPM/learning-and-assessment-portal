@@ -90,6 +90,23 @@ public class AssessmentAttempt {
     @Column(name = "booked_at")
     private LocalDateTime bookedAt;
 
+    /**
+     * Immutable snapshot of the booking slot's START for this attempt.
+     *
+     * <p>{@code student_bookings} rows are transient by design: the booking-slot
+     * retention sweep (V065) deletes expired slots and their bookings, and
+     * assessment/course deletion cascades remove them. This snapshot is what keeps
+     * the historical timeline (assessment window) and the booked-students view
+     * accurate long after the booking row is gone. It is paired with
+     * {@link #deadlineAt}, which already stores the slot END.</p>
+     *
+     * <p>NULL only for attempts created before V066 (or for legacy bookings that
+     * had no slot); readers then fall back to the live booking, then to
+     * {@code deadlineAt - duration}.</p>
+     */
+    @Column(name = "slot_start_at")
+    private LocalDateTime slotStartAt;
+
     @Column(name = "started_at")
     private LocalDateTime startedAt;
 

@@ -9,6 +9,28 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
+/**
+ * Bookings are the TRANSIENT half of a student's exam; {@code assessment_attempts} is
+ * the permanent half. Do not confuse deleting a booking with deleting the exam.
+ *
+ * <p>A booking row is expected to disappear while the student's history must survive:</p>
+ * <ul>
+ *   <li>the V065 retention sweep deletes expired {@code booking_slots} and their bookings
+ *       ({@link #deleteBySlot_SlotId});</li>
+ *   <li>assessment / course delete cascades remove the remaining bookings
+ *       ({@link #deleteByAssessment_AssessmentId});</li>
+ *   <li>{@link #deleteByStudent_UserId} runs when a user is deleted.</li>
+ * </ul>
+ *
+ * <p>None of these touch {@code assessment_attempts}, which has no booking FK — the
+ * graded attempt, its result, submissions and status history are the student's permanent
+ * record. Consequently every historical read that used to depend on a surviving booking
+ * (report timeline, booked-students list) now resolves the window from the attempt
+ * snapshot instead, and must treat these booking queries as a legacy fallback only:
+ * see {@code AssessmentService.resolveAttemptSlotWindow} and
+ * {@link #findByStudent_UserIdAndAssessment_AssessmentIdOrderByBookedAtDesc}, which is
+ * consulted solely for attempts that predate the V066 {@code slot_start_at} snapshot.</p>
+ */
 public interface StudentBookingRepository extends JpaRepository<StudentBooking, Long> {
 
     /** Active bookings for a student on a specific assessment. */
@@ -21,6 +43,15 @@ public interface StudentBookingRepository extends JpaRepository<StudentBooking, 
 
     /** Find the student's latest booking for an assessment. */
     Optional<StudentBooking> findTopByStudent_UserIdAndAssessment_AssessmentIdOrderByBookedAtDesc(
+            Integer userId, Long assessmentId);
+
+    /**
+     * All of a student's bookings for an assessment, newest first. Used to match a
+     * historical attempt to the booking that produced it (see
+     * {@code AssessmentService.findBookingForAttempt}) instead of assuming the
+     * newest booking belongs to that attempt.
+     */
+    List<StudentBooking> findByStudent_UserIdAndAssessment_AssessmentIdOrderByBookedAtDesc(
             Integer userId, Long assessmentId);
 
     /** Count active bookings for a specific booking slot. */

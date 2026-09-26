@@ -1,12 +1,17 @@
 import { useParams } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
-import { Users, CalendarDays, Clock, Layers, BookOpen, ShieldCheck } from 'lucide-react';
-import { getBookedStudents } from '../../features/assessment/assessmentService';
+import { useState } from 'react';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { Users, CalendarDays, Clock, Layers, BookOpen, ShieldCheck, XCircle, Trash2 } from 'lucide-react';
+import { getBookedStudents, cancelStudentBooking, removeStudentBooking } from '../../features/assessment/assessmentService';
 import PageHeader from '../../components/common/PageHeader';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
 import EmptyState from '../../components/ui/EmptyState';
 import Badge from '../../components/ui/Badge';
+import ConfirmDialog from '../../components/common/ConfirmDialog';
+import toast from 'react-hot-toast';
 import { parseISTDate } from '../../lib/utils';
+
+const ACTIVE_STATUSES = ['BOOKED', 'CONFIRMED', 'CHECKED_IN', 'IN_PROGRESS'];
 
 const STATUS_BADGE = {
   BOOKED: { variant: 'blue', label: 'Booked' },
@@ -33,10 +38,37 @@ function fmtTime(t) {
 
 export default function BookedStudentsPage() {
   const { assessmentId } = useParams();
+  const queryClient = useQueryClient();
+  const [confirm, setConfirm] = useState(null);
 
   const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ['booked-students', assessmentId],
     queryFn: () => getBookedStudents(assessmentId),
+  });
+
+  const invalidate = () => {
+    queryClient.invalidateQueries({ queryKey: ['booked-students', assessmentId] });
+    queryClient.invalidateQueries({ queryKey: ['assessment-results', assessmentId] });
+  };
+
+  const cancelMut = useMutation({
+    mutationFn: (bookingId) => cancelStudentBooking(assessmentId, bookingId),
+    onSuccess: (res) => {
+      toast.success(`Booking cancelled for ${res.studentId ? 'the student' : 'this row'}. The seat has been released.`);
+      setConfirm(null);
+      invalidate();
+    },
+    onError: (err) => toast.error(err?.response?.data?.message || 'Could not cancel the booking'),
+  });
+
+  const removeMut = useMutation({
+    mutationFn: (bookingId) => removeStudentBooking(assessmentId, bookingId),
+    onSuccess: () => {
+      toast.success('Booking removed. The seat has been released.');
+      setConfirm(null);
+      invalidate();
+    },
+    onError: (err) => toast.error(err?.response?.data?.message || 'Could not remove the booking'),
   });
 
   if (isLoading) {
@@ -127,6 +159,7 @@ export default function BookedStudentsPage() {
                       <th className="px-5 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wide">Slot Time</th>
                       <th className="px-5 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wide">Status</th>
                       <th className="px-5 py-3 text-right text-xs font-semibold text-gray-500 uppercase tracking-wide">Booked At</th>
+                      <th className="px-5 py-3 text-right text-xs font-semibold text-gray-500 uppercase tracking-wide">Actions</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-gray-100">
@@ -163,6 +196,32 @@ export default function BookedStudentsPage() {
                           <td className="px-5 py-3.5 text-right text-xs text-gray-500 whitespace-nowrap">
                             {b.bookedAt ? parseISTDate(b.bookedAt).toLocaleString('en-GB', { timeZone: 'Asia/Kolkata' }) : '—'}
                           </td>
+                          <td className="px-5 py-3.5 text-right whitespace-nowrap">
+                            {b.bookingId && ACTIVE_STATUSES.includes(b.status) ? (
+                              <div className="inline-flex items-center gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirm({ action: 'cancel', booking: b })}
+                                  disabled={cancelMut.isPending}
+                                  className="inline-flex items-center gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-xs font-medium text-amber-700 transition-colors hover:bg-amber-100 disabled:opacity-50"
+                                >
+                                  <XCircle className="h-3.5 w-3.5" />
+                                  Cancel
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirm({ action: 'remove', booking: b })}
+                                  disabled={removeMut.isPending}
+                                  className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 bg-red-50 px-2.5 py-1.5 text-xs font-medium text-red-700 transition-colors hover:bg-red-100 disabled:opacity-50"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                  Remove
+                                </button>
+                              </div>
+                            ) : (
+                              <span className="text-xs text-gray-300">—</span>
+                            )}
+                          </td>
                         </tr>
                       );
                     })}
@@ -171,6 +230,33 @@ export default function BookedStudentsPage() {
               </div>
             </div>
           )}
+
+          <ConfirmDialog
+            isOpen={!!confirm}
+            onClose={() => setConfirm(null)}
+            onConfirm={() => {
+              if (confirm?.action === 'cancel') return cancelMut.mutateAsync(confirm.booking.bookingId);
+              return removeMut.mutateAsync(confirm.booking.bookingId);
+            }}
+            title={confirm?.action === 'remove' ? 'Remove this booking?' : 'Cancel this booking?'}
+            confirmLabel={confirm?.action === 'remove' ? 'Remove booking' : 'Cancel booking'}
+            variant={confirm?.action === 'remove' ? 'danger' : 'primary'}
+            message={
+              confirm?.action === 'remove' ? (
+                <>
+                  This permanently deletes <strong>{confirm?.booking?.studentName}</strong>&apos;s booking and frees the
+                  seat. It is only possible while the student has no attempt history — otherwise the
+                  request is refused so assessment records stay intact.
+                </>
+              ) : (
+                <>
+                  <strong>{confirm?.booking?.studentName}</strong>&apos;s booking will be marked{' '}
+                  <strong>Cancelled</strong> and the seat released so they can re-book. Their attempts,
+                  submissions and results are not affected.
+                </>
+              )
+            }
+          />
         </>
       )}
     </div>

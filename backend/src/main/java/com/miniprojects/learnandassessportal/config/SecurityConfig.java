@@ -110,20 +110,41 @@ public class SecurityConfig {
                     .requestMatchers(HttpMethod.PUT, "/api/assessments/*/result-settings").hasAnyRole("INSTRUCTOR", "ADMIN")
                     .requestMatchers(HttpMethod.POST, "/api/assessments/*/result/publish", "/api/assessments/*/results/*/verdict").hasAnyRole("INSTRUCTOR", "ADMIN")
                     .requestMatchers(HttpMethod.GET, "/api/assessments/*/result-settings").hasAnyRole("INSTRUCTOR", "ADMIN")
+                    // Per-student report and the per-question aggregate are instructor-only
+                    // surfaces. They are owner-gated in the service; these matchers are
+                    // defense in depth so a role regression can never reach them.
+                    .requestMatchers(HttpMethod.GET, "/api/assessments/*/report", "/api/assessments/*/question-analysis").hasAnyRole("INSTRUCTOR", "ADMIN")
                     .requestMatchers(HttpMethod.GET, "/api/assessments/*/sections/*/availability").hasRole("STUDENT")
                     .requestMatchers("/api/assessments/*/sections/**").hasAnyRole("INSTRUCTOR", "ADMIN")
                     // Result CSV download is role-scoped inside the service (students get
                     // only their own result; instructors/ADMIN are owner-gated on all).
                     .requestMatchers(HttpMethod.GET, "/api/assessments/*/results/download").authenticated()
+                    // Instructor/admin may cancel (POST .../cancel) or remove (DELETE) a
+                    // student's booking. Both are owner-gated in BookingEngine; the
+                    // /api/student/** self-service booking routes are untouched, so a
+                    // student can still only ever manage their own booking.
+                    .requestMatchers(HttpMethod.POST, "/api/assessments/*/bookings/*/cancel").hasAnyRole("INSTRUCTOR", "ADMIN")
+                    .requestMatchers(HttpMethod.DELETE, "/api/assessments/*/bookings/*").hasAnyRole("INSTRUCTOR", "ADMIN")
                     .requestMatchers(HttpMethod.DELETE, "/api/assessments/**").hasAnyRole("INSTRUCTOR", "ADMIN")
                         .requestMatchers(
                             HttpMethod.POST,
                             "/api/assessments/*/questions",
                             "/api/assessments/*/questions/upload-csv",
+                            "/api/assessments/*/questions/upload-csv/preview",
+                            "/api/assessments/*/questions/sections/*/upload-csv",
+                            "/api/assessments/*/questions/sections/*/upload-csv/preview",
                             "/api/assessments/review/feedback"
                         ).hasAnyRole("INSTRUCTOR", "ADMIN")
+                    // Section-scoped bulk-upload template + resolved question format
+                    .requestMatchers(
+                            HttpMethod.GET,
+                            "/api/assessments/*/questions/sections/*/template-csv",
+                            "/api/assessments/*/questions/sections/*/format",
+                            "/api/assessments/questions/template-csv"
+                        ).hasAnyRole("INSTRUCTOR", "ADMIN")
                     .requestMatchers(HttpMethod.POST, "/api/assessments/*/book", "/api/assessments/run", "/api/assessments/submit", "/api/assessments/*/finish", "/api/assessments/review/request", "/api/assessments/*/questions/*/mcq-answer", "/api/assessments/*/questions/*/script-answer", "/api/assessments/*/linux-progress/evaluate").hasRole("STUDENT")
-                    // Venue-allocation booking: student booking endpoints are covered by the /api/student/** matcher above (hasRole STUDENT)
+                    // Venue-allocation booking system: /api/student/bookings (view + book) and
+                    // /api/student/** generally are STUDENT-only via the /api/student/** matcher above.
                     // Execution architecture: student sees own jobs; instructor/admin sees all; pool status is instructor/admin only
                     .requestMatchers(HttpMethod.GET, "/api/assessments/pools/status").hasAnyRole("INSTRUCTOR", "ADMIN")
                     .requestMatchers(HttpMethod.GET, "/api/assessments/execution/system-status").hasAnyRole("INSTRUCTOR", "ADMIN")

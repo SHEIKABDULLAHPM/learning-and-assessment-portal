@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Trophy, Users, Star, BarChart3, FileText, Download, Clock, CheckCircle2 } from 'lucide-react';
 import {
   getAssessmentResults, getAssessmentResultSettings,
-  downloadAssessmentResultsCsv,
+  downloadAssessmentResultsCsv, getQuestionAnalysis,
 } from '../../features/assessment/assessmentService';
 import api from '../../lib/axios';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
@@ -53,6 +53,12 @@ export default function AssessmentResultsPage() {
   const { data: results = [], isLoading } = useQuery({
     queryKey: ['assessment-results', assessmentId],
     queryFn: () => getAssessmentResults(assessmentId),
+  });
+
+  const { data: analysis } = useQuery({
+    queryKey: ['assessment-question-analysis', assessmentId],
+    queryFn: () => getQuestionAnalysis(assessmentId),
+    enabled: !!assessmentId,
   });
 
   const avgPercentage = results.length > 0
@@ -134,6 +140,70 @@ export default function AssessmentResultsPage() {
           accent="from-purple-500 to-fuchsia-500"
         />
       </div>
+
+      {/* Question-wise analysis */}
+      {analysis?.questions?.length > 0 && (
+        <div className="mb-6 bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden">
+          <div className="px-6 py-4 border-b border-gray-200 flex items-center justify-between">
+            <div className="flex items-center gap-3">
+              <BarChart3 className="h-5 w-5 text-indigo-600" />
+              <div>
+                <h2 className="text-base font-semibold text-gray-900">Question-wise analysis</h2>
+                <p className="text-xs text-gray-500">
+                  Based on each student&apos;s latest attempt
+                  {analysis.attemptedStudents > 0 && ` — ${analysis.attemptedStudents} student${analysis.attemptedStudents === 1 ? '' : 's'} attempted`}
+                </p>
+              </div>
+            </div>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[720px]">
+              <thead className="bg-gray-50 border-b border-gray-200">
+                <tr>
+                  <th className="px-5 py-3 text-left text-xs font-semibold text-gray-500 uppercase">Question</th>
+                  <th className="px-5 py-3 text-left text-xs font-semibold text-gray-500 uppercase">Section</th>
+                  <th className="px-5 py-3 text-center text-xs font-semibold text-gray-500 uppercase">Cleared</th>
+                  <th className="px-5 py-3 text-center text-xs font-semibold text-gray-500 uppercase">Not cleared</th>
+                  <th className="px-5 py-3 text-center text-xs font-semibold text-gray-500 uppercase">Unanswered</th>
+                  <th className="px-5 py-3 text-left text-xs font-semibold text-gray-500 uppercase">Cleared %</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-gray-100">
+                {analysis.questions.map((q, i) => (
+                  <tr key={q.questionId ?? i} className="hover:bg-gray-50">
+                    <td className="px-5 py-3 text-sm text-gray-900">
+                      <span className="font-medium">Q{i + 1}.</span>{' '}
+                      {q.questionTitle || 'Untitled question'}
+                      {q.marks != null && (
+                        <span className="ml-2 text-xs text-gray-500">({q.marks} {q.marks === 1 ? 'mark' : 'marks'})</span>
+                      )}
+                    </td>
+                    <td className="px-5 py-3 text-sm text-gray-500">{q.sectionName || '—'}</td>
+                    <td className="px-5 py-3 text-center text-sm font-semibold text-emerald-600">{q.clearedCount}</td>
+                    <td className="px-5 py-3 text-center text-sm font-medium text-amber-600">{q.notClearedCount}</td>
+                    <td className="px-5 py-3 text-center text-sm text-gray-400">{q.unansweredCount}</td>
+                    <td className="px-5 py-3">
+                      {q.clearedPercentage == null ? (
+                        <span className="text-xs text-gray-400">Not assigned</span>
+                      ) : (
+                        <div className="flex items-center gap-2">
+                          <div className="h-1.5 w-20 rounded-full bg-gray-100 overflow-hidden">
+                            <div
+                              className="h-full rounded-full bg-emerald-500"
+                              style={{ width: `${Math.min(100, q.clearedPercentage)}%` }}
+                            />
+                          </div>
+                          <span className="text-sm font-medium text-gray-700">{q.clearedPercentage}%</span>
+                        </div>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
 
       {/* Results Table */}
       {results.length === 0 ? (

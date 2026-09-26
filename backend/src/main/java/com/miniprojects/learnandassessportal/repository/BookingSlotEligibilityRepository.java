@@ -16,9 +16,33 @@ public interface BookingSlotEligibilityRepository extends JpaRepository<BookingS
     List<BookingSlotEligibility> findBySlot_SlotId(Long slotId);
 
     /**
-     * Find eligibility by slot and assessment.
+     * Resolve every slot→eligibility row that authorises {@code assessmentId} on this slot.
+     *
+     * <p>Mirrors the scoping of
+     * {@link BookingSlotRepository#findBookableSlotsForAssessment}: a
+     * {@link BookingSlotEligibility} row is a hierarchical scope selector whose course,
+     * level and assessment are each nullable ("all courses" / "all levels in the course"
+     * / "all assessments in the level"), so a course-wide admin eligibility must authorise
+     * every assessment of that course. Matching only on an exact {@code assessment_id}
+     * would reject a slot the student was just offered.
+     *
+     * <p>A {@code null} {@code levelId} (level-less assessment) only matches eligibility
+     * rows that are themselves level-wide, because {@code levelId = null} never matches
+     * under SQL equality — so a level-scoped eligibility cannot leak to a level-less
+     * assessment.
+     *
+     * @return the authorising rows; empty means the slot is not eligible for the assessment
      */
-    BookingSlotEligibility findBySlot_SlotIdAndAssessment_AssessmentId(Long slotId, Long assessmentId);
+    @Query("SELECT e FROM BookingSlotEligibility e " +
+           "WHERE e.slot.slotId = :slotId " +
+           "AND (e.assessment IS NULL OR e.assessment.assessmentId = :assessmentId) " +
+           "AND (e.course IS NULL OR e.course.courseId = :courseId) " +
+           "AND (e.level IS NULL OR e.level.levelId = :levelId)")
+    List<BookingSlotEligibility> findAuthorizingEligibilities(
+            @Param("slotId") Long slotId,
+            @Param("assessmentId") Long assessmentId,
+            @Param("courseId") Integer courseId,
+            @Param("levelId") Long levelId);
 
     /**
      * Find eligibility by slot and course.
