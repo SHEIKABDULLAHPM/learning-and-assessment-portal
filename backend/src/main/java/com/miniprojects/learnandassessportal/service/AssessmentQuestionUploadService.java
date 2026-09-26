@@ -3,6 +3,7 @@ package com.miniprojects.learnandassessportal.service;
 import com.miniprojects.learnandassessportal.model.Assessment;
 import com.miniprojects.learnandassessportal.model.AssessmentQuestion;
 import com.miniprojects.learnandassessportal.model.AssessmentSection;
+import com.miniprojects.learnandassessportal.util.QuestionFormatResolver;
 import com.miniprojects.learnandassessportal.model.AssessmentTestCase;
 import com.miniprojects.learnandassessportal.repository.AssessmentQuestionRepository;
 import com.miniprojects.learnandassessportal.repository.AssessmentRepository;
@@ -47,8 +48,10 @@ import java.util.stream.Collectors;
  *   - Options 1-4 are required; Option 5 may be left empty when not needed.
  *   - Answer accepts "Option 1"-"Option 5", "1"-"5", "A"-"E", or the exact
  *     option text (case-insensitive).
- *   - Duplicate question texts are imported as-is (each CSV row always produces
- *     a question); de-duplicating the source sheet is up to the instructor.
+ *   - Repeated question texts WITHIN the sheet are imported as-is (each CSV row
+ *     always produces a question) — sheets legitimately reuse a generic stem such
+ *     as "What will be the output?" for questions with different code and options.
+ *     Only a title that already exists in the question bank is rejected.
  *
  * Linux (4 columns):
  *   Title (Required), Description, Difficulty (Easy/medium/Hard), Marks (Number)
@@ -100,133 +103,169 @@ public class AssessmentQuestionUploadService {
 
     private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
 
+    /* ------------------------------------------------------------------ *
+     *  Template generation                                                  *
+     *                                                                      *
+     *  Headers and sample rows are declared ONCE per mode as parallel       *
+     *  lists, so a row can never drift out of alignment with its header     *
+     *  (the previous hand-written MCQ template emitted 10 headers with      *
+     *  9-cell rows, which silently shifted the question text into the      *
+     *  "Section" column).                                                   *
+     *                                                                      *
+     *  Section-scoped templates omit the "Section" column entirely because  *
+     *  the target section is carried by the request, not by the sheet.      *
+     * ------------------------------------------------------------------ */
+
+    private static final List<String> CODING_TEMPLATE_HEADERS = List.of(
+            "Question Title",
+            "Difficulty Level",
+            "Problem Description",
+            "Input Format",
+            "Output Format",
+            "Constraints",
+            "Sample Input",
+            "Sample Output",
+            "Test Case 1 Input",
+            "Test Case 1 Output",
+            "Test Case 2 Input",
+            "Test Case 2 Output",
+            "Hidden Test Case 1 Input",
+            "Hidden Test Case 1 Output",
+            "Hidden Test Case 2 Input",
+            "Hidden Test Case 2 Output",
+            "Hidden Test Case 3 Input",
+            "Hidden Test Case 3 Output",
+            "Hidden Test Case 4 Input",
+            "Hidden Test Case 4 Output"
+    );
+
+    private static final List<List<String>> CODING_TEMPLATE_ROWS = List.of(
+            List.of(
+                    "Two Sum",
+                    "EASY",
+                    "Given an array of integers nums and an integer target, return indices of the two numbers such that they add up to target.",
+                    "First line: n\nSecond line: n space-separated integers\nThird line: target",
+                    "Two space-separated indices",
+                    "2 <= nums.length <= 10^4\n-10^9 <= nums[i] <= 10^9",
+                    "4\n2 7 11 15\n9",
+                    "0 1",
+                    "3\n1 2 3\n5",
+                    "1 2",
+                    "5\n3 2 4 1 5\n6",
+                    "1 2",
+                    "4\n1 5 3 7\n8",
+                    "1 3",
+                    "6\n0 1 2 3 4 5\n9",
+                    "4 5",
+                    "3\n-1 0 1\n0",
+                    "0 2",
+                    "2\n1000000 999999\n1999999",
+                    "0 1"
+            )
+    );
+
+    private static final List<String> MCQ_TEMPLATE_HEADERS = List.of(
+            "Question",
+            "Code",
+            "Question Type",
+            "Option 1",
+            "Option 2",
+            "Option 3",
+            "Option 4",
+            "Option 5",
+            "Answer"
+    );
+
+    private static final List<List<String>> MCQ_TEMPLATE_ROWS = List.of(
+            List.of("Which command prints the current working directory?", "", "SINGLE_ANSWER",
+                    "pwd", "cd", "ls", "mkdir", "cat", "pwd"),
+            List.of("Which of these are valid Linux file permissions?", "", "MULTIPLE_ANSWER",
+                    "rwx", "r--", "wx-", "r-x", "", "rwx,r--"),
+            List.of("The default shell on most Linux systems is ___.", "", "FILL_BLANK",
+                    "", "", "", "", "", "bash")
+    );
+
+    private static final List<String> LINUX_TEMPLATE_HEADERS = List.of(
+            "Title (Required)",
+            "Description",
+            "Difficulty (Easy/medium/Hard)",
+            "Marks (Number)"
+    );
+
+    private static final List<List<String>> LINUX_TEMPLATE_ROWS = List.of(
+            List.of("Find large log files",
+                    "Write a command that lists the five largest files under /var/log.",
+                    "MEDIUM",
+                    "5")
+    );
+
+    /** Template column set (without the optional "Section" column) for a resolved mode. */
+    private static List<String> templateHeadersFor(String mode) {
+        if ("mcq".equals(mode)) return MCQ_TEMPLATE_HEADERS;
+        if ("linux".equals(mode)) return LINUX_TEMPLATE_HEADERS;
+        return CODING_TEMPLATE_HEADERS;
+    }
+
+    /** Template sample rows (without the optional "Section" cell) for a resolved mode. */
+    private static List<List<String>> templateRowsFor(String mode) {
+        if ("mcq".equals(mode)) return MCQ_TEMPLATE_ROWS;
+        if ("linux".equals(mode)) return LINUX_TEMPLATE_ROWS;
+        return CODING_TEMPLATE_ROWS;
+    }
+
+    /** Joins a header/cell list into a CSV line, quoting every cell. */
+    private String csvLine(List<String> cells) {
+        return cells.stream().map(this::csv).collect(Collectors.joining(","));
+    }
+
+    /**
+     * Legacy assessment-wide template (retained for the non-section-scoped upload
+     * endpoints). Includes the optional "Section" column, seeded with "Default" so
+     * single-section assessments import without editing, and stripped automatically
+     * to the only section by the parser.
+     */
     public String getTemplateCsv(String mode) {
-        if ("mcq".equalsIgnoreCase(mode)) {
-            return getMcqTemplateCsv();
-        }
-        if ("linux".equalsIgnoreCase(mode)) {
-            return getLinuxTemplateCsv();
-        }
         if ("mixed".equalsIgnoreCase(mode)) {
             return getMixedTemplateCsv();
         }
-        String header = String.join(",", List.of(
-                "Section",
-                "Question Title",
-                "Difficulty Level",
-                "Problem Description",
-                "Input Format",
-                "Output Format",
-                "Constraints",
-                "Sample Input",
-                "Sample Output",
-                "Test Case 1 Input",
-                "Test Case 1 Output",
-                "Test Case 2 Input",
-                "Test Case 2 Output",
-                "Hidden Test Case 1 Input",
-                "Hidden Test Case 1 Output",
-                "Hidden Test Case 2 Input",
-                "Hidden Test Case 2 Output",
-                "Hidden Test Case 3 Input",
-                "Hidden Test Case 3 Output",
-                "Hidden Test Case 4 Input",
-                "Hidden Test Case 4 Output"
-        ));
+        String resolved = "mcq".equalsIgnoreCase(mode) ? "mcq"
+                : "linux".equalsIgnoreCase(mode) ? "linux" : "coding";
+        List<String> headers = new ArrayList<>();
+        headers.add("Section");
+        headers.addAll(templateHeadersFor(resolved));
 
-        String row = String.join(",", List.of(
-                csv("Default"),
-                csv("Two Sum"),
-                csv("EASY"),
-                csv("Given an array of integers nums and an integer target, return indices of the two numbers such that they add up to target."),
-                csv("First line: n\nSecond line: n space-separated integers\nThird line: target"),
-                csv("Two space-separated indices"),
-                csv("2 <= nums.length <= 10^4\n-10^9 <= nums[i] <= 10^9"),
-                csv("4\n2 7 11 15\n9"),
-                csv("0 1"),
-                csv("3\n1 2 3\n5"),
-                csv("1 2"),
-                csv("5\n3 2 4 1 5\n6"),
-                csv("1 2"),
-                csv("4\n1 5 3 7\n8"),
-                csv("1 3"),
-                csv("6\n0 1 2 3 4 5\n9"),
-                csv("4 5"),
-                csv("3\n-1 0 1\n0"),
-                csv("0 2"),
-                csv("2\n1000000 999999\n1999999"),
-                csv("0 1")
-        ));
-
-        return header + "\n" + row + "\n";
+        StringBuilder sb = new StringBuilder(csvLine(headers)).append("\n");
+        for (List<String> row : templateRowsFor(resolved)) {
+            List<String> cells = new ArrayList<>();
+            cells.add(csv("Default"));
+            cells.addAll(row);
+            sb.append(csvLine(cells)).append("\n");
+        }
+        return sb.toString();
     }
 
-    private String getMcqTemplateCsv() {
-        String header = String.join(",", List.of(
-                "Section",
-                "Question",
-                "Code",
-                "Question Type",
-                "Option 1",
-                "Option 2",
-                "Option 3",
-                "Option 4",
-                "Option 5",
-                "Answer"
-        ));
-        String row1 = String.join(",", List.of(
-                csv("Default"),
-                csv("Which command prints the current working directory?"),
-                csv(""),
-                csv("SINGLE_ANSWER"),
-                csv("pwd"),
-                csv("cd"),
-                csv("ls"),
-                csv("mkdir"),
-                csv("cat"),
-                csv("pwd")
-        ));
-        String row2 = String.join(",", List.of(
-                csv("Which of these are valid Linux file permissions?"),
-                csv(""),
-                csv("MULTIPLE_ANSWER"),
-                csv("rwx"),
-                csv("r--"),
-                csv("wx-"),
-                csv("r-x"),
-                csv(""),
-                csv("rwx,r--")
-        ));
-        String row3 = String.join(",", List.of(
-                csv("The default shell on most Linux systems is ___."),
-                csv(""),
-                csv("FILL_BLANK"),
-                csv(""),
-                csv(""),
-                csv(""),
-                csv(""),
-                csv(""),
-                csv("bash")
-        ));
-        return header + "\n" + row1 + "\n" + row2 + "\n" + row3 + "\n";
+    /**
+     * Section-scoped template. The format is derived from the section's own
+     * category/type and the "Section" column is omitted, because the section is
+     * already fixed by the request that downloads this template. This structurally
+     * prevents an instructor from filing a Coding sheet into an MCQ section.
+     */
+    public String getSectionTemplateCsv(String mode) {
+        String resolved = "mcq".equals(mode) ? "mcq" : "linux".equals(mode) ? "linux" : "coding";
+        StringBuilder sb = new StringBuilder(csvLine(templateHeadersFor(resolved))).append("\n");
+        for (List<String> row : templateRowsFor(resolved)) {
+            sb.append(csvLine(row)).append("\n");
+        }
+        return sb.toString();
     }
 
-    private String getLinuxTemplateCsv() {
-        String header = String.join(",", List.of(
-                "Section",
-                "Title (Required)",
-                "Description",
-                "Difficulty (Easy/medium/Hard)",
-                "Marks (Number)"
-        ));
-        String row = String.join(",", List.of(
-                csv("Default"),
-                csv("Find large log files"),
-                csv("Write a command that lists the five largest files under /var/log."),
-                csv("MEDIUM"),
-                csv("5")
-        ));
-        return header + "\n" + row + "\n";
+    /** Suggested download file name for a section-scoped template. */
+    public String getSectionTemplateFileName(String sectionTitle, String mode) {
+        String slug = sectionTitle == null ? "section"
+                : sectionTitle.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]+", "_").replaceAll("^_|_$", "");
+        if (slug.isBlank()) slug = "section";
+        String kind = "mcq".equals(mode) ? "mcq" : "linux".equals(mode) ? "linux" : "coding";
+        return slug + "_" + kind + "_questions_template.csv";
     }
 
     private String getMixedTemplateCsv() {
@@ -242,10 +281,9 @@ public class AssessmentQuestionUploadService {
         ));
         return header + "\n"
                 + "\"Coding Section\",\"Two Sum\",\"EASY\",\"Return indices that add to target.\"\n"
-                + "\"MCQ Section\",,,,,,,,,,,,,,,,,,,,,\"Which command prints the working directory?\",,\"SINGLE_ANSWER\",\"pwd\",\"cd\",\"ls\",\"mkdir\",,\"Option 1\"\n"
+                + "\"MCQ Section\",,,,,,,,,,,,,,,,,,,,,\"Which command prints the working directory?\",,\"SINGLE_ANSWER\",\"pwd\",\"cd\",\"ls\",\"mkdir,,\"Option 1\"\n"
                 + "\"Linux Section\",,,,,,,,,,,,,,,,,,,,,,,,,,,,,\"Find large log files\",\"List the five largest files under /var/log.\",\"5\"\n";
     }
-
 
     /**
      * Validates the uploaded CSV file (type, size, non-empty).
@@ -271,8 +309,8 @@ public class AssessmentQuestionUploadService {
     /**
      * Parses CSV and creates questions with test cases for the given assessment.
      * Two-phase: parse + validate first (see {@link #parseUpload}), then persist
-     * only the valid rows. Duplicate question texts are reported as row-level
-     * errors and never imported twice.
+     * only the valid rows. A question title that already exists in the bank is
+     * reported as a row-level error; repeated stems within the sheet are imported.
      */
     @Transactional
     public Map<String, Object> uploadQuestions(Long assessmentId, MultipartFile file, String instructorEmail) throws Exception {
@@ -315,11 +353,224 @@ public class AssessmentQuestionUploadService {
         return result;
     }
 
+    /* ------------------------------------------------------------------ *
+     *  Section-scoped bulk upload                                            *
+     *                                                                      *
+     *  The section is carried by the request, never by the sheet. Every     *
+     *  imported question is FK-linked to that section and its legacy         *
+     *  section_name is overwritten with the section title, so a question    *
+     *  can never be filed into a different section by a mistyped cell.       *
+     *                                                                      *
+     *  The CSV format (coding / mcq / linux) and its required columns are    *
+     *  derived from the SECTION's own category + type, never from an         *
+     *  assessment-level value or a client-supplied mode.                     *
+     * ------------------------------------------------------------------ */
+
+    /** Resolves a section, asserting it belongs to the given assessment. */
+    private AssessmentSection requireOwnedSection(Long assessmentId, Long sectionId, String instructorEmail) {
+        authorizationPolicyService.assertAssessmentOwner(assessmentId, instructorEmail);
+        AssessmentSection section = sectionRepository.findById(sectionId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Assessment section not found"));
+        if (section.getAssessment() == null
+                || !section.getAssessment().getAssessmentId().equals(assessmentId)) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND,
+                    "Section " + sectionId + " does not belong to assessment " + assessmentId);
+        }
+        return section;
+    }
+
+    /** The question format ("coding" / "mcq" / "linux") configured for a section. */
+    public String getSectionQuestionFormat(Long assessmentId, Long sectionId, String instructorEmail) {
+        AssessmentSection section = requireOwnedSection(assessmentId, sectionId, instructorEmail);
+        Assessment assessment = section.getAssessment();
+        return determineModeForSection(section, determineMode(assessment));
+    }
+
+    /** Section-derived CSV template (no "Section" column — the request carries it). */
+    public String getSectionTemplate(Long assessmentId, Long sectionId, String instructorEmail) {
+        AssessmentSection section = requireOwnedSection(assessmentId, sectionId, instructorEmail);
+        String mode = determineModeForSection(section, determineMode(section.getAssessment()));
+        return getSectionTemplateCsv(mode);
+    }
+
+    public String getSectionTemplateFileName(Long assessmentId, Long sectionId, String instructorEmail) {
+        AssessmentSection section = requireOwnedSection(assessmentId, sectionId, instructorEmail);
+        String mode = determineModeForSection(section, determineMode(section.getAssessment()));
+        return getSectionTemplateFileName(section.getTitle(), mode);
+    }
+
+    /**
+     * Validates and parses a section-scoped CSV WITHOUT persisting anything, so the
+     * instructor can inspect every row and its error before importing.
+     */
+    @Transactional(readOnly = true)
+    public Map<String, Object> previewSectionUpload(Long assessmentId, Long sectionId,
+                                                   MultipartFile file, String instructorEmail) throws Exception {
+        AssessmentSection section = requireOwnedSection(assessmentId, sectionId, instructorEmail);
+        validateFile(file);
+        ParseResult parsed = parseSectionUpload(section, file);
+        Map<String, Object> result = parsed.summary(section);
+        result.put("rows", parsed.rows.stream().map(r -> r.toPreviewMap()).toList());
+        return result;
+    }
+
+    /** Section-scoped import: only the valid rows are persisted, all bound to the section. */
+    @Transactional
+    public Map<String, Object> uploadSectionQuestions(Long assessmentId, Long sectionId,
+                                                     MultipartFile file, String instructorEmail) throws Exception {
+        AssessmentSection section = requireOwnedSection(assessmentId, sectionId, instructorEmail);
+        validateFile(file);
+        ParseResult parsed = parseSectionUpload(section, file);
+        for (ParsedRow row : parsed.rows) {
+            if (row.error != null || row.question == null) continue;
+            questionRepository.save(row.question);
+            if (row.testCases != null) {
+                for (AssessmentTestCase tc : row.testCases) {
+                    testCaseRepository.save(tc);
+                }
+            }
+        }
+        return parsed.summary(section);
+    }
+
+    /**
+     * Parse + validate phase for a section-scoped upload. Unlike {@link #parseUpload}
+     * the section is never inferred from the sheet: it is forced onto every row, the
+     * format is fixed by the section, and the required headers for exactly that
+     * format are validated up front so a wrong-format file fails once with an
+     * actionable message instead of row-by-row.
+     */
+    private ParseResult parseSectionUpload(AssessmentSection section, MultipartFile file) throws Exception {
+        Assessment assessment = section.getAssessment();
+        String mode = determineModeForSection(section, determineMode(assessment));
+        String sectionTitle = section.getTitle();
+
+        List<ParsedRow> rows = new ArrayList<>();
+        Set<String> bankTitles = questionRepository
+                .findByAssessment_AssessmentIdOrderByDifficultyAsc(assessment.getAssessmentId())
+                .stream()
+                .map(q -> normalizeTitle(q.getTitle()))
+                .collect(Collectors.toCollection(HashSet::new));
+        int totalRows = 0;
+
+        List<String> requiredHeaders;
+        if ("mcq".equals(mode)) {
+            requiredHeaders = MCQ_REQUIRED_HEADERS;
+        } else if ("linux".equals(mode)) {
+            requiredHeaders = LINUX_REQUIRED_HEADERS;
+        } else {
+            requiredHeaders = REQUIRED_HEADERS;
+        }
+
+        try (Reader reader = new InputStreamReader(file.getInputStream(), StandardCharsets.UTF_8);
+             CSVParser parser = CSVFormat.DEFAULT
+                     .builder()
+                     .setHeader()
+                     .setSkipHeaderRecord(true)
+                     .setIgnoreHeaderCase(true)
+                     .setTrim(true)
+                     .setIgnoreEmptyLines(true)
+                     .build()
+                     .parse(reader)) {
+
+            List<String> headersForMode = new ArrayList<>(requiredHeaders);
+            if ("mcq".equals(mode)) {
+                headersForMode.addAll(MCQ_OPTIONAL_HEADERS);
+            }
+            Map<String, String> headerMap = resolveHeaders(parser.getHeaderNames(), headersForMode);
+            int headerCount = parser.getHeaderMap().size();
+
+            // A legacy sheet may still carry a "Section" column. Honour it only when it
+            // agrees with the target section; reject it when it names a different one so
+            // the question is never silently mis-filed.
+            boolean hasSectionColumn = false;
+            for (String actual : parser.getHeaderNames()) {
+                if (SECTION_HEADER.equals(actual.toLowerCase().replace("\uFEFF", "").trim())) {
+                    hasSectionColumn = true;
+                    break;
+                }
+            }
+
+            List<String> missingHeaders = requiredHeaders.stream()
+                    .filter(h -> !headerMap.containsKey(h))
+                    .toList();
+            if (!missingHeaders.isEmpty()) {
+                String detectedFormat = detectCsvFormat(headerMap);
+                String formatHint = detectedFormat == null ? ""
+                        : " This sheet looks like a " + detectedFormat
+                          + " question template, but this section is configured for "
+                          + mode + " questions.";
+                throw new IllegalArgumentException(
+                        "CSV is missing required columns for this section (" + sectionTitle + ", "
+                                + mode + "): " + String.join(", ", missingHeaders) + "." + formatHint
+                                + " Download this section's template to get the correct columns.");
+            }
+
+            for (CSVRecord record : parser) {
+                totalRows++;
+                int rowNum = totalRows + 1; // +1 for header row
+                if (record.size() > headerCount) {
+                    rows.add(ParsedRow.error(rowNum, null, null, sectionTitle,
+                            "Row " + rowNum + " has " + record.size() + " values but the header declares only "
+                                    + headerCount + ". One of the cells most likely contains an unquoted comma, which "
+                                    + "would shift every later value and silently corrupt the question and its test "
+                                    + "cases. Wrap that cell in double quotes (\"a, b\") and upload again."));
+                    continue;
+                }
+                if (hasSectionColumn) {
+                    String declared = getField(record, Map.of(SECTION_HEADER, sectionColumnName(parser)), SECTION_HEADER);
+                    if (!declared.isEmpty() && !normalizeTitle(declared).equals(normalizeTitle(sectionTitle))) {
+                        throw new IllegalArgumentException(
+                                "Row " + rowNum + " declares Section '" + declared + "' but you are importing into '"
+                                        + sectionTitle + "'. Use the section's own template, or remove the Section column.");
+                    }
+                }
+                ParsedRow row;
+                try {
+                    if ("mcq".equals(mode)) {
+                        row = buildMcqRow(record, headerMap, assessment, section, sectionTitle, rowNum);
+                    } else if ("linux".equals(mode)) {
+                        row = buildLinuxRow(record, headerMap, assessment, section, sectionTitle, rowNum);
+                    } else {
+                        row = buildCodingRow(record, headerMap, assessment, section, sectionTitle, rowNum);
+                    }
+                } catch (Exception e) {
+                    rows.add(ParsedRow.error(rowNum, null, null, sectionTitle, e.getMessage()));
+                    continue;
+                }
+                if (row.error != null) {
+                    rows.add(row);
+                    continue;
+                }
+                String normalized = normalizeTitle(row.title);
+                if (bankTitles.contains(normalized)) {
+                    rows.add(ParsedRow.error(rowNum, row.title, row.typeLabel, sectionTitle,
+                            "Duplicate question — \"" + row.title + "\" already exists in this assessment"));
+                    continue;
+                }
+                rows.add(row);
+            }
+        }
+        return new ParseResult(rows, totalRows);
+    }
+
+    /** The literal CSV header text for the optional "Section" column, if present. */
+    private static String sectionColumnName(CSVParser parser) {
+        for (String actual : parser.getHeaderNames()) {
+            if (SECTION_HEADER.equals(actual.toLowerCase().replace("\uFEFF", "").trim())) {
+                return actual;
+            }
+        }
+        return SECTION_HEADER;
+    }
+
     /**
      * Shared parse+validate phase for both import and preview. Builds every row
      * into an unsaved question (with its test cases) or a row-level error, and
-     * rejects duplicates — against the existing question bank AND earlier rows in
-     * the same file — by normalized question text.
+     * rejects titles that already exist in the question bank (repeated stems within
+     * the same sheet are allowed). A row carrying more values than the header
+     * declares is rejected rather than silently shifted, so an unquoted comma can
+     * never corrupt a question or its test cases.
      *
      * Section-aware: reads the optional "Section" column from the CSV. When present,
      * each row's question mode (coding/mcq/linux) is determined from the section's
@@ -335,7 +586,7 @@ public class AssessmentQuestionUploadService {
         String assessmentMode = determineMode(assessment);
 
         List<ParsedRow> rows = new ArrayList<>();
-        Set<String> seenTitles = questionRepository
+        Set<String> bankTitles = questionRepository
                 .findByAssessment_AssessmentIdOrderByDifficultyAsc(assessment.getAssessmentId())
                 .stream()
                 .map(q -> normalizeTitle(q.getTitle()))
@@ -363,6 +614,7 @@ public class AssessmentQuestionUploadService {
             // Parse headers (Section is optional)
             Map<String, String> headerMap = resolveHeaders(parser.getHeaderNames(),
                     List.of(SECTION_HEADER));
+            int headerCount = parser.getHeaderMap().size();
             boolean hasSectionColumn = headerMap.containsKey(SECTION_HEADER);
 
             // Determine the set of required headers based on assessment mode
@@ -416,6 +668,14 @@ public class AssessmentQuestionUploadService {
             for (CSVRecord record : parser) {
                 totalRows++;
                 int rowNum = totalRows + 1; // +1 for header row
+                if (record.size() > headerCount) {
+                    rows.add(ParsedRow.error(rowNum, null, null, null,
+                            "Row " + rowNum + " has " + record.size() + " values but the header declares only "
+                                    + headerCount + ". One of the cells most likely contains an unquoted comma, which "
+                                    + "would shift every later value and silently corrupt the question and its test "
+                                    + "cases. Wrap that cell in double quotes (\"a, b\") and upload again."));
+                    continue;
+                }
                 ParsedRow row;
                 try {
                     // Resolve section from the CSV "Section" column
@@ -477,12 +737,11 @@ public class AssessmentQuestionUploadService {
                     continue;
                 }
                 String normalized = normalizeTitle(row.title);
-                if (seenTitles.contains(normalized)) {
+                if (bankTitles.contains(normalized)) {
                     rows.add(ParsedRow.error(rowNum, row.title, row.typeLabel, row.sectionTitle,
                             "Duplicate question — \"" + row.title + "\" already exists in this assessment"));
                     continue;
                 }
-                seenTitles.add(normalized);
                 rows.add(row);
             }
         }
@@ -562,6 +821,14 @@ public class AssessmentQuestionUploadService {
             result.put("successCount", success);
             result.put("errorCount", errors.size());
             result.put("errors", errors);
+            return result;
+        }
+
+        /** Section-scoped variant: echoes the section the rows were bound to. */
+        Map<String, Object> summary(AssessmentSection section) {
+            Map<String, Object> result = summary();
+            result.put("sectionId", section == null ? null : section.getSectionId());
+            result.put("sectionTitle", section == null ? null : section.getTitle());
             return result;
         }
     }
@@ -712,19 +979,7 @@ public class AssessmentQuestionUploadService {
      * "mcq" for MCQ categories/types, "linux" for Linux categories/types, otherwise "coding".
      */
     private String determineMode(Assessment assessment) {
-        String category = assessment.getCategory() != null
-                ? assessment.getCategory().getName().toLowerCase() : "";
-        String type = assessment.getType() != null
-                ? assessment.getType().getName().toLowerCase() : "";
-        if (category.contains("mcq") || category.contains("objective") || category.contains("multiple choice")
-                || type.contains("mcq") || type.contains("objective") || type.contains("multiple choice")) {
-            return "mcq";
-        }
-        if (category.contains("linux") || type.contains("linux")
-                || type.contains("command line") || type.contains("system administration")) {
-            return "linux";
-        }
-        return "coding";
+        return QuestionFormatResolver.fromAssessment(assessment);
     }
 
     /**
@@ -734,22 +989,8 @@ public class AssessmentQuestionUploadService {
      * section's questions are validated and built using the correct format.
      */
     private String determineModeForSection(AssessmentSection section, String fallbackMode) {
-        String category = section.getCategory() != null
-                ? section.getCategory().getName().toLowerCase() : "";
-        String type = section.getType() != null
-                ? section.getType().getName().toLowerCase() : "";
-        if (category.isBlank() && type.isBlank()) {
-            return fallbackMode;
-        }
-        if (category.contains("mcq") || category.contains("objective") || category.contains("multiple choice")
-                || type.contains("mcq") || type.contains("objective") || type.contains("multiple choice")) {
-            return "mcq";
-        }
-        if (category.contains("linux") || type.contains("linux")
-                || type.contains("command line") || type.contains("system administration")) {
-            return "linux";
-        }
-        return "coding";
+        String sectionFormat = QuestionFormatResolver.fromNullable(section.getCategory(), section.getType());
+        return sectionFormat != null ? sectionFormat : fallbackMode;
     }
 
     /**

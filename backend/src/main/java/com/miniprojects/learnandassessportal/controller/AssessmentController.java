@@ -7,6 +7,7 @@ import com.miniprojects.learnandassessportal.repository.AssessmentCategoryReposi
 import com.miniprojects.learnandassessportal.repository.AssessmentTypeRepository;
 import com.miniprojects.learnandassessportal.repository.ExecutionJobRepository;
 import com.miniprojects.learnandassessportal.service.AssessmentService;
+import com.miniprojects.learnandassessportal.service.BookingEngine;
 import com.miniprojects.learnandassessportal.service.AssessmentQuestionUploadService;
 import com.miniprojects.learnandassessportal.service.ExecutionSchedulerService;
 import com.miniprojects.learnandassessportal.service.ExecutionPoolManager;
@@ -53,6 +54,7 @@ public class AssessmentController {
     private final ExecutionJobRepository executionJobRepository;
 
     private final LevelProgressionService levelProgressionService;
+    private final BookingEngine bookingEngine;
 
     // ─── Assessment Category & Type (Instructor-accessible reads) ───
 
@@ -296,12 +298,12 @@ public class AssessmentController {
     }
 
     @GetMapping("/{assessmentId}/questions")
-    public ResponseEntity<List<AssessmentQuestion>> getQuestions(@PathVariable Long assessmentId,
+    public ResponseEntity<List<QuestionResponse>> getQuestions(@PathVariable Long assessmentId,
             @AuthenticationPrincipal UserDetails userDetails) {
         if (userDetails == null) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
         }
-        return ResponseEntity.ok(assessmentService.getQuestions(assessmentId, userDetails.getUsername()));
+        return ResponseEntity.ok(assessmentService.getQuestionResponses(assessmentId, userDetails.getUsername()));
     }
 
     @DeleteMapping("/questions/{questionId}")
@@ -389,6 +391,96 @@ public class AssessmentController {
                 .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=" + filename)
                 .contentType(new MediaType("text", "csv"))
                 .body(csv);
+    }
+
+    // ─── Section-scoped bulk question upload (Instructor) ───────────
+    //
+    // The section is part of the URL, so the template format, the validation and
+    // the section every question is filed under are all fixed by the request.
+    // There is no "Section" column to mistype and no client-chosen mode.
+
+    /** Section-derived CSV template for one section (format taken from its category/type). */
+    @GetMapping(value = "/{assessmentId}/questions/sections/{sectionId}/template-csv", produces = "text/csv")
+    public ResponseEntity<?> downloadSectionTemplateCsv(
+            @PathVariable Long assessmentId,
+            @PathVariable Long sectionId,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        if (userDetails == null) throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        try {
+            String csv = assessmentQuestionUploadService.getSectionTemplate(
+                    assessmentId, sectionId, userDetails.getUsername());
+            String filename = assessmentQuestionUploadService.getSectionTemplateFileName(
+                    assessmentId, sectionId, userDetails.getUsername());
+            return ResponseEntity.ok()
+                    .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=" + filename)
+                    .contentType(new MediaType("text", "csv"))
+                    .body(csv);
+        } catch (org.springframework.web.server.ResponseStatusException e) {
+            throw e;
+        } catch (Exception e) {
+            // Map.of serialises safely; hand-built JSON breaks on quotes/newlines in
+            // the message, which these validation messages legitimately contain.
+            return ResponseEntity.badRequest().body(Map.of("error",
+                    e.getMessage() == null ? "Failed to build template" : e.getMessage()));
+        }
+    }
+
+    /** The question format configured for a section ("coding" / "mcq" / "linux"). */
+    @GetMapping("/{assessmentId}/questions/sections/{sectionId}/format")
+    public ResponseEntity<Map<String, Object>> getSectionQuestionFormat(
+            @PathVariable Long assessmentId,
+            @PathVariable Long sectionId,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        if (userDetails == null) throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        String format = assessmentQuestionUploadService.getSectionQuestionFormat(
+                assessmentId, sectionId, userDetails.getUsername());
+        return ResponseEntity.ok(Map.of("sectionId", sectionId, "format", format));
+    }
+
+    /** Validate + preview a section-scoped CSV WITHOUT importing anything. */
+    @PostMapping("/{assessmentId}/questions/sections/{sectionId}/upload-csv/preview")
+    public ResponseEntity<?> previewSectionQuestionsCsv(
+            @PathVariable Long assessmentId,
+            @PathVariable Long sectionId,
+            @RequestParam("file") MultipartFile file,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        if (userDetails == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        }
+        try {
+            return ResponseEntity.ok(assessmentQuestionUploadService.previewSectionUpload(
+                    assessmentId, sectionId, file, userDetails.getUsername()));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(Map.of("error", e.getMessage()));
+        } catch (org.springframework.web.server.ResponseStatusException e) {
+            throw e;
+        } catch (Exception e) {
+            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
+                    .body(Map.of("error", "Failed to preview CSV: " + e.getMessage()));
+        }
+    }
+
+    /** Import a section-scoped CSV; every imported question is bound to this section. */
+    @PostMapping("/{assessmentId}/questions/sections/{sectionId}/upload-csv")
+    public ResponseEntity<?> uploadSectionQuestionsCsv(
+            @PathVariable Long assessmentId,
+            @PathVariable Long sectionId,
+            @RequestParam("file") MultipartFile file,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        if (userDetails == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        }
+        try {
+            return ResponseEntity.ok(assessmentQuestionUploadService.uploadSectionQuestions(
+                    assessmentId, sectionId, file, userDetails.getUsername()));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(Map.of("error", e.getMessage()));
+        } catch (org.springframework.web.server.ResponseStatusException e) {
+            throw e;
+        } catch (Exception e) {
+            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
+                    .body(Map.of("error", "Failed to import CSV: " + e.getMessage()));
+        }
     }
 
     // ─── Linux Marked Sheet (Instructor) ──────────────────────────
@@ -832,6 +924,39 @@ public class AssessmentController {
     }
 
     /**
+     * Cancels one student's booking (instructor/admin, owner-gated). Soft-delete: the row
+     * is kept as CANCELLED, the slot seat is released, and all assessment history survives.
+     */
+    @PostMapping("/{assessmentId}/bookings/{bookingId}/cancel")
+    public ResponseEntity<Map<String, Object>> cancelStudentBooking(
+            @PathVariable Long assessmentId,
+            @PathVariable Long bookingId,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        if (userDetails == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        }
+        return ResponseEntity.ok(bookingEngine.cancelBookingByStaff(
+                assessmentId, bookingId, userDetails.getUsername()));
+    }
+
+    /**
+     * Removes one student's booking (instructor/admin, owner-gated). Hard-deletes the
+     * transient booking row, but is refused once the student has attempt history — cancel
+     * instead — so assessment_attempts/results are never orphaned.
+     */
+    @DeleteMapping("/{assessmentId}/bookings/{bookingId}")
+    public ResponseEntity<Map<String, Object>> removeStudentBooking(
+            @PathVariable Long assessmentId,
+            @PathVariable Long bookingId,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        if (userDetails == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        }
+        return ResponseEntity.ok(bookingEngine.removeBookingByStaff(
+                assessmentId, bookingId, userDetails.getUsername()));
+    }
+
+    /**
      * CSV download of assessment results. Instructors/ADMIN (owner-gated) get
      * every result; students get only their own (studentUserId is resolved to
      * the caller, so they cannot download another student's result).
@@ -862,6 +987,22 @@ public class AssessmentController {
         }
         return ResponseEntity.ok(assessmentService.getStudentReport(
                 assessmentId, userId, userDetails.getUsername()));
+    }
+
+    /**
+     * Per-question aggregate (cleared / not cleared / unanswered / percentage) for the
+     * instructor question-wise analysis. Owner-gated, INSTRUCTOR/ADMIN only, and derived
+     * from the attempt trail so it survives booking expiry or removal.
+     */
+    @GetMapping("/{assessmentId}/question-analysis")
+    public ResponseEntity<QuestionAnalysisResponse> getQuestionAnalysis(
+            @PathVariable Long assessmentId,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        if (userDetails == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        }
+        return ResponseEntity.ok(assessmentService.getQuestionAnalysis(
+                assessmentId, userDetails.getUsername()));
     }
 
     // ─── Code Review ──────────────────────────────────────────────

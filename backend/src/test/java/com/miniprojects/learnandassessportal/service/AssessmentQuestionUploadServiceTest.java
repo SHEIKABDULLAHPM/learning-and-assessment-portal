@@ -380,19 +380,26 @@ class AssessmentQuestionUploadServiceTest {
     // ─── Duplicate questions ──────────────────────────────────────
 
     @Test
-    void rejectsDuplicateQuestionWithinFile() throws Exception {
+    void importsRepeatedQuestionStemsWithDifferentOptions() throws Exception {
+        // Real instructor sheets reuse a generic stem ("What will be the output?")
+        // for genuinely different questions. Each row is a distinct question and
+        // must import — only collisions with the existing bank are rejected.
         String csv = HEADER + "\n"
-                + row("Default", "What is 2+2?", "", "3", "4", "5", "6", "", "Option 2") + "\n"
-                + row("Default", "What is 2+2?", "", "3", "4", "5", "6", "", "Option 2");
+                + row("Default", "What will be the output?", "print(1+1)", "2", "3", "4", "5", "", "Option 1") + "\n"
+                + row("Default", "What will be the output?", "print(2+2)", "4", "5", "6", "7", "", "Option 2") + "\n"
+                + row("Default", "What will be the output?", "print(3+3)", "6", "7", "8", "9", "", "Option 3");
 
         Map<String, Object> result = upload(csv, mcqAssessment(1L));
 
-        // The second row is an exact duplicate of the first → reported as a
-        // row-level error and never imported twice.
-        assertEquals(1, result.get("successCount"));
-        assertEquals(1, result.get("errorCount"));
-        assertEquals(1, savedQuestions().size());
-        assertTrue(result.get("errors").toString().contains("Duplicate question"));
+        assertEquals(3, result.get("totalRows"));
+        assertEquals(3, result.get("successCount"));
+        assertEquals(0, result.get("errorCount"));
+        List<AssessmentQuestion> saved = savedQuestions();
+        assertEquals(3, saved.size());
+        // Each row kept its OWN resolved answer text (Option 1/2/3 of its own
+        // options), i.e. the three rows were not collapsed together.
+        assertEquals(List.of("2", "5", "8"),
+                saved.stream().map(AssessmentQuestion::getCorrectAnswer).toList());
     }
 
     @Test

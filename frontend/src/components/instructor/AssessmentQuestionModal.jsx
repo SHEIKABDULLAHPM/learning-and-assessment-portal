@@ -1,5 +1,5 @@
 ﻿import { useMemo, useState } from 'react';
-import { X, Plus, Trash2, Code2, FileText } from 'lucide-react';
+import { X, Plus, Trash2, Code2, FileText, Lock } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { addQuestion, updateAssessmentQuestion } from '../../features/assessment/assessmentService';
 import CodeEditorField from '../editor/CodeEditorField';
@@ -18,12 +18,16 @@ function normalizeTestCases(testCases = []) {
 }
 
 function buildPayload(form, kind) {
+  // The section FK is authoritative; sectionName is only synced for legacy readers.
+  const section = form.sectionId
+    ? { sectionId: form.sectionId, sectionName: form.sectionName?.trim() || '' }
+    : { sectionName: form.sectionName?.trim() || 'Section 1' };
   if (kind === 'linux') {
     return {
       title: form.title.trim(),
       difficulty: form.difficulty,
       description: form.description.trim(),
-      sectionName: form.sectionName?.trim() || 'Section 1',
+      ...section,
       marks: Number(form.marks) > 0 ? Number(form.marks) : 1,
       verificationScript: form.verificationScript?.trim() || '',
     };
@@ -37,7 +41,7 @@ function buildPayload(form, kind) {
       difficulty: form.difficulty,
       description: form.description.trim(),
       marks: Number(form.marks) > 0 ? Number(form.marks) : 1,
-      sectionName: form.sectionName?.trim() || 'Section 1',
+      ...section,
       starterCode: form.starterCode || '',
     };
 
@@ -84,7 +88,7 @@ function buildPayload(form, kind) {
     title: form.title.trim(),
     difficulty: form.difficulty,
     description: form.description.trim(),
-    sectionName: form.sectionName?.trim() || 'Section 1',
+    ...section,
     inputFormat: form.inputFormat.trim(),
     outputFormat: form.outputFormat.trim(),
     constraints: form.constraints.trim(),
@@ -107,9 +111,13 @@ export default function AssessmentQuestionModal({
   onClose,
   onSuccess,
   kind = 'generic',
+  // The section this question is locked to (from the section card it was added from).
+  // When its sectionId is present the section can never be retyped or changed here.
+  section = null,
 }) {
   const isEditing = Boolean(question);
   const lockedKind = ['coding', 'mcq', 'linux'].includes(kind) ? kind : null;
+  const lockedSectionId = section?.sectionId ?? question?.section?.sectionId ?? null;
 
   const initial = useMemo(() => {
     let parsedOptions = [];
@@ -162,7 +170,8 @@ export default function AssessmentQuestionModal({
       correctAnswers,
       fillBlankAnswer,
       multipleAnswer: questionType === 'MULTIPLE_ANSWER',
-      sectionName: question?.sectionName || 'Section 1',
+      sectionId: lockedSectionId,
+      sectionName: section?.title || question?.sectionName || 'Section 1',
       inputFormat: question?.inputFormat || '',
       outputFormat: question?.outputFormat || '',
       constraints: question?.constraints || '',
@@ -173,7 +182,7 @@ export default function AssessmentQuestionModal({
       verificationScript: question?.verificationScript || '',
       testCases: normalizeTestCases(question?.testCases),
     };
-  }, [question, kind]);
+  }, [question, kind, section, lockedSectionId]);
 
   const [form, setForm] = useState(initial);
   const [saving, setSaving] = useState(false);
@@ -355,16 +364,31 @@ export default function AssessmentQuestionModal({
           </div>
 
           <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">Section Name</label>
-            <input
-              value={form.sectionName}
-              onChange={(e) => update('sectionName', e.target.value)}
-              placeholder="e.g. Section 1, MCQ Part A, Coding Part B"
-              className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm"
-            />
-            <p className="text-xs text-gray-400 mt-1">
-              Groups this question into an assessment section. Questions in the same section appear together.
-            </p>
+            <label className="block text-sm font-medium text-gray-700 mb-1">Section</label>
+            {lockedSectionId != null ? (
+              <>
+                <div className="w-full border border-indigo-200 bg-indigo-50/60 rounded-lg px-3 py-2 text-sm text-indigo-900 font-medium flex items-center gap-2">
+                  <Lock className="h-3.5 w-3.5 text-indigo-500 shrink-0" />
+                  {form.sectionName}
+                </div>
+                <p className="text-xs text-indigo-500 mt-1">
+                  Locked to this section. Questions in the same section appear together and share its
+                  {' '}{lockedKind === 'mcq' ? 'MCQ' : lockedKind === 'linux' ? 'Linux' : 'Coding'} format.
+                </p>
+              </>
+            ) : (
+              <>
+                <input
+                  value={form.sectionName}
+                  onChange={(e) => update('sectionName', e.target.value)}
+                  placeholder="e.g. Section 1, MCQ Part A, Coding Part B"
+                  className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm"
+                />
+                <p className="text-xs text-gray-400 mt-1">
+                  Groups this question into an assessment section. Questions in the same section appear together.
+                </p>
+              </>
+            )}
           </div>
 
           <CodeEditorField
@@ -380,7 +404,9 @@ export default function AssessmentQuestionModal({
             {lockedKind ? (
               <span className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-indigo-50 text-indigo-700 border border-indigo-200">
                 {lockedKind === 'mcq' ? 'Multiple Choice' : lockedKind === 'linux' ? 'Script (Linux)' : 'Coding'}
-                <span className="font-normal text-indigo-400">· locked to this assessment type</span>
+                <span className="font-normal text-indigo-400">
+                  · locked to {form.sectionName || 'this section'}
+                </span>
               </span>
             ) : (
             <div className="flex gap-2">

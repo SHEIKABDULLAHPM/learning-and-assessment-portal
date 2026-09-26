@@ -21,6 +21,11 @@ public class AssessmentQuestionRequest {
     private String starterCode;
     private List<String> options;
     private String correctAnswer;
+    /**
+     * Authoritative target section. When set, the question is bound to THIS section and
+     * {@link #sectionName} is only kept in sync for legacy readers — no title matching.
+     */
+    private Long sectionId;
     private String sectionName;
     private Boolean multipleAnswer;
     /** Explicit question type: SINGLE_ANSWER, MULTIPLE_ANSWER, or FILL_BLANK. */

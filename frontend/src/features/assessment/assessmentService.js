@@ -214,6 +214,146 @@ export const ASSESSMENT_QUESTION_SAMPLE_ROW = [
   '0 1',
 ];
 
+// Section-scoped template columns. These mirror the server's section templates
+// exactly (see AssessmentQuestionUploadService) and deliberately have NO "Section"
+// column: the section is carried by the request, not by the sheet.
+
+export const SECTION_CODING_CSV_HEADERS = [
+  'Question Title',
+  'Difficulty Level',
+  'Problem Description',
+  'Input Format',
+  'Output Format',
+  'Constraints',
+  'Sample Input',
+  'Sample Output',
+  'Test Case 1 Input',
+  'Test Case 1 Output',
+  'Test Case 2 Input',
+  'Test Case 2 Output',
+  'Hidden Test Case 1 Input',
+  'Hidden Test Case 1 Output',
+  'Hidden Test Case 2 Input',
+  'Hidden Test Case 2 Output',
+  'Hidden Test Case 3 Input',
+  'Hidden Test Case 3 Output',
+  'Hidden Test Case 4 Input',
+  'Hidden Test Case 4 Output',
+];
+
+export const SECTION_CODING_SAMPLE_ROW = [
+  'Two Sum',
+  'EASY',
+  'Given an array of integers nums and an integer target, return indices of the two numbers such that they add up to target.',
+  'First line: n\nSecond line: n space-separated integers\nThird line: target',
+  'Two space-separated indices',
+  '2 <= nums.length <= 10^4',
+  '4\n2 7 11 15\n9',
+  '0 1',
+  '3\n1 2 3\n5',
+  '1 2',
+  '5\n3 2 4 1 5\n6',
+  '1 2',
+  '4\n1 5 3 7\n8',
+  '1 3',
+  '6\n0 1 2 3 4 5\n9',
+  '4 5',
+  '3\n-1 0 1\n0',
+  '0 2',
+  '2\n1000000 999999\n1999999',
+  '0 1',
+];
+
+export const SECTION_MCQ_CSV_HEADERS = [
+  'Question',
+  'Code',
+  'Question Type',
+  'Option 1',
+  'Option 2',
+  'Option 3',
+  'Option 4',
+  'Option 5',
+  'Answer',
+];
+
+export const SECTION_MCQ_SAMPLE_ROWS = [
+  ['Which command prints the current working directory?', '', 'SINGLE_ANSWER', 'pwd', 'cd', 'ls', 'mkdir', 'cat', 'pwd'],
+  ['Which of these are valid Linux file permissions?', '', 'MULTIPLE_ANSWER', 'rwx', 'r--', 'wx-', 'r-x', '', 'rwx,r--'],
+  ['The default shell on most Linux systems is ___.', '', 'FILL_BLANK', '', '', '', '', '', 'bash'],
+];
+
+export const SECTION_LINUX_CSV_HEADERS = [
+  'Title (Required)',
+  'Description',
+  'Difficulty (Easy/medium/Hard)',
+  'Marks (Number)',
+];
+
+export const SECTION_LINUX_SAMPLE_ROW = [
+  'Find large log files',
+  'Write a command that lists the five largest files under /var/log.',
+  'MEDIUM',
+  '5',
+];
+
+// ─── Section-scoped CSV Bulk Upload ────────────────────────────
+//
+// The section lives in the URL, so the template format, the column
+// validation and the section every question is filed under are all fixed
+// by the request. There is no "Section" column to mistype and no
+// client-chosen mode.
+
+/** Import a CSV into one specific section. Every row is bound to that section. */
+export const uploadSectionQuestionsCsv = async (assessmentId, sectionId, file) => {
+  const formData = new FormData();
+  formData.append('file', file);
+  const response = await api.post(
+    `/assessments/${assessmentId}/questions/sections/${sectionId}/upload-csv`,
+    formData,
+    { headers: { 'Content-Type': 'multipart/form-data' } }
+  );
+  return response.data;
+};
+
+/** Validate + preview a section-scoped CSV WITHOUT importing anything. */
+export const previewSectionQuestionsCsv = async (assessmentId, sectionId, file) => {
+  const formData = new FormData();
+  formData.append('file', file);
+  const response = await api.post(
+    `/assessments/${assessmentId}/questions/sections/${sectionId}/upload-csv/preview`,
+    formData,
+    { headers: { 'Content-Type': 'multipart/form-data' } }
+  );
+  return response.data;
+};
+
+/** The question format a section accepts: 'coding' | 'mcq' | 'linux'. */
+export const getSectionQuestionFormat = async (assessmentId, sectionId) => {
+  const response = await api.get(
+    `/assessments/${assessmentId}/questions/sections/${sectionId}/format`
+  );
+  return response.data;
+};
+
+/**
+ * Download the CSV template for ONE section. The server derives the columns
+ * from the section's own category/type, so the sheet always matches the
+ * section it will be imported into.
+ */
+export const downloadSectionQuestionTemplate = async (assessmentId, sectionId, fallbackName) => {
+  const response = await api.get(
+    `/assessments/${assessmentId}/questions/sections/${sectionId}/template-csv`,
+    { responseType: 'blob' }
+  );
+  const blob = new Blob([response.data], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = fallbackName || 'section_questions_template.csv';
+  link.click();
+  URL.revokeObjectURL(url);
+};
+
 /**
  * Download the bulk-upload CSV template for the given question type.
  * @param {'coding'|'mcq'|'linux'|'mixed'} mode - defaults to 'coding'
@@ -412,6 +552,24 @@ export const getStudentResultStatus = async (assessmentId, userId) => {
 
 export const getAssessmentResults = async (assessmentId) => {
   const response = await api.get(`/assessments/${assessmentId}/results`);
+  return response.data;
+};
+
+/** Per-question aggregate: cleared / not cleared / unanswered / cleared percentage. */
+export const getQuestionAnalysis = async (assessmentId) => {
+  const response = await api.get(`/assessments/${assessmentId}/question-analysis`);
+  return response.data;
+};
+
+/** Instructor/admin soft-cancels a student's booking (history preserved). */
+export const cancelStudentBooking = async (assessmentId, bookingId) => {
+  const response = await api.post(`/assessments/${assessmentId}/bookings/${bookingId}/cancel`);
+  return response.data;
+};
+
+/** Instructor/admin removes a booking; refused by the API once attempt history exists. */
+export const removeStudentBooking = async (assessmentId, bookingId) => {
+  const response = await api.delete(`/assessments/${assessmentId}/bookings/${bookingId}`);
   return response.data;
 };
 

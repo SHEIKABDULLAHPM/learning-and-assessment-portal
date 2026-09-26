@@ -7,7 +7,9 @@ import com.miniprojects.learnandassessportal.dto.AssessmentCodeRunResponse;
 import com.miniprojects.learnandassessportal.dto.AssessmentCodeSubmitRequest;
 import com.miniprojects.learnandassessportal.dto.AssessmentQuestionRequest;
 import com.miniprojects.learnandassessportal.dto.AssessmentReportResponse;
+import com.miniprojects.learnandassessportal.dto.QuestionAnalysisResponse;
 import com.miniprojects.learnandassessportal.dto.AssessmentResultResponse;
+import com.miniprojects.learnandassessportal.dto.QuestionResponse;
 import com.miniprojects.learnandassessportal.dto.AssessmentResultSettingsRequest;
 import com.miniprojects.learnandassessportal.dto.AssessmentResultSettingsResponse;
 import com.miniprojects.learnandassessportal.dto.CodeExecutionRequest;
@@ -70,6 +72,7 @@ import com.miniprojects.learnandassessportal.security.AuthorizationPolicyService
 import com.miniprojects.learnandassessportal.service.AuditLogService;
 import com.miniprojects.learnandassessportal.service.Judge0Service;
 import com.miniprojects.learnandassessportal.service.ProctoringService;
+import com.miniprojects.learnandassessportal.util.QuestionFormatResolver;
 import com.miniprojects.learnandassessportal.util.AssessmentSlotTimeUtil;
 import org.apache.commons.csv.CSVFormat;
 import org.apache.commons.csv.CSVPrinter;
@@ -77,6 +80,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.StringWriter;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -322,7 +326,7 @@ public class AssessmentService {
         } else {
             assessmentInstructor = instructor;
         }
-        Assessment assessment = Assessment.builder().title(request.getTitle()).description(request.getDescription()).course(course).instructor(assessmentInstructor).category(category).type(type).allowedCompilers(allowedCompilers).scheduledAt(request.getScheduledAt()).durationMinutes(request.getDurationMinutes()).venue(VENUE_ONLINE).passMarks(request.getPassMarks() != null ? request.getPassMarks() : 100).negativeMarking(request.getNegativeMarking() != null ? request.getNegativeMarking() : 0).questionCount(request.getQuestionCount()).attemptLimit(request.getAttemptLimit()).resultVisibility(this.parseResultVisibility(request.getResultVisibility())).marksPerQuestion(request.getMarksPerQuestion()).partialCredit(request.getPartialCredit()).level(level).status(Assessment.AssessmentStatus.SCHEDULED).build();
+        Assessment assessment = Assessment.builder().title(request.getTitle()).description(request.getDescription()).course(course).instructor(assessmentInstructor).category(category).type(type).allowedCompilers(allowedCompilers).scheduledAt(request.getScheduledAt()).durationMinutes(request.getDurationMinutes()).venue(VENUE_ONLINE).passMarks(request.getPassMarks() != null ? request.getPassMarks() : Assessment.DEFAULT_PASS_PERCENTAGE).negativeMarking(request.getNegativeMarking() != null ? request.getNegativeMarking() : 0).questionCount(request.getQuestionCount()).attemptLimit(request.getAttemptLimit()).resultVisibility(this.parseResultVisibility(request.getResultVisibility())).marksPerQuestion(request.getMarksPerQuestion()).partialCredit(request.getPartialCredit()).level(level).status(Assessment.AssessmentStatus.SCHEDULED).build();
         assessment = (Assessment)this.assessmentRepository.save(assessment);
         this.applyPolicyRequest(this.ensureDefaultProctoringPolicy(assessment), request.getProctoringPolicy());
         if (request.getQuestions() != null) {
@@ -467,10 +471,18 @@ public class AssessmentService {
         if (a.getCategory() != null) Hibernate.initialize(a.getCategory());
         if (a.getType() != null) Hibernate.initialize(a.getType());
         Hibernate.initialize(a.getLevel());
+        // The proctoring policy is a LAZY @OneToOne. A proxy left uninitialised when the
+        // session closes cannot be serialised ("No serializer found for ... ByteBuddyInterceptor"),
+        // so force it here while a session is still available. Null on the no-session read
+        // paths is a no-op because those entities are already fully initialised.
+        if (a.getProctoringPolicy() != null) Hibernate.initialize(a.getProctoringPolicy());
         // Force-initialise sections if loaded.
         List<AssessmentSection> sectionsCopy = new ArrayList<>();
         if (a.getSections() != null) {
             for (AssessmentSection s : a.getSections()) {
+                // Section category/type are LAZY too and are copied by reference below.
+                if (s.getCategory() != null) Hibernate.initialize(s.getCategory());
+                if (s.getType() != null) Hibernate.initialize(s.getType());
                 sectionsCopy.add(AssessmentSection.builder()
                         .sectionId(s.getSectionId())
                         .assessment(null) // avoid circular ref
@@ -500,7 +512,10 @@ public class AssessmentService {
         this.authorizationPolicyService.assertCourseOwner(courseId, instructorEmail);
         Assessment existing = this.getAssessmentByCourse(courseId);
         if (existing != null) {
-            return existing;
+            // Same hazard as updateAssessmentSettings: an existing assessment can carry
+            // section-linked questions, so return the sanitised copy from inside the
+            // session rather than a live entity Jackson cannot serialise after it closes.
+            return this.stripHiddenTestCases(existing);
         }
         User caller = this.authorizationPolicyService.requireUser(instructorEmail);
         Course course = (Course)this.courseRepository.findById(courseId).orElseThrow(() -> new ResponseStatusException((HttpStatusCode)HttpStatus.NOT_FOUND, "Course not found"));
@@ -512,7 +527,7 @@ public class AssessmentService {
         } else {
             assessmentInstructor = caller;
         }
-        Assessment assessment = Assessment.builder().title(course.getTitle() + " Assessment").description("Assessment for " + course.getTitle()).course(course).instructor(assessmentInstructor).scheduledAt(AssessmentSlotTimeUtil.nowDateTime().plusDays(7L)).durationMinutes(60).venue(VENUE_ONLINE).status(Assessment.AssessmentStatus.DRAFT).passMarks(100).negativeMarking(0.0).resultVisibility(Assessment.ResultVisibility.IMMEDIATE).build();
+        Assessment assessment = Assessment.builder().title(course.getTitle() + " Assessment").description("Assessment for " + course.getTitle()).course(course).instructor(assessmentInstructor).scheduledAt(AssessmentSlotTimeUtil.nowDateTime().plusDays(7L)).durationMinutes(60).venue(VENUE_ONLINE).status(Assessment.AssessmentStatus.DRAFT).passMarks(Assessment.DEFAULT_PASS_PERCENTAGE).negativeMarking(0.0).resultVisibility(Assessment.ResultVisibility.IMMEDIATE).build();
         assessment = (Assessment)this.assessmentRepository.save(assessment);
         this.ensureDefaultProctoringPolicy(assessment);
         ensureDefaultSection(assessment);
@@ -643,7 +658,13 @@ public class AssessmentService {
         if (assessment.getStatus() == Assessment.AssessmentStatus.DRAFT && assessment.getScheduledAt() != null && assessment.getDurationMinutes() != null) {
             assessment.setStatus(Assessment.AssessmentStatus.SCHEDULED);
         }
-        return (Assessment)this.assessmentRepository.save(assessment);
+        Assessment saved = (Assessment)this.assessmentRepository.save(assessment);
+        // Return a sanitised, fully-initialised DETACHED copy taken while the session is
+        // still open. Handing the live entity back to the controller let Jackson walk
+        // questions[].section, an uninitialised AssessmentSection proxy, once the
+        // transaction had closed -> InvalidDefinitionException -> HTTP 500 on save. The same
+        // raw return also exposed hidden test cases, which every read path strips.
+        return this.stripHiddenTestCases(saved);
     }
 
     @Transactional
@@ -719,8 +740,13 @@ public class AssessmentService {
         // consistent no matter how the question is created (modal, CSV, or API).
         Integer defaultMarks = qReq.getMarks() != null ? qReq.getMarks()
                 : (assessment.getMarksPerQuestion() != null ? assessment.getMarksPerQuestion() : 1);
-        AssessmentSection linkedSection = this.resolveSectionForQuestion(assessment, qReq.getSectionName());
-        AssessmentQuestion question = AssessmentQuestion.builder().title(qReq.getTitle()).description(qReq.getDescription()).difficulty(AssessmentQuestion.Difficulty.valueOf(qReq.getDifficulty().toUpperCase())).inputFormat(qReq.getInputFormat()).outputFormat(qReq.getOutputFormat()).constraints(qReq.getConstraints()).sampleInput(qReq.getSampleInput()).sampleOutput(qReq.getSampleOutput()).starterCode(qReq.getStarterCode()).optionsJson(optionsJson).correctAnswer(qReq.getCorrectAnswer()).sectionName(qReq.getSectionName()).section(linkedSection).multipleAnswer(qReq.getMultipleAnswer() != null ? qReq.getMultipleAnswer() : false).questionType(resolvedType).marks(defaultMarks).verificationScript(qReq.getVerificationScript() != null && !qReq.getVerificationScript().isBlank() ? qReq.getVerificationScript() : null).assessment(assessment).build();
+        AssessmentSection linkedSection = this.resolveTargetSection(assessment, qReq.getSectionId(), qReq.getSectionName());
+        // Keep the legacy string in sync with the authoritative FK so historical readers
+        // still see a sensible section name.
+        String resolvedSectionName = linkedSection != null
+                ? linkedSection.getTitle()
+                : qReq.getSectionName();
+        AssessmentQuestion question = AssessmentQuestion.builder().title(qReq.getTitle()).description(qReq.getDescription()).difficulty(AssessmentQuestion.Difficulty.valueOf(qReq.getDifficulty().toUpperCase())).inputFormat(qReq.getInputFormat()).outputFormat(qReq.getOutputFormat()).constraints(qReq.getConstraints()).sampleInput(qReq.getSampleInput()).sampleOutput(qReq.getSampleOutput()).starterCode(qReq.getStarterCode()).optionsJson(optionsJson).correctAnswer(qReq.getCorrectAnswer()).sectionName(resolvedSectionName).section(linkedSection).multipleAnswer(qReq.getMultipleAnswer() != null ? qReq.getMultipleAnswer() : false).questionType(resolvedType).marks(defaultMarks).verificationScript(qReq.getVerificationScript() != null && !qReq.getVerificationScript().isBlank() ? qReq.getVerificationScript() : null).assessment(assessment).build();
         question = (AssessmentQuestion)this.questionRepository.save(question);
         // Linux (script) questions carry no test cases — the assessment's marked
         // sheet evaluates the final container state at finish time instead.
@@ -751,6 +777,28 @@ public class AssessmentService {
                 .orElse(null);
     }
 
+    /**
+     * Resolves the section a manually added/edited question belongs to.
+     *
+     * The client sends the section FK whenever it is adding from a section card, so the
+     * section cannot drift from a mistyped/reused title. The FK is validated against the
+     * assessment so a question can never be filed under another assessment's section.
+     * A blank/absent FK falls back to the legacy {@code sectionName} title match.
+     */
+    private AssessmentSection resolveTargetSection(Assessment assessment, Long sectionId, String sectionName) {
+        if (sectionId != null) {
+            AssessmentSection section = this.assessmentSectionRepository.findById(sectionId)
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Section not found"));
+            if (section.getAssessment() == null
+                    || !assessment.getAssessmentId().equals(section.getAssessment().getAssessmentId())) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "Section " + sectionId + " does not belong to this assessment");
+            }
+            return section;
+        }
+        return this.resolveSectionForQuestion(assessment, sectionName);
+    }
+
     @Transactional
     public AssessmentQuestion addQuestion(Long assessmentId, AssessmentQuestionRequest qReq, String instructorEmail) {
         this.authorizationPolicyService.assertAssessmentOwner(assessmentId, instructorEmail);
@@ -758,8 +806,40 @@ public class AssessmentService {
         return this.addQuestionToAssessment(assessment, qReq);
     }
 
+    /**
+     * Returns every question for the assessment for management/authoring.
+     *
+     * <p>The {@code section} and {@code testCases} associations are lazy, and this list is
+     * serialized to JSON <em>after</em> this method returns (i.e. after the transaction
+     * closes). An uninitialized {@code section} proxy therefore reached Jackson and every
+     * request failed with a 500
+     * ({@code No serializer found for class ...HibernateProxy$ByteBuddyInterceptor}), while
+     * an uninitialized {@code testCases} bag silently serialized as {@code []} and would
+     * drop a question's test cases the next time an instructor saved an edit. Both are
+     * initialized here, while the session is still open, so the emitted JSON is unchanged.
+     */
+    @Transactional(readOnly = true)
     public List<AssessmentQuestion> getQuestions(Long assessmentId) {
-        return this.questionRepository.findByAssessment_AssessmentIdOrderByDifficultyAsc(assessmentId);
+        List<AssessmentQuestion> questions = this.questionRepository.findByAssessment_AssessmentIdOrderByDifficultyAsc(assessmentId);
+        for (AssessmentQuestion question : questions) {
+            if (question.getSection() != null) {
+                Hibernate.initialize(question.getSection());
+            }
+            question.getTestCases().size();
+        }
+        return questions;
+    }
+
+    /**
+     * Owner-gated management read used by {@code GET /api/assessments/{id}/questions}.
+     * Returns the flattened {@link QuestionResponse} read model so the lazy
+     * {@code section} association is resolved inside this transaction instead of during
+     * JSON serialization (which produced a 500 for every section-bound question).
+     */
+    @Transactional(readOnly = true)
+    public List<QuestionResponse> getQuestionResponses(Long assessmentId, String instructorEmail) {
+        this.authorizationPolicyService.assertAssessmentOwner(assessmentId, instructorEmail);
+        return QuestionResponse.from(this.getQuestions(assessmentId));
     }
 
     public List<AssessmentQuestion> getQuestions(Long assessmentId, String instructorEmail) {
@@ -949,7 +1029,13 @@ public class AssessmentService {
         if (request.getStarterCode() != null) {
             question.setStarterCode(request.getStarterCode());
         }
-        if (request.getSectionName() != null) {
+        // Section move: the FK is authoritative when sent, the legacy title otherwise.
+        if (request.getSectionId() != null) {
+            AssessmentSection target = this.resolveTargetSection(
+                    question.getAssessment(), request.getSectionId(), request.getSectionName());
+            question.setSection(target);
+            question.setSectionName(target != null ? target.getTitle() : request.getSectionName());
+        } else if (request.getSectionName() != null) {
             question.setSectionName(request.getSectionName());
             question.setSection(this.resolveSectionForQuestion(question.getAssessment(), request.getSectionName()));
         }
@@ -1214,6 +1300,22 @@ public class AssessmentService {
      * deterministic user-seeded draw is used and nothing is persisted.
      */
     private List<AssessmentQuestion> assignedQuestionsForAttempt(Assessment assessment, AssessmentAttempt attempt) {
+        return this.assignedQuestionsForAttempt(assessment, attempt, true);
+    }
+
+    /**
+     * Read-only question resolution: returns the same list as
+     * {@link #assignedQuestionsForAttempt} but NEVER freezes a draw. Read paths
+     * (the instructor report, the student result) run in
+     * {@code @Transactional(readOnly = true)} and must not persist a question set
+     * as a side effect of rendering — the student still owns that decision the first
+     * time they open the exam.
+     */
+    private List<AssessmentQuestion> readOnlyAssignedQuestions(Assessment assessment, AssessmentAttempt attempt) {
+        return this.assignedQuestionsForAttempt(assessment, attempt, false);
+    }
+
+    private List<AssessmentQuestion> assignedQuestionsForAttempt(Assessment assessment, AssessmentAttempt attempt, boolean persistFreeze) {
         Long assessmentId = assessment.getAssessmentId();
         List<AssessmentQuestion> allQuestions = this.questionRepository.findByAssessment_AssessmentIdOrderByDifficultyAsc(assessmentId);
         if (attempt != null && attempt.getAttemptId() != null) {
@@ -1227,7 +1329,9 @@ public class AssessmentService {
             // First time: compute + freeze. Seed per attempt so a reattempt draws a
             // genuinely different set (spec: new set per reattempt, persisted).
             List<AssessmentQuestion> draw = this.computeDraw(assessment, allQuestions, new Random(this.drawSeed(attempt)));
-            this.freezeQuestionSet(attempt, draw);
+            if (persistFreeze) {
+                this.freezeQuestionSet(attempt, draw);
+            }
             return draw;
         }
         return this.computeDraw(assessment, allQuestions,
@@ -1246,7 +1350,12 @@ public class AssessmentService {
     private List<AssessmentQuestion> computeDraw(Assessment assessment, List<AssessmentQuestion> allQuestions, Random random) {
         String kind = this.determineAssessmentKind(assessment);
         boolean mcqLike = "mcq".equals(kind) || "linux".equals(kind) || this.hasMcqQuestions(allQuestions);
-        ProctoringPolicy policy = this.ensureDefaultProctoringPolicy(assessment);
+        // Read-only lookup: the draw also runs from @Transactional(readOnly = true)
+        // report/result paths, and creating the default policy row as a side effect of
+        // rendering a report throws "Connection is read-only". The real row is still
+        // created by every actual policy entry point (start/apply/update/reset).
+        ProctoringPolicy policy = assessment.getAssessmentId() == null ? null
+                : this.proctoringPolicyRepository.findByAssessment_AssessmentId(assessment.getAssessmentId()).orElse(null);
         boolean questionRandomizationEnabled = policy == null || Boolean.TRUE.equals(policy.getQuestionRandomizationEnabled());
         // Section-ordered question bank (sections in feed/creation order).
         List<AssessmentQuestion> base = this.orderBySection(allQuestions);
@@ -1260,31 +1369,20 @@ public class AssessmentService {
             List<AssessmentQuestion> drawn = new ArrayList<AssessmentQuestion>(pool.subList(0, n));
             return this.shuffleWithinSections(drawn, random);
         }
-        if (mcqLike) {
-            // MCQ, Mixed and Linux (script) assessments present every question.
+        if (mcqLike || !questionRandomizationEnabled) {
+            // Present every question in the bank, randomizing only the per-student
+            // ORDER (sections stay grouped) when randomization is enabled.
             if (questionRandomizationEnabled) {
-                // Randomize the per-student question ORDER (sections stay grouped).
                 return this.shuffleWithinSections(base, random);
             }
             return base;
         }
-        // Pure coding: legacy 1-EASY + 1-MEDIUM draw (seeded random pick, or the
-        // lowest-Id questions when randomization is disabled).
-        List<AssessmentQuestion> easyQuestions = this.questionRepository.findByAssessment_AssessmentIdAndDifficulty(assessment.getAssessmentId(), AssessmentQuestion.Difficulty.EASY);
-        List<AssessmentQuestion> mediumQuestions = this.questionRepository.findByAssessment_AssessmentIdAndDifficulty(assessment.getAssessmentId(), AssessmentQuestion.Difficulty.MEDIUM);
-        ArrayList<AssessmentQuestion> assigned = new ArrayList<AssessmentQuestion>();
-        if (questionRandomizationEnabled) {
-            if (!easyQuestions.isEmpty()) {
-                assigned.add(easyQuestions.get(random.nextInt(easyQuestions.size())));
-            }
-            if (!mediumQuestions.isEmpty()) {
-                assigned.add(mediumQuestions.get(random.nextInt(mediumQuestions.size())));
-            }
-        } else {
-            easyQuestions.stream().min(Comparator.comparing(q -> q.getQuestionId())).ifPresent(assigned::add);
-            mediumQuestions.stream().min(Comparator.comparing(q -> q.getQuestionId())).ifPresent(assigned::add);
-        }
-        return this.orderBySection(assigned);
+        // A blank "Questions per Attempt" means every question is presented, for
+        // every assessment kind. This used to fall back to a legacy 1-EASY +
+        // 1-MEDIUM draw for pure-coding assessments, which silently contradicted
+        // the configured Total Marks (the student answered 2 questions out of a
+        // bank worth N) and made the reported total marks meaningless.
+        return this.shuffleWithinSections(base, random);
     }
 
     private void freezeQuestionSet(AssessmentAttempt attempt, List<AssessmentQuestion> draw) {
@@ -1429,18 +1527,13 @@ public class AssessmentService {
      * "mcq", "linux", or "coding". Assessments without a category AND type are generic
      * and fall back to "coding" (they may still hold a mix of question formats).
      */
+    /**
+     * The question format an assessment accepts, resolved from its category/type by the
+     * shared {@link QuestionFormatResolver} so this gate, the section-scoped CSV parser
+     * and the section DTO the UI renders can never disagree.
+     */
     private String determineAssessmentKind(Assessment assessment) {
-        String category = assessment.getCategory() != null ? assessment.getCategory().getName().toLowerCase() : "";
-        String type = assessment.getType() != null ? assessment.getType().getName().toLowerCase() : "";
-        if (category.contains("mcq") || category.contains("objective") || category.contains("multiple choice")
-                || type.contains("mcq") || type.contains("objective") || type.contains("multiple choice")) {
-            return "mcq";
-        }
-        if (category.contains("linux") || type.contains("linux")
-                || type.contains("command line") || type.contains("system administration")) {
-            return "linux";
-        }
-        return "coding";
+        return QuestionFormatResolver.fromAssessment(assessment);
     }
 
     private AssessmentQuestion toStudentSafeQuestion(AssessmentQuestion question) {
@@ -1525,6 +1618,9 @@ public class AssessmentService {
                 student.getUserId(),
                 assessment.getLevel() != null ? assessment.getLevel().getLevelId() : null);
         LocalDateTime deadline = (booking.getSlot() != null) ? booking.getSlot().getEndDateTime() : null;
+        // V066: snapshot the slot window on the attempt (see BookingEngine) so the report
+        // timeline stays correct after the booking row is removed by retention/cascades.
+        LocalDateTime slotStart = (booking.getSlot() != null) ? booking.getSlot().getStartDateTime() : null;
         AssessmentAttempt attempt = AssessmentAttempt.builder()
                 .assessment(assessment)
                 .student(student)
@@ -1533,6 +1629,7 @@ public class AssessmentService {
                 .attemptCycle(attemptCycle)
                 .status(AssessmentAttempt.AttemptStatus.CREATED)
                 .bookedAt(AssessmentSlotTimeUtil.nowDateTime())
+                .slotStartAt(slotStart)
                 .deadlineAt(deadline)
                 .effectiveDeadlineAt(deadline)
                 .totalExtensionMinutes(0)
@@ -2249,8 +2346,13 @@ public class AssessmentService {
      * not been evaluated (no check command / container unavailable) and need manual
      * review, so they are excluded from the score denominator. Returns the aggregate
      * totalScore and the scorable denominator.
+     *
+     * @param attempt the attempt being graded — its FROZEN question set defines the
+     *                denominator, so a reattempt is never scored against another
+     *                attempt's draw. This is the write path, so an as-yet-unfrozen
+     *                draw is persisted here.
      */
-    private ScoredSubmissions scoreLatestSubmissions(Long assessmentId, Integer userId, LinkedHashMap<Long, AssessmentSubmission> latestPerQuestion) {
+    private ScoredSubmissions scoreLatestSubmissions(Long assessmentId, Integer userId, LinkedHashMap<Long, AssessmentSubmission> latestPerQuestion, AssessmentAttempt attempt) {
         for (AssessmentSubmission sub : latestPerQuestion.values()) {
             // Detached answers (their question was deleted) cannot be re-scored —
             // skip them so scoring never dereferences a null question.
@@ -2305,7 +2407,7 @@ public class AssessmentService {
         // MCQ/coding need the unanswered questions added here.
         String kind = this.determineAssessmentKind(this.getAssessmentById(assessmentId));
         if (!"linux".equals(kind)) {
-            for (AssessmentQuestion q : this.getAssignedQuestions(assessmentId, userId)) {
+            for (AssessmentQuestion q : this.assignedQuestionsForAttempt(this.getAssessmentById(assessmentId), attempt)) {
                 if (latestPerQuestion.containsKey(q.getQuestionId())) continue;
                 double marks = q.getMarks() != null && q.getMarks() > 0 ? q.getMarks().doubleValue() : 1.0;
                 scorable += marks;
@@ -2354,6 +2456,7 @@ public class AssessmentService {
         if (question.getAssessment() == null || !question.getAssessment().getAssessmentId().equals(assessmentId)) {
             throw new ResponseStatusException((HttpStatusCode)HttpStatus.FORBIDDEN, "The question does not belong to the given assessment");
         }
+        this.requireAnswerableAsMcq(question);
         User student = (User)this.userRepository.findById(userId).orElseThrow(() -> new ResponseStatusException((HttpStatusCode)HttpStatus.NOT_FOUND, STUDENT_NOT_FOUND));
         if (!this.courseEnrollmentRepository.existsByCourse_CourseIdAndStudent_UserId(assessment.getCourse().getCourseId(), student.getUserId())) {
             throw new ResponseStatusException((HttpStatusCode)HttpStatus.FORBIDDEN, "Not enrolled in this course");
@@ -2395,6 +2498,40 @@ public class AssessmentService {
             sub.setHiddenTestsPassed(0);
         });
         return selectedOption.trim();
+    }
+
+    /**
+     * Rejects an MCQ answer submitted against a question that does not offer options.
+     * <p>
+     * The check is deliberately per-question rather than per-assessment: an assessment may
+     * legitimately mix MCQ and coding sections, so an assessment-level kind check would
+     * reject a valid MCQ answer inside a mixed assessment (or allow one on a coding
+     * section). A question with options is the only thing an MCQ answer can be scored
+     * against; coding questions are graded through the code submission path, so accepting
+     * one here would attach a scored submission to a question the student never answered
+     * in its own format. FILL_BLANK has no options by design and stays allowed.
+     */
+    private void requireAnswerableAsMcq(AssessmentQuestion question) {
+        if (question.getQuestionType() == AssessmentQuestion.QuestionType.FILL_BLANK) return;
+        String optionsRaw = question.getOptionsJson();
+        if (optionsRaw == null || optionsRaw.isBlank()) {
+            throw new ResponseStatusException((HttpStatusCode)HttpStatus.BAD_REQUEST,
+                    "This question is not a multiple-choice question and cannot accept an MCQ answer");
+        }
+    }
+
+    /**
+     * Rejects a script/written answer submitted against a question that offers options.
+     * Those are multiple-choice questions graded by the MCQ path, so a script row would
+     * only add a stray non-scored submission to their question-wise result. Questions
+     * without options (Linux/script and coding) are left to the existing behaviour.
+     */
+    private void requireAnswerableAsScript(AssessmentQuestion question) {
+        String optionsRaw = question.getOptionsJson();
+        if (optionsRaw != null && !optionsRaw.isBlank()) {
+            throw new ResponseStatusException((HttpStatusCode)HttpStatus.BAD_REQUEST,
+                    "This question is a multiple-choice question and cannot accept a script answer");
+        }
     }
 
     /**
@@ -2441,6 +2578,7 @@ public class AssessmentService {
         if (question.getAssessment() == null || !question.getAssessment().getAssessmentId().equals(assessmentId)) {
             throw new ResponseStatusException((HttpStatusCode)HttpStatus.FORBIDDEN, "The question does not belong to the given assessment");
         }
+        this.requireAnswerableAsScript(question);
         User student = (User)this.userRepository.findById(userId).orElseThrow(() -> new ResponseStatusException((HttpStatusCode)HttpStatus.NOT_FOUND, STUDENT_NOT_FOUND));
         if (!this.courseEnrollmentRepository.existsByCourse_CourseIdAndStudent_UserId(assessment.getCourse().getCourseId(), student.getUserId())) {
             throw new ResponseStatusException((HttpStatusCode)HttpStatus.FORBIDDEN, "Not enrolled in this course");
@@ -2899,14 +3037,14 @@ public class AssessmentService {
             this.evaluateLinuxMarkedSheet(assessment, student, latestPerQuestion);
             // Re-score MCQs + compute totals via the shared helper (same rules as the
             // slot-finalization path).
-            ScoredSubmissions scored = scoreLatestSubmissions(assessmentId, userId, latestPerQuestion);
+            ScoredSubmissions scored = scoreLatestSubmissions(assessmentId, userId, latestPerQuestion, attempt);
             double totalScore = scored.totalScore;
             double maxScore = scored.scorable;
             ArrayList<AssessmentResultResponse.QuestionSubmissionDetail> details = this.buildQuestionDetails(assessmentId, userId, attemptId);
             // Negative marking can push totalScore below zero — clamp the displayed
             // percentage at 0 (the student can't score below zero on the report).
             double percentage = maxScore > 0.0 ? Math.max(0.0, totalScore / maxScore * 100.0) : 0.0;
-            boolean codeReviewEligible = isCodeReviewEligible(percentage);
+            boolean codeReviewEligible = isCodeReviewEligible(assessment, percentage);
             Integer attemptLimit = assessment.getAttemptLimit();
             long existingAttempts = this.resultRepository.countByAssessment_AssessmentIdAndStudent_UserId(assessmentId, userId);
             if (attemptLimit != null && existingAttempts >= (long)attemptLimit.intValue()) {
@@ -2933,7 +3071,7 @@ public class AssessmentService {
                 AssessmentAttempt finalAttempt = attemptId != null
                         ? this.attemptRepository.findById(attemptId).orElse(null)
                         : null;
-                boolean passed = percentage >= (double)(assessment.getPassMarks() != null ? assessment.getPassMarks() : 100);
+                boolean passed = percentage >= (double) resolvePassPercentage(assessment);
                 boolean manualCorrection = assessment.getResultVisibility() == Assessment.ResultVisibility.MANUAL;
                 AssessmentResult.FinalStatus finalStatus = manualCorrection
                         ? AssessmentResult.FinalStatus.PENDING
@@ -2956,7 +3094,12 @@ public class AssessmentService {
                         this.attemptRepository.save(finalAttempt);
                     }
                 }
-                if (passed && !manualCorrection) {
+                if (passed && !manualCorrection && assessment.getLevel() == null) {
+                    // Only for LEVEL-LESS assessments. A level-linked assessment is one
+                    // step of a course: passing it completes THAT LEVEL, and the course
+                    // is completed only when the FINAL level is cleared
+                    // (LevelProgressionService.evaluateLevelAssessment). Completing the
+                    // enrollment here marked the whole course done after the first level.
                     this.courseEnrollmentRepository.findByCourse_CourseIdAndStudent_UserId(assessment.getCourse().getCourseId(), userId).ifPresent(enrollment -> {
                         if (!Boolean.TRUE.equals(enrollment.getCompleted())) {
                             enrollment.setCompleted(true);
@@ -3060,17 +3203,27 @@ public class AssessmentService {
 
     private AssessmentResultResponse buildResultResponse(AssessmentResult result, Assessment assessment, List<AssessmentResultResponse.QuestionSubmissionDetail> details) {
         Integer bmCount = result.getBookmarkedCount() != null ? result.getBookmarkedCount() : 0;
-        AssessmentResultResponse.ExecutionSummary executionSummary = this.buildExecutionSummary(assessment.getAssessmentId(), result.getStudent().getUserId(), details, bmCount);
-        boolean passed = result.getPercentage() >= (double)(assessment.getPassMarks() != null ? assessment.getPassMarks() : 100);
-        return AssessmentResultResponse.builder().resultId(result.getResultId()).assessmentId(assessment.getAssessmentId()).assessmentTitle(assessment.getTitle()).totalScore(result.getTotalScore()).maxScore(result.getMaxScore()).percentage(result.getPercentage()).passed(passed).passMarks(assessment.getPassMarks()).attemptNumber(result.getAttemptNumber()).attemptLimit(assessment.getAttemptLimit()).resultVisibility(assessment.getResultVisibility().name()).finalStatus(result.getFinalStatus() != null ? result.getFinalStatus().name() : "PENDING").verdictReason(result.getVerdictReason()).published(result.getPublished()).codeReviewEligible(result.getCodeReviewEligible()).reviewStatus(result.getReviewStatus().name()).instructorFeedback(result.getInstructorFeedback()).completedAt(result.getCompletedAt()).bookmarkedCount(bmCount).executionSummary(executionSummary).questionDetails(details).build();
+        // The summary must describe THIS result's attempt. Resolving the "latest"
+        // attempt instead (as this used to) mixed a reattempt's question set with the
+        // graded result's submissions, producing wrong totals/breaks and even a
+        // negative notAttempted count.
+        AssessmentResultResponse.ExecutionSummary executionSummary = this.buildExecutionSummary(
+                assessment, details, bmCount, result.getAttempt());
+        boolean passed = result.getPercentage() >= (double) resolvePassPercentage(assessment);
+        return AssessmentResultResponse.builder().resultId(result.getResultId()).assessmentId(assessment.getAssessmentId()).assessmentTitle(assessment.getTitle()).totalScore(result.getTotalScore()).maxScore(result.getMaxScore()).percentage(result.getPercentage()).passed(passed).passMarks(assessment.getPassMarks()).attemptNumber(result.getAttemptNumber()).attemptLimit(assessment.getAttemptLimit()).resultVisibility(assessment.getResultVisibility().name()).finalStatus(result.getFinalStatus() != null ? result.getFinalStatus().name() : "PENDING").verdictReason(result.getVerdictReason()).published(result.getPublished()).codeReviewEligible(result.getCodeReviewEligible()).reviewStatus(result.getReviewStatus().name()).studentComment(result.getStudentComment()).instructorFeedback(result.getInstructorFeedback()).completedAt(result.getCompletedAt()).bookmarkedCount(bmCount).executionSummary(executionSummary).questionDetails(details).build();
     }
 
-    private AssessmentResultResponse.ExecutionSummary buildExecutionSummary(Long assessmentId, Integer userId, List<AssessmentResultResponse.QuestionSubmissionDetail> details, Integer bookmarkedCount) {
+    private AssessmentResultResponse.ExecutionSummary buildExecutionSummary(Assessment assessment, List<AssessmentResultResponse.QuestionSubmissionDetail> details, Integer bookmarkedCount, AssessmentAttempt attempt) {
         if (details == null) {
             return null;
         }
-        this.getAssessmentById(assessmentId);
-        List<AssessmentQuestion> assignedQuestions = this.getAssignedQuestions(assessmentId, userId);
+        // Read-only: the attempt already owns its frozen question set, and a read path
+        // must never freeze one. attempt == null only for legacy results with no attempt
+        // row, where the historical user-seeded draw is used.
+        List<AssessmentQuestion> assignedQuestions = this.readOnlyAssignedQuestions(assessment, attempt);
+        if (assignedQuestions == null) {
+            assignedQuestions = List.of();
+        }
         int totalQuestions = assignedQuestions.size();
         // Build a lookup from submission details for quick access
         LinkedHashMap<Long, AssessmentResultResponse.QuestionSubmissionDetail> detailMap = new LinkedHashMap<Long, AssessmentResultResponse.QuestionSubmissionDetail>();
@@ -3140,7 +3293,9 @@ public class AssessmentService {
                 negativeMarksSum += (-subScore / 100.0) * qMarks;
             }
         }
-        int notAttempted = totalQuestions - attempted;
+        // Clamped: "not attempted" is derived, and a detail whose question is no longer in
+        // the live bank (deleted mid-attempt) must never make this count negative.
+        int notAttempted = Math.max(0, totalQuestions - attempted);
         int wrongCount = attempted - correctCount;
         double finalScoreVal = correctMarksSum - negativeMarksSum;
         return AssessmentResultResponse.ExecutionSummary.builder()
@@ -3203,7 +3358,11 @@ public class AssessmentService {
             if (!this.submissionQuestionResolvable(sub2)) continue;
             latestSubmissions.putIfAbsent(this.resolveQuestionId(sub2), sub2);
         }
-        List<AssessmentQuestion> questions = this.getAssignedQuestions(assessmentId, studentId);
+        // The questions are the ones THIS RESULT's attempt was graded on. Resolving the
+        // latest attempt instead (as this used to) made a reattempt's report render the
+        // newer draw and pair it with the older result's submissions.
+        AssessmentAttempt reportAttempt = result != null ? result.getAttempt() : null;
+        List<AssessmentQuestion> questions = this.readOnlyAssignedQuestions(assessment, reportAttempt);
         ArrayList<AssessmentReportResponse.ReportQuestionDetail> questionDetails = new ArrayList<AssessmentReportResponse.ReportQuestionDetail>();
         for (AssessmentQuestion question : questions) {
             AssessmentReportResponse.ReportQuestionDetail.ReportQuestionDetailBuilder detail = AssessmentReportResponse.ReportQuestionDetail.builder().questionId(question.getQuestionId()).questionTitle(question.getTitle()).difficulty(question.getDifficulty().name()).description(question.getDescription()).inputFormat(question.getInputFormat()).outputFormat(question.getOutputFormat()).constraints(question.getConstraints()).sampleInput(question.getSampleInput()).sampleOutput(question.getSampleOutput()).starterCode(question.getStarterCode());
@@ -3244,19 +3403,16 @@ public class AssessmentService {
             questionDetails.add(detail.build());
         }
         ProctoringDetailsDto proctoring = this.proctoringServiceProvider.getObject().getStudentProctoringDetails(assessmentId, studentId);
-        // Per-student timeline: the assessment start/end come from the student's own
-        // booked slot (falling back to the scheduled time for non-slot assessments);
-        // the submission time is when the student finished.
-        LocalDateTime slotStartAt = null;
-        LocalDateTime slotEndAt = null;
-        StudentBooking reportBooking = this.studentBookingRepository.findTopByStudent_UserIdAndAssessment_AssessmentIdOrderByBookedAtDesc(studentId, assessmentId).orElse(null);
-        if (reportBooking != null && reportBooking.getSlot() != null) {
-            slotStartAt = reportBooking.getSlot().getStartDateTime();
-            slotEndAt = reportBooking.getSlot().getEndDateTime();
-        } else if (assessment.getScheduledAt() != null) {
-            slotStartAt = assessment.getScheduledAt();
-            slotEndAt = slotStartAt.plusMinutes(assessment.getDurationMinutes() != null ? assessment.getDurationMinutes() : 60);
-        }
+        // Per-student timeline: the assessment start/end are the window of the ATTEMPT this
+        // result belongs to. The attempt is the immutable record, so the timeline stays
+        // correct after the booking-slot retention sweep (V065) or a delete cascade removes
+        // the student_bookings row; the live booking is only consulted for legacy attempts
+        // that predate the V066 snapshot.
+        AssessmentAttempt resultAttempt = result != null ? result.getAttempt() : null;
+        LocalDateTime[] slotWindow = this.resolveAttemptSlotWindow(assessment,
+                this.resolveReportTimelineAttempt(assessmentId, studentId, resultAttempt));
+        LocalDateTime slotStartAt = slotWindow[0];
+        LocalDateTime slotEndAt = slotWindow[1];
         LocalDateTime submittedAt = result != null ? result.getCompletedAt() : null;
         AssessmentResultResponse resultResponse = null;
         if (result != null) {
@@ -3265,6 +3421,103 @@ public class AssessmentService {
             resultResponse.setDurationSeconds(proctoring != null ? proctoring.getDurationSeconds() : null);
         }
         return AssessmentReportResponse.builder().assessmentId(assessment.getAssessmentId()).assessmentTitle(assessment.getTitle()).assessmentDescription(assessment.getDescription()).courseTitle(assessment.getCourse() != null ? assessment.getCourse().getTitle() : null).assessmentStatus(assessment.getStatus().name()).scheduledAt(assessment.getScheduledAt()).slotStartAt(slotStartAt).slotEndAt(slotEndAt).submittedAt(submittedAt).durationMinutes(assessment.getDurationMinutes()).venue(assessment.getVenue()).passMarks(assessment.getPassMarks()).attemptLimit(assessment.getAttemptLimit()).resultVisibility(assessment.getResultVisibility().name()).studentId(student.getUserId()).studentName(student.getFullName()).studentEmail(student.getEmail()).rollNumber(student.getRollNumber()).department(student.getDepartment()).program(student.getProgram()).year(student.getYear()).semester(student.getSemester()).avatarUrl(student.getAvatarUrl()).result(resultResponse).proctoring(proctoring).questions(questionDetails).build();
+    }
+
+    /**
+     * Resolves the exam window {@code [start, end]} that a given attempt was given,
+     * preferring the immutable snapshot stored on the attempt row (V066
+     * {@code slot_start_at} + {@code deadline_at}).
+     *
+     * <p>The attempt — not the booking — is the source of truth because
+     * {@code student_bookings} is transient: the retention sweep (V065) deletes
+     * expired slots together with their bookings, and assessment/course deletion
+     * cascades remove the rest. Reading the booking first (as this path used to)
+     * made a historical report silently report whichever booking happened to
+     * still exist — the newest one, possibly belonging to a different attempt, or
+     * none at all once cleanup ran.</p>
+     *
+     * <p>Fallback chain: attempt snapshot → the booking whose {@code booked_at} is
+     * closest to the attempt's (legacy pre-V066 attempts) → the slot end minus the
+     * assessment duration → the assessment's own {@code scheduled_at}.</p>
+     *
+     * @return {@code [start, end]}; either element may be null when nothing is known
+     */
+    // Package-private (not private) so the attempt-window resolution is directly
+    // unit-testable — it is a pure function and the core of the report-timeline fix.
+    /**
+     * The attempt a report's timeline should be anchored to: the graded attempt when a
+     * result exists, else the student's latest attempt. Without the fallback a student
+     * who never finished has no attempt anchor at all, and the timeline silently degrades
+     * to assessment.scheduledAt — a window they never sat.
+     */
+    AssessmentAttempt resolveReportTimelineAttempt(Long assessmentId, Integer studentId, AssessmentAttempt resultAttempt) {
+        if (resultAttempt != null) {
+            return resultAttempt;
+        }
+        return (AssessmentAttempt)this.attemptRepository
+                .findTopByAssessment_AssessmentIdAndStudent_UserIdOrderByAttemptNumberDesc(assessmentId, studentId)
+                .orElse(null);
+    }
+
+    LocalDateTime[] resolveAttemptSlotWindow(Assessment assessment, AssessmentAttempt attempt) {
+        int duration = assessment.getDurationMinutes() != null ? assessment.getDurationMinutes() : 60;
+        if (attempt != null) {
+            LocalDateTime start = attempt.getSlotStartAt();
+            LocalDateTime end = attempt.getDeadlineAt();
+            if (start == null) {
+                StudentBooking booking = this.findBookingForAttempt(attempt, assessment.getAssessmentId());
+                if (booking != null && booking.getSlot() != null) {
+                    start = booking.getSlot().getStartDateTime();
+                    if (end == null) {
+                        end = booking.getSlot().getEndDateTime();
+                    }
+                } else if (end != null) {
+                    start = end.minusMinutes(duration);
+                }
+            }
+            if (start != null || end != null) {
+                return new LocalDateTime[]{start, end};
+            }
+        }
+        if (assessment.getScheduledAt() != null) {
+            return new LocalDateTime[]{assessment.getScheduledAt(), assessment.getScheduledAt().plusMinutes(duration)};
+        }
+        return new LocalDateTime[]{null, null};
+    }
+
+    /**
+     * The booking that produced a given attempt: the one whose {@code booked_at} is
+     * closest to the attempt's own {@code booked_at} (ties resolve to the most recent
+     * booking). Legacy attempts only — attempts created since V066 carry their own
+     * window snapshot and never reach this.
+     */
+    private StudentBooking findBookingForAttempt(AssessmentAttempt attempt, Long assessmentId) {
+        if (attempt.getStudent() == null || attempt.getStudent().getUserId() == null) {
+            return null;
+        }
+        List<StudentBooking> bookings = this.studentBookingRepository
+                .findByStudent_UserIdAndAssessment_AssessmentIdOrderByBookedAtDesc(
+                        attempt.getStudent().getUserId(), assessmentId);
+        if (bookings.isEmpty()) {
+            return null;
+        }
+        LocalDateTime anchor = attempt.getBookedAt();
+        if (anchor == null) {
+            return bookings.get(0);
+        }
+        StudentBooking best = null;
+        long bestGap = Long.MAX_VALUE;
+        for (StudentBooking booking : bookings) {
+            if (booking.getBookedAt() == null || booking.getSlot() == null) {
+                continue;
+            }
+            long gap = Math.abs(Duration.between(anchor, booking.getBookedAt()).getSeconds());
+            if (gap < bestGap) {
+                bestGap = gap;
+                best = booking;
+            }
+        }
+        return best;
     }
 
     /**
@@ -3285,7 +3538,7 @@ public class AssessmentService {
             return StudentResultStatusResponse.builder().hasResult(false).assessmentId(assessmentId).build();
         }
         Assessment assessment = result.getAssessment();
-        boolean passed = result.getPercentage() >= (double) (assessment.getPassMarks() != null ? assessment.getPassMarks() : 100);
+        boolean passed = result.getPercentage() >= (double) resolvePassPercentage(assessment);
         CourseLevel level = assessment.getLevel();
         return StudentResultStatusResponse.builder()
                 .hasResult(true)
@@ -3302,6 +3555,10 @@ public class AssessmentService {
                 .passed(passed)
                 .passMarks(assessment.getPassMarks())
                 .codeReviewEligible(Boolean.TRUE.equals(result.getCodeReviewEligible()))
+                .resultId(result.getResultId())
+                .reviewStatus(result.getReviewStatus() != null ? result.getReviewStatus().name() : "PENDING")
+                .studentComment(result.getStudentComment())
+                .instructorFeedback(result.getInstructorFeedback())
                 .attemptNumber(result.getAttemptNumber())
                 .attemptLimit(assessment.getAttemptLimit())
                 .completedAt(result.getCompletedAt())
@@ -3444,11 +3701,17 @@ public class AssessmentService {
 
         List<Map<String, Object>> bookingEntries = new ArrayList<>();
         List<StudentBooking> studentBookings = this.studentBookingRepository.findByAssessment_AssessmentIdOrderByBookedAtDesc(assessmentId);
+        Set<Integer> studentsWithBookingRow = new HashSet<>();
         for (StudentBooking sb : studentBookings) {
             Map<String, Object> entry = new LinkedHashMap<>();
             User student = sb.getStudent();
+            Integer studentId = student != null ? student.getUserId() : null;
+            if (studentId != null) {
+                studentsWithBookingRow.add(studentId);
+            }
             entry.put("bookingId", sb.getBookingId());
-            entry.put("studentId", student != null ? student.getUserId() : null);
+            entry.put("source", "BOOKING");
+            entry.put("studentId", studentId);
             entry.put("studentName", student != null ? student.getFullName() : null);
             entry.put("studentEmail", student != null ? student.getEmail() : null);
             if (sb.getSlot() != null) {
@@ -3461,10 +3724,157 @@ public class AssessmentService {
             bookingEntries.add(entry);
         }
 
+        // A booking row is transient: the retention sweep deletes expired slots together
+        // with their bookings, and assessment/course deletion cascades remove the rest.
+        // The attempt is the permanent record, so any student whose attempts survive but
+        // whose bookings are gone is still reported — with the window snapshotted on the
+        // attempt (V066) — instead of silently disappearing from the view.
+        for (AssessmentAttempt attempt : this.attemptRepository.findForAssessmentLatestPerStudent(assessmentId)) {
+            User student = attempt.getStudent();
+            Integer studentId = student != null ? student.getUserId() : null;
+            if (studentId == null || studentsWithBookingRow.contains(studentId)) {
+                continue;
+            }
+            Map<String, Object> entry = new LinkedHashMap<>();
+            entry.put("bookingId", null);
+            entry.put("source", "ATTEMPT");
+            entry.put("attemptId", attempt.getAttemptId());
+            entry.put("attemptNumber", attempt.getAttemptNumber());
+            entry.put("attemptStatus", attempt.getStatus() != null ? attempt.getStatus().name() : null);
+            entry.put("studentId", studentId);
+            entry.put("studentName", student.getFullName());
+            entry.put("studentEmail", student.getEmail());
+            LocalDateTime[] window = this.resolveAttemptSlotWindow(assessment, attempt);
+            entry.put("slotStartDateTime", window[0]);
+            entry.put("slotEndDateTime", window[1]);
+            entry.put("slotDurationMinutes", window[0] != null && window[1] != null
+                    ? (int) Duration.between(window[0], window[1]).toMinutes()
+                    : assessment.getDurationMinutes());
+            entry.put("status", attempt.getStatus());
+            entry.put("bookedAt", attempt.getBookedAt());
+            bookingEntries.add(entry);
+        }
+        bookingEntries.sort(Comparator.comparing(e -> {
+            Object bookedAt = e.get("bookedAt");
+            return bookedAt instanceof LocalDateTime ? (LocalDateTime) bookedAt : LocalDateTime.MIN;
+        }, Comparator.reverseOrder()));
+
         Map<String, Object> response = new LinkedHashMap<>();
         response.put("context", context);
         response.put("bookings", bookingEntries);
         return response;
+    }
+
+    /**
+     * Per-question aggregate for the instructor question-wise analysis.
+     *
+     * <p>Reads only the attempt/submission trail, never {@code student_bookings}, so the
+     * figures are unchanged after a booking expires, is cancelled, or is removed by the
+     * retention sweep. See {@link QuestionAnalysisResponse} for the exact population and
+     * counting rules.
+     */
+    @Transactional(readOnly = true)
+    @PreAuthorize("hasAnyAuthority('ASSESSMENT_REVIEW','COURSE_EDIT','COURSE_CREATE')")
+    public QuestionAnalysisResponse getQuestionAnalysis(Long assessmentId, String instructorEmail) {
+        this.authorizationPolicyService.assertAssessmentOwner(assessmentId, instructorEmail);
+        Assessment assessment = (Assessment) this.assessmentRepository.findById(assessmentId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Assessment not found"));
+
+        // One representative attempt per student: the latest. Ordered student ASC /
+        // attempt_number DESC, so the first row seen for a student is that student's
+        // latest attempt — reattempts never double-count.
+        LinkedHashMap<Integer, AssessmentAttempt> latestAttemptByStudent = new LinkedHashMap<>();
+        for (AssessmentAttempt attempt : this.attemptRepository.findForAssessmentLatestPerStudent(assessmentId)) {
+            if (attempt.getStudent() != null) {
+                latestAttemptByStudent.putIfAbsent(attempt.getStudent().getUserId(), attempt);
+            }
+        }
+
+        // Latest submission per (attempt, question). findBy...OrderBySubmittedAtDesc
+        // returns newest first, so putIfAbsent keeps the most recent save.
+        Set<Long> representativeAttemptIds = new HashSet<>();
+        for (AssessmentAttempt attempt : latestAttemptByStudent.values()) {
+            representativeAttemptIds.add(attempt.getAttemptId());
+        }
+        Map<Long, Map<Long, AssessmentSubmission>> submissionByAttempt = new HashMap<>();
+        if (!representativeAttemptIds.isEmpty()) {
+            for (AssessmentSubmission sub : this.submissionRepository
+                    .findByAssessment_AssessmentIdOrderBySubmittedAtDesc(assessmentId)) {
+                Long attemptId = sub.getAttempt() != null ? sub.getAttempt().getAttemptId() : null;
+                if (attemptId == null || !representativeAttemptIds.contains(attemptId)) continue;
+                if (!this.submissionQuestionResolvable(sub)) continue;
+                Long questionId = this.resolveQuestionId(sub);
+                if (questionId == null) continue;
+                submissionByAttempt
+                        .computeIfAbsent(attemptId, k -> new LinkedHashMap<>())
+                        .putIfAbsent(questionId, sub);
+            }
+        }
+
+        List<QuestionAnalysisResponse.QuestionStat> stats = new ArrayList<>();
+        for (AssessmentQuestion question : this.orderBySection(
+                this.questionRepository.findByAssessment_AssessmentIdOrderByDifficultyAsc(assessmentId))) {
+
+            int assigned = 0;
+            int cleared = 0;
+            int notCleared = 0;
+            int unanswered = 0;
+
+            for (Map.Entry<Integer, AssessmentAttempt> entry : latestAttemptByStudent.entrySet()) {
+                // "Assigned" follows the attempt's own frozen question set — the same rule
+                // the exam, scoring and per-student report use. A question that was never
+                // drawn for this student must not be reported as unanswered.
+                //
+                // Read-only resolution on purpose: this method is @Transactional(readOnly).
+                // Freezing a set here would write to the DB from a report read, and for a
+                // legacy attempt with no frozen set it would pin today's question bank as
+                // if it were what the student saw. The draw is attempt-seeded, so the
+                // computed list is identical either way.
+                if (!this.readOnlyAssignedQuestions(assessment, entry.getValue()).contains(question)) {
+                    continue;
+                }
+                assigned++;
+                AssessmentSubmission submission = submissionByAttempt
+                        .getOrDefault(entry.getValue().getAttemptId(), Map.of())
+                        .get(question.getQuestionId());
+                if (submission == null) {
+                    unanswered++;
+                } else if (submission.getStatus() == AssessmentSubmission.SubmissionStatus.PASSED) {
+                    cleared++;
+                } else {
+                    notCleared++;
+                }
+            }
+
+            stats.add(QuestionAnalysisResponse.QuestionStat.builder()
+                    .questionId(question.getQuestionId())
+                    .questionTitle(question.getTitle())
+                    .sectionName(this.resolveQuestionSectionName(question))
+                    .difficulty(question.getDifficulty() != null ? question.getDifficulty().name() : null)
+                    .marks(question.getMarks())
+                    .assignedCount(assigned)
+                    .clearedCount(cleared)
+                    .notClearedCount(notCleared)
+                    .unansweredCount(unanswered)
+                    .clearedPercentage(assigned == 0 ? null
+                            : Math.round((cleared * 1000.0) / assigned) / 10.0)
+                    .build());
+        }
+
+        return QuestionAnalysisResponse.builder()
+                .assessmentId(assessmentId)
+                .assessmentTitle(assessment.getTitle())
+                .courseTitle(assessment.getCourse() != null ? assessment.getCourse().getTitle() : null)
+                .attemptedStudents(latestAttemptByStudent.size())
+                .questions(stats)
+                .build();
+    }
+
+    private String resolveQuestionSectionName(AssessmentQuestion question) {
+        if (question.getSection() != null && question.getSection().getTitle() != null) {
+            return question.getSection().getTitle();
+        }
+        return question.getSectionName();
     }
 
     /**
@@ -3523,54 +3933,114 @@ public class AssessmentService {
         return this.getResultSettings(assessmentId);
     }
 
-    private AssessmentResultSettingsResponse buildResultSettings(Assessment assessment) {
-        Long assessmentId = assessment.getAssessmentId();
-        String kind = this.determineAssessmentKind(assessment);
-        int bankSize = assessment.getQuestions() != null ? assessment.getQuestions().size() : 0;
+    /**
+     * The single source of truth for what an assessment is worth.
+     *
+     * <p>Implements the canonical chain used identically by the instructor
+     * settings page, the exam evaluation and every result view:</p>
+     *
+     * <pre>
+     *   questions per attempt → marks per question → total marks
+     *                                               → passing percentage → passing marks
+     * </pre>
+     *
+     * <p>Nothing is invented here. When the instructor has configured
+     * {@code marksPerQuestion} the total is
+     * {@code questionsPerAttempt × marksPerQuestion}; otherwise the total is the
+     * real sum of the questions' own marks — which is exactly the denominator
+     * {@link #scoreLatestSubmissions} weights by, so the preview and the
+     * evaluation can never disagree. A previous implementation invented a
+     * marks-per-question from a hardcoded total of 100 whenever the setting was
+     * absent, which silently rewrote every question's marks and reported a total
+     * the instructor never asked for.</p>
+     */
+    private ScoringPlan scoringPlan(Assessment assessment) {
+        List<AssessmentQuestion> questions = assessment.getQuestions();
+        int bankSize = questions != null ? questions.size() : 0;
+        Integer perAttemptConfig = assessment.getQuestionCount();
+        // Capped at the bank size, exactly like computeDraw, so "questions per
+        // attempt" means the same thing in the preview and in the real draw.
+        int perAttempt = (perAttemptConfig != null && perAttemptConfig.intValue() > 0)
+                ? Math.min(perAttemptConfig.intValue(), bankSize)
+                : bankSize;
+        Integer configuredMarksPerQuestion = assessment.getMarksPerQuestion();
+        boolean hasConfiguredMarks = configuredMarksPerQuestion != null && configuredMarksPerQuestion.intValue() > 0;
+
         int totalMarks;
         Integer marksPerQuestion;
-        if ("coding".equals(kind)) {
-            // Coding: Total Marks = Questions per Attempt × Marks per Question.
-            // Marks per Question was auto-derived from the instructor's Total Marks
-            // ÷ Questions per Attempt at save time, so the preview reflects the max
-            // a student can actually score in one attempt (same effective count as
-            // getAssignedQuestions). Falls back to a 100-mark default when never
-            // configured.
-            Integer perAttempt = assessment.getQuestionCount();
-            int effective = (perAttempt != null && perAttempt > 0)
-                    ? Math.min(perAttempt.intValue(), bankSize)
-                    : bankSize;
-            Integer mpq = assessment.getMarksPerQuestion();
-            if (mpq != null && mpq > 0 && effective > 0) {
-                totalMarks = effective * mpq;
-                marksPerQuestion = mpq;
-            } else {
-                marksPerQuestion = effective > 0 ? (int) Math.ceil(100.0 / effective) : null;
-                totalMarks = marksPerQuestion != null ? effective * marksPerQuestion : 100;
-            }
+        if (hasConfiguredMarks) {
+            marksPerQuestion = configuredMarksPerQuestion;
+            totalMarks = perAttempt * configuredMarksPerQuestion.intValue();
         } else {
-            // MCQ / Linux: Total Marks = Questions per Attempt × Marks per Question.
-            // Questions per Attempt = assessment.questionCount (null → the full
-            // bank), capped at the bank size exactly like getAssignedQuestions, so
-            // the settings preview matches the max any student can actually score.
-            Integer perAttempt = assessment.getQuestionCount();
-            Integer mpq = assessment.getMarksPerQuestion();
-            if (mpq != null && mpq > 0) {
-                int effectiveCount = (perAttempt != null && perAttempt > 0)
-                        ? Math.min(perAttempt.intValue(), bankSize)
-                        : bankSize;
-                totalMarks = effectiveCount * mpq;
-            } else {
-                // Marks per question not configured — fall back to the sum of the
-                // questions' own marks (heterogeneous per-question marks).
-                totalMarks = assessment.getQuestions() != null
-                        ? assessment.getQuestions().stream()
-                                .mapToInt(q -> q.getMarks() != null ? q.getMarks() : 1).sum()
-                        : 0;
-            }
-            marksPerQuestion = assessment.getMarksPerQuestion();
+            totalMarks = sumQuestionMarks(questions);
+            // Only report a marks-per-question when the questions genuinely carry
+            // one uniform value; otherwise leave it unset so the UI shows the
+            // questions' own marks instead of a fabricated number.
+            marksPerQuestion = uniformQuestionMarks(questions);
         }
-        return AssessmentResultSettingsResponse.builder().assessmentId(assessmentId).passMarks(assessment.getPassMarks()).negativeMarking(assessment.getNegativeMarking()).questionCount(assessment.getQuestionCount()).marksPerQuestion(marksPerQuestion).partialCredit(assessment.getPartialCredit()).totalMarks(totalMarks > 0 ? totalMarks : null).attemptLimit(assessment.getAttemptLimit()).resultVisibility(assessment.getResultVisibility().name()).build();
+        if (totalMarks <= 0) {
+            // No question bank yet (draft) — fall back to the configured pair only.
+            totalMarks = hasConfiguredMarks && perAttempt > 0
+                    ? perAttempt * configuredMarksPerQuestion.intValue()
+                    : 0;
+        }
+        int passPercentage = resolvePassPercentage(assessment);
+        // Marks are whole numbers, so the passing threshold is rounded UP: it must be
+        // the smallest integer mark count that actually satisfies the percentage.
+        // Rounding down (e.g. 60% of 79 -> 47) would display a threshold the student
+        // cannot reach, because 47/79 = 59.5% still fails the percentage check.
+        int passingMarks = totalMarks > 0 ? (int) Math.ceil(totalMarks * passPercentage / 100.0) : 0;
+        return new ScoringPlan(perAttempt, marksPerQuestion, totalMarks, passPercentage, passingMarks);
+    }
+
+    /** The real marks the questions carry — the same weight the scorer uses. */
+    private static int sumQuestionMarks(List<AssessmentQuestion> questions) {
+        if (questions == null || questions.isEmpty()) return 0;
+        int sum = 0;
+        for (AssessmentQuestion q : questions) {
+            sum += q.getMarks() != null && q.getMarks() > 0 ? q.getMarks() : 1;
+        }
+        return sum;
+    }
+
+    /** The shared marks value when every question agrees on it, otherwise null. */
+    private static Integer uniformQuestionMarks(List<AssessmentQuestion> questions) {
+        if (questions == null || questions.isEmpty()) return null;
+        Integer first = questions.get(0).getMarks() != null && questions.get(0).getMarks() > 0 ? questions.get(0).getMarks() : 1;
+        for (AssessmentQuestion q : questions) {
+            int marks = q.getMarks() != null && q.getMarks() > 0 ? q.getMarks() : 1;
+            if (marks != first.intValue()) return null;
+        }
+        return first;
+    }
+
+    /** The configured passing percentage, clamped to a valid 0-100 range. */
+    private static int resolvePassPercentage(Assessment assessment) {
+        Integer passMarks = assessment.getPassMarks();
+        if (passMarks == null) return Assessment.DEFAULT_PASS_PERCENTAGE;
+        return Math.max(0, Math.min(100, passMarks.intValue()));
+    }
+
+    private static final class ScoringPlan {
+        final int questionsPerAttempt;
+        final Integer marksPerQuestion;
+        final int totalMarks;
+        final int passPercentage;
+        final int passingMarks;
+
+        ScoringPlan(int questionsPerAttempt, Integer marksPerQuestion, int totalMarks, int passPercentage, int passingMarks) {
+            this.questionsPerAttempt = questionsPerAttempt;
+            this.marksPerQuestion = marksPerQuestion;
+            this.totalMarks = totalMarks;
+            this.passPercentage = passPercentage;
+            this.passingMarks = passingMarks;
+        }
+    }
+
+    private AssessmentResultSettingsResponse buildResultSettings(Assessment assessment) {
+        Long assessmentId = assessment.getAssessmentId();
+        ScoringPlan plan = this.scoringPlan(assessment);
+        return AssessmentResultSettingsResponse.builder().assessmentId(assessmentId).passMarks(plan.passPercentage).passingMarks(plan.passingMarks > 0 ? plan.passingMarks : null).negativeMarking(assessment.getNegativeMarking()).questionCount(assessment.getQuestionCount()).questionsPerAttempt(plan.questionsPerAttempt > 0 ? plan.questionsPerAttempt : null).marksPerQuestion(plan.marksPerQuestion).partialCredit(assessment.getPartialCredit()).totalMarks(plan.totalMarks > 0 ? plan.totalMarks : null).attemptLimit(assessment.getAttemptLimit()).resultVisibility(assessment.getResultVisibility().name()).build();
     }
 
     @Transactional
@@ -3596,65 +4066,61 @@ public class AssessmentService {
         if (request.getTotalMarks() != null && request.getTotalMarks() < 1) {
             throw new ResponseStatusException((HttpStatusCode)HttpStatus.BAD_REQUEST, "Total marks must be at least 1");
         }
-        if (request.getQuestionCount() != null) {
-            if (request.getQuestionCount() < 1) {
-                throw new ResponseStatusException((HttpStatusCode)HttpStatus.BAD_REQUEST, "Question count must be at least 1");
-            }
-            assessment.setQuestionCount(request.getQuestionCount());
+        if (request.getQuestionCount() != null && request.getQuestionCount() < 1) {
+            throw new ResponseStatusException((HttpStatusCode)HttpStatus.BAD_REQUEST, "Question count must be at least 1");
         }
-        if (request.getAttemptLimit() != null) {
-            if (request.getAttemptLimit() < 1) {
-                throw new ResponseStatusException((HttpStatusCode)HttpStatus.BAD_REQUEST, "Attempt limit must be at least 1");
-            }
-            assessment.setAttemptLimit(request.getAttemptLimit());
+        if (request.getAttemptLimit() != null && request.getAttemptLimit() < 1) {
+            throw new ResponseStatusException((HttpStatusCode)HttpStatus.BAD_REQUEST, "Attempt limit must be at least 1");
+        }
+        if (request.getMarksPerQuestion() != null && request.getMarksPerQuestion() < 1) {
+            throw new ResponseStatusException((HttpStatusCode)HttpStatus.BAD_REQUEST, "Marks per question must be at least 1");
+        }
+        if (request.getPartialCredit() != null && (request.getPartialCredit() < 0 || request.getPartialCredit() > 100)) {
+            throw new ResponseStatusException((HttpStatusCode)HttpStatus.BAD_REQUEST, "Partial credit must be between 0 and 100");
         }
         if (request.getResultVisibility() != null) {
             assessment.setResultVisibility(this.parseResultVisibility(request.getResultVisibility()));
         }
-        if (request.getMarksPerQuestion() != null) {
-            if (request.getMarksPerQuestion() < 1) {
-                throw new ResponseStatusException((HttpStatusCode)HttpStatus.BAD_REQUEST, "Marks per question must be at least 1");
-            }
-            assessment.setMarksPerQuestion(request.getMarksPerQuestion());
-        }
-        if (request.getPartialCredit() != null) {
-            if (request.getPartialCredit() < 0) {
-                throw new ResponseStatusException((HttpStatusCode)HttpStatus.BAD_REQUEST, "Partial credit cannot be negative");
-            }
-            assessment.setPartialCredit(request.getPartialCredit());
-        }
+        // The optional settings are applied as a FULL REPLACEMENT, so a null means
+        // "clear this" rather than "leave alone". This endpoint has a single caller —
+        // the instructor settings form, which always submits the complete state — and
+        // with the previous PATCH-style null handling an instructor could never undo
+        // their own change: clearing "Questions per Attempt" to go back to the whole
+        // bank, or setting Partial Credit back to 0 (no partial credit), was silently
+        // ignored, leaving the form and the stored assessment permanently out of sync.
+        assessment.setQuestionCount(request.getQuestionCount());
+        assessment.setAttemptLimit(request.getAttemptLimit());
+        assessment.setMarksPerQuestion(request.getMarksPerQuestion());
+        assessment.setPartialCredit(request.getPartialCredit());
         this.assessmentRepository.save(assessment);
-        // Push the configured marks down to every question so the instructor's
-        // setting governs scoring end-to-end: Total Marks = Marks per Question ×
-        // Questions per Attempt. Coding derives Marks per Question automatically
-        // from the instructor's Total Marks and Questions per Attempt (capped at
-        // the bank size), so the two can never be configured inconsistently.
-        // MCQ/Linux apply the instructor's exact marks-per-question value.
-        String kind = this.determineAssessmentKind(assessment);
-        if (assessment.getQuestions() != null && !assessment.getQuestions().isEmpty()) {
-            int bankSize = assessment.getQuestions().size();
-            if ("coding".equals(kind)) {
-                Integer perAttempt = assessment.getQuestionCount();
-                int effective = (perAttempt != null && perAttempt > 0)
-                        ? Math.min(perAttempt.intValue(), bankSize)
-                        : bankSize;
-                int baseTotal = 100;
-                if (request.getTotalMarks() != null && request.getTotalMarks() > 0) {
-                    baseTotal = request.getTotalMarks();
-                } else if (assessment.getMarksPerQuestion() != null && effective > 0) {
-                    // Total Marks not sent — preserve the previously derived total.
-                    baseTotal = effective * assessment.getMarksPerQuestion();
-                }
-                int marksEach = (int) Math.ceil((double) baseTotal / effective);
-                for (AssessmentQuestion q : assessment.getQuestions()) {
+        // Reconcile the questions' own marks with the instructor's setting, so the
+        // instructor's configuration governs scoring end-to-end. This is deliberately
+        // driven ONLY by a marks value the instructor actually sent: a save that
+        // touches nothing but, say, result visibility must never rewrite per-question
+        // marks. The previous implementation also defaulted the coding total to a
+        // hardcoded 100, which invented a marks-per-question and silently overwrote
+        // every question (a 3×5-mark bank became 3×34, total 102).
+        Integer requestedTotal = request.getTotalMarks();
+        Integer requestedEach = request.getMarksPerQuestion();
+        List<AssessmentQuestion> questions = assessment.getQuestions();
+        if (questions != null && !questions.isEmpty()
+                && ((requestedTotal != null && requestedTotal > 0) || (requestedEach != null && requestedEach > 0))) {
+            // perAttempt comes from the plan, i.e. already capped at the bank size.
+            int perAttempt = this.scoringPlan(assessment).questionsPerAttempt;
+            Integer marksEach = null;
+            if (requestedTotal != null && requestedTotal > 0 && perAttempt > 0) {
+                // A total was specified — spread it over the questions of one attempt.
+                // Rounded per question, so the plan reports the resulting (exact)
+                // perAttempt × marksEach total rather than the requested one.
+                marksEach = Math.max(1, (int) Math.round((double) requestedTotal / perAttempt));
+            } else if (requestedEach != null && requestedEach > 0) {
+                marksEach = requestedEach;
+            }
+            if (marksEach != null) {
+                for (AssessmentQuestion q : questions) {
                     q.setMarks(marksEach);
                 }
                 assessment.setMarksPerQuestion(marksEach);
-                this.assessmentRepository.save(assessment);
-            } else if (request.getMarksPerQuestion() != null) {
-                for (AssessmentQuestion q : assessment.getQuestions()) {
-                    q.setMarks(request.getMarksPerQuestion());
-                }
                 this.assessmentRepository.save(assessment);
             }
         }
@@ -3671,12 +4137,31 @@ public class AssessmentService {
     }
 
     /**
-     * Code review eligibility rule: score must be at least 90% AND below 99%.
-     * A perfect (or near-perfect) result has no room for meaningful review.
-     *  89.99 -> not eligible, 90-98.99 -> eligible, 99+ -> not eligible.
+     * Code review eligibility, driven by the assessment's own configuration instead of
+     * a hardcoded score band.
+     *
+     * <p>Two configuration-driven cases:</p>
+     * <ul>
+     *   <li><b>Manual Correction</b> ({@code resultVisibility == MANUAL}) — the result is
+     *       graded by an instructor decision rather than an auto-score, so a review is
+     *       always meaningful: every student with a published decision may request one.</li>
+     *   <li><b>Auto-graded</b> — review is for students who met the assessment's
+     *       {@code passMarks}. The threshold is the SAME value the pass/fail decision
+     *       uses ({@code percentage >= passMarks} in {@code buildResultResponse}), so
+     *       eligibility can never contradict the reported outcome: a student the report
+     *       shows as failed is never invited to request a review of that score.</li>
+     * </ul>
+     *
+     * <p>{@code course_levels.pass_marks} is deliberately NOT consulted: it is the
+     * level's own configuration and is not used to grade this assessment, so mixing it
+     * in would make eligibility disagree with the stored result.</p>
      */
-    private static boolean isCodeReviewEligible(double percentage) {
-        return percentage >= 90.0 && percentage < 99.0;
+    private static boolean isCodeReviewEligible(Assessment assessment, double percentage) {
+        if (assessment.getResultVisibility() == Assessment.ResultVisibility.MANUAL) {
+            return true; // Manual grading is inherently review eligible
+        }
+        double passMarks = resolvePassPercentage(assessment);
+        return percentage >= passMarks;
     }
 
     @Transactional
@@ -3685,13 +4170,17 @@ public class AssessmentService {
         if (result.getStudent() == null || !studentEmail.equalsIgnoreCase(result.getStudent().getEmail())) {
             throw new ResponseStatusException((HttpStatusCode)HttpStatus.FORBIDDEN, "You can only request a review on your own result");
         }
-        // Live eligibility recomputed from the score: 90 <= score < 99. The stored
-        // flag predates the 90-99 rule, so a stale eligible=true on a 99-100% result
-        // (or eligible=false on a 90-98.99% result) must not be trusted.
+        // Eligibility is recomputed live from the score and the CURRENT settings, and the
+        // stored flag is repaired from it. The flag is a cache of the decision made at
+        // finish time, so requiring it as an AND would permanently 403 a legitimate
+        // student whose instructor later lowered passMarks (the flag was written under
+        // the old threshold) — or let a stale true survive a threshold that was raised.
         double pct = result.getPercentage() == null ? 0.0 : result.getPercentage();
-        if (!isCodeReviewEligible(pct) || !Boolean.TRUE.equals(result.getCodeReviewEligible())) {
-            throw new ResponseStatusException((HttpStatusCode)HttpStatus.FORBIDDEN, "Code review is available for scores of 90% and above, up to 99%");
+        boolean eligible = isCodeReviewEligible(result.getAssessment(), pct);
+        if (!eligible) {
+            throw new ResponseStatusException((HttpStatusCode)HttpStatus.FORBIDDEN, "Code review is available for this assessment once you meet its pass mark (a manually graded result can always be reviewed).");
         }
+        result.setCodeReviewEligible(true);
         result.setStudentComment(studentComment);
         result.setReviewStatus(AssessmentResult.ReviewStatus.REVIEW_REQUESTED);
         return (AssessmentResult)this.resultRepository.save(result);
@@ -3710,7 +4199,7 @@ public class AssessmentService {
     @PreAuthorize(value="hasAuthority('ASSESSMENT_REVIEW')")
     public List<ReviewableSubmissionResponse> getReviewableSubmissions(String instructorEmail) {
         List<AssessmentResult> results = this.resultRepository.findByAssessment_Instructor_EmailOrderByCompletedAtDesc(instructorEmail).stream()
-                .filter(r -> isCodeReviewEligible(r.getPercentage() == null ? 0.0 : r.getPercentage()))
+                .filter(r -> isCodeReviewEligible(r.getAssessment(), r.getPercentage() == null ? 0.0 : r.getPercentage()))
                 .filter(r -> r.getReviewStatus() != AssessmentResult.ReviewStatus.PENDING)
                 .toList();
         return results.stream().map(this::toReviewableSubmissionResponse).toList();
@@ -3719,7 +4208,12 @@ public class AssessmentService {
     private ReviewableSubmissionResponse toReviewableSubmissionResponse(AssessmentResult result) {
         User student = result.getStudent();
         Assessment assessment = result.getAssessment();
-        List<AssessmentSubmission> submissions = this.submissionRepository.findByAssessment_AssessmentIdAndStudent_UserIdOrderBySubmittedAtDesc(assessment.getAssessmentId(), student.getUserId());
+        // Scoped to the attempt this result belongs to. Reading every submission of the
+        // (assessment, student) pair mixed a reattempt's answers into the review of the
+        // graded attempt (and could pick the newest submission of each question, which
+        // may not even belong to this result).
+        Long attemptId = result.getAttempt() != null ? result.getAttempt().getAttemptId() : null;
+        List<AssessmentSubmission> submissions = this.submissionsForAttempt(assessment.getAssessmentId(), student.getUserId(), attemptId);
         LinkedHashMap<Long, AssessmentSubmission> latestPerQuestion = new LinkedHashMap<Long, AssessmentSubmission>();
         for (AssessmentSubmission sub : submissions) {
             if (!this.submissionQuestionResolvable(sub)) continue;

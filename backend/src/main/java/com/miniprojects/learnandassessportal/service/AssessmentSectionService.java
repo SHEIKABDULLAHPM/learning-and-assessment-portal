@@ -38,7 +38,7 @@ public class AssessmentSectionService {
             ensureDefaultSection(assessmentId);
         }
         return sectionRepository.findByAssessment_AssessmentIdOrderByDisplayOrderAsc(assessmentId).stream()
-                .map(SectionResponse::from)
+                .map(s -> SectionResponse.from(s, questionRepository.countBySection_SectionId(s.getSectionId())))
                 .collect(Collectors.toList());
     }
 
@@ -50,7 +50,7 @@ public class AssessmentSectionService {
             ensureDefaultSection(assessmentId);
         }
         return sectionRepository.findByAssessment_AssessmentIdAndEnabledTrueOrderByDisplayOrderAsc(assessmentId).stream()
-                .map(SectionResponse::from)
+                .map(s -> SectionResponse.from(s, questionRepository.countBySection_SectionId(s.getSectionId())))
                 .collect(Collectors.toList());
     }
 

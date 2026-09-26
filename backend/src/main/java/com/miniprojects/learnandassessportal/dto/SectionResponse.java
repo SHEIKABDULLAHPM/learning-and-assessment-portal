@@ -4,6 +4,7 @@ import com.miniprojects.learnandassessportal.model.Assessment;
 import com.miniprojects.learnandassessportal.model.AssessmentCategory;
 import com.miniprojects.learnandassessportal.model.AssessmentSection;
 import com.miniprojects.learnandassessportal.model.AssessmentType;
+import com.miniprojects.learnandassessportal.util.QuestionFormatResolver;
 import lombok.AllArgsConstructor;
 import lombok.Data;
 import lombok.NoArgsConstructor;
@@ -32,6 +33,10 @@ public class SectionResponse {
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
     private AssessmentRef assessment;
+    /** Question format this section accepts for bulk upload: "coding" | "mcq" | "linux". */
+    private String questionFormat;
+    /** Number of questions currently filed under this section. */
+    private Long questionCount;
 
     /** Lightweight {id, name} ref used by the UI (e.g. SectionManager icon heuristic). */
     @Data
@@ -51,6 +56,14 @@ public class SectionResponse {
     }
 
     public static SectionResponse from(AssessmentSection s) {
+        return from(s, null);
+    }
+
+    /**
+     * @param questionCount number of questions bound to this section (nullable when the
+     *                      caller does not need the count).
+     */
+    public static SectionResponse from(AssessmentSection s, Long questionCount) {
         Assessment assessment = s.getAssessment();
         AssessmentCategory category = s.getCategory();
         AssessmentType type = s.getType();
@@ -65,7 +78,19 @@ public class SectionResponse {
                 s.getEnabled(),
                 s.getCreatedAt(),
                 s.getUpdatedAt(),
-                assessment != null ? new AssessmentRef(assessment.getAssessmentId(), assessment.getTitle()) : null
+                assessment != null ? new AssessmentRef(assessment.getAssessmentId(), assessment.getTitle()) : null,
+                questionFormatFor(s),
+                questionCount
         );
     }
+
+    /**
+     * Resolves a section's bulk-upload question format from its own category/type, so the
+     * client never has to re-derive it (and never drifts from the server's validation).
+     * Shared with the CSV template generator and parser — see {@link QuestionFormatResolver}.
+     */
+    public static String questionFormatFor(AssessmentSection s) {
+        return QuestionFormatResolver.fromSection(s, s != null ? s.getAssessment() : null);
+    }
+
 }
