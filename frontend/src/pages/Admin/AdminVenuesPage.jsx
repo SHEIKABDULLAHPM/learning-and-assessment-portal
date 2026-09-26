@@ -239,6 +239,16 @@ export default function AdminVenuesPage() {
     onError: (err) => toast.error(err.response?.data?.message || 'Failed to delete allocation'),
   });
 
+  // Eligibility changes alter which students a generated slot is offered to, so the
+  // admin slot listing and the student slot picker must be refetched too — exactly as the
+  // schedule mutations below do. Without this an admin could add a course/level/assessment
+  // mapping and an already-open student tab would keep showing "No booking slots available".
+  const invalidateBookingSlotData = () => {
+    queryClient.invalidateQueries({ queryKey: ['admin-booking-slots'] });
+    queryClient.invalidateQueries({ queryKey: ['bookable-slots-v2'] });
+    queryClient.invalidateQueries({ queryKey: ['admin-booking-stats-v2'] });
+  };
+
   // Eligibility mutations — write the returned record straight to the open popup's
   // cache so it updates instantly, then refetch for an authoritative answer.
   const applyEligToCache = (allocationId, record) => {
@@ -251,6 +261,7 @@ export default function AdminVenuesPage() {
       return next;
     });
     queryClient.invalidateQueries({ queryKey: ['admin-eligibilities', allocationId] });
+    invalidateBookingSlotData();
     invalidateAllVenueData();
   };
 
@@ -281,6 +292,7 @@ export default function AdminVenuesPage() {
     onSuccess: (_result, variables) => {
       toast.success('Eligibility removed');
       queryClient.invalidateQueries({ queryKey: ['admin-eligibilities', variables.allocationId] });
+      invalidateBookingSlotData();
       invalidateAllVenueData();
     },
     onError: (err) => toast.error(err.response?.data?.message || 'Failed to remove eligibility'),

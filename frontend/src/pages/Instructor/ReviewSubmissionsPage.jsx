@@ -62,7 +62,7 @@ export default function ReviewSubmissionsPage() {
         eyebrow="Mentoring"
         icon={MessageSquare}
         title="Code Reviews"
-        subtitle="Review submissions from students who scored 90–99%."
+        subtitle="Review submissions from students who requested a code review."
       />
 
       {/* Stats */}
@@ -98,7 +98,7 @@ export default function ReviewSubmissionsPage() {
         <EmptyState
           icon={Star}
           title="No submissions eligible for code review yet"
-          description="Submissions scoring 90–99% will appear here for your feedback."
+          description="Review requests from eligible students will appear here for your feedback."
         />
       ) : (
         <div className="space-y-4">

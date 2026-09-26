@@ -28,7 +28,6 @@ const EditCoursePage = lazy(() => import('../pages/Instructor/EditCoursePage'));
 const PracticePage = lazy(() => import('../pages/Student/PracticePage'));
 const PracticeStartPage = lazy(() => import('../pages/Student/PracticeStartPage'));
 const PracticeProblemsPage = lazy(() => import('../pages/Instructor/PracticeProblemsPage'));
-const StudentReviewPage = lazy(() => import('../pages/Student/StudentReviewPage'));
 
 // Assessment pages - Student
 const AssessmentGuidelinesPage = lazy(() => import('../pages/Student/AssessmentGuidelinesPage'));
@@ -131,7 +130,6 @@ export default function AppRoutes() {
             <Route path="dashboard" element={<Navigate to="/student/courses" replace />} />
             <Route path="courses" element={<CourseListPage />} />
             <Route path="my-courses" element={<StudentMyCoursesPage />} />
-            <Route path="review" element={<StudentReviewPage />} />
             <Route path="assessment/:assessmentId/result" element={<AssessmentResultPage />} />
             <Route path="profile" element={<ProfilePage />} />
             {/* Course & level routes — inside layout for sidebar */}

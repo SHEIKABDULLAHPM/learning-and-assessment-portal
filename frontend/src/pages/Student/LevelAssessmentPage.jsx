@@ -324,7 +324,11 @@ export default function LevelAssessmentPage() {
           <div className="text-center py-6">
             <Users className="h-10 w-10 mx-auto text-gray-300 mb-3" />
             <p className="text-sm font-medium text-gray-700">No booking slots available</p>
-            <p className="text-xs text-gray-500 mt-1">Please check back later. The administrator has not configured any booking slots for this assessment.</p>
+            <p className="text-xs text-gray-500 mt-1">
+              There is no open time window you can book right now — every eligible window is
+              either not yet open for booking, already full, or shorter than this assessment
+              needs. Please check back later.
+            </p>
           </div>
         ) : (
           <div className="space-y-4">
