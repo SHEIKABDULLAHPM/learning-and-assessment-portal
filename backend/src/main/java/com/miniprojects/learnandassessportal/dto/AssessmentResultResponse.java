@@ -29,6 +29,8 @@ public class AssessmentResultResponse {
     private Boolean published;
     private Boolean codeReviewEligible;
     private String reviewStatus;
+    /** The student's own code-review comment — what the instructor is answering. */
+    private String studentComment;
     private String instructorFeedback;
     private LocalDateTime completedAt;   // submission time
     private Long durationSeconds;

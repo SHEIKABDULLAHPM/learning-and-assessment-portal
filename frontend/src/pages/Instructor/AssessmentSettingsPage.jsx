@@ -23,18 +23,24 @@ export default function AssessmentSettingsPage() {
     queryFn: () => getAssessment(assessmentId),
   });
 
+  // All marks criteria are stored as-is. Nullable fields stay '' (sent as null)
+  // rather than being seeded with a made-up default — fabricating a value here
+  // used to overwrite every question's real marks on unrelated saves. The
+  // passing percentage is likewise left empty until the real setting arrives;
+  // the form is disabled while loading so a guess can never be saved over the
+  // instructor's configured criterion.
   const [resultSettings, setResultSettings] = useState({
-    passMarksRaw: 0,
+    passPercentage: '',
     negativeMarking: 0,
-    totalMarks: 100,
-    marksPerQuestion: 1,
-    partialCredit: 0,
+    totalMarks: '',
+    marksPerQuestion: '',
+    partialCredit: '',
     questionCount: '',
     attemptLimit: '',
     resultVisibility: 'IMMEDIATE',
   });
 
-  const { data: loadedResultSettings } = useQuery({
+  const { data: loadedResultSettings, isLoading: resultSettingsLoading } = useQuery({
     queryKey: ['assessment-result-settings', assessmentId],
     queryFn: () => getAssessmentResultSettings(assessmentId),
     enabled: !!assessmentId,
@@ -50,44 +56,58 @@ export default function AssessmentSettingsPage() {
     return 'coding';
   })();
 
-  const totalMarks = loadedResultSettings?.totalMarks ?? 0;
   const bankSize = assessment?.questions?.length || 0;
 
-  // Coding: Marks per Question is auto-derived from the instructor's Total Marks
-  // ÷ Questions per Attempt (capped at the question bank), so the configuration
-  // can never be inconsistent — the same formula the backend applies at save time.
-  const codingEffectiveCount = (() => {
-    if (assessmentKind !== 'coding') return 0;
+  // Questions actually answered per attempt: a configured count capped at the
+  // question bank, otherwise every question in the bank. Mirrors the backend's
+  // scoringPlan so the live preview can never disagree with the saved value.
+  const questionsPerAttempt = (() => {
     const q = Number(resultSettings.questionCount);
     if (Number.isFinite(q) && q > 0) return bankSize > 0 ? Math.min(q, bankSize) : q;
-    return bankSize > 0 ? bankSize : 1;
+    return bankSize;
   })();
-  const codingMarksPerQuestion = assessmentKind === 'coding' && codingEffectiveCount > 0
-    ? Math.max(1, Math.ceil((Number(resultSettings.totalMarks) || 100) / codingEffectiveCount))
-    : null;
-  const codingDerivedTotal = assessmentKind === 'coding' && codingMarksPerQuestion != null
-    ? codingEffectiveCount * codingMarksPerQuestion
+
+  const totalMarks = (() => {
+    const raw = Number(resultSettings.totalMarks);
+    if (assessmentKind === 'coding') {
+      return raw > 0 ? raw : (loadedResultSettings?.totalMarks ?? 0);
+    }
+    const each = Number(resultSettings.marksPerQuestion);
+    if (Number.isFinite(each) && each > 0) return questionsPerAttempt * each;
+    return loadedResultSettings?.totalMarks ?? 0;
+  })();
+
+  // Passing criteria is a percentage; the absolute passing marks are always
+  // derived from the total, never configured or stored independently. Rounded UP so
+  // the shown threshold is one the student can actually reach (47/79 = 59.5% would
+  // still fail a 60% criterion, so 60% of 79 is 48 marks, not 47).
+  const passPercentage = Math.max(0, Math.min(Number(resultSettings.passPercentage) || 0, 100));
+  const passingMarks = totalMarks > 0
+    ? Math.ceil((totalMarks * passPercentage) / 100)
     : 0;
+
+  // Coding derives marks per question from the instructor's total ÷ questions per
+  // attempt (the same split the backend applies when the total is saved).
+  const codingMarksPerQuestion = assessmentKind === 'coding' && totalMarks > 0 && questionsPerAttempt > 0
+    ? Math.max(1, Math.round(totalMarks / questionsPerAttempt))
+    : null;
 
   useEffect(() => {
     if (loadedResultSettings) {
-      const tm = loadedResultSettings.totalMarks ?? 0;
       setResultSettings({
-        passMarksRaw: tm > 0
-          ? Math.round(((loadedResultSettings.passMarks ?? 100) / 100) * tm)
-          : 0,
+        // The API always returns the stored criterion, so no fallback guess is
+        // needed here — mirroring it would hide a genuine "unset" behind 50.
+        passPercentage: loadedResultSettings.passMarks ?? '',
         negativeMarking: loadedResultSettings.negativeMarking ?? 0,
-        totalMarks: loadedResultSettings.totalMarks ?? 100,
-        marksPerQuestion: loadedResultSettings.marksPerQuestion
-          ?? (assessmentKind === 'linux' ? 10 : 1),
-        partialCredit: loadedResultSettings.partialCredit
-          ?? (assessmentKind === 'linux' ? 5 : 0),
+        totalMarks: loadedResultSettings.totalMarks ?? '',
+        marksPerQuestion: loadedResultSettings.marksPerQuestion ?? '',
+        partialCredit: loadedResultSettings.partialCredit ?? '',
         questionCount: loadedResultSettings.questionCount ?? '',
         attemptLimit: loadedResultSettings.attemptLimit ?? '',
         resultVisibility: loadedResultSettings.resultVisibility || 'IMMEDIATE',
       });
     }
-  }, [loadedResultSettings, assessmentKind]);
+  }, [loadedResultSettings]);
 
   const [form, setForm] = useState({
     title: '',
@@ -131,32 +151,33 @@ export default function AssessmentSettingsPage() {
 
   const handleResultSettingsSubmit = (e) => {
     e.preventDefault();
-    const tm = totalMarks || 0;
-    // Coding: passing marks are stored as a percentage of the derived per-attempt
-    // total (Questions per Attempt × Marks per Question), never as a raw number.
-    const codingPassPct = codingDerivedTotal > 0
-      ? Math.round((Math.min(Number(resultSettings.passMarksRaw) || 0, codingDerivedTotal) / codingDerivedTotal) * 100)
-      : 100;
+    // Never submit before the real settings have loaded — the form fields start
+    // empty precisely so no fabricated default can be written over the
+    // instructor's configured values.
+    if (resultSettingsLoading) return;
+    const toNum = (v) => {
+      const n = Number(v);
+      return Number.isFinite(n) && n > 0 ? n : null;
+    };
+    // Partial Credit is the one optional number where 0 is a MEANINGFUL value
+    // ("no partial credit"), so it must not be collapsed into null by toNum —
+    // the backend treats a null here as "clear", which would have kept a stale
+    // percentage in place instead of switching partial credit off.
+    const partial = resultSettings.partialCredit === '' ? null : Number(resultSettings.partialCredit);
+    // passMarks is the configured passing PERCENTAGE and is sent unchanged. The
+    // absolute passing marks are derived on both sides from total × percentage,
+    // so converting back from a rounded mark value here is what previously
+    // corrupted the criterion (e.g. 47/79 re-entered as 59%).
     const payload = {
-      passMarks: assessmentKind === 'coding'
-        ? codingPassPct
-        : (tm > 0 ? Math.round((resultSettings.passMarksRaw / tm) * 100) : 100),
+      passMarks: Math.round(passPercentage),
       negativeMarking: Number(resultSettings.negativeMarking) || 0,
-      totalMarks: assessmentKind === 'coding'
-        ? (Number(resultSettings.totalMarks) > 0 ? Number(resultSettings.totalMarks) : null)
+      totalMarks: assessmentKind === 'coding' ? toNum(resultSettings.totalMarks) : null,
+      marksPerQuestion: assessmentKind === 'mcq' || assessmentKind === 'linux'
+        ? toNum(resultSettings.marksPerQuestion)
         : null,
-      marksPerQuestion: (assessmentKind === 'mcq' || assessmentKind === 'linux')
-        ? (Number(resultSettings.marksPerQuestion) || null)
-        : null,
-      partialCredit: assessmentKind === 'linux'
-        ? (Number(resultSettings.partialCredit) || null)
-        : null,
-      questionCount: resultSettings.questionCount === '' || resultSettings.questionCount == null
-        ? null
-        : Number(resultSettings.questionCount),
-      attemptLimit: resultSettings.attemptLimit === '' || resultSettings.attemptLimit == null
-        ? null
-        : Number(resultSettings.attemptLimit),
+      partialCredit: assessmentKind === 'linux' ? partial : null,
+      questionCount: toNum(resultSettings.questionCount),
+      attemptLimit: toNum(resultSettings.attemptLimit),
       resultVisibility: resultSettings.resultVisibility,
     };
     saveResultSettingsMutation.mutate(payload);
@@ -266,7 +287,7 @@ export default function AssessmentSettingsPage() {
                       value={resultSettings.totalMarks}
                       onChange={(e) => setResultSettings({
                         ...resultSettings,
-                        totalMarks: Math.max(1, Number(e.target.value) || 1),
+                        totalMarks: e.target.value,
                       })}
                       className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
                     />
@@ -283,18 +304,20 @@ export default function AssessmentSettingsPage() {
                   </div>
                 </div>
                 <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">Passing Marks *</label>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">Passing Percentage *</label>
                   <input
-                    type="number" min="0" max={codingDerivedTotal || 100}
-                    value={resultSettings.passMarksRaw}
+                    type="number" min="0" max="100"
+                    value={resultSettings.passPercentage}
                     onChange={(e) => setResultSettings({
                       ...resultSettings,
-                      passMarksRaw: Math.max(0, Math.min(Number(e.target.value), codingDerivedTotal || 100)),
+                      passPercentage: Math.max(0, Math.min(Number(e.target.value) || 0, 100)),
                     })}
                     className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
                   />
                   <p className="text-xs text-gray-500 mt-1">
-                    Student needs {resultSettings.passMarksRaw} out of {codingDerivedTotal || 100} marks to pass
+                    {totalMarks > 0
+                      ? `Student needs ${passingMarks} out of ${totalMarks} marks to pass (${passPercentage}%)`
+                      : 'Add questions and a total to set the passing criteria'}
                   </p>
                 </div>
               </div>
@@ -312,7 +335,7 @@ export default function AssessmentSettingsPage() {
                       value={resultSettings.marksPerQuestion}
                       onChange={(e) => setResultSettings({
                         ...resultSettings,
-                        marksPerQuestion: Math.max(1, Number(e.target.value) || 1),
+                        marksPerQuestion: e.target.value,
                       })}
                       className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
                     />
@@ -340,22 +363,26 @@ export default function AssessmentSettingsPage() {
                     <p className="text-lg font-bold text-gray-900">
                       {totalMarks > 0 ? totalMarks : '—'}
                     </p>
-                    <p className="text-[11px] text-gray-400 mt-0.5">Questions per attempt × marks per question</p>
+                    <p className="text-[11px] text-gray-400 mt-0.5">
+                      {questionsPerAttempt > 0
+                        ? `${questionsPerAttempt} questions per attempt × marks per question`
+                        : 'Questions per attempt × marks per question'}
+                    </p>
                   </div>
                   <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-1">Passing Marks *</label>
+                    <label className="block text-sm font-medium text-gray-700 mb-1">Passing Percentage *</label>
                     <input
-                      type="number" min="0" max={totalMarks || 100}
-                      value={resultSettings.passMarksRaw}
+                      type="number" min="0" max="100"
+                      value={resultSettings.passPercentage}
                       onChange={(e) => setResultSettings({
                         ...resultSettings,
-                        passMarksRaw: Math.max(0, Math.min(Number(e.target.value), totalMarks || 100)),
+                        passPercentage: Math.max(0, Math.min(Number(e.target.value) || 0, 100)),
                       })}
                       className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
                     />
                     <p className="text-xs text-gray-500 mt-1">
                       {totalMarks > 0
-                        ? `Student needs ${resultSettings.passMarksRaw} out of ${totalMarks} marks to pass`
+                        ? `Student needs ${passingMarks} out of ${totalMarks} marks to pass (${passPercentage}%)`
                         : 'Add questions to set the total marks'}
                     </p>
                   </div>
@@ -376,7 +403,7 @@ export default function AssessmentSettingsPage() {
                       value={resultSettings.marksPerQuestion}
                       onChange={(e) => setResultSettings({
                         ...resultSettings,
-                        marksPerQuestion: Math.max(1, Number(e.target.value) || 1),
+                        marksPerQuestion: e.target.value,
                       })}
                       className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
                     />
@@ -389,7 +416,7 @@ export default function AssessmentSettingsPage() {
                       value={resultSettings.partialCredit}
                       onChange={(e) => setResultSettings({
                         ...resultSettings,
-                        partialCredit: Math.max(0, Number(e.target.value) || 0),
+                        partialCredit: e.target.value,
                       })}
                       className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
                     />
@@ -402,22 +429,26 @@ export default function AssessmentSettingsPage() {
                     <p className="text-lg font-bold text-gray-900">
                       {totalMarks > 0 ? totalMarks : '—'}
                     </p>
-                    <p className="text-[11px] text-gray-400 mt-0.5">Questions per attempt × marks per question</p>
+                    <p className="text-[11px] text-gray-400 mt-0.5">
+                      {questionsPerAttempt > 0
+                        ? `${questionsPerAttempt} questions per attempt × marks per question`
+                        : 'Questions per attempt × marks per question'}
+                    </p>
                   </div>
                   <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-1">Passing Marks *</label>
+                    <label className="block text-sm font-medium text-gray-700 mb-1">Passing Percentage *</label>
                     <input
-                      type="number" min="0" max={totalMarks || 100}
-                      value={resultSettings.passMarksRaw}
+                      type="number" min="0" max="100"
+                      value={resultSettings.passPercentage}
                       onChange={(e) => setResultSettings({
                         ...resultSettings,
-                        passMarksRaw: Math.max(0, Math.min(Number(e.target.value), totalMarks || 100)),
+                        passPercentage: Math.max(0, Math.min(Number(e.target.value) || 0, 100)),
                       })}
                       className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
                     />
                     <p className="text-xs text-gray-500 mt-1">
                       {totalMarks > 0
-                        ? `Student needs ${resultSettings.passMarksRaw} out of ${totalMarks} marks to pass`
+                        ? `Student needs ${passingMarks} out of ${totalMarks} marks to pass (${passPercentage}%)`
                         : 'Add questions to set the total marks'}
                     </p>
                   </div>
@@ -492,11 +523,15 @@ export default function AssessmentSettingsPage() {
               <button
                 type="button"
                 onClick={handleResultSettingsSubmit}
-                disabled={saveResultSettingsMutation.isPending}
+                disabled={saveResultSettingsMutation.isPending || resultSettingsLoading}
                 className="inline-flex w-full items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium text-white bg-slate-700 hover:bg-slate-800 rounded-lg transition-colors disabled:opacity-50"
               >
                 <Save className="h-4 w-4" />
-                {saveResultSettingsMutation.isPending ? 'Saving...' : 'Save Result Settings'}
+                {saveResultSettingsMutation.isPending
+                  ? 'Saving...'
+                  : resultSettingsLoading
+                    ? 'Loading settings...'
+                    : 'Save Result Settings'}
               </button>
             </section>
           </div>

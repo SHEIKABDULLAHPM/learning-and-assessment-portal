@@ -4,7 +4,8 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowLeft, User, BookOpen, Target, Code2, CheckCircle2, XCircle, Clock,
   AlertTriangle, MonitorSmartphone, Globe, Monitor,
-  ShieldCheck, ShieldAlert, CalendarClock, Timer, Star, ImageIcon, Gavel, Loader2
+  ShieldCheck, ShieldAlert, CalendarClock, Timer, Star, ImageIcon, Gavel, Loader2,
+  MessageSquare
 } from 'lucide-react';
 import { getAssessmentReport, submitResultVerdict } from '../../features/assessment/assessmentService';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
@@ -557,9 +558,52 @@ export default function AssessmentReportPage() {
                         <p className="mt-2 text-xs text-gray-600 bg-gray-50 rounded-lg px-3 py-2 font-mono whitespace-pre-wrap">
                           <strong>Output:</strong> {q.output}
                         </p>
-                      )}
-                    </div>
-                  )}
+          )}
+        </div>
+      )}
+
+      {/* Code review — the student's request and the instructor's reply. Read from the
+          result row rather than the booking, so it stays visible after the booking
+          window is cleaned up. */}
+      {result && (result.studentComment || result.instructorFeedback || result.reviewStatus !== 'PENDING') && (
+        <div className="bg-white rounded-xl border border-gray-200 overflow-hidden">
+          <div className="px-6 py-4 border-b border-gray-100 flex items-center justify-between gap-3">
+            <h3 className="text-sm font-semibold text-gray-900 flex items-center gap-2">
+              <MessageSquare className="h-4 w-4 text-gray-400" />
+              Code Review
+            </h3>
+            <span className="text-xs font-medium px-2 py-0.5 rounded-full bg-gray-100 text-gray-600">
+              {result.reviewStatus === 'REVIEWED' ? 'Reviewed'
+                : result.reviewStatus === 'REVIEW_REQUESTED' ? 'Requested'
+                : 'Not requested'}
+            </span>
+          </div>
+          <div className="p-6 space-y-4">
+            {result.studentComment && (
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-wide text-indigo-400 mb-1.5">Student comment</p>
+                <p className="text-sm text-gray-700 bg-indigo-50 border border-indigo-100 rounded-lg p-3 whitespace-pre-wrap">
+                  {result.studentComment}
+                </p>
+              </div>
+            )}
+            {result.instructorFeedback && (
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-wide text-emerald-600 mb-1.5">Instructor feedback</p>
+                <p className="text-sm text-gray-700 bg-emerald-50 border border-emerald-100 rounded-lg p-3 whitespace-pre-wrap">
+                  {result.instructorFeedback}
+                </p>
+              </div>
+            )}
+            {result.reviewStatus === 'REVIEW_REQUESTED' && !result.instructorFeedback && (
+              <p className="text-sm text-gray-500">
+                The student requested a code review and is waiting for a response.
+              </p>
+            )}
+          </div>
+        </div>
+      )}
+
 
                   {q.expectedTestCases?.length > 0 && (
                     <div>
