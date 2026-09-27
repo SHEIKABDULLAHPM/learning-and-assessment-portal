@@ -724,6 +724,26 @@ public class AssessmentController {
     }
 
     /**
+     * The student's CURRENT section-wise marks, counts and pass status, recomputed from
+     * persisted answers on every call.
+     *
+     * <p>Read-only, and produced by the same scoring step the final result persists, so the
+     * exam shell's live figure is authoritative rather than a client-side estimate and can
+     * never disagree with the recorded result. The per-section shape is identical to the
+     * final {@code sectionResults}, and the overall is aggregated from those sections.
+     */
+    @GetMapping("/{assessmentId}/section-progress")
+    public ResponseEntity<SectionProgressResponse> getSectionProgress(
+            @PathVariable Long assessmentId,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        if (userDetails == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        }
+        Integer userId = resolveStudentId(userDetails, null);
+        return ResponseEntity.ok(assessmentService.getSectionProgress(assessmentId, userId));
+    }
+
+    /**
      * Runs the assessment's marked sheet against the student's current container
      * state and returns the refreshed per-question status + summary. Never marks
      * a question Passed when the environment is unavailable (stays PENDING).
@@ -903,13 +923,16 @@ public class AssessmentController {
     }
 
     @GetMapping("/{assessmentId}/results")
-    public ResponseEntity<List<AssessmentResult>> getAssessmentResults(
+    public ResponseEntity<List<com.miniprojects.learnandassessportal.dto.AssessmentResultListItem>> getAssessmentResults(
             @PathVariable Long assessmentId,
             @AuthenticationPrincipal UserDetails userDetails) {
         if (userDetails == null) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
         }
-        return ResponseEntity.ok(assessmentService.getAssessmentResults(assessmentId, userDetails.getUsername()));
+        // Section-wise summaries (overall + per-section), built by the same scorer the
+        // student result and the student report use. Returning the raw result entity here
+        // is what left this action with nothing per-section to display.
+        return ResponseEntity.ok(assessmentService.getAssessmentResultSummaries(assessmentId, userDetails.getUsername()));
     }
 
     /** Read-only booked-students view for an assessment (instructor/admin, owner-gated). */

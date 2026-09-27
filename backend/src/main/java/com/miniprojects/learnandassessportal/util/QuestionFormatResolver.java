@@ -2,8 +2,11 @@ package com.miniprojects.learnandassessportal.util;
 
 import com.miniprojects.learnandassessportal.model.Assessment;
 import com.miniprojects.learnandassessportal.model.AssessmentCategory;
+import com.miniprojects.learnandassessportal.model.AssessmentQuestion;
 import com.miniprojects.learnandassessportal.model.AssessmentSection;
 import com.miniprojects.learnandassessportal.model.AssessmentType;
+
+import java.util.Collection;
 
 /**
  * Single source of truth for the question format a bulk upload / question editor
@@ -19,6 +22,11 @@ import com.miniprojects.learnandassessportal.model.AssessmentType;
  * <p>A section's OWN category/type always wins. The assessment-level category/type is
  * only a fallback for sections that configure neither, preserving the legacy
  * single-section behaviour.
+ *
+ * <p>Authoring (add/edit question, CSV upload) and the RUNTIME gates (code run, code
+ * submission, the Linux container routes, the Linux grader, the scoring denominator)
+ * all resolve through this class, so the format a question is AUTHORED against can
+ * never disagree with the format it is RUN, GRADED and SCORED as.
  */
 public final class QuestionFormatResolver {
 
@@ -46,6 +54,50 @@ public final class QuestionFormatResolver {
         if (section == null) return fromAssessment(fallbackAssessment);
         String configured = fromNullable(section.getCategory(), section.getType());
         return configured != null ? configured : fromAssessment(fallbackAssessment);
+    }
+
+    /**
+     * Format for a single question: the format of the section that OWNS the question,
+     * falling back to the assessment's own category/type for legacy questions that
+     * predate sections.
+     *
+     * <p>This is the resolver every RUNTIME gate must use. Previously the code editor,
+     * the code-submission path, the Linux container routes, the Linux grader and the
+     * scoring denominator all called {@link #fromAssessment(Assessment)}, so one
+     * assessment-level category/type decided the format of every section — a Linux
+     * section inside a Coding-typed assessment was unreachable and never graded, and a
+     * Coding section inside a Linux-typed assessment had no editor. The draw, the
+     * per-section clock, availability and the section result grouping were already
+     * section-scoped, so those two layers could disagree about the same question.
+     */
+    public static String fromQuestion(AssessmentQuestion question) {
+        if (question == null) return CODING;
+        return fromSection(question.getSection(), question.getAssessment());
+    }
+
+    /**
+     * Whether the Linux environment / Linux grader applies to this assessment: either
+     * the assessment itself is Linux, or ANY of its sections is.
+     *
+     * <p>Used by the assessment-scoped Linux routes (container start/status/exec and
+     * the marked-sheet grader). Those are inherently per-assessment resources — a
+     * student gets one container for the whole attempt — so the correct question is
+     * "does this assessment contain a Linux section at all", not "what is the single
+     * assessment-level format". Per-question grading still uses
+     * {@link #fromQuestion(AssessmentQuestion)} to decide WHICH questions are graded.
+     *
+     * <p>A single-section Linux assessment behaves exactly as before: its own section
+     * resolves to Linux, so this returns true.
+     */
+    public static boolean isLinuxCapable(Assessment assessment, Collection<AssessmentSection> sections) {
+        if (assessment == null) return false;
+        if (LINUX.equals(fromAssessment(assessment))) return true;
+        if (sections == null) return false;
+        for (AssessmentSection section : sections) {
+            if (section == null) continue;
+            if (LINUX.equals(fromSection(section, assessment))) return true;
+        }
+        return false;
     }
 
     /**

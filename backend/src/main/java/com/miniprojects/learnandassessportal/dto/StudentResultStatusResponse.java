@@ -6,6 +6,7 @@ import lombok.NoArgsConstructor;
 import lombok.AllArgsConstructor;
 
 import java.time.LocalDateTime;
+import java.util.List;
 
 /**
  * Lightweight, student-safe result status for the completion page.
@@ -45,4 +46,10 @@ public class StudentResultStatusResponse {
     private Integer attemptNumber;
     private Integer attemptLimit;
     private LocalDateTime completedAt;   // submission time
+    /**
+     * Per-section marks/status for multi-section assessments, mirroring the breakdown the
+     * instructor report shows. Empty for single-section assessments or a result whose
+     * attempt can no longer be resolved.
+     */
+    private List<AssessmentResultResponse.SectionResult> sectionResults;
 }

@@ -4,6 +4,7 @@ import com.miniprojects.learnandassessportal.dto.AssessmentSectionRequest;
 import com.miniprojects.learnandassessportal.dto.SectionResponse;
 import com.miniprojects.learnandassessportal.model.User;
 import com.miniprojects.learnandassessportal.repository.UserRepository;
+import com.miniprojects.learnandassessportal.service.AssessmentSectionProgressService;
 import com.miniprojects.learnandassessportal.service.AssessmentSectionService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
@@ -22,6 +23,7 @@ import java.util.Map;
 public class AssessmentSectionController {
 
     private final AssessmentSectionService sectionService;
+    private final AssessmentSectionProgressService sectionProgressService;
     private final UserRepository userRepository;
 
     /** List all sections for an assessment (admin/instructor). */
@@ -95,21 +97,73 @@ public class AssessmentSectionController {
         return ResponseEntity.ok(Map.of("message", "Sections reordered successfully"));
     }
 
-    /** Calculate section availability for the caller's attempt. */
+    /** Calculate section availability for the caller's own current attempt. */
     @GetMapping("/{sectionId}/availability")
     public ResponseEntity<Map<String, Object>> getSectionAvailability(
             @PathVariable Long assessmentId,
             @PathVariable Long sectionId,
-            @RequestParam(required = false) Long attemptId,
             @AuthenticationPrincipal UserDetails userDetails) {
         User student = resolveStudent(userDetails);
         var availability = sectionService.calculateSectionAvailability(
-                assessmentId, sectionId, attemptId, student.getUserId());
+                assessmentId, sectionId, student.getUserId());
         return ResponseEntity.ok(Map.of(
                 "sectionId", sectionId,
                 "assessmentId", assessmentId,
                 "availability", availability.name()
         ));
+    }
+
+    // ─── Per-section clock (V070) ───────────────────────────────
+    // Time is measured by the server: each call accrues the interval since the stored
+    // last-entered timestamp. The client sends only which attempt and section it is in.
+
+    /** Mark the student as being inside a section; starts or continues its clock. */
+    @PostMapping("/{sectionId}/time/enter")
+    public ResponseEntity<AssessmentSectionProgressService.SectionTimeState> enterSection(
+            @PathVariable Long assessmentId,
+            @PathVariable Long sectionId,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        return ResponseEntity.ok(sectionProgressService.enterSection(
+                assessmentId, sectionId, resolveStudent(userDetails).getUserId()));
+    }
+
+    /** Charge elapsed time without changing whether the student is inside the section. */
+    @PostMapping("/{sectionId}/time/heartbeat")
+    public ResponseEntity<AssessmentSectionProgressService.SectionTimeState> heartbeatSection(
+            @PathVariable Long assessmentId,
+            @PathVariable Long sectionId,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        return ResponseEntity.ok(sectionProgressService.heartbeat(
+                assessmentId, sectionId, resolveStudent(userDetails).getUserId()));
+    }
+
+    /** Stop the clock. Time already spent stays spent. */
+    @PostMapping("/{sectionId}/time/leave")
+    public ResponseEntity<AssessmentSectionProgressService.SectionTimeState> leaveSection(
+            @PathVariable Long assessmentId,
+            @PathVariable Long sectionId,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        return ResponseEntity.ok(sectionProgressService.leaveSection(
+                assessmentId, sectionId, resolveStudent(userDetails).getUserId()));
+    }
+
+    /** Read-only clock status. Never accrues time. */
+    @GetMapping("/{sectionId}/time")
+    public ResponseEntity<AssessmentSectionProgressService.SectionTimeState> getSectionTime(
+            @PathVariable Long assessmentId,
+            @PathVariable Long sectionId,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        return ResponseEntity.ok(sectionProgressService.getSectionTimeState(
+                assessmentId, sectionId, resolveStudent(userDetails).getUserId()));
+    }
+
+    /** Every section's clock for one attempt, for the exam shell's section list. */
+    @GetMapping("/time")
+    public ResponseEntity<List<AssessmentSectionProgressService.SectionTimeState>> listSectionTimes(
+            @PathVariable Long assessmentId,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        return ResponseEntity.ok(sectionProgressService.listSectionTimeStates(
+                assessmentId, resolveStudent(userDetails).getUserId()));
     }
 
     // ─── Helpers ─────────────────────────────────────────────────

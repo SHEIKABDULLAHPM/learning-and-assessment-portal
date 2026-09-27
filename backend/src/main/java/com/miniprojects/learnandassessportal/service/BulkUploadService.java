@@ -116,11 +116,27 @@ public class BulkUploadService {
                     lesson.setModule(module);
                     lesson.setTitle(lessonTitle.trim());
 
-                    String typeStr = record.get("LessonType").trim().toUpperCase();
-                    Lesson.ContentType type = Lesson.ContentType.valueOf(typeStr);
+                    // Both fields used to be dereferenced without a null check, so a CSV row
+                    // with a blank LessonType / LessonContent threw a NullPointerException
+                    // that surfaced as 500 "Failed to process CSV file: null". A malformed
+                    // row is a client error, so report it as such.
+                    String rawType = record.get("LessonType");
+                    if (rawType == null || rawType.isBlank()) {
+                        throw new IllegalArgumentException(
+                                "LessonType is required (one of " + java.util.Arrays.stream(Lesson.ContentType.values())
+                                        .map(Enum::name).collect(java.util.stream.Collectors.joining(", ")) + ")");
+                    }
+                    String typeStr = rawType.trim().toUpperCase();
+                    Lesson.ContentType type;
+                    try {
+                        type = Lesson.ContentType.valueOf(typeStr);
+                    } catch (IllegalArgumentException e) {
+                        throw new IllegalArgumentException("Invalid LessonType '" + rawType + "'");
+                    }
                     lesson.setContentType(type);
 
-                    String content = record.get("LessonContent").trim();
+                    String rawContent = record.get("LessonContent");
+                    String content = rawContent == null ? "" : rawContent.trim();
                     if (type == Lesson.ContentType.VIDEO) lesson.setVideoPath(content);
                     else if (type == Lesson.ContentType.PDF) lesson.setPdfPath(content);
                     else if (type == Lesson.ContentType.TEXT) lesson.setTextContent(content);

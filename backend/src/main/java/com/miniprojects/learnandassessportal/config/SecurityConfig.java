@@ -115,6 +115,14 @@ public class SecurityConfig {
                     // defense in depth so a role regression can never reach them.
                     .requestMatchers(HttpMethod.GET, "/api/assessments/*/report", "/api/assessments/*/question-analysis").hasAnyRole("INSTRUCTOR", "ADMIN")
                     .requestMatchers(HttpMethod.GET, "/api/assessments/*/sections/*/availability").hasRole("STUDENT")
+                    // Per-section clock (V070). Declared BEFORE the sections/** rule below,
+                    // which is INSTRUCTOR/ADMIN, because Spring Security takes the first
+                    // match — without these the student's own clock would 403.
+                    .requestMatchers(HttpMethod.GET, "/api/assessments/*/sections/*/time").hasRole("STUDENT")
+                    .requestMatchers(HttpMethod.GET, "/api/assessments/*/sections/time").hasRole("STUDENT")
+                    .requestMatchers(HttpMethod.POST, "/api/assessments/*/sections/*/time/enter").hasRole("STUDENT")
+                    .requestMatchers(HttpMethod.POST, "/api/assessments/*/sections/*/time/heartbeat").hasRole("STUDENT")
+                    .requestMatchers(HttpMethod.POST, "/api/assessments/*/sections/*/time/leave").hasRole("STUDENT")
                     .requestMatchers("/api/assessments/*/sections/**").hasAnyRole("INSTRUCTOR", "ADMIN")
                     // Result CSV download is role-scoped inside the service (students get
                     // only their own result; instructors/ADMIN are owner-gated on all).
@@ -155,7 +163,7 @@ public class SecurityConfig {
                     .requestMatchers(HttpMethod.POST, "/api/assessments/*/proctoring-policy/reset").hasAnyRole("INSTRUCTOR", "ADMIN")
                     .requestMatchers(HttpMethod.GET, "/api/assessments/*/proctoring-policy/state").hasAnyRole("INSTRUCTOR", "ADMIN")
                     .requestMatchers(HttpMethod.GET, "/api/assessments/*/unlock-status").hasRole("STUDENT")
-                    .requestMatchers(HttpMethod.GET, "/api/assessments/*/my-questions", "/api/assessments/my-slots", "/api/assessments/*/result-status", "/api/assessments/*/linux-progress").hasRole("STUDENT")
+                    .requestMatchers(HttpMethod.GET, "/api/assessments/*/my-questions", "/api/assessments/my-slots", "/api/assessments/*/result-status", "/api/assessments/*/linux-progress", "/api/assessments/*/section-progress").hasRole("STUDENT")
                     .requestMatchers(HttpMethod.GET, "/api/assessments/categories/enabled", "/api/assessments/categories/*/types/enabled").hasAnyRole("INSTRUCTOR", "ADMIN")
                         .requestMatchers(HttpMethod.GET, "/api/courses/mine", "/api/assessments/mine", "/api/assessments/review/submissions", "/api/assessments/*/results", "/api/assessments/*/students", "/api/assessments/*/report", "/api/assessments/*/linux-marked-sheet").hasAnyRole("INSTRUCTOR", "ADMIN")
                         .requestMatchers(HttpMethod.GET, "/api/modules/*/quizzes/*/attempts").hasAnyRole("INSTRUCTOR", "ADMIN")
@@ -174,10 +182,19 @@ public class SecurityConfig {
                                 "/api/proctoring/violation/event",
                                 "/api/proctoring/session/status/*"
                     ).hasRole("STUDENT")
+                    // Live proctoring / live monitoring are NOT an Admin responsibility.
+                    // These are per-assessment operational surfaces owned by the instructor
+                    // who owns the assessment, so they are INSTRUCTOR-only. Admin keeps
+                    // platform administration and administrative reports (including the
+                    // proctoring details embedded in a historical result report, which is
+                    // served by the report endpoints and never passes through here).
                     .requestMatchers(
                                      "/api/proctoring/sessions/*/latest-frame",
-                                     "/api/proctoring/sessions/*/logs",
-                                     "/api/proctoring/integration/health")
+                                     "/api/proctoring/sessions/*/logs")
+                        .hasRole("INSTRUCTOR")
+                    // Infrastructure health is not a supervision surface, so it stays
+                    // readable by non-instructor operators.
+                    .requestMatchers("/api/proctoring/integration/health")
                         .hasAnyRole("INSTRUCTOR", "ADMIN")
                     .requestMatchers("/api/proctoring/sessions/pending",
                                      "/api/proctoring/sessions/monitor",
@@ -192,7 +209,7 @@ public class SecurityConfig {
                                      "/api/proctoring/session/override",
                                      "/api/proctoring/assessments/*/logs",
                                      "/api/proctoring/assessments/*/summary")
-                        .hasAnyRole("INSTRUCTOR", "ADMIN")
+                        .hasRole("INSTRUCTOR")
                     .requestMatchers("/api/admin/**").hasRole("ADMIN")
                     .requestMatchers(HttpMethod.GET, "/api/instructor/**").hasAnyRole("INSTRUCTOR", "ADMIN")
                     .requestMatchers(HttpMethod.POST, "/api/instructor/**").hasAnyRole("INSTRUCTOR", "ADMIN")

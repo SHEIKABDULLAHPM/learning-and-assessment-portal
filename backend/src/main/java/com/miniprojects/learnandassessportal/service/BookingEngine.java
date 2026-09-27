@@ -649,6 +649,16 @@ public class BookingEngine {
             return;
         }
 
+        // Detach the PERMANENT attempt history from the TRANSIENT booking rows FIRST.
+        // assessment_attempts.booking_id -> student_bookings.booking_id is NO ACTION, so
+        // deleting a booking that an attempt still references raises an FK violation and
+        // rolls this whole transaction back — which is exactly why expired bookings used
+        // to survive cleanup and keep showing up in the Instructor "Slot Booked Students"
+        // view. Clearing the pointer keeps every attempt, result, submission and
+        // proctoring record (each attempt carries its own started/submitted/completed
+        // timestamps and slot-window snapshot), so no assessment history is lost.
+        int attemptsDetached = attemptRepository.detachFromSlots(staleIds);
+
         // Delete everything with bulk JPQL and work ONLY on slot IDs. Hibernate's
         // persistence context must never see a materialized BookingSlot (or its children)
         // while a bulk @Modifying delete orphans them mid-loop — the next auto-flush would
@@ -664,8 +674,9 @@ public class BookingEngine {
             slotRepository.deleteSlotByIdBulk(slotId);
         }
 
-        log.info("Auto-removed {} expired booking slots (+{} student bookings) older than {}h",
-                staleIds.size(), bookingsDeleted, cleanupHours);
+        log.info("Auto-removed {} expired booking slots (+{} student bookings, {} attempts "
+                        + "detached and preserved) older than {}h",
+                staleIds.size(), bookingsDeleted, attemptsDetached, cleanupHours);
     }
 
     // ─── Validation Helpers ──────────────────────────────────────────

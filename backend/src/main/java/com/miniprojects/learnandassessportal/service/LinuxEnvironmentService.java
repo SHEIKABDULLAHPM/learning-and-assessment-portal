@@ -5,11 +5,13 @@ import com.miniprojects.learnandassessportal.model.BookingSlot;
 import com.miniprojects.learnandassessportal.model.StudentBooking;
 import com.miniprojects.learnandassessportal.model.User;
 import com.miniprojects.learnandassessportal.repository.AssessmentRepository;
+import com.miniprojects.learnandassessportal.repository.AssessmentSectionRepository;
 import com.miniprojects.learnandassessportal.repository.StudentBookingRepository;
 import com.miniprojects.learnandassessportal.repository.CourseEnrollmentRepository;
 import com.miniprojects.learnandassessportal.repository.UserRepository;
 import java.time.LocalDateTime;
 import com.miniprojects.learnandassessportal.util.AssessmentSlotTimeUtil;
+import com.miniprojects.learnandassessportal.util.QuestionFormatResolver;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
@@ -85,6 +87,7 @@ public class LinuxEnvironmentService {
     private final CourseEnrollmentRepository courseEnrollmentRepository;
     private final StudentBookingRepository studentBookingRepository;
     private final UserRepository userRepository;
+    private final AssessmentSectionRepository sectionRepository;
 
     /** Shell session per assessment:user. */
     private final Map<String, ShellSession> sessions = new ConcurrentHashMap<>();
@@ -94,11 +97,13 @@ public class LinuxEnvironmentService {
     public LinuxEnvironmentService(AssessmentRepository assessmentRepository,
                                    CourseEnrollmentRepository courseEnrollmentRepository,
                                    StudentBookingRepository studentBookingRepository,
-                                   UserRepository userRepository) {
+                                   UserRepository userRepository,
+                                   AssessmentSectionRepository sectionRepository) {
         this.assessmentRepository = assessmentRepository;
         this.courseEnrollmentRepository = courseEnrollmentRepository;
         this.studentBookingRepository = studentBookingRepository;
         this.userRepository = userRepository;
+        this.sectionRepository = sectionRepository;
     }
 
     // ─── Public API ───────────────────────────────────────────────
@@ -341,7 +346,7 @@ public class LinuxEnvironmentService {
     private void validateStudentAccess(Long assessmentId, Integer userId) {
         Assessment assessment = assessmentRepository.findById(assessmentId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Assessment not found"));
-        if (!"linux".equals(determineAssessmentKind(assessment))) {
+        if (!usesLinuxEnvironment(assessment)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                     "This assessment does not use a Linux environment");
         }
@@ -383,17 +388,24 @@ public class LinuxEnvironmentService {
         }
     }
     private String determineAssessmentKind(Assessment assessment) {
-        String category = assessment.getCategory() != null ? assessment.getCategory().getName().toLowerCase() : "";
-        String type = assessment.getType() != null ? assessment.getType().getName().toLowerCase() : "";
-        if (category.contains("mcq") || category.contains("objective") || category.contains("multiple choice")
-                || type.contains("mcq") || type.contains("objective") || type.contains("multiple choice")) {
-            return "mcq";
-        }
-        if (category.contains("linux") || type.contains("linux")
-                || type.contains("command line") || type.contains("system administration")) {
-            return "linux";
-        }
-        return "coding";
+        // Was a third private copy of the category/type substring rules. It is now the
+        // shared resolver, so the container route and the section DTO the instructor UI
+        // reads can never disagree about a section's format.
+        return QuestionFormatResolver.fromAssessment(assessment);
+    }
+
+    /**
+     * The container is a per-(assessment, student) resource, so the gate is "does this
+     * assessment contain a Linux section at all" — the assessment itself being Linux, or
+     * any one of its sections being Linux. This previously used the single
+     * assessment-level format, which made a Linux section inside a mixed
+     (Coding/MCQ-typed) assessment return 400 "This assessment does not use a Linux
+     * environment" even though the assessment clearly did have one.
+     */
+    private boolean usesLinuxEnvironment(Assessment assessment) {
+        if (assessment == null) return false;
+        return QuestionFormatResolver.isLinuxCapable(assessment,
+                this.sectionRepository.findByAssessment_AssessmentIdOrderByDisplayOrderAsc(assessment.getAssessmentId()));
     }
 
     // ─── Container lifecycle ──────────────────────────────────────

@@ -229,6 +229,10 @@ public class BookingSlotAdminService {
         // Update status if provided
         if (request.containsKey("status")) {
             String statusStr = (String) request.get("status");
+            if (statusStr == null || statusStr.isBlank()) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "A 'status' value is required when the status field is present");
+            }
             try {
                 BookingSlot.SlotStatus newStatus = BookingSlot.SlotStatus.valueOf(statusStr);
                 slot.setStatus(newStatus);

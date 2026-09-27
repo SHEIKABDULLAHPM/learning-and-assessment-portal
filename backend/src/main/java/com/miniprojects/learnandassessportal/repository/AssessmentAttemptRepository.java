@@ -67,4 +67,40 @@ public interface AssessmentAttemptRepository extends JpaRepository<AssessmentAtt
     @Modifying(flushAutomatically = true)
     @Query("DELETE FROM AssessmentAttempt a WHERE a.assessment.course.courseId = :courseId")
     void deleteByAssessment_Course_CourseId(@Param("courseId") Integer courseId);
+
+    /**
+     * Detaches every attempt from a set of booking rows by nulling the FK, WITHOUT
+     * touching the attempt itself.
+     *
+     * <p>{@code assessment_attempts.booking_id} references
+     * {@code student_bookings.booking_id} with a NO ACTION delete rule, so a booking
+     * that an attempt still points at cannot be deleted — the delete raises a foreign
+     * key violation and rolls back the whole cleanup transaction. That is why expired
+     * bookings used to accumulate and linger in the Instructor "Slot Booked Students"
+     * view.
+     *
+     * <p>The booking is the TRANSIENT lifecycle record; the attempt is the PERMANENT
+     * execution record. An attempt keeps its own {@code startedAt}, {@code submittedAt}
+     * and {@code completedAt} and its slot window snapshot, so clearing this pointer
+     * loses no history: the attempt, its result, submissions and proctoring records all
+     * remain and stay fully reportable.
+     *
+     * <p>Native rather than JPQL on purpose: JPQL forbids an association dereference
+     * ({@code a.booking.bookingId}) in a bulk UPDATE's WHERE clause, and the subquery
+     * workaround trips the same validation, so the query failed at context startup.
+     */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query(value = "UPDATE assessment_attempts SET booking_id = NULL "
+            + "WHERE booking_id IN (:bookingIds)", nativeQuery = true)
+    int detachFromBookings(@Param("bookingIds") Collection<Long> bookingIds);
+
+    /**
+     * Same detach, addressed by slot. Used by the slot/booking retention sweep, which
+     * knows the slot ids rather than the individual booking ids.
+     */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query(value = "UPDATE assessment_attempts SET booking_id = NULL "
+            + "WHERE booking_id IN (SELECT booking_id FROM student_bookings WHERE slot_id IN (:slotIds))",
+            nativeQuery = true)
+    int detachFromSlots(@Param("slotIds") Collection<Long> slotIds);
 }

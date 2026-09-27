@@ -53,6 +53,18 @@ public class AssessmentReportResponse {
     @AllArgsConstructor
     public static class ReportQuestionDetail {
         private Long questionId;
+        /**
+         * Section identity of this question (Assessment -> Section -> Question).
+         * Nullable only for legacy questions with no section FK, so a reader can group
+         * every question under the section it was served in and never mix sections.
+         */
+        private Long sectionId;
+        private String sectionTitle;
+        private Integer sectionDisplayOrder;
+        /** Question max marks, so a section-wise review shows marks and not just a percentage. */
+        private Integer marks;
+        /** Correct answer (null for coding questions) — lets an instructor verify an MCQ/multi-answer/fill-blank response at a glance. */
+        private String correctAnswer;
         private String questionTitle;
         private String difficulty;
         private String description;
