@@ -644,6 +644,33 @@ public class SchemaMigrationConfig {
                 ensureIndex(jdbcTemplate, "assessment_questions", "idx_aq_section", "section_id");
                 try { jdbcTemplate.execute("ALTER TABLE assessment_questions ADD CONSTRAINT fk_aq_section FOREIGN KEY (section_id) REFERENCES assessment_sections(section_id) ON DELETE SET NULL"); } catch (Exception ex) { log.debug("FK assessment_questions.section_id already exists"); }
 
+                // V070: per-section attempt clock that enforces time_limit_minutes.
+                // Own try/catch: the block above is one big try that swallows sibling
+                // failures, so a failure here must not be reported as the section work
+                // having succeeded.
+                try {
+                    jdbcTemplate.execute(
+                        "CREATE TABLE IF NOT EXISTS assessment_section_progress (" +
+                        "progress_id BIGINT NOT NULL AUTO_INCREMENT, " +
+                        "attempt_id BIGINT NOT NULL, " +
+                        "section_id BIGINT NOT NULL, " +
+                        "time_spent_seconds INT NOT NULL DEFAULT 0, " +
+                        "time_limit_expired BOOLEAN NOT NULL DEFAULT FALSE, " +
+                        "completed BOOLEAN NOT NULL DEFAULT FALSE, " +
+                        "last_entered_at DATETIME NULL, " +
+                        "created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, " +
+                        "updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP, " +
+                        "PRIMARY KEY (progress_id), " +
+                        "UNIQUE KEY uq_section_progress_attempt_section (attempt_id, section_id), " +
+                        "KEY idx_section_progress_attempt (attempt_id), " +
+                        "KEY idx_section_progress_section (section_id, attempt_id), " +
+                        "CONSTRAINT fk_section_progress_attempt FOREIGN KEY (attempt_id) REFERENCES assessment_attempts(attempt_id) ON DELETE CASCADE, " +
+                        "CONSTRAINT fk_section_progress_section FOREIGN KEY (section_id) REFERENCES assessment_sections(section_id) ON DELETE CASCADE" +
+                        ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+                } catch (Exception ex) {
+                    log.debug("assessment_section_progress already exists or is unavailable: {}", ex.getMessage());
+                }
+
                 // Auto-create one default section per existing assessment that has questions but no sections.
                 jdbcTemplate.execute("INSERT IGNORE INTO assessment_sections (assessment_id, title, display_order, category_id, type_id, navigation_mode, enabled) " +
                     "SELECT a.assessment_id, a.title, 1, a.category_id, a.type_id, 'FREE', TRUE " +
@@ -659,6 +686,26 @@ public class SchemaMigrationConfig {
 
             } catch (Exception ex) {
                 log.warn("Schema migration guard skipped or partially applied: {}", ex.getMessage());
+            }
+
+            // V069: Per-section assessment settings. A multi-section assessment is ONE
+            // assessment with MULTIPLE INDEPENDENTLY CONFIGURED SECTIONS, so these
+            // settings must be settable per section. They are NULLABLE on purpose:
+            // NULL means "inherit the assessment-level value", which keeps every
+            // single-section assessment behaving exactly as before.
+            // Own try/catch so a failure here cannot be masked by (or mask) the
+            // block above.
+            try {
+                ensureColumn(jdbcTemplate, "assessment_sections", "max_marks", "DOUBLE NULL");
+                ensureColumn(jdbcTemplate, "assessment_sections", "negative_marking", "DOUBLE NULL");
+                ensureColumn(jdbcTemplate, "assessment_sections", "questions_per_attempt", "INT NULL");
+                ensureColumn(jdbcTemplate, "assessment_sections", "time_limit_minutes", "INT NULL");
+                ensureColumn(jdbcTemplate, "assessment_sections", "pass_marks", "DOUBLE NULL");
+                ensureColumn(jdbcTemplate, "assessment_sections", "question_randomization_enabled", "BOOLEAN NULL");
+                ensureColumn(jdbcTemplate, "assessment_sections", "available_from", "DATETIME NULL");
+                ensureColumn(jdbcTemplate, "assessment_sections", "available_to", "DATETIME NULL");
+            } catch (Exception ex) {
+                log.warn("assessment_sections per-section settings guard skipped: {}", ex.getMessage());
             }
         };
     }
