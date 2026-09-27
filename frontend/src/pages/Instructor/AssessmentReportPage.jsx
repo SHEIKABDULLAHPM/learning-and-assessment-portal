@@ -1,15 +1,11 @@
 import { useParams, Link } from 'react-router-dom';
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import {
-  ArrowLeft, User, BookOpen, Target, Code2, CheckCircle2, XCircle, Clock,
-  AlertTriangle, MonitorSmartphone, Globe, Monitor,
-  ShieldCheck, ShieldAlert, CalendarClock, Timer, Star, ImageIcon, Gavel, Loader2,
-  MessageSquare
-} from 'lucide-react';
+import { AlertTriangle, ArrowLeft, BookOpen, CalendarClock, CheckCircle2, Clock, Code2, Gavel, Globe, ImageIcon, Loader2, MessageSquare, Monitor, MonitorSmartphone, RefreshCw, ShieldAlert, ShieldCheck, Star, Target, Timer, User, XCircle } from 'lucide-react';
 import { getAssessmentReport, submitResultVerdict } from '../../features/assessment/assessmentService';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
 import PageHeader from '../../components/common/PageHeader';
+import SectionBreakdown from '../../components/assessment/SectionBreakdown';
 import EvidenceImages, { parseScreenshotData } from '../../components/proctoring/EvidenceImages';
 import { cn } from '../../lib/utils';
 
@@ -140,7 +136,7 @@ function FinalStatusBadge({ status }) {
 export default function AssessmentReportPage() {
   const { assessmentId, userId } = useParams();
 
-  const { data: report, isLoading, isError, error } = useQuery({
+  const { data: report, isLoading, isError, error, refetch: refetchReport } = useQuery({
     queryKey: ['assessment-report', assessmentId, userId],
     queryFn: () => getAssessmentReport(assessmentId, userId),
     enabled: !!assessmentId && !!userId,
@@ -165,25 +161,68 @@ export default function AssessmentReportPage() {
   }
 
   if (isError || !report) {
+    // Distinguish "you may not see this" from "it is gone" from "try again" — a
+    // non-owner instructor and an admin hitting the same 403 should not be told
+    // the report simply does not exist.
+    const status = error?.response?.status;
+    const serverMessage = error?.response?.data?.message;
+    const heading =
+      status === 403
+        ? 'You do not have access to this report'
+        : status === 404
+          ? 'Report not found'
+          : 'Report unavailable';
+    const detail = serverMessage
+      || (status === 403
+        ? 'This assessment belongs to another instructor. Only its owner or an administrator can open a student report.'
+        : status === 404
+          ? 'This report does not exist. It may have been removed, or the student never submitted an attempt.'
+          : 'Could not load this student report.');
     return (
       <div className="max-w-3xl mx-auto text-center py-20">
         <AlertTriangle className="h-10 w-10 text-red-400 mx-auto mb-4" />
-        <h2 className="text-lg font-semibold text-gray-900 mb-1">Report unavailable</h2>
-        <p className="text-gray-500 mb-6">
-          {error?.response?.data?.message || 'Could not load this student report.'}
-        </p>
-        <Link
-          to={`/instructor/assessments/${assessmentId}/results`}
-          className="inline-flex items-center gap-1.5 text-indigo-600 hover:text-indigo-800 font-medium"
-        >
-          <ArrowLeft className="h-4 w-4" /> Back to Results
-        </Link>
+        <h2 className="text-lg font-semibold text-gray-900 mb-1">{heading}</h2>
+        <p className="text-gray-500 mb-6">{detail}</p>
+        <div className="flex items-center justify-center gap-4">
+          {status !== 403 && status !== 404 && (
+            <button
+              type="button"
+              onClick={() => refetchReport()}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium text-white bg-indigo-600 rounded-lg hover:bg-indigo-700"
+            >
+              <RefreshCw className="h-4 w-4" /> Try again
+            </button>
+          )}
+          <Link
+            to={`/instructor/assessments/${assessmentId}/results`}
+            className="inline-flex items-center gap-1.5 text-indigo-600 hover:text-indigo-800 font-medium"
+          >
+            <ArrowLeft className="h-4 w-4" /> Back to Results
+          </Link>
+        </div>
       </div>
     );
   }
 
   const proctoring = report.proctoring;
   const result = report.result;
+  // Group the question details by the section that served them (Assessment -> Section ->
+  // Question), preserving section order, so each section's answers are reviewed separately
+  // and never mixed. Legacy questions with no section group as "Unsectioned" instead of
+  // being dropped or misfiled under another section. Single-section reports yield one
+  // group, so no header is shown and the old flat layout is preserved exactly.
+  const questionSections = [];
+  const sectionByKey = new Map();
+  for (const q of report.questions || []) {
+    const key = q.sectionId != null ? `s${q.sectionId}` : 'unsectioned';
+    let group = sectionByKey.get(key);
+    if (!group) {
+      group = { key, sectionTitle: q.sectionTitle, questions: [] };
+      sectionByKey.set(key, group);
+      questionSections.push(group);
+    }
+    group.questions.push(q);
+  }
   const violations = proctoring?.events || [];
   const withEvidence = violations.filter(hasEvidence).length;
 
@@ -346,6 +385,11 @@ export default function AssessmentReportPage() {
         </div>
       )}
 
+      {/* Section-wise result. A multi-section assessment is graded per section, and each
+          section carries its own pass mark, so the report has to break the marks down the
+          same way the student sees them rather than showing one flattened total. */}
+      <SectionBreakdown sections={result?.sectionResults} />
+
       {/* Final status + Manual Correction verdict */}
       {result && (
         <div className="bg-white rounded-xl border border-gray-200 p-6">
@@ -491,7 +535,19 @@ export default function AssessmentReportPage() {
             <Code2 className="h-5 w-5 text-indigo-500" />
             Question Details
           </h2>
-          {report.questions.map((q, idx) => (
+          {questionSections.map((section) => (
+            <div key={section.key} className="space-y-4">
+              {questionSections.length > 1 && (
+                <div className="flex items-center gap-2.5 pt-1">
+                  <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">
+                    {section.sectionTitle || 'Unsectioned'}
+                  </span>
+                  <span className="text-xs text-gray-500">
+                    {section.questions.length} question{section.questions.length === 1 ? '' : 's'}
+                  </span>
+                </div>
+              )}
+              {section.questions.map((q, idx) => (
             <div key={q.questionId} className="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden">
               <div className="p-6">
                 <div className="flex items-start justify-between mb-3 gap-3">
@@ -508,6 +564,11 @@ export default function AssessmentReportPage() {
                     )}>
                       {q.difficulty}
                     </span>
+                    {q.marks != null && (
+                      <span className="px-2 py-0.5 text-xs font-semibold rounded-full border bg-slate-50 text-slate-600 border-slate-200">
+                        {q.marks} marks
+                      </span>
+                    )}
                   </div>
                   {q.submissionId ? (
                     <div className="flex items-center gap-2 shrink-0">
@@ -542,6 +603,16 @@ export default function AssessmentReportPage() {
                   </div>
                 )}
 
+                {/* MCQ / multiple-answer / fill-blank: the correct answer is what makes the
+                    response verifiable at a glance (selected answer is shown as the
+                    submission below). Null for coding questions. */}
+                {q.correctAnswer && (
+                  <div className="text-sm text-gray-600 mb-3">
+                    <span className="text-xs font-semibold uppercase tracking-wide text-gray-400 mr-1.5">Correct answer</span>
+                    <span className="font-mono bg-emerald-50 text-emerald-800 px-2 py-0.5 rounded">{q.correctAnswer}</span>
+                  </div>
+                )}
+
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
                   {q.submissionId && q.sourceCode != null && (
                     <div>
@@ -561,49 +632,6 @@ export default function AssessmentReportPage() {
           )}
         </div>
       )}
-
-      {/* Code review — the student's request and the instructor's reply. Read from the
-          result row rather than the booking, so it stays visible after the booking
-          window is cleaned up. */}
-      {result && (result.studentComment || result.instructorFeedback || result.reviewStatus !== 'PENDING') && (
-        <div className="bg-white rounded-xl border border-gray-200 overflow-hidden">
-          <div className="px-6 py-4 border-b border-gray-100 flex items-center justify-between gap-3">
-            <h3 className="text-sm font-semibold text-gray-900 flex items-center gap-2">
-              <MessageSquare className="h-4 w-4 text-gray-400" />
-              Code Review
-            </h3>
-            <span className="text-xs font-medium px-2 py-0.5 rounded-full bg-gray-100 text-gray-600">
-              {result.reviewStatus === 'REVIEWED' ? 'Reviewed'
-                : result.reviewStatus === 'REVIEW_REQUESTED' ? 'Requested'
-                : 'Not requested'}
-            </span>
-          </div>
-          <div className="p-6 space-y-4">
-            {result.studentComment && (
-              <div>
-                <p className="text-xs font-semibold uppercase tracking-wide text-indigo-400 mb-1.5">Student comment</p>
-                <p className="text-sm text-gray-700 bg-indigo-50 border border-indigo-100 rounded-lg p-3 whitespace-pre-wrap">
-                  {result.studentComment}
-                </p>
-              </div>
-            )}
-            {result.instructorFeedback && (
-              <div>
-                <p className="text-xs font-semibold uppercase tracking-wide text-emerald-600 mb-1.5">Instructor feedback</p>
-                <p className="text-sm text-gray-700 bg-emerald-50 border border-emerald-100 rounded-lg p-3 whitespace-pre-wrap">
-                  {result.instructorFeedback}
-                </p>
-              </div>
-            )}
-            {result.reviewStatus === 'REVIEW_REQUESTED' && !result.instructorFeedback && (
-              <p className="text-sm text-gray-500">
-                The student requested a code review and is waiting for a response.
-              </p>
-            )}
-          </div>
-        </div>
-      )}
-
 
                   {q.expectedTestCases?.length > 0 && (
                     <div>
@@ -641,7 +669,53 @@ export default function AssessmentReportPage() {
                 </div>
               </div>
             </div>
+              ))}
+            </div>
           ))}
+        </div>
+      )}
+
+      {/* Code review — the student's request and the instructor's reply. Read from the
+          result row rather than the booking, so it stays visible after the booking
+          window is cleaned up. Rendered ONCE at report level: it used to sit inside the
+          per-question loop, so a report with N questions repeated it N times inside the
+          question cards. */}
+      {result && (result.studentComment || result.instructorFeedback || result.reviewStatus !== 'PENDING') && (
+        <div className="bg-white rounded-xl border border-gray-200 overflow-hidden">
+          <div className="px-6 py-4 border-b border-gray-100 flex items-center justify-between gap-3">
+            <h3 className="text-sm font-semibold text-gray-900 flex items-center gap-2">
+              <MessageSquare className="h-4 w-4 text-gray-400" />
+              Code Review
+            </h3>
+            <span className="text-xs font-medium px-2 py-0.5 rounded-full bg-gray-100 text-gray-600">
+              {result.reviewStatus === 'REVIEWED' ? 'Reviewed'
+                : result.reviewStatus === 'REVIEW_REQUESTED' ? 'Requested'
+                : 'Not requested'}
+            </span>
+          </div>
+          <div className="p-6 space-y-4">
+            {result.studentComment && (
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-wide text-indigo-400 mb-1.5">Student comment</p>
+                <p className="text-sm text-gray-700 bg-indigo-50 border border-indigo-100 rounded-lg p-3 whitespace-pre-wrap">
+                  {result.studentComment}
+                </p>
+              </div>
+            )}
+            {result.instructorFeedback && (
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-wide text-emerald-600 mb-1.5">Instructor feedback</p>
+                <p className="text-sm text-gray-700 bg-emerald-50 border border-emerald-100 rounded-lg p-3 whitespace-pre-wrap">
+                  {result.instructorFeedback}
+                </p>
+              </div>
+            )}
+            {result.reviewStatus === 'REVIEW_REQUESTED' && !result.instructorFeedback && (
+              <p className="text-sm text-gray-500">
+                The student requested a code review and is waiting for a response.
+              </p>
+            )}
+          </div>
         </div>
       )}
     </div>

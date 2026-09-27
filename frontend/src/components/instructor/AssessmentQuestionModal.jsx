@@ -19,9 +19,12 @@ function normalizeTestCases(testCases = []) {
 
 function buildPayload(form, kind) {
   // The section FK is authoritative; sectionName is only synced for legacy readers.
+  // No invented "Section 1" fallback: an empty name means "unassigned" and must be sent
+  // as such, otherwise the backend's title matcher is handed a section that does not
+  // exist. Either the FK is set or the question is honestly unfiled.
   const section = form.sectionId
     ? { sectionId: form.sectionId, sectionName: form.sectionName?.trim() || '' }
-    : { sectionName: form.sectionName?.trim() || 'Section 1' };
+    : { sectionName: form.sectionName?.trim() || '' };
   if (kind === 'linux') {
     return {
       title: form.title.trim(),
@@ -114,6 +117,9 @@ export default function AssessmentQuestionModal({
   // The section this question is locked to (from the section card it was added from).
   // When its sectionId is present the section can never be retyped or changed here.
   section = null,
+  // The assessment's real sections, so an unlocked question can still be filed by
+  // picking an actual section instead of typing a name that may not match one.
+  sections = [],
 }) {
   const isEditing = Boolean(question);
   const lockedKind = ['coding', 'mcq', 'linux'].includes(kind) ? kind : null;
@@ -171,7 +177,10 @@ export default function AssessmentQuestionModal({
       fillBlankAnswer,
       multipleAnswer: questionType === 'MULTIPLE_ANSWER',
       sectionId: lockedSectionId,
-      sectionName: section?.title || question?.sectionName || 'Section 1',
+      // No invented default: an unlocked question starts genuinely unassigned so the
+      // instructor must pick a real section instead of inheriting a name that
+      // probably does not exist.
+      sectionName: section?.title || question?.sectionName || '',
       inputFormat: question?.inputFormat || '',
       outputFormat: question?.outputFormat || '',
       constraints: question?.constraints || '',
@@ -378,15 +387,56 @@ export default function AssessmentQuestionModal({
               </>
             ) : (
               <>
-                <input
-                  value={form.sectionName}
-                  onChange={(e) => update('sectionName', e.target.value)}
-                  placeholder="e.g. Section 1, MCQ Part A, Coding Part B"
-                  className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm"
-                />
-                <p className="text-xs text-gray-400 mt-1">
-                  Groups this question into an assessment section. Questions in the same section appear together.
-                </p>
+                {sections.length > 0 ? (
+                  <>
+                    <select
+                      value={form.sectionId ?? ''}
+                      onChange={(e) => {
+                        const picked = sections.find(
+                          (s) => String(s.sectionId) === e.target.value,
+                        );
+                        // Set the FK *and* the title together. The backend links a
+                        // question by matching the typed name against section titles,
+                        // so a free-text name that does not match exactly (a typo, a
+                        // different case, "Section 1" when no such section exists)
+                        // silently files the question under NO section — it then
+                        // disappears from every section card and is graded outside
+                        // its section's format. Picking from the real list makes
+                        // that impossible.
+                        update('sectionId', picked ? picked.sectionId : null);
+                        update('sectionName', picked ? picked.title : '');
+                      }}
+                      className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm bg-white"
+                    >
+                      <option value="">— No section (unassigned) —</option>
+                      {sections.map((s) => (
+                        <option key={s.sectionId} value={s.sectionId}>
+                          {s.title}
+                          {s.questionFormat ? ` · ${s.questionFormat}` : ''}
+                        </option>
+                      ))}
+                    </select>
+                    <p className="text-xs text-gray-400 mt-1">
+                      Files this question under a real section. Its
+                      {' '}{lockedKind === 'mcq' ? 'MCQ' : lockedKind === 'linux' ? 'Linux' : 'Coding'}{' '}
+                      format and marks come from that section. Leaving it unassigned
+                      keeps it out of every section card.
+                    </p>
+                  </>
+                ) : (
+                  <>
+                    <input
+                      value={form.sectionName}
+                      onChange={(e) => update('sectionName', e.target.value)}
+                      placeholder="e.g. Section 1, MCQ Part A, Coding Part B"
+                      className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm"
+                    />
+                    <p className="text-xs text-gray-400 mt-1">
+                      This assessment has no sections yet, so the name is matched
+                      against section titles as you create them.
+                    </p>
+                  </>
+                )}
               </>
             )}
           </div>

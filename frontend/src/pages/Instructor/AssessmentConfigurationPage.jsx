@@ -6,6 +6,7 @@ import {
   Loader2, Info,
 } from 'lucide-react';
 import { getAssessment, updateAssessmentSettings } from '../../features/assessment/assessmentService';
+import { assessmentFormatSummary, distinctSectionFormats } from '../../features/assessment/sectionFormats';
 import { POPULAR_COMPILERS } from '../../features/coding/codeService';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
 import PageHeader from '../../components/common/PageHeader';
@@ -30,19 +31,48 @@ export default function AssessmentConfigurationPage() {
     enabled: !!assessmentId,
   });
 
-  // Derive type from assessment-level or first section
-  const effectiveType = assessment?.type || assessment?.sections?.[0]?.type;
-  const typeName = (effectiveType?.name || '').toLowerCase();
-  const isNonCodingType =
-    /mcq|multiple\s*choice|objective|quiz|fill/i.test(typeName);
+  const isNonCodingTypeFallback = (a) => {
+    const n = (a?.type?.name || '').toLowerCase();
+    return /mcq|multiple\s*choice|objective|quiz|fill/i.test(n);
+  };
 
-  // Compilers the Admin permitted for this type (blank = all permitted).
-  const typePermittedCompilers = effectiveType?.allowedCompilers
-    ? effectiveType.allowedCompilers
-        .split(',')
-        .map((s) => s.trim())
-        .filter(Boolean)
-    : null;
+  // A paper can hold coding and non-coding sections at once, so "the" type is no
+  // longer a single value. Deriving it from sections[0] meant a Coding section
+  // followed by an MCQ section hid the compiler configuration the coding section
+  // still needs, and read the Admin's allowed-compiler allowlist off the wrong
+  // section's type. Every section is considered instead.
+  const sections = Array.isArray(assessment?.sections) ? assessment.sections : [];
+  // Shown in place of the old sections[0] label, and it names every section rather
+  // than only the first.
+  const formatSummary = assessmentFormatSummary(assessment);
+  const isNonCoding = (t) => {
+    const n = (t?.name || '').toLowerCase();
+    return /mcq|multiple\s*choice|objective|quiz|fill/i.test(n);
+  };
+  const sectionFormats = sections.map((sec) => (sec.questionFormat
+    || (isNonCoding(sec.type) ? 'mcq' : 'coding')));
+
+  // Compilers are only needed when at least one section is a coding section.
+  const hasCodingSection = sections.length > 0
+    ? sectionFormats.includes('coding')
+    : !isNonCodingTypeFallback(assessment);
+  const isNonCodingType = sections.length > 0 ? !hasCodingSection : isNonCodingTypeFallback(assessment);
+  const isMixed = sections.length > 0
+    && sectionFormats.includes('coding')
+    && sectionFormats.some((f) => f !== 'coding');
+
+  // The effective allowlist is the INTERSECTION of every section type's restriction,
+  // because one assessment-level allowedCompilers value has to satisfy all of them.
+  // A type with no restriction contributes nothing, so an unrestricted paper stays
+  // unrestricted.
+  const typePermittedCompilers = (() => {
+    const declared = sections
+      .map((sec) => sec?.type)
+      .filter((t) => typeof t?.allowedCompilers === 'string' && t.allowedCompilers.trim())
+      .map((t) => t.allowedCompilers.split(',').map((v) => v.trim()).filter(Boolean));
+    if (declared.length === 0) return null;
+    return declared.reduce((acc, list) => acc.filter((c) => list.includes(c)));
+  })();
 
   const availableCompilers = typePermittedCompilers
     ? POPULAR_COMPILERS.filter((c) => typePermittedCompilers.includes(c.id))
@@ -102,16 +132,40 @@ export default function AssessmentConfigurationPage() {
     return <LoadingSpinner message="Loading configuration..." className="h-64" />;
   }
 
+  // A 403 is not a 404: reporting every failure as "not found" both hides the
+  // authorization denial and tells an owner nothing useful. The backend's own
+  // message is the most accurate thing to show.
   if (error || !assessment) {
+    const status = error?.response?.status;
     return (
-      <div className="text-center py-12 text-gray-500">
-        <p className="font-medium">Assessment not found</p>
-        <button
-          onClick={() => navigate('/instructor/assessments')}
-          className="mt-3 text-sm text-indigo-600 hover:underline"
-        >
-          Back to assessments
-        </button>
+      <div className="max-w-3xl">
+        <div className={`rounded-2xl border p-6 ${
+          status === 403 ? 'border-red-200 bg-red-50' : 'border-gray-200 bg-gray-50'
+        }`}>
+          <p className={`font-medium ${
+            status === 403 ? 'text-red-900' : 'text-gray-700'
+          }`}>
+            {status === 403
+              ? 'You do not have access to this assessment'
+              : status === 404
+                ? 'Assessment not found'
+                : 'Could not load this assessment'}
+          </p>
+          <p className={`text-sm mt-1 ${
+            status === 403 ? 'text-red-800' : 'text-gray-500'
+          }`}>
+            {error?.response?.data?.message
+              || (status === 403
+                ? 'You may not own this assessment, or it has been removed.'
+                : 'Please try again.')}
+          </p>
+          <button
+            onClick={() => navigate('/instructor/assessments')}
+            className="mt-3 text-sm text-indigo-600 hover:underline"
+          >
+            Back to assessments
+          </button>
+        </div>
       </div>
     );
   }
@@ -139,19 +193,22 @@ export default function AssessmentConfigurationPage() {
           Assigned by the Administrator for this assessment.
         </p>
         <div className="flex flex-wrap items-center gap-3">
-          {(assessment.category || assessment.sections?.[0]?.category) ? (
-            <span className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-blue-50 text-blue-700 rounded-full border border-blue-100">
-              <Layers className="h-3.5 w-3.5" /> {(assessment.category || assessment.sections?.[0]?.category)?.name}
-            </span>
+          {formatSummary ? (
+            <>
+              <span className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-blue-50 text-blue-700 rounded-full border border-blue-100">
+                <Layers className="h-3.5 w-3.5" /> {assessment.category?.name || formatSummary.label}
+              </span>
+              <span
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-indigo-50 text-indigo-700 rounded-full border border-indigo-100"
+                title={distinctSectionFormats(assessment)
+                  .map((f) => `${f.label}: ${f.sectionTitles.join(', ')}`)
+                  .join(' · ')}
+              >
+                <GitBranch className="h-3.5 w-3.5" /> {assessment.type?.name || formatSummary.label}
+              </span>
+            </>
           ) : (
-            <span className="text-sm text-gray-400">No category assigned — configure in sections</span>
-          )}
-          {(assessment.type || assessment.sections?.[0]?.type) ? (
-            <span className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-indigo-50 text-indigo-700 rounded-full border border-indigo-100">
-              <GitBranch className="h-3.5 w-3.5" /> {(assessment.type || assessment.sections?.[0]?.type)?.name}
-            </span>
-          ) : (
-            <span className="text-sm text-gray-400">No subtype assigned — configure in sections</span>
+            <span className="text-sm text-gray-400">No category or type assigned — configure per section</span>
           )}
         </div>
       </section>
@@ -165,7 +222,8 @@ export default function AssessmentConfigurationPage() {
             <div>
               <h2 className="text-sm font-bold text-gray-800">Compiler Configuration</h2>
               <p className="text-xs text-gray-500 mt-1 leading-relaxed">
-                This assessment uses the <span className="font-semibold">{(assessment.type || assessment.sections?.[0]?.type)?.name}</span>{' '}
+                This assessment uses the{' '}
+                <span className="font-semibold">{assessment.type?.name || distinctSectionFormats(assessment).map((f) => f.label).join(' + ') || 'non-coding'}</span>{' '}
                 format and does not require compiler selection. Students answer
                 directly in the assessment interface.
               </p>
@@ -183,6 +241,14 @@ export default function AssessmentConfigurationPage() {
           <p className="text-xs text-gray-400 mb-4">
             Choose which compilers students may use for this assessment — either all
             types or a specific subset.
+            {isMixed && (
+              <span className="block mt-1 text-amber-600">
+                This paper mixes formats, so these apply to its{' '}
+                {sections.filter((sec) => !isNonCoding(sec.type)).length} coding section
+                {sections.filter((sec) => !isNonCoding(sec.type)).length === 1 ? '' : 's'};
+                the other sections are answered directly.
+              </span>
+            )}
           </p>
 
           {typePermittedCompilers && (

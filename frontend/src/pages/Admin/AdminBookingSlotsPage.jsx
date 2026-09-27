@@ -342,16 +342,16 @@ export default function AdminBookingSlotsPage() {
   const enabledAllocations = allAllocations.filter((a) => a.enabled !== false);
 
   const { data: stats } = useQuery({
-    queryKey: ['admin-booking-stats-v2'],
+    queryKey: ['admin-booking-stats'],
     queryFn: getBookingSlotStats,
   });
 
   // ─── Mutations ──────────────────────────────────────────────
   const invalidateSlots = () => {
     queryClient.invalidateQueries({ queryKey: ['admin-booking-slots'] });
-    queryClient.invalidateQueries({ queryKey: ['admin-booking-stats-v2'] });
+    queryClient.invalidateQueries({ queryKey: ['admin-booking-stats'] });
     // Also invalidate student-facing bookable slots
-    queryClient.invalidateQueries({ queryKey: ['bookable-slots-v2'] });
+    queryClient.invalidateQueries({ queryKey: ['bookable-slots'] });
   };
 
   // The admin form keeps Slot Date and Start Time as SEPARATE fields (spec §7) —

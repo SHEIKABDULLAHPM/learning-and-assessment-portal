@@ -245,8 +245,8 @@ export default function AdminVenuesPage() {
   // mapping and an already-open student tab would keep showing "No booking slots available".
   const invalidateBookingSlotData = () => {
     queryClient.invalidateQueries({ queryKey: ['admin-booking-slots'] });
-    queryClient.invalidateQueries({ queryKey: ['bookable-slots-v2'] });
-    queryClient.invalidateQueries({ queryKey: ['admin-booking-stats-v2'] });
+    queryClient.invalidateQueries({ queryKey: ['bookable-slots'] });
+    queryClient.invalidateQueries({ queryKey: ['admin-booking-stats'] });
   };
 
   // Eligibility mutations — write the returned record straight to the open popup's
@@ -309,8 +309,8 @@ export default function AdminVenuesPage() {
       });
       queryClient.invalidateQueries({ queryKey: ['admin-schedules', variables.allocationId] });
       queryClient.invalidateQueries({ queryKey: ['admin-booking-slots'] });
-      queryClient.invalidateQueries({ queryKey: ['bookable-slots-v2'] });
-      queryClient.invalidateQueries({ queryKey: ['admin-booking-stats-v2'] });
+      queryClient.invalidateQueries({ queryKey: ['bookable-slots'] });
+      queryClient.invalidateQueries({ queryKey: ['admin-booking-stats'] });
       invalidateAllVenueData();
     },
     onError: (err) => toast.error(err.response?.data?.message || 'Failed to create schedule'),
@@ -323,7 +323,7 @@ export default function AdminVenuesPage() {
       setEditingSchedule(null);
       queryClient.invalidateQueries({ queryKey: ['admin-schedules', variables.allocationId] });
       queryClient.invalidateQueries({ queryKey: ['admin-booking-slots'] });
-      queryClient.invalidateQueries({ queryKey: ['bookable-slots-v2'] });
+      queryClient.invalidateQueries({ queryKey: ['bookable-slots'] });
       invalidateAllVenueData();
     },
     onError: (err) => toast.error(err.response?.data?.message || 'Failed to update schedule'),
@@ -335,8 +335,8 @@ export default function AdminVenuesPage() {
       toast.success(`Regenerated ${result.slotCount || result.count || 0} slots`);
       queryClient.invalidateQueries({ queryKey: ['admin-schedules', variables.allocationId] });
       queryClient.invalidateQueries({ queryKey: ['admin-booking-slots'] });
-      queryClient.invalidateQueries({ queryKey: ['bookable-slots-v2'] });
-      queryClient.invalidateQueries({ queryKey: ['admin-booking-stats-v2'] });
+      queryClient.invalidateQueries({ queryKey: ['bookable-slots'] });
+      queryClient.invalidateQueries({ queryKey: ['admin-booking-stats'] });
       invalidateAllVenueData();
     },
     onError: (err) => toast.error(err.response?.data?.message || 'Failed to regenerate slots'),
@@ -348,7 +348,7 @@ export default function AdminVenuesPage() {
       toast.success('Schedule deleted');
       queryClient.invalidateQueries({ queryKey: ['admin-schedules', variables.allocationId] });
       queryClient.invalidateQueries({ queryKey: ['admin-booking-slots'] });
-      queryClient.invalidateQueries({ queryKey: ['bookable-slots-v2'] });
+      queryClient.invalidateQueries({ queryKey: ['bookable-slots'] });
       invalidateAllVenueData();
     },
     onError: (err) => toast.error(err.response?.data?.message || 'Failed to delete schedule'),

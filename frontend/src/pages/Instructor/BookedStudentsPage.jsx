@@ -22,6 +22,18 @@ const STATUS_BADGE = {
   EXPIRED: { variant: 'gray', label: 'Expired' },
   CANCELLED: { variant: 'red', label: 'Cancelled' },
   REJECTED: { variant: 'red', label: 'Rejected' },
+  // Rows whose source is ATTEMPT (a student whose booking has rolled to a terminal
+  // state or been swept, but whose exam is still under way) carry an ATTEMPT status,
+  // not a booking status. These are mapped explicitly so an attempt mid-exam is not
+  // silently relabelled "Booked" by the fallback below.
+  CREATED: { variant: 'blue', label: 'Attempt Created' },
+  ELIGIBLE: { variant: 'blue', label: 'Eligible' },
+  STARTED: { variant: 'amber', label: 'Exam Started' },
+  SUBMITTED: { variant: 'indigo', label: 'Submitted' },
+  EVALUATING: { variant: 'indigo', label: 'Evaluating' },
+  ABANDONED: { variant: 'gray', label: 'Abandoned' },
+  TERMINATED: { variant: 'red', label: 'Terminated' },
+  INVALIDATED: { variant: 'red', label: 'Invalidated' },
 };
 
 function fmtDate(d) {

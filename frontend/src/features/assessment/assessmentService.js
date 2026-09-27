@@ -858,6 +858,17 @@ export const evaluateLinuxProgress = async (assessmentId) => {
   return response.data;
 };
 
+/**
+ * The student's CURRENT section-wise marks, counts and pass status.
+ *
+ * Recomputed server-side from persisted answers on every call, using the same scoring the
+ * final result persists, so the exam shell never has to estimate marks in the browser.
+ */
+export const getSectionProgress = async (assessmentId) => {
+  const response = await api.get(`/assessments/${assessmentId}/section-progress`);
+  return response.data;
+};
+
 // ─── Booking Slots (Student — slot-based system) ──────────
 
 export const getBookableSlots = async (assessmentId) => {
@@ -896,6 +907,42 @@ export const getAssessmentSection = async (assessmentId, sectionId) => {
   return response.data;
 };
 
+// ── Per-section clock (V070) ──────────────────────────────────────
+// The server owns the clock. The client never names the attempt — the backend
+// resolves the caller's current attempt from their authenticated identity — and
+// never sends a duration. Every response is the server's view of the budget,
+// so a tampered client cannot buy extra time.
+
+/** Mark the student as inside a section; starts or continues its clock. */
+export const enterAssessmentSection = async (assessmentId, sectionId) => {
+  const response = await api.post(`/assessments/${assessmentId}/sections/${sectionId}/time/enter`);
+  return response.data;
+};
+
+/** Charge elapsed time without changing whether the student is inside the section. */
+export const heartbeatAssessmentSection = async (assessmentId, sectionId) => {
+  const response = await api.post(`/assessments/${assessmentId}/sections/${sectionId}/time/heartbeat`);
+  return response.data;
+};
+
+/** Stop the clock. Time already spent is not refunded. */
+export const leaveAssessmentSection = async (assessmentId, sectionId) => {
+  const response = await api.post(`/assessments/${assessmentId}/sections/${sectionId}/time/leave`);
+  return response.data;
+};
+
+/** Read-only clock status for one section. Never charges time. */
+export const getAssessmentSectionTime = async (assessmentId, sectionId) => {
+  const response = await api.get(`/assessments/${assessmentId}/sections/${sectionId}/time`);
+  return response.data;
+};
+
+/** Every section's clock for the current attempt, ordered by display order. */
+export const getAssessmentSectionTimes = async (assessmentId) => {
+  const response = await api.get(`/assessments/${assessmentId}/sections/time`);
+  return response.data;
+};
+
 /** Create a new section within an assessment. */
 export const createAssessmentSection = async (assessmentId, data) => {
   const response = await api.post(`/assessments/${assessmentId}/sections`, data);
@@ -917,13 +964,5 @@ export const deleteAssessmentSection = async (assessmentId, sectionId) => {
 /** Reorder sections to compact display_order values. */
 export const reorderAssessmentSections = async (assessmentId) => {
   const response = await api.post(`/assessments/${assessmentId}/sections/reorder`);
-  return response.data;
-};
-
-/** Calculate section availability for the caller's attempt. */
-export const getSectionAvailability = async (assessmentId, sectionId, attemptId) => {
-  const params = {};
-  if (attemptId) params.attemptId = attemptId;
-  const response = await api.get(`/assessments/${assessmentId}/sections/${sectionId}/availability`, { params });
   return response.data;
 };

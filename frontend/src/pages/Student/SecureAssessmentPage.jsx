@@ -28,6 +28,8 @@ import {
   Clock,
   Layers,
   SquareTerminal,
+  BarChart3,
+  ChevronDown,
 } from "lucide-react";
 import Editor from "@monaco-editor/react";
 import { useAuth } from "../../hooks/useAuth";
@@ -45,7 +47,12 @@ import {
   saveScriptAnswer,
   stopLinuxEnvironment,
   getLinuxProgress,
+  getSectionProgress,
   evaluateLinuxProgress,
+  getAssessmentSectionTimes,
+  enterAssessmentSection,
+  heartbeatAssessmentSection,
+  leaveAssessmentSection,
 } from "../../features/assessment/assessmentService";
 import { getProfile } from "../../features/user/userService";
 import { POPULAR_LANGUAGES } from "../../features/coding/codeService";
@@ -68,6 +75,7 @@ import AssessmentOutputPanel from "../../components/assessment/AssessmentOutputP
 import QuestionNavigator from "../../components/assessment/QuestionNavigator";
 import McqAnswerPanel from "../../components/assessment/McqAnswerPanel";
 import ScriptAnswerPanel from "../../components/assessment/ScriptAnswerPanel";
+import SectionBreakdown from "../../components/assessment/SectionBreakdown";
 import LinuxTerminalPanel from "../../components/assessment/LinuxTerminalPanel";
 import {
   LinuxProgressSummary,
@@ -133,7 +141,113 @@ function resolveAssessmentKind(assessment) {
   return "coding";
 }
 
-export default function SecureAssessmentPage() {
+// Mirrors QuestionFormatResolver.fromQuestion — the format of the question's OWN
+// section, not of the assessment as a whole. An assessment may hold a Coding, an MCQ
+// and a Linux section at once, so one assessment-level category/type cannot decide
+// which panel the current question needs. The backend resolves the same way, so a
+// Linux section always shows the terminal and a Coding section always shows the
+// editor, even inside an assessment of a different type.
+function questionFormatForQuestion(question, assessment) {
+  const sections = Array.isArray(assessment?.sections) ? assessment.sections : [];
+  // sectionId is the authoritative key. The student payload currently carries only
+  // sectionName, but the same response already exposes every section (id included),
+  // so preferring the id is forward-compatible and is used the moment it is sent.
+  const id = question?.sectionId;
+  if (id != null) {
+    const byId = sections.find((s) => String(s.sectionId) === String(id));
+    if (byId?.questionFormat) return byId.questionFormat;
+  }
+  // Legacy/fallback: match the section title. The backend fills sectionName from the
+  // question's own section FK, so for a filed question this always matches its real
+  // section even if the section was renamed after the question was created.
+  const name = question?.sectionName;
+  if (name) {
+    const trimmed = name.trim().toLowerCase();
+    const section =
+      sections.find((s) => s.title === name) ||
+      sections.find((s) => (s.title || "").trim().toLowerCase() === trimmed);
+    if (section?.questionFormat) return section.questionFormat;
+  }
+  return resolveAssessmentKind(assessment);
+}
+
+// Mirrors QuestionFormatResolver.isLinuxCapable — the container and the task-progress
+// strip are per-assessment resources, so they apply when the assessment itself is
+// Linux OR when any one of its sections is. Previously a Linux section inside a
+// Coding-typed assessment hid the terminal entirely.
+function usesLinuxEnvironment(assessment) {
+  if (resolveAssessmentKind(assessment) === "linux") return true;
+  const sections = assessment?.sections;
+  return Array.isArray(sections)
+    ? sections.some((s) => s?.questionFormat === "linux")
+    : false;
+}
+
+// Renders a section clock as mm:ss, and h:mm:ss once a section has more than an hour left.
+// Returns '' for a section with no per-section limit so the tab stays clean.
+function formatClock(seconds) {
+  if (seconds == null) return '';
+  const s = Math.max(0, Math.floor(seconds));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const sec = s % 60;
+  const mm = String(m).padStart(2, '0');
+  const ss = String(sec).padStart(2, '0');
+  return h > 0 ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
+}
+
+/**
+ * Live section-wise marks, straight from the server.
+ *
+ * Renders the same `SectionBreakdown` cards the result page uses, so what a student sees
+ * mid-exam is structurally identical to what they are shown afterwards. Every number is
+ * computed by the backend from persisted answers — nothing is estimated in the browser.
+ */
+function LiveSectionMarks({ progress }) {
+  const [open, setOpen] = useState(false);
+  const sections = progress?.sections || [];
+  const overall = progress?.overall;
+  if (sections.length === 0) return null;
+
+  return (
+    <div className="mx-4 mb-3 rounded-2xl border border-gray-200 bg-white shadow-sm">
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        className="w-full flex items-center justify-between gap-3 px-4 py-2.5 text-left"
+      >
+        <span className="flex items-center gap-2 text-sm font-semibold text-gray-900">
+          <BarChart3 className="h-4 w-4 text-indigo-600" />
+          Section-wise marks
+          <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-indigo-700">
+            Live
+          </span>
+        </span>
+        <span className="flex items-center gap-3">
+          {overall && (
+            <span className="text-xs tabular-nums text-gray-600">
+              {round2(overall.obtainedMarks)} / {round2(overall.maxMarks)}
+              {overall.percentage != null ? ` \u00b7 ${Math.round(overall.percentage)}%` : ''}
+            </span>
+          )}
+          <ChevronDown className={cn("h-4 w-4 text-gray-400 transition-transform", open && "rotate-180")} />
+        </span>
+      </button>
+      {open && (
+        <div className="border-t border-gray-100 px-4 py-3">
+          <p className="mb-3 text-xs text-gray-500">
+            Running marks for this attempt. Your result is decided after you submit.
+          </p>
+          <SectionBreakdown sections={sections} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+
+function SecureAssessmentPage() {
   const { assessmentId } = useParams();
   const navigate = useNavigate();
   const location = useLocation();
@@ -750,7 +864,9 @@ export default function SecureAssessmentPage() {
   });
 
   // ─── Linux assessment live progress (per-question evaluation status) ─────
-  const isLinuxAssessment = resolveAssessmentKind(assessment) === "linux";
+  // True when a Linux container is in play for this assessment — the assessment
+  // itself is Linux, or any of its sections is (a mixed assessment).
+  const isLinuxAssessment = usesLinuxEnvironment(assessment);
 
   const {
     data: linuxProgress,
@@ -783,6 +899,20 @@ export default function SecureAssessmentPage() {
     });
     return map;
   }, [linuxProgress]);
+
+  // ─── Live section-wise marks (authoritative, server-computed) ────────
+  // Recomputed on the backend from persisted answers, so nothing here is an
+  // estimate. Polled while the exam runs and re-fetched on demand after each
+  // answer/evaluation so the marks move the moment an answer is graded.
+  const {
+    data: sectionProgress,
+    refetch: refetchSectionProgress,
+  } = useQuery({
+    queryKey: ["section-progress", assessmentId, user?.userId],
+    queryFn: () => getSectionProgress(Number(assessmentId)),
+    enabled: !!assessmentId && !!user?.userId && examStarted,
+    refetchInterval: examStarted ? 30000 : false,
+  });
 
   const currentQuestion = questions[activeQuestionIdx];
   const currentQuestionId = currentQuestion?.questionId;
@@ -966,13 +1096,31 @@ export default function SecureAssessmentPage() {
       toast.error(e.response?.data?.message || "Failed to save answer"),
   });
 
+  // Refresh the authoritative marks whenever an answer is graded. One list of every
+  // mutation that can change a score, so no future mutation can silently change an
+  // answer without also moving the numbers shown for it.
+  const scoringMutations = [
+    evaluateProgressMutation,
+    runMutation,
+    submitMutation,
+    mcqAnswerMutation,
+    scriptAnswerMutation,
+  ];
+  const scoringSuccessKey = scoringMutations
+    .map((m) => (m.isSuccess ? "1" : "0"))
+    .join("");
+  useEffect(() => {
+    if (examStarted) refetchSectionProgress();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scoringSuccessKey, examStarted]);
+
   const finishMutation = useMutation({
     mutationFn: () => finishAssessment(assessmentId, user.userId, [...bookmarkSet]),
     onSuccess: async () => {
       await endProctoringSession();
       // Exam is over — now the Linux container can be torn down (finishAssessment
       // already graded against it server-side; the backend sweep handles stragglers).
-      if (assessmentKind === "linux" && assessmentId) {
+      if (usesLinuxEnvironment(assessment) && assessmentId) {
         stopLinuxEnvironment(Number(assessmentId)).catch(() => {});
       }
       try {
@@ -1214,8 +1362,168 @@ export default function SecureAssessmentPage() {
 
   const [activeSection, setActiveSection] = useState(null);
 
+  // ─── Per-section clock (V070) ────────────────────────────────────────
+  // The server owns the time. We keep a local mirror of its answer purely to
+  // tick the countdown smoothly between heartbeats; every value here is
+  // OVERWRITTEN by the server on each beat, and nothing the client computes is
+  // ever sent back. A section the server reports as expired is disabled, so a
+  // tampered client cannot reopen it.
+  const { data: sectionClocks, refetch: refetchSectionClocks } = useQuery({
+    queryKey: ['section-clocks', assessmentId],
+    queryFn: () => getAssessmentSectionTimes(assessmentId),
+    enabled: !!assessmentId,
+    // The clock is authoritative server state; do not let a cached copy outlive it.
+    staleTime: 0,
+    refetchOnWindowFocus: true,
+  });
+
+  const [clockBySection, setClockBySection] = useState({});
+  useEffect(() => {
+    if (Array.isArray(sectionClocks)) {
+      setClockBySection(Object.fromEntries(sectionClocks.map((c) => [c.sectionId, c])));
+    }
+  }, [sectionClocks]);
+
+  // Client-side countdown mirror, decremented once a second between heartbeats.
+  // seedKey changes force a re-seed from the server's value, so the mirror can
+  // never drift away from the authoritative total.
+  const [localRemaining, setLocalRemaining] = useState({});
+  useEffect(() => {
+    setLocalRemaining(
+      Object.fromEntries(
+        Object.entries(clockBySection).map(([id, c]) => [id, c.remainingSeconds ?? null]),
+      ),
+    );
+  }, [clockBySection]);
+
+  useEffect(() => {
+    const t = setInterval(() => {
+      setLocalRemaining((prev) => {
+        const next = {};
+        let changed = false;
+        for (const [id, v] of Object.entries(prev)) {
+          if (v === null || v === undefined) { next[id] = v; continue; }
+          const dec = Math.max(0, v - 1);
+          next[id] = dec;
+          if (dec !== v) changed = true;
+        }
+        return changed ? next : prev;
+      });
+    }, 1000);
+    return () => clearInterval(t);
+  }, []);
+
+  const activeSectionId = useMemo(() => {
+    const name = activeSection || currentQuestion?.sectionName
+      || currentQuestion?.effectiveSectionName || assessment?.type?.name || "Section 1";
+    return assessment?.sections?.find((s) => s.title === name)?.sectionId ?? null;
+  }, [activeSection, currentQuestion, assessment]);
+
+  const setSectionClock = useCallback((sectionId, state) => {
+    if (sectionId == null || !state) return;
+    setClockBySection((prev) => ({ ...prev, [sectionId]: state }));
+  }, []);
+
+  const enterMut = useMutation({
+    mutationFn: ({ sectionId }) => enterAssessmentSection(assessmentId, sectionId),
+    onSuccess: (state) => setSectionClock(activeSectionId, state),
+    // A refused enter (locked section, no active attempt) is otherwise invisible: the tab
+    // would just never start ticking. Say why, rather than failing silently.
+    onError: (e) =>
+      toast.error(
+        e.response?.data?.message
+          || "This section's timer could not be started. Reload the page to retry.",
+      ),
+  });
+  // Leaving and beating are best-effort sync: the server charges the real elapsed time
+  // either way, so a dropped call must not interrupt the student with an error.
+  const leaveMut = useMutation({
+    mutationFn: ({ sectionId }) => leaveAssessmentSection(assessmentId, sectionId),
+    onSuccess: (state, { sectionId }) => setSectionClock(sectionId, state),
+  });
+  const beatMut = useMutation({
+    mutationFn: ({ sectionId }) => heartbeatAssessmentSection(assessmentId, sectionId),
+    onSuccess: (state) => setSectionClock(activeSectionId, state),
+  });
+
+  // Start the clock when the student settles into a section. `mutate` is the stable
+  // function from the library; the `useMutation` result object is a new literal each
+  // render, so it must not be listed as a dependency here.
+  const enterSection = enterMut.mutate;
+  useEffect(() => {
+    if (activeSectionId == null) return;
+    if (clockBySection[activeSectionId]?.running) return;
+    if (clockBySection[activeSectionId]?.timeLimitExpired) return;
+    enterSection({ sectionId: activeSectionId });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeSectionId]);
+
+  // Beat while the student stays put. 30s is short enough that a closed tab
+  // cannot hide much time, and the server charges the real interval either way.
+  //
+  // Depend on the `mutate` FUNCTION, not the `useMutation` result object: the library
+  // returns a fresh object literal on every render, so listing it here restarted this
+  // interval on each render and the beat never actually fired.
+  const beatSection = beatMut.mutate;
+  useEffect(() => {
+    if (activeSectionId == null) return;
+    const t = setInterval(() => {
+      if (document.hidden) return;
+      beatSection({ sectionId: activeSectionId });
+    }, 30000);
+    return () => clearInterval(t);
+  }, [activeSectionId, beatSection]);
+
+  // Confirm the moment a section's budget runs out. The local mirror reaching zero is only
+  // a prediction — the authoritative `timeLimitExpired` flag comes back with the clocks —
+  // so re-read them as soon as another section hits zero, instead of leaving the student to
+  // discover it as a 409 on their next answer.
+  const zeroedSections = useMemo(
+    () => Object.values(localRemaining).filter((v) => v === 0).length,
+    [localRemaining],
+  );
+  const refetchedAtZeroRef = useRef(0);
+  useEffect(() => {
+    if (zeroedSections > refetchedAtZeroRef.current) {
+      refetchSectionClocks();
+    }
+    refetchedAtZeroRef.current = zeroedSections;
+  }, [zeroedSections, refetchSectionClocks]);
+
+  const sectionTimeFor = useCallback(
+    (sectionId) => (sectionId == null ? null : clockBySection[sectionId] ?? null),
+    [clockBySection],
+  );
+
+  // The server decides what is locked. Using its answer removes the old local
+  // guess (which only ever checked for empty sections) and keeps the tab strip
+  // consistent with the availability endpoint the writes are actually gated by.
+  const isSectionLocked = useCallback(
+    (section, index) => {
+      if (!section) return false;
+      if (section.enabled === false) return true;
+      if (clockBySection[section.sectionId]?.timeLimitExpired) return true;
+      if (section.navigationMode !== 'SEQUENTIAL') return false;
+      const ordered = [...sections]
+        .map((name) => assessment?.sections?.find((s) => s.title === name))
+        .filter(Boolean)
+        .sort((a, b) => (a.displayOrder || 0) - (b.displayOrder || 0));
+      return ordered.slice(0, index).some((prev) => {
+        if (prev.enabled === false) return false;
+        return !clockBySection[prev.sectionId]?.completed;
+      });
+    },
+    [clockBySection, sections, assessment],
+  );
+
+  const leaveSection = leaveMut.mutate;
   const handleSectionChange = useCallback(
     (name) => {
+      // Stop the clock on the section being left; the server keeps the time already spent.
+      const nextId = assessment?.sections?.find((s) => s.title === name)?.sectionId ?? null;
+      if (activeSectionId != null && activeSectionId !== nextId) {
+        leaveSection({ sectionId: activeSectionId });
+      }
       setActiveSection(name);
       const idx = questions.findIndex(
         (q) => (q?.sectionName || assessment?.type?.name || "Section 1") === name,
@@ -1223,8 +1531,29 @@ export default function SecureAssessmentPage() {
       if (idx >= 0) navigateQuestion(idx);
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [questions, assessment?.type?.name],
+    [questions, assessment, activeSectionId, leaveSection],
   );
+
+  // Keep the running section in step with the question actually on screen. A tab click
+  // sets both, but the question navigator and the prev/next buttons move only the
+  // question — so without this the student could answer section B while the clock kept
+  // billing (and eventually exhaust) section A, and A was never left. Converges in one
+  // pass: setting the section makes the ids agree and the next run is a no-op.
+  const questionSectionName = useMemo(
+    () => currentQuestion?.sectionName || currentQuestion?.effectiveSectionName
+      || assessment?.type?.name || "Section 1",
+    [currentQuestion, assessment],
+  );
+  const questionSectionId = useMemo(
+    () => assessment?.sections?.find((s) => s.title === questionSectionName)?.sectionId ?? null,
+    [assessment, questionSectionName],
+  );
+  useEffect(() => {
+    if (questionSectionId == null || questionSectionId === activeSectionId) return;
+    if (activeSectionId != null) leaveSection({ sectionId: activeSectionId });
+    setActiveSection(questionSectionName);
+    enterSection({ sectionId: questionSectionId });
+  }, [questionSectionId, activeSectionId, questionSectionName, leaveSection, enterSection]);
 
   // Only the compilers the instructor/admin permitted are shown to the student.
   const permittedLanguages = useMemo(() => {
@@ -1267,17 +1596,17 @@ export default function SecureAssessmentPage() {
   const currentQuestionOptions = currentQuestionId
     ? parseQuestionOptions(currentQuestion)
     : [];
-  // Question panel selection is driven by the question/assessment type:
-  //  - MCQ question (has options or questionType)  -> McqAnswerPanel
-  //  - FILL_BLANK (questionType)                   -> McqAnswerPanel
-  //  - Linux/script assessment (no options)        -> ScriptAnswerPanel
-  //  - Coding assessment                           -> editor + output
-  const assessmentKind = resolveAssessmentKind(assessment);
+  // The current question's own section decides script-vs-coding; the assessment-level
+  // kind is only the fallback for a legacy question with no section. Deciding this from
+  // the assessment alone meant a Linux section inside a Coding-typed assessment rendered
+  // the code editor, and a Coding section inside an MCQ-typed assessment was gated off the
+  // editor entirely — the student could not answer the question at all.
+  const currentSectionFormat = questionFormatForQuestion(currentQuestion, assessment);
 
   const questionKind = currentQuestionId
     ? (currentQuestionOptions.length > 0 || currentQuestion?.questionType === 'FILL_BLANK' || currentQuestion?.questionType === 'SINGLE_ANSWER' || currentQuestion?.questionType === 'MULTIPLE_ANSWER')
       ? "mcq"
-      : assessmentKind === "linux"
+      : currentSectionFormat === "linux"
         ? "script"
         : "coding"
     : "coding";
@@ -1641,14 +1970,16 @@ export default function SecureAssessmentPage() {
             const active =
               name ===
               (activeSection || currentQuestion?.sectionName || currentQuestion?.effectiveSectionName || assessment?.type?.name || "Section 1");
-            // Sequential restriction: section is locked if prior sections are not completed
-            const isSequential = assessment?.sections?.some((s) => s.navigationMode === 'SEQUENTIAL');
-            const isLocked = isSequential && sIdx > 0 && !sections.slice(0, sIdx).every((prevName) => {
-              const prevSectionQuestions = questions.filter(
-                (q) => (q?.sectionName || q?.effectiveSectionName || assessment?.type?.name || 'Section 1') === prevName
-              );
-              return prevSectionQuestions.length === 0; // empty sections are considered complete
-            });
+            // Lock state comes from the server's per-section clock, which is the same
+            // state the answer endpoints gate on. The previous local check only asked
+            // whether a section had any questions at all, so a student could click into
+            // a section whose questions were unanswered.
+            const isLocked = isSectionLocked(sectionMeta, sIdx);
+            const clock = sectionTimeFor(sectionMeta?.sectionId);
+            const remaining = sectionMeta?.sectionId != null
+              ? localRemaining[sectionMeta.sectionId]
+              : null;
+            const isTimeOut = Boolean(clock?.timeLimitExpired);
             return (
               <button
                 key={name}
@@ -1664,7 +1995,24 @@ export default function SecureAssessmentPage() {
                       : "bg-white text-gray-600 border-gray-200 hover:border-indigo-300 hover:text-indigo-600",
                 )}
               >
-                {isLocked ? <span>🔒</span> : null}
+                {isLocked ? <span aria-hidden="true">🔒</span> : null}
+                {isTimeOut ? (
+                  <span className={cn(
+                    "px-1 rounded text-[10px] font-bold",
+                    active ? "bg-white/25 text-white" : "bg-rose-100 text-rose-700",
+                  )}>
+                    time up
+                  </span>
+                ) : remaining != null ? (
+                  <span className={cn(
+                    "px-1 rounded text-[10px] tabular-nums font-semibold",
+                    remaining <= 60
+                      ? (active ? "bg-rose-300 text-rose-950" : "bg-rose-100 text-rose-700")
+                      : (active ? "bg-white/25 text-white" : "bg-gray-100 text-gray-600"),
+                  )}>
+                    {formatClock(remaining)}
+                  </span>
+                ) : null}
                 {name}
                 <span
                   className={cn(
@@ -1685,6 +2033,10 @@ export default function SecureAssessmentPage() {
           progress={linuxProgress}
           evaluating={evaluateProgressMutation.isPending}
         />
+      )}
+
+      {examStarted && sectionProgress?.sections?.length > 0 && (
+        <LiveSectionMarks progress={sectionProgress} />
       )}
 
       {(aiProctoringEnabled || webcamMonitoringEnabled) && webcamReady && (
@@ -1795,7 +2147,7 @@ export default function SecureAssessmentPage() {
             </div>
           </div>
 
-          {isLinuxAssessment && currentQuestion && (
+          {isCurrentScript && currentQuestion && (
             <LinuxQuestionStatusBar
               index={activeQuestionIdx}
               marks={currentLinuxMarks}
@@ -2178,3 +2530,5 @@ export default function SecureAssessmentPage() {
     </DesktopOnlyGate>
   );
 }
+
+export default SecureAssessmentPage;

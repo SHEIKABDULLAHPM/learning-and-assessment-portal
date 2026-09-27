@@ -120,6 +120,15 @@ export default function AppRoutes() {
             <Route path="profile" element={<ProfilePage />} />
             {/* Legacy route redirect */}
             <Route path="courses-assessments" element={<Navigate to="/admin/courses" replace />} />
+
+            {/* Admin equivalents of the instructor's section-wise results and student
+                report. Declared under the admin layout so an admin opens them in the
+                admin chrome instead of being bounced into /instructor/... (which the
+                outer INSTRUCTOR-only gate would reject, redirecting to the instructor's
+                own dashboard). Same pages, same backend authorization — only the shell
+                and the URL differ, so each role links to a path it actually owns. */}
+            <Route path="assessments/:assessmentId/results" element={<AssessmentResultsPage />} />
+            <Route path="assessments/:assessmentId/report/:userId" element={<AssessmentReportPage />} />
           </Route>
         </Route>
 
@@ -177,8 +186,6 @@ export default function AppRoutes() {
             <Route path="assessments/:assessmentId/security" element={<ExamSecuritySettingsPage />} />
             <Route path="assessments/:assessmentId/questions" element={<ManageAssessmentQuestionsPage />} />
             <Route path="assessments/:assessmentId/students" element={<BookedStudentsPage />} />
-            <Route path="assessments/:assessmentId/results" element={<AssessmentResultsPage />} />
-            <Route path="assessments/:assessmentId/report/:userId" element={<AssessmentReportPage />} />
             <Route path="assessments/reviews" element={<ReviewSubmissionsPage />} />
             <Route path="monitoring" element={<LiveMonitoringHub />} />
             <Route path="monitoring/streams" element={<InstructorMonitorDashboard />} />
@@ -188,6 +195,23 @@ export default function AppRoutes() {
             <Route path="monitoring/students" element={<StudentsReportPage />} />
             <Route path="monitoring/:assessmentId" element={<InstructorMonitorDashboard />} />
             <Route path="profile" element={<ProfilePage />} />
+
+            {/* Section-wise results + per-student report. Declared INSIDE the
+                path="/instructor" element above, so they resolve to
+                /instructor/assessments/:id/results and /instructor/assessments/:id/report/:userId
+                — the exact URLs the Manage Assessments "Results" button and every report
+                link navigate to.
+
+                They previously sat OUTSIDE that element as a sibling. A sibling route
+                cannot extend a sibling's path, so these two resolved to
+                /assessments/:id/results instead, matched nothing, fell through to the
+                catch-all and were rewritten to /login — which is exactly the reported
+                symptom: clicking "Result" in Instructor Assessment Management dumped the
+                instructor on the login screen. Same for the admin, who is additionally
+                rejected by the outer INSTRUCTOR-only gate, so admin-scoped copies of these
+                routes are declared under /admin below. */}
+            <Route path="assessments/:assessmentId/results" element={<AssessmentResultsPage />} />
+            <Route path="assessments/:assessmentId/report/:userId" element={<AssessmentReportPage />} />
           </Route>
         </Route>
 

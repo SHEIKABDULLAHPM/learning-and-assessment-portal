@@ -46,7 +46,7 @@ export default function LevelAssessmentPage() {
   });
 
   const { data: bookableSlots = [] } = useQuery({
-    queryKey: ['bookable-slots-v2', assessmentData?.assessmentId],
+    queryKey: ['bookable-slots', assessmentData?.assessmentId],
     queryFn: () => getBookableSlots(assessmentData.assessmentId),
     enabled: !!assessmentData?.assessmentId,
     refetchInterval: 15000, // Poll every 15s so slots opening / filling update in real-time.
@@ -59,7 +59,7 @@ export default function LevelAssessmentPage() {
       queryClient.invalidateQueries({ queryKey: ['level-assessment', levelId] });
       queryClient.invalidateQueries({ queryKey: ['level-dashboard', levelId] });
       queryClient.invalidateQueries({ queryKey: ['course-levels', courseId] });
-      queryClient.invalidateQueries({ queryKey: ['bookable-slots-v2', assessmentData?.assessmentId] });
+      queryClient.invalidateQueries({ queryKey: ['bookable-slots', assessmentData?.assessmentId] });
       queryClient.invalidateQueries({ queryKey: ['admin-booking-slots'] });
       setShowBookingModal(false);
       setSelectedSlotId('');

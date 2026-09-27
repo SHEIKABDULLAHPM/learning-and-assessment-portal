@@ -1,17 +1,78 @@
-﻿import { useState, useEffect } from 'react';
+﻿import { useState, useEffect, useMemo, useRef } from 'react';
 import { useParams, Link, useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   Save, BookOpen,
-  Eye, ListOrdered
+  ListOrdered
 } from 'lucide-react';
 import {
   getAssessment, updateAssessmentSettings, ASSESSMENT_STATUS,
   getAssessmentResultSettings, updateAssessmentResultSettings,
+  updateAssessmentSection,
 } from '../../features/assessment/assessmentService';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
 import PageHeader from '../../components/common/PageHeader';
 import toast from 'react-hot-toast';
+
+// A blank section field means "inherit the assessment's value", which is how the
+// backend reads a null section setting. Declared at module scope so the derived
+// per-section memo does not depend on a function rebuilt on every render.
+const isBlank = (v) => v === '' || v === null || v === undefined;
+const numOf = (v) => (isBlank(v) ? null : Number(v));
+
+// Human label for a resolved question format. The backend resolves `questionFormat`
+// per section (coding | mcq | linux), falling back to the assessment format only for
+// legacy sections that configure neither. Anything unresolved is labelled neutrally
+// rather than assumed to be coding: a section whose format cannot be resolved must not
+// be shown as a code editor, because that is exactly the silent-mislabel bug the
+// per-section resolver was introduced to fix.
+const FORMAT_LABELS = { coding: 'Coding', mcq: 'MCQ', linux: 'Linux' };
+const formatLabel = (fmt) => FORMAT_LABELS[fmt] || 'Unspecified format';
+
+// ── Shared layout metrics ───────────────────────────────────────────────────
+// Every field, read-only tile and card on this page is built from these five
+// strings. Previously each block re-declared its own padding/typography, which
+// is why an editable input and a computed "Total Marks" tile sitting in the same
+// grid row were 8px apart vertically (p-3 vs py-2) and used different label
+// weights — the grid looked misaligned. One source of truth makes an input and
+// its computed counterpart exactly the same height.
+const LABEL_CLASS = 'block text-xs font-medium text-gray-600 mb-1';
+const INPUT_CLASS = 'w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-500 focus:border-transparent disabled:bg-gray-50 disabled:text-gray-500';
+const HINT_CLASS = 'text-[11px] leading-4 text-gray-500 mt-1';
+const CARD_CLASS = 'bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden';
+const CARD_HEADER_CLASS = 'px-5 py-4 border-b border-gray-100 flex items-center gap-2';
+const TILE_CLASS = 'rounded-xl border border-dashed border-gray-300 bg-gray-50 px-3 py-2';
+
+// An editable field: label, control, and a hint line that is ALWAYS rendered
+// (a non-breaking space when empty) so every row in a grid has the same height
+// whether or not the field has help text.
+function Field({ label, hint, children, htmlFor }) {
+  return (
+    <div className="min-w-0">
+      <label className={LABEL_CLASS} htmlFor={htmlFor}>{label}</label>
+      {children}
+      <p className={HINT_CLASS}>{hint || '\u00A0'}</p>
+    </div>
+  );
+}
+
+// A computed, read-only value. Mirrors Field's metrics exactly (same label
+// weight, same px-3 py-2 box, always a hint line) so it lines up with the
+// editable fields beside it. The dashed border signals "derived, not entered".
+function ComputedTile({ label, value, hint, tone = 'default' }) {
+  const valueClass = tone === 'accent'
+    ? 'text-base font-bold text-indigo-700'
+    : 'text-base font-bold text-gray-900';
+  return (
+    <div className="min-w-0">
+      <p className={LABEL_CLASS}>{label}</p>
+      <div className={`flex items-center ${TILE_CLASS}`}>
+        <span className={valueClass}>{value}</span>
+      </div>
+      <p className={HINT_CLASS}>{hint || '\u00A0'}</p>
+    </div>
+  );
+}
 
 export default function AssessmentSettingsPage() {
   const { assessmentId } = useParams();
@@ -46,51 +107,181 @@ export default function AssessmentSettingsPage() {
     enabled: !!assessmentId,
   });
 
+  // An assessment can hold several sections of DIFFERENT formats (coding + MCQ +
+  // linux), so a single assessment-level "kind" is only meaningful when every
+  // section agrees. CreateAssessmentPage deliberately no longer sets an
+  // assessment-level category/type (the format belongs to each section), so the
+  // sections themselves are the source of truth here.
+  const sections = useMemo(
+    () => (Array.isArray(assessment?.sections) ? assessment.sections : []),
+    [assessment],
+  );
+  const sectionFormats = useMemo(
+    () => [...new Set(sections.map((s) => s?.questionFormat).filter(Boolean))],
+    [sections],
+  );
+  // A genuinely mixed paper: no single format can describe it, and the
+  // assessment-level marks fields must not be used to overwrite its sections.
+  const isMixedFormat = sectionFormats.length > 1;
+
   const assessmentKind = (() => {
     const cat = (assessment?.category?.name || '').toLowerCase();
     const typ = (assessment?.type?.name || '').toLowerCase();
-    if (cat.includes('mcq') || cat.includes('objective') || cat.includes('multiple choice')
-        || typ.includes('mcq') || typ.includes('objective') || typ.includes('multiple choice')) return 'mcq';
-    if (cat.includes('linux') || typ.includes('linux')
-        || typ.includes('command line') || typ.includes('system administration')) return 'linux';
-    return 'coding';
-  })();
-
-  const bankSize = assessment?.questions?.length || 0;
-
-  // Questions actually answered per attempt: a configured count capped at the
-  // question bank, otherwise every question in the bank. Mirrors the backend's
-  // scoringPlan so the live preview can never disagree with the saved value.
-  const questionsPerAttempt = (() => {
-    const q = Number(resultSettings.questionCount);
-    if (Number.isFinite(q) && q > 0) return bankSize > 0 ? Math.min(q, bankSize) : q;
-    return bankSize;
-  })();
-
-  const totalMarks = (() => {
-    const raw = Number(resultSettings.totalMarks);
-    if (assessmentKind === 'coding') {
-      return raw > 0 ? raw : (loadedResultSettings?.totalMarks ?? 0);
+    const kindOf = (blob) => {
+      if (blob.includes('mcq') || blob.includes('objective') || blob.includes('multiple choice')) return 'mcq';
+      if (blob.includes('linux') || blob.includes('command line') || blob.includes('system administration')) return 'linux';
+      return 'coding';
+    };
+    const declared = `${cat} ${typ}`.trim();
+    // Only trust the assessment-level category when it actually names a format;
+    // an assessment with no category must fall through to its sections instead of
+    // silently defaulting to 'coding'.
+    if (declared && (declared.includes('mcq') || declared.includes('objective')
+      || declared.includes('multiple choice') || declared.includes('linux')
+      || declared.includes('command line') || declared.includes('system administration'))) {
+      return kindOf(declared);
     }
-    const each = Number(resultSettings.marksPerQuestion);
-    if (Number.isFinite(each) && each > 0) return questionsPerAttempt * each;
-    return loadedResultSettings?.totalMarks ?? 0;
+    if (sectionFormats.length === 1) return sectionFormats[0];
+    return null;
   })();
 
-  // Passing criteria is a percentage; the absolute passing marks are always
-  // derived from the total, never configured or stored independently. Rounded UP so
-  // the shown threshold is one the student can actually reach (47/79 = 59.5% would
-  // still fail a 60% criterion, so 60% of 79 is 48 marks, not 47).
-  const passPercentage = Math.max(0, Math.min(Number(resultSettings.passPercentage) || 0, 100));
-  const passingMarks = totalMarks > 0
-    ? Math.ceil((totalMarks * passPercentage) / 100)
-    : 0;
+  // ── Per-section scoring ────────────────────────────────────────────────
+  // A sectioned assessment has one question bank PER SECTION, so its counts,
+  // marks and limits must never be read from the whole assessment or from
+  // another section. This mirrors the backend scorer exactly:
+  //   drawn        = min(questionsPerAttempt, bank)   (else the whole bank)
+  //   total marks  = maxMarks when configured, else the drawn questions' own marks
+  //   pass %       = the section's passMarks when configured, else the assessment's
+  //   negative     = the section's negativeMarking when configured, else the assessment's
+  // Groups the same way the page already resolves a question to a format — by
+  // section id, falling back to the section title — so a question is only ever
+  // counted against the section that actually owns it.
+  const questionsBySection = useMemo(() => {
+    const list = Array.isArray(assessment?.questions) ? assessment.questions : [];
+    const byTitle = new Map(sections.map((s) => [s.title, s.sectionId]));
+    const banks = {};
+    for (const s of sections) banks[s.sectionId] = [];
+    let unassigned = 0;
+    for (const q of list) {
+      const sectionId = q?.section?.sectionId ?? q?.sectionId
+        ?? (q?.sectionName ? byTitle.get(q.sectionName) ?? null : null);
+      if (sectionId != null && banks[sectionId]) banks[sectionId].push(q);
+      else unassigned += 1;
+    }
+    return { banks, unassigned };
+  }, [assessment, sections]);
 
-  // Coding derives marks per question from the instructor's total ÷ questions per
-  // attempt (the same split the backend applies when the total is saved).
-  const codingMarksPerQuestion = assessmentKind === 'coding' && totalMarks > 0 && questionsPerAttempt > 0
-    ? Math.max(1, Math.round(totalMarks / questionsPerAttempt))
-    : null;
+  // Draft state per section so editing one card can never touch another's values.
+  // '' / null means "inherit the assessment value" and is sent back as null.
+  const [sectionDrafts, setSectionDrafts] = useState({});
+  const seededSectionsRef = useRef(new Set());
+
+  useEffect(() => {
+    if (!sections.length) return;
+    const timer = window.setTimeout(() => {
+      setSectionDrafts((prev) => {
+        const next = { ...prev };
+        let changed = false;
+        for (const s of sections) {
+          // Seed each section once. Re-seeding on every refetch would discard
+          // whatever the instructor is currently typing in another card.
+          if (seededSectionsRef.current.has(s.sectionId)) continue;
+          next[s.sectionId] = {
+            negativeMarking: s.negativeMarking ?? '',
+            marksPerQuestion: s.marksPerQuestion ?? '',
+            questionsPerAttempt: s.questionsPerAttempt ?? '',
+            passMarks: s.passMarks ?? '',
+            timeLimitMinutes: s.timeLimitMinutes ?? '',
+            questionRandomizationEnabled: s.questionRandomizationEnabled ?? '',
+            availableFrom: s.availableFrom ?? '',
+            availableTo: s.availableTo ?? '',
+          };
+          seededSectionsRef.current.add(s.sectionId);
+          changed = true;
+        }
+        return changed ? next : prev;
+      });
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [sections]);
+
+  const setSectionDraft = (sectionId, patch) => {
+    setSectionDrafts((prev) => ({ ...prev, [sectionId]: { ...prev[sectionId], ...patch } }));
+  };
+
+  // Derived per-section scoring. `blank` means "inherit the assessment value",
+  // matching the backend where a null section field falls back to the
+  // assessment's own setting.
+  const sectionScoring = useMemo(() => sections.map((s) => {
+    const draft = sectionDrafts[s.sectionId] ?? {};
+    const bank = questionsBySection.banks[s.sectionId] ?? [];
+    const bankSize = bank.length;
+
+    // Questions per Attempt: section config takes precedence, else assessment default, else all questions in section
+    const qpaConfig = numOf(draft.questionsPerAttempt);
+    const assessmentQPA = numOf(resultSettings.questionCount);
+    const effectiveQPA = qpaConfig != null && qpaConfig > 0
+      ? qpaConfig
+      : (assessmentQPA != null && assessmentQPA > 0
+        ? Math.min(assessmentQPA, bankSize)
+        : bankSize);
+
+    // Marks per Question: section config takes precedence, else derived from bank
+    const bankMarks = bank.map((q) => Number(q?.marks) || 0);
+    const bankSum = bankMarks.reduce((a, b) => a + b, 0);
+    const uniform = bankSize > 0 && bankMarks.every((m) => m === bankMarks[0]);
+    const bankMarksPerQuestion = bankSize > 0 ? (uniform ? bankMarks[0] : Math.round(bankSum / bankSize)) : null;
+    const sectionMarksPerQuestion = numOf(draft.marksPerQuestion);
+    const effectiveMarksPerQuestion = sectionMarksPerQuestion != null ? sectionMarksPerQuestion : bankMarksPerQuestion;
+
+    // Total Marks = Questions per Attempt × Marks per Question (AUTO-CALCULATED, no manual override)
+    const totalMarks = effectiveMarksPerQuestion != null && effectiveMarksPerQuestion > 0
+      ? effectiveMarksPerQuestion * effectiveQPA
+      : 0;
+
+    // Negative marking: section config takes precedence, else assessment default
+    const ownNeg = numOf(draft.negativeMarking);
+    const negPct = ownNeg != null
+      ? Math.max(0, Math.min(ownNeg, 100))
+      : (Number(resultSettings.negativeMarking) || 0);
+    const negativeMarkPerQuestion = effectiveMarksPerQuestion != null
+      ? Math.round((effectiveMarksPerQuestion * negPct) / 100 * 100) / 100
+      : 0;
+
+    // Passing %: section config takes precedence, else assessment default
+    const ownPass = numOf(draft.passMarks);
+    const passPct = ownPass != null
+      ? Math.max(0, Math.min(ownPass, 100))
+      : (Number(resultSettings.passPercentage) || 0);
+    const passingMarks = totalMarks > 0 ? Math.ceil((totalMarks * passPct) / 100) : 0;
+
+    return {
+      section: s,
+      draft,
+      questionCount: bankSize,
+      questionsPerAttempt: effectiveQPA,
+      marksPerQuestion: effectiveMarksPerQuestion,
+      totalMarks,
+      negativeMarkingPct: negPct,
+      negativeMarkPerQuestion,
+      passingMarks,
+      passPct,
+      passInherited: ownPass == null,
+      negInherited: ownNeg == null,
+    };
+  }), [sections, sectionDrafts, questionsBySection, resultSettings.passPercentage, resultSettings.negativeMarking, resultSettings.questionCount]);
+
+  // Overall = sum of sections
+  const overallScoring = useMemo(() => sectionScoring.reduce((acc, cur) => ({
+    questionsInPool: acc.questionsInPool + cur.questionCount,
+    questionsPerAttempt: acc.questionsPerAttempt + cur.questionsPerAttempt,
+    maxMarks: acc.maxMarks + (cur.totalMarks || 0),
+  }), { questionsInPool: 0, questionsPerAttempt: 0, maxMarks: 0 }), [sectionScoring]);
+
+  // Passing criteria is a PERCENTAGE; the absolute passing marks are always derived
+  // per section from that section's own total, never configured or stored
+  // independently. Clamped here purely so the defaults card reports a sane value.
+  const passPercentage = Math.max(0, Math.min(Number(resultSettings.passPercentage) || 0, 100));
 
   useEffect(() => {
     if (loadedResultSettings) {
@@ -149,6 +340,53 @@ export default function AssessmentSettingsPage() {
     },
   });
 
+  const saveSectionSettingsMutation = useMutation({
+    mutationFn: ({ sectionId, payload }) => updateAssessmentSection(assessmentId, sectionId, payload),
+    onSuccess: (saved, { sectionId }) => {
+      // Adopt the server's echo so the card shows exactly what was persisted.
+       setSectionDrafts((prev) => ({
+         ...prev,
+         [sectionId]: {
+           ...prev[sectionId],
+           negativeMarking: saved.negativeMarking ?? '',
+           marksPerQuestion: saved.marksPerQuestion ?? '',
+           questionsPerAttempt: saved.questionsPerAttempt ?? '',
+           passMarks: saved.passMarks ?? '',
+         },
+       }));
+      queryClient.invalidateQueries({ queryKey: ['assessment', assessmentId] });
+      queryClient.invalidateQueries({ queryKey: ['assessment-sections', assessmentId] });
+      toast.success(`Saved scoring for “${saved.title}”`);
+    },
+    onError: (err) => {
+      toast.error(err.response?.data?.message || 'Failed to save section scoring');
+    },
+  });
+
+  // The section settings endpoint applies the whole per-section settings payload
+  // (null = inherit), so a scoring-only save must round-trip the settings it is
+  // not changing. Otherwise saving one section's marks would silently clear its
+  // time limit, randomisation flag and availability window.
+  const buildSectionScoringPayload = (entry) => {
+    const toNumOrNull = (v) => {
+      if (isBlank(v) || v === '') return null;
+      const n = Number(v);
+      return Number.isFinite(n) ? n : null;
+    };
+     return {
+       negativeMarking: toNumOrNull(entry.draft.negativeMarking),
+       marksPerQuestion: toNumOrNull(entry.draft.marksPerQuestion),
+       questionsPerAttempt: toNumOrNull(entry.draft.questionsPerAttempt),
+       passMarks: toNumOrNull(entry.draft.passMarks),
+       timeLimitMinutes: toNumOrNull(entry.draft.timeLimitMinutes),
+       questionRandomizationEnabled: isBlank(entry.draft.questionRandomizationEnabled)
+         ? null
+         : Boolean(entry.draft.questionRandomizationEnabled),
+       availableFrom: isBlank(entry.draft.availableFrom) ? null : entry.draft.availableFrom,
+       availableTo: isBlank(entry.draft.availableTo) ? null : entry.draft.availableTo,
+     };
+  };
+
   const handleResultSettingsSubmit = (e) => {
     e.preventDefault();
     // Never submit before the real settings have loaded — the form fields start
@@ -171,11 +409,18 @@ export default function AssessmentSettingsPage() {
     const payload = {
       passMarks: Math.round(passPercentage),
       negativeMarking: Number(resultSettings.negativeMarking) || 0,
-      totalMarks: assessmentKind === 'coding' ? toNum(resultSettings.totalMarks) : null,
-      marksPerQuestion: assessmentKind === 'mcq' || assessmentKind === 'linux'
-        ? toNum(resultSettings.marksPerQuestion)
-        : null,
-      partialCredit: assessmentKind === 'linux' ? partial : null,
+      // Total Marks is DERIVED (Questions per Attempt × Marks per Question) and is
+      // owned by each section's own card, so no manual total is ever sent here.
+      // Sending one would make the backend spread it over EVERY section's
+      // questions and rewrite their marks, which is exactly the destructive
+      // cross-section overwrite the section-wise model exists to prevent.
+      totalMarks: null,
+      // Likewise the assessment-level per-question marks are no longer edited
+      // here; the stored value is echoed back untouched (a null means "clear"
+      // to the backend, which would silently discard real configuration).
+      marksPerQuestion: loadedResultSettings?.marksPerQuestion ?? null,
+      // Partial Credit IS edited on this page (Linux only), so it is sent.
+      partialCredit: assessmentKind === 'linux' ? partial : (loadedResultSettings?.partialCredit ?? null),
       questionCount: toNum(resultSettings.questionCount),
       attemptLimit: toNum(resultSettings.attemptLimit),
       resultVisibility: resultSettings.resultVisibility,
@@ -223,36 +468,36 @@ export default function AssessmentSettingsPage() {
         </div>
       </PageHeader>
 
-<form onSubmit={handleSubmit} className="space-y-6">
+      <form onSubmit={handleSubmit} className="space-y-6">
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
 
           {/* ── Left column: Assessment Details + Scoring ── */}
           <div className="lg:col-span-2 space-y-6">
-            <section className="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden">
-              <header className="px-5 py-3.5 border-b border-gray-100 flex items-center gap-2">
+            <section className={CARD_CLASS}>
+              <header className={CARD_HEADER_CLASS}>
                 <BookOpen className="h-4 w-4 text-indigo-500" />
                 <h2 className="text-sm font-semibold text-gray-900">Assessment Details</h2>
               </header>
               <div className="p-5 space-y-4">
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">Title *</label>
+                <Field label="Title *" htmlFor="assessment-title" hint="Shown to students and on booking confirmations.">
                   <input
+                    id="assessment-title"
                     type="text"
                     value={form.title}
                     onChange={(e) => setForm({ ...form, title: e.target.value })}
-                    className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
+                    className={INPUT_CLASS}
                     required
                   />
-                </div>
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">Description</label>
+                </Field>
+                <Field label="Description" htmlFor="assessment-description" hint="Optional context shown before the exam starts.">
                   <textarea
+                    id="assessment-description"
                     value={form.description}
                     onChange={(e) => setForm({ ...form, description: e.target.value })}
-                    className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-500 focus:border-transparent h-20 resize-none"
+                    className={`${INPUT_CLASS} h-20 resize-none`}
                   />
-                </div>
-                <p className="text-xs text-gray-500">
+                </Field>
+                <p className="rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 text-xs leading-4 text-gray-500">
                   Schedule, duration, booking capacity and time windows are managed by the
                   Administrator via Booking Management. Instructors do not configure
                   booking slots.
@@ -260,298 +505,512 @@ export default function AssessmentSettingsPage() {
               </div>
             </section>
 
-            <section className="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden">
-              <header className="px-5 py-3.5 border-b border-gray-100 flex items-center justify-between">
+            <section className={CARD_CLASS}>
+              <header className="px-5 py-4 border-b border-gray-100 flex items-center justify-between gap-3">
                 <div>
                   <h2 className="text-sm font-semibold text-gray-900">Scoring</h2>
                   <p className="text-xs text-gray-500 mt-0.5">Marking, pass criteria and negative marking</p>
                 </div>
                 <span className={`px-2.5 py-1 text-xs font-semibold rounded-full ${
+                  isMixedFormat ? 'bg-amber-100 text-amber-800' :
                   assessmentKind === 'mcq' ? 'bg-purple-100 text-purple-700' :
                   assessmentKind === 'linux' ? 'bg-emerald-100 text-emerald-700' :
-                  'bg-blue-100 text-blue-700'
+                  assessmentKind === 'coding' ? 'bg-blue-100 text-blue-700' :
+                  'bg-gray-100 text-gray-700'
                 }`}>
-                  {assessmentKind === 'mcq' ? 'MCQ' : assessmentKind === 'linux' ? 'Linux' : 'Coding'}
+                  {isMixedFormat
+                    ? `Mixed · ${sectionFormats.length} formats`
+                    : formatLabel(assessmentKind)}
                 </span>
               </header>
-              <div className="p-5">
-                            {/* ── Coding: Marks ── */}
-            {assessmentKind === 'coding' && (
+              <div className="p-5 space-y-4">
+            {/* ── Multi-section paper: EVERY section is configured on its own.
+                 The assessment-level values below are only the fallback a
+                 section inherits while it has not set its own — they never
+                 override a section, and no section ever reads another's
+                 question count, marks or limits. ── */}
+            {sections.length > 1 && (
               <div className="space-y-4">
-                <h3 className="text-sm font-semibold text-gray-700 uppercase tracking-wide">Marks</h3>
-                <div className="grid grid-cols-2 gap-4">
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-1">Total Marks</label>
-                    <input
-                      type="number" min="1"
-                      value={resultSettings.totalMarks}
-                      onChange={(e) => setResultSettings({
-                        ...resultSettings,
-                        totalMarks: e.target.value,
-                      })}
-                      className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
-                    />
-                    <p className="text-xs text-gray-500 mt-1">Marks available for a full attempt</p>
-                  </div>
-                  <div className="bg-gray-50 rounded-lg p-3">
-                    <p className="text-xs text-gray-500 mb-1">Marks per Question (auto)</p>
-                    <p className="text-lg font-bold text-gray-900">
-                      {codingMarksPerQuestion != null ? codingMarksPerQuestion : '—'}
-                    </p>
-                    <p className="text-[11px] text-gray-400 mt-0.5">
-                      Total Marks ÷ Questions per Attempt
-                    </p>
-                  </div>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-sm font-semibold text-gray-700 uppercase tracking-wide">Section Scoring</h3>
+                  <span className="text-xs font-medium text-gray-500 tabular-nums">
+                    {sections.length} sections
+                  </span>
                 </div>
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">Passing Percentage *</label>
+
+                {sectionScoring.map((entry) => {
+                  const { section: s, draft } = entry;
+                  const fmt = s.questionFormat;
+                  const fmtLabel = formatLabel(fmt);
+                  const saving = saveSectionSettingsMutation.isPending
+                    && saveSectionSettingsMutation.variables?.sectionId === s.sectionId;
+                  const ids = {
+                    mpq: `sec-${s.sectionId}-marks`,
+                    qpa: `sec-${s.sectionId}-qpa`,
+                    neg: `sec-${s.sectionId}-neg`,
+                    pass: `sec-${s.sectionId}-pass`,
+                  };
+                  return (
+                    <div key={s.sectionId} className="rounded-xl border border-gray-200 bg-white p-4 space-y-4">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <p className="text-sm font-semibold text-gray-900 truncate">{s.title}</p>
+                          <span className="shrink-0 text-[11px] font-medium px-2 py-0.5 rounded-full bg-gray-100 text-gray-600">
+                            {fmtLabel}
+                          </span>
+                        </div>
+                        <span className="shrink-0 text-xs text-gray-500 tabular-nums">
+                          {entry.questionCount} in pool
+                        </span>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-3">
+                        <Field
+                          label="Marks per Question"
+                          htmlFor={ids.mpq}
+                          hint={entry.questionCount === 0
+                            ? 'No questions in this section'
+                            : `Overrides the marks of this ${fmtLabel} section's questions`}
+                        >
+                          <input
+                            id={ids.mpq}
+                            type="number"
+                            min="1"
+                            placeholder={entry.marksPerQuestion != null ? String(entry.marksPerQuestion) : 'Question marks'}
+                            value={draft.marksPerQuestion ?? ''}
+                            onChange={(e) => setSectionDraft(s.sectionId, { marksPerQuestion: e.target.value })}
+                            className={INPUT_CLASS}
+                          />
+                        </Field>
+                        <Field
+                          label="Questions per Attempt"
+                          htmlFor={ids.qpa}
+                          hint={entry.questionsPerAttempt > 0
+                            ? `${entry.questionsPerAttempt} drawn from this section's pool`
+                            : 'All questions in this section'}
+                        >
+                          <input
+                            id={ids.qpa}
+                            type="number"
+                            min="1"
+                            placeholder="All questions"
+                            value={draft.questionsPerAttempt ?? ''}
+                            onChange={(e) => setSectionDraft(s.sectionId, { questionsPerAttempt: e.target.value })}
+                            className={INPUT_CLASS}
+                          />
+                        </Field>
+                        <ComputedTile
+                          label="Total Marks"
+                          tone="accent"
+                          value={entry.totalMarks > 0 ? entry.totalMarks : '—'}
+                          hint={entry.totalMarks > 0
+                            ? `${entry.questionsPerAttempt} × ${entry.marksPerQuestion ?? 0} = ${entry.totalMarks} marks`
+                            : 'Set marks per question and questions per attempt'}
+                        />
+                        <Field
+                          label="Negative Marking (%)"
+                          htmlFor={ids.neg}
+                          hint={entry.negativeMarkingPct > 0
+                            ? `${entry.negativeMarkingPct}% = ${entry.negativeMarkPerQuestion} marks off per wrong answer`
+                            : 'No negative marking'}
+                        >
+                          <input
+                            id={ids.neg}
+                            type="number"
+                            min="0"
+                            max="100"
+                            step="0.25"
+                            placeholder={`Inherit (${entry.negativeMarkingPct})`}
+                            value={draft.negativeMarking ?? ''}
+                            onChange={(e) => setSectionDraft(s.sectionId, { negativeMarking: e.target.value })}
+                            className={INPUT_CLASS}
+                          />
+                        </Field>
+                        <Field
+                          label="Passing Percentage"
+                          htmlFor={ids.pass}
+                          hint={entry.passInherited
+                            ? `Inherits the assessment default (${entry.passPct}%)`
+                            : 'Overrides the assessment default'}
+                        >
+                          <input
+                            id={ids.pass}
+                            type="number"
+                            min="0"
+                            max="100"
+                            placeholder={`Inherit (${entry.passPct})`}
+                            value={draft.passMarks ?? ''}
+                            onChange={(e) => setSectionDraft(s.sectionId, { passMarks: e.target.value })}
+                            className={INPUT_CLASS}
+                          />
+                        </Field>
+                        <ComputedTile
+                          label="Passing Marks"
+                          value={entry.totalMarks > 0 ? entry.passingMarks : '—'}
+                          hint={entry.totalMarks > 0
+                            ? `${entry.passingMarks} of ${entry.totalMarks} marks in this section`
+                            : 'Set total marks to derive the threshold'}
+                        />
+                      </div>
+
+                      <div className="flex flex-col-reverse gap-2 border-t border-gray-100 pt-3 sm:flex-row sm:items-center sm:justify-end">
+                        <button
+                          type="button"
+                          onClick={() => saveSectionSettingsMutation.mutate({
+                            sectionId: s.sectionId,
+                            payload: buildSectionScoringPayload(entry),
+                          })}
+                          disabled={saving}
+                          className="inline-flex items-center justify-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-medium text-white bg-indigo-600 hover:bg-indigo-700 focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2 disabled:opacity-60"
+                        >
+                          <Save className="h-3.5 w-3.5" />
+                          {saving ? 'Saving…' : `Save ${fmtLabel} scoring`}
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            {/* Overall is the sum of the sections above, exactly how the
+                scorer builds the assessment total. Rendered for every section
+                count so the summary a student is graded against is always
+                visible, even for a single-section paper. */}
+            <div className="rounded-xl border border-indigo-200 bg-indigo-50/60 p-4">
+              <p className="text-sm font-semibold text-indigo-900">Overall Assessment</p>
+              <p className="text-[11px] leading-4 text-indigo-700/70 mt-0.5">
+                Summed from the section configuration — never entered directly.
+              </p>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mt-3">
+                <ComputedTile
+                  label="Total Questions in Pool"
+                  value={overallScoring.questionsInPool}
+                  hint="All questions across every section"
+                />
+                <ComputedTile
+                  label="Total Questions per Attempt"
+                  value={overallScoring.questionsPerAttempt}
+                  hint="What one student is actually served"
+                />
+                <ComputedTile
+                  label="Total Maximum Marks"
+                  tone="accent"
+                  value={overallScoring.maxMarks}
+                  hint="Sum of each section's Total Marks"
+                />
+              </div>
+              {questionsBySection.unassigned > 0 && (
+                <p className="text-[11px] leading-4 text-amber-700 mt-3">
+                  {questionsBySection.unassigned} question{questionsBySection.unassigned === 1 ? '' : 's'} in this
+                  assessment {questionsBySection.unassigned === 1 ? 'is' : 'are'} not assigned to a section, so
+                  {questionsBySection.unassigned === 1 ? ' it is' : ' they are'} excluded from these totals.
+                </p>
+              )}
+            </div>
+
+            {/* The assessment-level values are only the fallback a section
+                inherits while its own value is blank, and they are saved from
+                inside the card they belong to rather than from an orphan
+                button elsewhere on the page. */}
+            <div className="rounded-xl border border-gray-200 bg-gray-50/70 p-4">
+              <p className="text-xs font-semibold text-gray-700 uppercase tracking-wide">
+                Assessment defaults
+              </p>
+              <p className="text-[11px] leading-4 text-gray-500 mt-0.5">
+                Applied to a section only while that section's own value is blank.
+              </p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-3 mt-3">
+                <Field
+                  label="Default Passing Percentage"
+                  htmlFor="default-pass-pct"
+                  hint={`Sections without their own use ${passPercentage}%`}
+                >
                   <input
-                    type="number" min="0" max="100"
+                    id="default-pass-pct"
+                    type="number"
+                    min="0"
+                    max="100"
                     value={resultSettings.passPercentage}
                     onChange={(e) => setResultSettings({
                       ...resultSettings,
                       passPercentage: Math.max(0, Math.min(Number(e.target.value) || 0, 100)),
                     })}
-                    className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
+                    className={INPUT_CLASS}
                   />
-                  <p className="text-xs text-gray-500 mt-1">
-                    {totalMarks > 0
-                      ? `Student needs ${passingMarks} out of ${totalMarks} marks to pass (${passPercentage}%)`
-                      : 'Add questions and a total to set the passing criteria'}
-                  </p>
-                </div>
-              </div>
-            )}
-
-            {/* ── MCQ: Scoring ── */}
-            {assessmentKind === 'mcq' && (
-              <div className="space-y-4">
-                <h3 className="text-sm font-semibold text-gray-700 uppercase tracking-wide">MCQ Scoring</h3>
-                <div className="grid grid-cols-2 gap-4">
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-1">Marks per Question</label>
+                </Field>
+                <Field
+                  label="Default Negative Marking (%)"
+                  htmlFor="default-neg"
+                  hint={`Sections without their own use ${resultSettings.negativeMarking || 0}%`}
+                >
+                  <input
+                    id="default-neg"
+                    type="number"
+                    min="0"
+                    max="100"
+                    step="0.25"
+                    value={resultSettings.negativeMarking}
+                    onChange={(e) => setResultSettings({
+                      ...resultSettings,
+                      negativeMarking: Math.max(0, Math.min(Number(e.target.value), 100)),
+                    })}
+                    className={INPUT_CLASS}
+                  />
+                </Field>
+                {assessmentKind === 'linux' && (
+                  <Field
+                    label="Partial Credit (marks)"
+                    htmlFor="default-partial"
+                    hint="Marks for a PARTIAL Linux result (0 = none)"
+                  >
                     <input
-                      type="number" min="1"
-                      value={resultSettings.marksPerQuestion}
-                      onChange={(e) => setResultSettings({
-                        ...resultSettings,
-                        marksPerQuestion: e.target.value,
-                      })}
-                      className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
-                    />
-                    <p className="text-xs text-gray-500 mt-1">Points awarded for each correct answer</p>
-                  </div>
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-1">Negative Marking</label>
-                    <input
-                      type="number" min="0" max="100" step="0.25"
-                      value={resultSettings.negativeMarking}
-                      onChange={(e) => setResultSettings({
-                        ...resultSettings,
-                        negativeMarking: Math.max(0, Math.min(Number(e.target.value), 100)),
-                      })}
-                      className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
-                    />
-                    <p className="text-xs text-gray-500 mt-1">
-                      % of a question's marks deducted for each wrong answer (0 = no negative marking)
-                    </p>
-                  </div>
-                </div>
-                <div className="grid grid-cols-2 gap-4">
-                  <div className="bg-gray-50 rounded-lg p-3">
-                    <p className="text-xs text-gray-500 mb-1">Total Marks</p>
-                    <p className="text-lg font-bold text-gray-900">
-                      {totalMarks > 0 ? totalMarks : '—'}
-                    </p>
-                    <p className="text-[11px] text-gray-400 mt-0.5">
-                      {questionsPerAttempt > 0
-                        ? `${questionsPerAttempt} questions per attempt × marks per question`
-                        : 'Questions per attempt × marks per question'}
-                    </p>
-                  </div>
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-1">Passing Percentage *</label>
-                    <input
-                      type="number" min="0" max="100"
-                      value={resultSettings.passPercentage}
-                      onChange={(e) => setResultSettings({
-                        ...resultSettings,
-                        passPercentage: Math.max(0, Math.min(Number(e.target.value) || 0, 100)),
-                      })}
-                      className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
-                    />
-                    <p className="text-xs text-gray-500 mt-1">
-                      {totalMarks > 0
-                        ? `Student needs ${passingMarks} out of ${totalMarks} marks to pass (${passPercentage}%)`
-                        : 'Add questions to set the total marks'}
-                    </p>
-                  </div>
-                </div>
-              </div>
-            )}
-
-
-            {/* ── Linux: Scoring ── */}
-            {assessmentKind === 'linux' && (
-              <div className="space-y-4">
-                <h3 className="text-sm font-semibold text-gray-700 uppercase tracking-wide">Linux Scoring</h3>
-                <div className="grid grid-cols-2 gap-4">
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-1">Marks per Question</label>
-                    <input
-                      type="number" min="1"
-                      value={resultSettings.marksPerQuestion}
-                      onChange={(e) => setResultSettings({
-                        ...resultSettings,
-                        marksPerQuestion: e.target.value,
-                      })}
-                      className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
-                    />
-                    <p className="text-xs text-gray-500 mt-1">Points for a fully PASSED task</p>
-                  </div>
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-1">Partial Credit</label>
-                    <input
-                      type="number" min="0"
+                      id="default-partial"
+                      type="number"
+                      min="0"
                       value={resultSettings.partialCredit}
-                      onChange={(e) => setResultSettings({
-                        ...resultSettings,
-                        partialCredit: e.target.value,
-                      })}
-                      className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
+                      onChange={(e) => setResultSettings({ ...resultSettings, partialCredit: e.target.value })}
+                      className={INPUT_CLASS}
                     />
-                    <p className="text-xs text-gray-500 mt-1">Marks awarded for a PARTIAL result (0 = no partial credit)</p>
-                  </div>
-                </div>
-                <div className="grid grid-cols-2 gap-4">
-                  <div className="bg-gray-50 rounded-lg p-3">
-                    <p className="text-xs text-gray-500 mb-1">Total Marks</p>
-                    <p className="text-lg font-bold text-gray-900">
-                      {totalMarks > 0 ? totalMarks : '—'}
-                    </p>
-                    <p className="text-[11px] text-gray-400 mt-0.5">
-                      {questionsPerAttempt > 0
-                        ? `${questionsPerAttempt} questions per attempt × marks per question`
-                        : 'Questions per attempt × marks per question'}
-                    </p>
-                  </div>
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-1">Passing Percentage *</label>
-                    <input
-                      type="number" min="0" max="100"
-                      value={resultSettings.passPercentage}
-                      onChange={(e) => setResultSettings({
-                        ...resultSettings,
-                        passPercentage: Math.max(0, Math.min(Number(e.target.value) || 0, 100)),
-                      })}
-                      className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
-                    />
-                    <p className="text-xs text-gray-500 mt-1">
-                      {totalMarks > 0
-                        ? `Student needs ${passingMarks} out of ${totalMarks} marks to pass (${passPercentage}%)`
-                        : 'Add questions to set the total marks'}
-                    </p>
-                  </div>
-                </div>
+                  </Field>
+                )}
               </div>
+              <div className="flex flex-col-reverse gap-2 border-t border-gray-200/70 pt-3 mt-1 sm:flex-row sm:items-center sm:justify-end">
+                <button
+                  type="button"
+                  onClick={handleResultSettingsSubmit}
+                  disabled={saveResultSettingsMutation.isPending || resultSettingsLoading}
+                  className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-gray-300 bg-white px-3.5 py-2 text-xs font-medium text-gray-700 hover:bg-gray-50 focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2 disabled:opacity-60"
+                >
+                  {saveResultSettingsMutation.isPending
+                    ? 'Saving…'
+                    : resultSettingsLoading
+                      ? 'Loading…'
+                      : 'Save defaults'}
+                </button>
+              </div>
+            </div>
+
+            {/* ── Single-section paper: one section, configured exactly like the
+                 cards above (same fields, same grid, same read-only tiles). Linux's
+                 Partial Credit is an ASSESSMENT-level setting, so it lives in the
+                 Assessment defaults card below rather than here. ── */}
+            {sections.length === 1 && (
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-sm font-semibold text-gray-700 uppercase tracking-wide">Section Scoring</h3>
+                  <span className="text-xs text-gray-500 tabular-nums">
+                    {sectionScoring[0]?.questionCount ?? 0} in pool
+                  </span>
+                </div>
+                {sectionScoring.map((entry) => {
+                  const { section: s, draft } = entry;
+                  const fmtLabel = formatLabel(s.questionFormat);
+                  const saving = saveSectionSettingsMutation.isPending
+                    && saveSectionSettingsMutation.variables?.sectionId === s.sectionId;
+                  const ids = {
+                    mpq: `sec-${s.sectionId}-marks`,
+                    qpa: `sec-${s.sectionId}-qpa`,
+                    neg: `sec-${s.sectionId}-neg`,
+                    pass: `sec-${s.sectionId}-pass`,
+                  };
+                  return (
+                    <div key={s.sectionId} className="rounded-xl border border-gray-200 bg-white p-4 space-y-4">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <p className="text-sm font-semibold text-gray-900 truncate">{s.title}</p>
+                          <span className="shrink-0 text-[11px] font-medium px-2 py-0.5 rounded-full bg-gray-100 text-gray-600">
+                            {fmtLabel}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-3">
+                        <Field
+                          label="Marks per Question"
+                          htmlFor={ids.mpq}
+                          hint={entry.questionCount === 0
+                            ? 'No questions in this section'
+                            : `Overrides the marks of this ${fmtLabel} section's questions`}
+                        >
+                          <input
+                            id={ids.mpq}
+                            type="number"
+                            min="1"
+                            placeholder={entry.marksPerQuestion != null ? String(entry.marksPerQuestion) : 'Question marks'}
+                            value={draft.marksPerQuestion ?? ''}
+                            onChange={(e) => setSectionDraft(s.sectionId, { marksPerQuestion: e.target.value })}
+                            className={INPUT_CLASS}
+                          />
+                        </Field>
+                        <Field
+                          label="Questions per Attempt"
+                          htmlFor={ids.qpa}
+                          hint={entry.questionsPerAttempt > 0
+                            ? `${entry.questionsPerAttempt} drawn from this section's pool`
+                            : 'All questions in this section'}
+                        >
+                          <input
+                            id={ids.qpa}
+                            type="number"
+                            min="1"
+                            placeholder="All questions"
+                            value={draft.questionsPerAttempt ?? ''}
+                            onChange={(e) => setSectionDraft(s.sectionId, { questionsPerAttempt: e.target.value })}
+                            className={INPUT_CLASS}
+                          />
+                        </Field>
+                        <ComputedTile
+                          label="Total Marks"
+                          tone="accent"
+                          value={entry.totalMarks > 0 ? entry.totalMarks : '—'}
+                          hint={entry.totalMarks > 0
+                            ? `${entry.questionsPerAttempt} × ${entry.marksPerQuestion ?? 0} = ${entry.totalMarks} marks`
+                            : 'Set marks per question and questions per attempt'}
+                        />
+                        <Field
+                          label="Negative Marking (%)"
+                          htmlFor={ids.neg}
+                          hint={entry.negativeMarkingPct > 0
+                            ? `${entry.negativeMarkingPct}% = ${entry.negativeMarkPerQuestion} marks off per wrong answer`
+                            : 'No negative marking'}
+                        >
+                          <input
+                            id={ids.neg}
+                            type="number"
+                            min="0"
+                            max="100"
+                            step="0.25"
+                            placeholder={`Inherit (${entry.negativeMarkingPct})`}
+                            value={draft.negativeMarking ?? ''}
+                            onChange={(e) => setSectionDraft(s.sectionId, { negativeMarking: e.target.value })}
+                            className={INPUT_CLASS}
+                          />
+                        </Field>
+                        <Field
+                          label="Passing Percentage"
+                          htmlFor={ids.pass}
+                          hint={entry.passInherited
+                            ? `Inherits the assessment default (${entry.passPct}%)`
+                            : 'Overrides the assessment default'}
+                        >
+                          <input
+                            id={ids.pass}
+                            type="number"
+                            min="0"
+                            max="100"
+                            placeholder={`Inherit (${entry.passPct})`}
+                            value={draft.passMarks ?? ''}
+                            onChange={(e) => setSectionDraft(s.sectionId, { passMarks: e.target.value })}
+                            className={INPUT_CLASS}
+                          />
+                        </Field>
+                        <ComputedTile
+                          label="Passing Marks"
+                          value={entry.totalMarks > 0 ? entry.passingMarks : '—'}
+                          hint={entry.totalMarks > 0
+                            ? `${entry.passingMarks} of ${entry.totalMarks} marks in this section`
+                            : 'Set total marks to derive the threshold'}
+                        />
+                      </div>
+
+                      <div className="flex flex-col-reverse gap-2 border-t border-gray-100 pt-3 sm:flex-row sm:items-center sm:justify-end">
+                        <button
+                          type="button"
+                          onClick={() => saveSectionSettingsMutation.mutate({
+                            sectionId: s.sectionId,
+                            payload: buildSectionScoringPayload(entry),
+                          })}
+                          disabled={saving}
+                          className="inline-flex items-center justify-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-medium text-white bg-indigo-600 hover:bg-indigo-700 focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2 disabled:opacity-60"
+                        >
+                          <Save className="h-3.5 w-3.5" />
+                          {saving ? 'Saving…' : `Save ${fmtLabel} scoring`}
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            {/* A legacy paper with no section row at all cannot be scored: there is
+                nothing to attach a per-section rule to. Say so instead of falling
+                back to a second, divergent assessment-level scoring form. */}
+            {sections.length === 0 && (
+              <p className="text-sm text-gray-500">
+                This assessment has no sections yet. Add one from the section manager to configure its scoring.
+              </p>
             )}
 
             </div>
             </section>
           </div>
 
-          {/* ── Right column: Questions & Attempts + Visibility + Actions ── */}
+{/* ── Right column: Attempts & Result Settings ── */}
           <div className="space-y-6">
-            <section className="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden">
-              <header className="px-5 py-3.5 border-b border-gray-100 flex items-center gap-2">
+            <section className={CARD_CLASS}>
+              <header className={CARD_HEADER_CLASS}>
                 <ListOrdered className="h-4 w-4 text-indigo-500" />
-                <h2 className="text-sm font-semibold text-gray-900">Questions &amp; Attempts</h2>
+                <h2 className="text-sm font-semibold text-gray-900">Attempts &amp; Result</h2>
               </header>
               <div className="p-5 space-y-4">
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">Questions per Attempt</label>
+                <Field
+                  label="Attempt Limit"
+                  htmlFor="attempt-limit"
+                  hint="Applies to the whole assessment. Leave empty for unlimited."
+                >
                   <input
-                    type="number" min="1" placeholder="All questions"
-                    value={resultSettings.questionCount}
-                    onChange={(e) => setResultSettings({ ...resultSettings, questionCount: e.target.value })}
-                    className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
-                  />
-                  <p className="text-xs text-gray-500 mt-1">
-                    {assessmentKind === 'coding'
-                      ? 'Each student gets this many questions — Marks per Question is auto-derived.'
-                      : 'Randomly draws this many questions per student. Leave empty to present every question.'}
-                  </p>
-                </div>
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">Attempt Limit</label>
-                  <input
-                    type="number" min="1" placeholder="Unlimited"
+                    id="attempt-limit"
+                    type="number"
+                    min="1"
+                    placeholder="Unlimited"
                     value={resultSettings.attemptLimit}
                     onChange={(e) => setResultSettings({ ...resultSettings, attemptLimit: e.target.value })}
-                    className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
+                    className={INPUT_CLASS}
                   />
-                  <p className="text-xs text-gray-500 mt-1">Leave empty for unlimited attempts.</p>
-                </div>
-              </div>
-            </section>
-
-            <section className="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden">
-              <header className="px-5 py-3.5 border-b border-gray-100 flex items-center gap-2">
-                <Eye className="h-4 w-4 text-indigo-500" />
-                <h2 className="text-sm font-semibold text-gray-900">Result Settings</h2>
-              </header>
-              <div className="p-5 space-y-4">
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">Correction Mode</label>
+                </Field>
+                <Field
+                  label="Correction Mode"
+                  htmlFor="correction-mode"
+                  hint="Manual keeps the result Pending until you issue a verdict."
+                >
                   <select
+                    id="correction-mode"
                     value={resultSettings.resultVisibility}
                     onChange={(e) => setResultSettings({ ...resultSettings, resultVisibility: e.target.value })}
-                    className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-500 focus:border-transparent bg-white"
+                    className={`${INPUT_CLASS} bg-white`}
                   >
-                    <option value="IMMEDIATE">Automatic Correction — grade right after submission</option>
-                    <option value="MANUAL">Manual Correction — instructor issues a verdict</option>
+                    <option value="IMMEDIATE">Automatic — grade right after submission</option>
+                    <option value="MANUAL">Manual — instructor issues a verdict</option>
                   </select>
-                  <p className="text-xs text-gray-500 mt-1">
-                    Manual Correction: the result stays "Pending" until you mark it Cleared or Not Cleared
-                    from the student report. Re-booking is locked while pending.
-                  </p>
-                </div>
+                </Field>
               </div>
-            </section>
-
-            <section className="bg-white rounded-xl shadow-sm border border-gray-200 p-5">
-              <button
-                type="button"
-                onClick={handleResultSettingsSubmit}
-                disabled={saveResultSettingsMutation.isPending || resultSettingsLoading}
-                className="inline-flex w-full items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium text-white bg-slate-700 hover:bg-slate-800 rounded-lg transition-colors disabled:opacity-50"
-              >
-                <Save className="h-4 w-4" />
-                {saveResultSettingsMutation.isPending
-                  ? 'Saving...'
-                  : resultSettingsLoading
-                    ? 'Loading settings...'
-                    : 'Save Result Settings'}
-              </button>
             </section>
           </div>
         </div>
 
-        <div className="flex justify-end gap-3 border-t border-gray-100 pt-5">
-          <Link
-            to="/instructor/assessments"
-            className="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-lg hover:bg-gray-50"
-          >
-            Cancel
-          </Link>
-          <button
-            type="submit"
-            disabled={saveMutation.isPending}
-            className="inline-flex items-center gap-2 px-6 py-2 text-sm font-medium text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg transition-colors disabled:opacity-50"
-          >
-            <Save className="h-4 w-4" />
-            {saveMutation.isPending ? 'Saving...' : 'Save Settings'}
-          </button>
+        {/* Bottom action bar. Sticky so it stays reachable on a long page, with a
+            translucent backdrop so content scrolling under it stays legible. The
+            two buttons share one height/radius/font treatment and stack on narrow
+            viewports (primary on top) so neither is stranded at a tap target. */}
+        <div className="sticky bottom-0 z-20 -mx-4 mt-6 border-t border-gray-200 bg-white/95 px-4 py-3 backdrop-blur sm:-mx-6 sm:px-6">
+          <div className="flex flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-end sm:gap-3">
+            <Link
+              to="/instructor/assessments"
+              className="inline-flex items-center justify-center rounded-lg border border-gray-300 bg-white px-4 py-2.5 text-sm font-medium text-gray-700 transition-colors hover:bg-gray-50 focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2"
+            >
+              Cancel
+            </Link>
+            <button
+              type="submit"
+              disabled={saveMutation.isPending}
+              className="inline-flex items-center justify-center gap-2 rounded-lg bg-indigo-600 px-5 py-2.5 text-sm font-medium text-white transition-colors hover:bg-indigo-700 focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2 disabled:opacity-60"
+            >
+              <Save className="h-4 w-4" />
+              {saveMutation.isPending ? 'Saving…' : 'Save Settings'}
+            </button>
+          </div>
         </div>
       </form>
     </div>

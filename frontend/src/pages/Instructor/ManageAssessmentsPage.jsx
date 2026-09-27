@@ -9,6 +9,7 @@ import {
   deleteAssessment,
   ASSESSMENT_STATUS,
 } from '../../features/assessment/assessmentService';
+import { assessmentFormatSummary, distinctSectionFormats } from '../../features/assessment/sectionFormats';
 import { getAssessmentByLevel } from '../../features/instructor/instructorService';
 import api from '../../lib/axios';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
@@ -182,6 +183,14 @@ export default function ManageAssessmentsPage() {
     );
   }
 
+
+// A card used to label itself with sections[0]'s category/type, which hid every
+// other section's format. This summarises every section instead.
+const formatSummaryOf = (a) => assessmentFormatSummary(a)?.label || null;
+const formatDetailOf = (a) => distinctSectionFormats(a)
+  .map((f) => `${f.label}: ${f.sectionTitles.join(', ')}`)
+  .join(' \u00b7 ') || null;
+
   return (
     <div className="space-y-6 animate-fadeIn">
       <PageHeader
@@ -328,11 +337,17 @@ export default function ManageAssessmentsPage() {
                               } className="text-[10px]">
                                 {ASSESSMENT_STATUS[levelAssessment.status]?.label || levelAssessment.status}
                               </Badge>
-                              {(levelAssessment.category || levelAssessment.sections?.[0]?.category) && (
-                                <Badge variant="blue" className="text-[10px]">{(levelAssessment.category || levelAssessment.sections?.[0]?.category)?.name}</Badge>
+                              {levelAssessment.category?.name && (
+                                <Badge variant="blue" className="text-[10px]">{levelAssessment.category.name}</Badge>
                               )}
-                              {(levelAssessment.type || levelAssessment.sections?.[0]?.type) && (
-                                <Badge variant="indigo" className="text-[10px]">{(levelAssessment.type || levelAssessment.sections?.[0]?.type)?.name}</Badge>
+                              {(levelAssessment.type?.name || formatSummaryOf(levelAssessment)) && (
+                                <Badge
+                                  variant="indigo"
+                                  className="text-[10px]"
+                                  title={formatDetailOf(levelAssessment)}
+                                >
+                                  {levelAssessment.type?.name || formatSummaryOf(levelAssessment)}
+                                </Badge>
                               )}
                               <span className="text-[11px] text-gray-400">
                                 {levelAssessment.questions?.length || 0} Qs

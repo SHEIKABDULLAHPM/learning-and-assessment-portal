@@ -11,6 +11,7 @@ import {
 } from '../../features/assessment/assessmentService';
 import { releaseAllMediaStreams } from '../../features/proctoring/mediaSessionManager';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
+import SectionBreakdown from '../../components/assessment/SectionBreakdown';
 import { buttonVariants } from '../../components/ui/Button';
 import { cn, parseISTDate } from '../../lib/utils';
 
@@ -99,7 +100,8 @@ const STATUS_TONE = {
   },
 };
 
-export default function AssessmentResultPage() {
+
+function AssessmentResultPage() {
   useEffect(() => {
     releaseAllMediaStreams();
   }, []);
@@ -357,6 +359,10 @@ export default function AssessmentResultPage() {
           </div>
         )}
 
+        {/* Section-wise result (multi-section assessments). Gated like the score card above,
+            so an unpublished Manual Correction result never reveals its section marks. */}
+        {!pending && <SectionBreakdown sections={status.sectionResults} />}
+
         {/* Pending banner */}
         {pending && (
           <div className="rounded-xl bg-amber-50 border border-amber-100 p-4 text-sm text-amber-800">
@@ -401,3 +407,5 @@ export default function AssessmentResultPage() {
     </div>
   );
 }
+
+export default AssessmentResultPage;

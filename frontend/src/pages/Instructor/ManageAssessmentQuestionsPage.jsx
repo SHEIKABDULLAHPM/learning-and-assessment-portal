@@ -1,6 +1,6 @@
 import { useParams, Link } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { Code2, Trash2, PlusCircle, Eye, EyeOff, Edit2, TerminalSquare, Save, RotateCcw, Copy, Hash, CheckCircle2, XCircle, ChevronRight, Layers, Lock, CodeXml, ListChecks, Terminal } from 'lucide-react';
+import { Code2, Trash2, PlusCircle, Eye, EyeOff, Edit2, TerminalSquare, Save, RotateCcw, Copy, Hash, CheckCircle2, XCircle, ChevronRight, Layers, Lock, CodeXml, ListChecks, Terminal, ShieldAlert, RefreshCw } from 'lucide-react';
 import {
   getAssessmentQuestions,
   getAssessment,
@@ -17,6 +17,7 @@ import SectionManager from '../../features/assessment/SectionManager';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
 import ConfirmDialog from '../../components/common/ConfirmDialog';
 import PageHeader from '../../components/common/PageHeader';
+import Button from '../../components/ui/Button';
 import toast from 'react-hot-toast';
 import { useState, useEffect, useMemo } from 'react';
 
@@ -40,14 +41,20 @@ export default function ManageAssessmentQuestionsPage() {
     staleTime: 5 * 60 * 1000,
   });
 
-  const { data: assessmentSections = [], isLoading: loadingSections } = useQuery({
+  const {
+    data: assessmentSections = [],
+    isLoading: loadingSections,
+    isError: sectionsError,
+    error: sectionsErrorDetail,
+    refetch: refetchSections,
+  } = useQuery({
     queryKey: ['assessment-sections', assessmentId],
     queryFn: () => getAssessmentSections(assessmentId),
     enabled: !!assessmentId,
     staleTime: 0,
   });
 
-  const { data: questions = [], isLoading } = useQuery({
+  const { data: questions = [], isLoading, isError: questionsError, error: questionsErrorDetail } = useQuery({
     queryKey: ['assessment-questions', assessmentId],
     queryFn: () => getAssessmentQuestions(assessmentId),
     staleTime: 2 * 60 * 1000,
@@ -243,17 +250,21 @@ export default function ManageAssessmentQuestionsPage() {
     return byId;
   }, [questions, assessmentSections]);
 
-  /* Only the assessment total is read now (page header subtitle); the per-difficulty
-     split lives with each section via sectionStats. */
+  /* Header total. A QUESTION COUNT only — this page is the question bank, and the
+     marks total is owned by Assessment Settings → Section Scoring. */
   const questionStats = useMemo(() => ({
-    totalMarks: questions.reduce((sum, q) => sum + (q.marks || 1), 0),
+    questionCount: questions.length,
   }), [questions]);
 
-  /* Section-wise counts, derived from questionsBySection rather than a second
-     pass over questions. That map already owns the section bucketing (including
-     the null-sectionId → section-title fallback and the __unassigned__ bucket),
-     so reusing it is what guarantees a section's counts always add up to the same
-     bucket its question list is rendered from. */
+  /* Section-wise question COUNTS, derived from questionsBySection rather than a
+     second pass over questions. That map already owns the section bucketing
+     (including the null-sectionId → section-title fallback and the __unassigned__
+     bucket), so reusing it is what guarantees a section's counts always add up to
+     the same bucket its question list is rendered from.
+
+     Counts only: Easy + Medium + Hard === total. No marks figure is computed or
+     shown here — marks are configured and totalled in Assessment Settings →
+     Section Scoring, and must not be duplicated on this page. */
   const sectionStats = useMemo(() => {
     const map = new Map();
     questionsBySection.forEach((list, key) => {
@@ -262,11 +273,49 @@ export default function ManageAssessmentQuestionsPage() {
         medium: list.filter((q) => q.difficulty === 'MEDIUM').length,
         hard: list.filter((q) => q.difficulty === 'HARD').length,
         total: list.length,
-        totalMarks: list.reduce((sum, q) => sum + (q.marks || 1), 0),
       });
     });
     return map;
   }, [questionsBySection]);
+
+  // A denied read must be reported as denied. Without this the failed query looks
+  // like "this assessment has no sections and no questions", which both misleads
+  // a non-owner about their access and hides the 403 from anyone reviewing the
+  // backend's authorization behaviour.
+  const accessError = sectionsError ? sectionsErrorDetail : (questionsError ? questionsErrorDetail : null);
+  // A denied read must be reported as denied. Without this the failed query looks
+  // like "this assessment has no sections and no questions", which both misleads a
+  // non-owner about their access and hides the 403 from anyone reviewing the
+  // backend's authorization behaviour. Rendered after every hook so the order of
+  // hooks stays stable.
+  if (accessError) {
+    const status = accessError?.response?.status;
+    return (
+      <div className="max-w-3xl">
+        <div className="rounded-2xl border border-red-200 bg-red-50 p-6">
+          <div className="flex items-start gap-3">
+            <ShieldAlert className="h-5 w-5 text-red-600 shrink-0 mt-0.5" />
+            <div className="min-w-0 flex-1">
+              <h2 className="text-base font-semibold text-red-900">
+                {status === 403
+                  ? 'You do not have access to this assessment’s questions'
+                  : status === 404
+                    ? 'This assessment no longer exists'
+                    : 'Could not load questions'}
+              </h2>
+              <p className="text-sm text-red-800 mt-1">
+                {accessError?.response?.data?.message
+                  || 'You may not own this assessment, or it has been removed.'}
+              </p>
+              <Button variant="secondary" size="sm" className="mt-4" onClick={() => refetchSections()}>
+                <RefreshCw className="h-3.5 w-3.5" /> Retry
+              </Button>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   if (isLoading || loadingAssessment || loadingSections) {
     return <LoadingSpinner message="Loading questions..." className="h-64" />;
@@ -474,7 +523,7 @@ export default function ManageAssessmentQuestionsPage() {
         title={`Questions — ${assessmentTitle}`}
         backTo="/instructor/assessments"
         backLabel="Back to Assessments"
-        subtitle={`${questions.length} question(s) across ${assessmentSections.length} section(s) · ${questionStats.totalMarks} total marks · ${assessmentStatus}`}
+        subtitle={`${questionStats.questionCount} question${questionStats.questionCount === 1 ? '' : 's'} across ${assessmentSections.length} section${assessmentSections.length === 1 ? '' : 's'} · ${assessmentStatus}`}
         actions={
           questions.length > 0 ? (
             <button
@@ -490,9 +539,11 @@ export default function ManageAssessmentQuestionsPage() {
       />
 
       {/* Assessment-wide counts are not repeated here: the page header subtitle
-          already carries the assessment title, status and total marks, and every
-          section card below carries its own Easy/Medium/Hard/Marks breakdown. A
-          duplicate assessment-level card was removed to keep one source of truth. */}
+          already carries the assessment-wide question count, and every section
+          card below carries its own Easy/Medium/Hard/Total breakdown. Marks are
+          absent from this page entirely — they are configured and totalled in
+          Assessment Settings → Section Scoring. A duplicate assessment-level card
+          was removed to keep one source of truth. */}
 
       {/* Assessment Sections */}
       <SectionManager
@@ -513,7 +564,7 @@ export default function ManageAssessmentQuestionsPage() {
         const FormatIcon = meta.icon;
         const sectionQuestions = questionsBySection.get(section.sectionId) || [];
         const stats = sectionStats.get(section.sectionId) || {
-          easy: 0, medium: 0, hard: 0, total: 0, totalMarks: 0,
+          easy: 0, medium: 0, hard: 0, total: 0,
         };
 
         return (
@@ -566,16 +617,25 @@ export default function ManageAssessmentQuestionsPage() {
 
               {/* Section-wise counts, inside this section's own card. Same
                   summaryField renderer used everywhere, so every tile on the page
-                  reads as one system. */}
+                  reads as one system.
+
+                  This page is about the QUESTION BANK, so every tile here is a question
+                  count and the four must reconcile: Easy + Medium + Hard === Total
+                  Questions. Marks are deliberately absent. A marks total is a different
+                  quantity, it is derived from the section's marks-per-question, and it is
+                  owned solely by Assessment Settings → Section Scoring — duplicating it
+                  here is what previously produced a "Total" of 450 beside counts summing
+                  to 9, with no way to tell the two apart. Per-question marks remain
+                  visible on each individual question card below. */}
               <div className="flex items-center gap-4 flex-wrap">
                 <dl
-                  aria-label={`Section counts — ${section.title}`}
+                  aria-label={`Section question counts — ${section.title}`}
                   className="grid grid-cols-2 gap-2 sm:grid-cols-4"
                 >
                   {summaryField('Easy', stats.easy, 'text-green-600')}
                   {summaryField('Medium', stats.medium, 'text-yellow-600')}
                   {summaryField('Hard', stats.hard, 'text-red-600')}
-                  {summaryField('Total', stats.totalMarks, 'text-indigo-600')}
+                  {summaryField('Total Questions', stats.total, 'text-indigo-600')}
                 </dl>
 
                 <button
@@ -695,6 +755,7 @@ export default function ManageAssessmentQuestionsPage() {
           // The format comes from the section, so the editor is never a guess.
           kind={modalState.section.questionFormat || 'coding'}
           section={modalState.section.__unassigned ? null : modalState.section}
+          sections={assessmentSections}
           isMultipleAnswer={/multiple\s*answer/i.test(modalState.section?.type?.name || '')}
           onClose={() => setModalState(null)}
           onSuccess={() => {
