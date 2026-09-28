@@ -121,7 +121,7 @@ export default function CourseSidebar({
             />
           </div>
           <span className="text-xs font-semibold text-gray-500 shrink-0">
-            {completedCount}/{totalLessons} lessons
+            {totalLessons > 0 ? `${completedCount}/${totalLessons} lessons` : '0 lessons'}
           </span>
         </div>
       </div>

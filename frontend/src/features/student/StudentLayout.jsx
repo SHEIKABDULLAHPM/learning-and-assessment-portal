@@ -6,7 +6,7 @@ import AppLayout from '../../components/layout/AppLayout';
 const navItems = [
   { icon: LayoutGrid, label: 'Available Courses', path: '/student/courses' },
   { icon: PlaySquare, label: 'My Course', path: '/student/my-courses' },
-  { icon: Code2, label: 'Practice Mode', path: '/student/practice' },
+  { icon: Code2, label: 'Practice', path: '/student/practice' },
   { icon: ClipboardCheck, label: 'Assessment Review', path: '/student/review' },
 ];
 

@@ -794,6 +794,17 @@ public class LevelProgressionService {
         // Locked levels can still show the dashboard (to display "locked" state) but not content
     }
 
+    @Transactional(readOnly = true)
+    public boolean isLevelContentAccessible(Integer studentId, Long levelId) {
+        Optional<LevelProgress> opt = levelProgressRepository.findByLevel_LevelIdAndStudent_UserId(levelId, studentId);
+        if (opt.isEmpty()) return false;
+        LevelProgress progress = opt.get();
+        if (progress.getProgressStatus() == LevelProgress.ProgressStatus.BLOCKED) return false;
+        if (progress.getLevelStatus() == LevelProgress.LevelOverallStatus.LOCKED) return false;
+        return courseEnrollmentRepository.existsByCourse_CourseIdAndStudent_UserId(
+                progress.getCourse().getCourseId(), studentId);
+    }
+
     /**
      * Verify a level's content (learning, quiz, assessment) is accessible.
      * This is stricter than assertLevelReadable — LOCKED levels cannot access content.

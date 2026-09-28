@@ -51,13 +51,10 @@ public class ModuleController {
         // modules keep the old module-level sequential lock. Instructors/admins always
         // see all lessons.
         if (authorizationPolicyService.requireUser(userDetails.getUsername()).getRole() == User.Role.STUDENT) {
+            Integer studentId = authorizationPolicyService.requireUser(userDetails.getUsername()).getUserId();
             for (Module module : modules) {
                 if (module.getLevel() != null) {
-                    try {
-                        levelProgressionService.assertLevelContentAccessible(
-                                authorizationPolicyService.requireUser(userDetails.getUsername()).getUserId(),
-                                module.getLevel().getLevelId());
-                    } catch (ResponseStatusException e) {
+                    if (!levelProgressionService.isLevelContentAccessible(studentId, module.getLevel().getLevelId())) {
                         module.setLessons(new ArrayList<>());
                     }
                 } else if (authorizationPolicyService.isStudentModuleLocked(module.getModuleId(), userDetails.getUsername())) {

@@ -25,9 +25,9 @@ public class Module {
     @JsonIgnore
     private Course course;
 
-    @ManyToOne(fetch = FetchType.LAZY)
+    @ManyToOne(fetch = FetchType.EAGER)
     @JoinColumn(name = "level_id")
-    @JsonIgnoreProperties({"course"})
+    @JsonIgnoreProperties({"course", "hibernateLazyInitializer", "handler"})
     private CourseLevel level;
 
     @OneToMany(mappedBy = "module", cascade = CascadeType.ALL, orphanRemoval = true)

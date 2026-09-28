@@ -11,8 +11,9 @@ import LoadingSpinner from '../../components/common/LoadingSpinner';
 import EmptyState from '../../components/ui/EmptyState';
 import Button from '../../components/ui/Button';
 import Badge from '../../components/ui/Badge';
-import { cn } from '../../lib/utils';
+import { cn, getCompletedLessonsKey } from '../../lib/utils';
 import { getCourseThumbnail } from '../../lib/courseImages';
+import { useAuth } from '../../hooks/useAuth';
 
 const S = {
   COMPLETED:    { icon: CheckCircle2, color: 'text-emerald-500', bg: 'bg-emerald-50', badge: 'green', label: 'Completed' },
@@ -163,6 +164,8 @@ function formatRegisteredCourseTitle(course, targetLevel) {
 
 export default function MyCoursesPage() {
   const navigate = useNavigate();
+  const { user } = useAuth();
+  const userId = user?.userId;
 
   const { data: courses, isLoading, isError } = useQuery({
     queryKey: ['my-courses'],
@@ -171,7 +174,7 @@ export default function MyCoursesPage() {
 
   // Fetch real-time learning phase progress for enrolled courses
   const { data: learningProgressMap = {} } = useQuery({
-    queryKey: ['my-courses-learning-progress', (courses || []).map(c => c.courseId).join(',')],
+    queryKey: ['my-courses-learning-progress', (courses || []).map(c => c.courseId).join(','), userId],
     queryFn: async () => {
       if (!courses || courses.length === 0) return {};
       const results = {};
@@ -182,26 +185,59 @@ export default function MyCoursesPage() {
               api.get(`/courses/${c.courseId}/modules`),
               api.get(`/courses/${c.courseId}/lesson-progress`),
             ]);
+
+            // Combine backend progress with local cache
+            let localCompleted = [];
+            try {
+              if (userId) {
+                const raw = localStorage.getItem(getCompletedLessonsKey(c.courseId, userId));
+                if (raw) {
+                  const parsed = JSON.parse(raw);
+                  if (Array.isArray(parsed)) localCompleted.push(...parsed);
+                }
+              }
+              for (let i = 0; i < localStorage.length; i++) {
+                const k = localStorage.key(i);
+                if (k && k.includes('completedLessons') && (k.endsWith(`-${c.courseId}`) || k.endsWith(`_${c.courseId}`))) {
+                  const raw = localStorage.getItem(k);
+                  if (raw) {
+                    const parsed = JSON.parse(raw);
+                    if (Array.isArray(parsed)) localCompleted.push(...parsed);
+                  }
+                }
+              }
+            } catch {}
+
+            const completedSet = new Set([...(progRes.data || []), ...localCompleted]);
             const modules = modsRes.data || [];
-            const completedSet = new Set(progRes.data || []);
             let totalLessons = 0;
             let completedLessons = 0;
+            let totalModules = modules.length;
+            let completedModules = 0;
+
             modules.forEach((m) => {
-              (m.lessons || []).forEach((l) => {
-                totalLessons++;
-                if (completedSet.has(l.lessonId)) {
-                  completedLessons++;
-                }
-              });
+              const mLessons = m.lessons || [];
+              totalLessons += mLessons.length;
+              const doneInMod = mLessons.filter((l) => completedSet.has(l.lessonId)).length;
+              completedLessons += doneInMod;
+              if ((mLessons.length > 0 && doneInMod === mLessons.length) || completedSet.has(m.moduleId)) {
+                completedModules++;
+              }
             });
 
             let percent = 0;
             if (totalLessons > 0) {
               percent = Math.round((completedLessons / totalLessons) * 100);
-            } else {
-              percent = 0;
+            } else if (totalModules > 0) {
+              percent = Math.round((completedModules / totalModules) * 100);
             }
-            results[c.courseId] = percent;
+            if (totalModules > 0 && completedLessons > 0) {
+              const byModCount = Math.round((completedLessons / totalModules) * 100);
+              if (byModCount > percent) {
+                percent = byModCount;
+              }
+            }
+            results[c.courseId] = Math.min(100, Math.max(0, percent));
           } catch {
             results[c.courseId] = 0;
           }
@@ -250,7 +286,28 @@ export default function MyCoursesPage() {
             const targetLevel = levels.find(l => l.levelStatus === 'IN_PROGRESS' || l.levelStatus === 'AVAILABLE' || l.levelStatus === 'FAILED') || levels[0] || { levelId: 1 };
             const displayTitle = formatRegisteredCourseTitle(c, targetLevel);
             const thumbnail = getCourseThumbnail(c);
-            const learningPercent = learningProgressMap[c.courseId] ?? 0;
+            const isCompletedLevel = targetLevel.levelStatus === 'COMPLETED';
+            const rawLearn = learningProgressMap[c.courseId] ?? 0;
+            const learnPercent = isCompletedLevel
+              ? 100
+              : (rawLearn > 0 ? rawLearn : (targetLevel.learningStatus === 'COMPLETED' ? 100 : 0));
+
+            // RULE: "IF THE STUDENT ONLY COMPLETES THE ALL LEARNING MODULE THEN ONLY THEY ABLE TO ATTEND THE QUIZ"
+            const isLearnComplete = isCompletedLevel || learnPercent >= 100 || targetLevel.learningStatus === 'COMPLETED';
+
+            // RULE: "if the student completes the quiz then only green line should show"
+            const isQuizComplete = isLearnComplete && (targetLevel.quizStatus === 'PASSED' || isCompletedLevel);
+
+            // RULE: "AFTER THAT THEYRE ELIGIBLE TO BOOK THE ASSESSMENT" & "if the eligible to book the assessment then only green line should shows"
+            const isEligible = isQuizComplete && (
+              targetLevel.assessmentStatus === 'ELIGIBLE' ||
+              targetLevel.assessmentStatus === 'BOOKED' ||
+              targetLevel.assessmentStatus === 'PASSED' ||
+              isCompletedLevel
+            );
+
+            // Accurate progress badge (e.g. 67% when 2/3 module videos complete)
+            const badgePercent = isCompletedLevel ? 100 : learnPercent;
 
             return (
               <div 
@@ -281,7 +338,7 @@ export default function MyCoursesPage() {
 
                     {/* Progress Badge in corner */}
                     <div className="absolute top-2.5 right-2.5 bg-white/95 backdrop-blur-sm px-2.5 py-1 rounded-lg text-xs font-bold shadow-sm border border-slate-200/80 text-indigo-700">
-                      {learningPercent}%
+                      {badgePercent}%
                     </div>
                   </div>
 
@@ -292,25 +349,59 @@ export default function MyCoursesPage() {
                     </h3>
                   </div>
 
-                  {/* Learning Phase Progress */}
+                  {/* Level Progress: only three-segment line and labels below */}
                   <div className="mt-3 pt-2.5 border-t border-slate-100">
-                    <div className="flex items-center justify-between text-xs mb-1.5">
-                      <span className="font-semibold text-slate-500">Learning Progress</span>
-                      <span className={cn(
-                        "font-bold",
-                        learningPercent === 100 ? "text-emerald-600" : "text-indigo-600"
-                      )}>
-                        {learningPercent}%
-                      </span>
+                    {/* Three-segment progress line */}
+                    <div className="grid grid-cols-3 gap-1.5 w-full mb-1.5">
+                      {/* 1. Learn: accurate calculation green line */}
+                      <div className="h-2 bg-slate-100 rounded-full overflow-hidden" title={`Learn: ${learnPercent}%`}>
+                        <div 
+                          className="h-full rounded-full transition-all duration-500 bg-emerald-500"
+                          style={{ width: `${learnPercent}%` }}
+                        />
+                      </div>
+
+                      {/* 2. Quiz: green line ONLY when completed */}
+                      <div className="h-2 bg-slate-100 rounded-full overflow-hidden" title={`Quiz: ${isQuizComplete ? 'Completed' : 'Locked'}`}>
+                        <div 
+                          className={cn(
+                            "h-full rounded-full transition-all duration-500 bg-emerald-500",
+                            isQuizComplete ? "w-full" : "w-0"
+                          )}
+                        />
+                      </div>
+
+                      {/* 3. Eligible: green line ONLY when eligible to book assessment */}
+                      <div className="h-2 bg-slate-100 rounded-full overflow-hidden" title={`Eligible: ${isEligible ? 'Eligible' : 'Locked'}`}>
+                        <div 
+                          className={cn(
+                            "h-full rounded-full transition-all duration-500 bg-emerald-500",
+                            isEligible ? "w-full" : "w-0"
+                          )}
+                        />
+                      </div>
                     </div>
-                    <div className="w-full h-2 bg-slate-100 rounded-full overflow-hidden">
-                      <div 
-                        className={cn(
-                          "h-full rounded-full transition-all duration-500",
-                          learningPercent === 100 ? "bg-emerald-500" : "bg-indigo-600"
-                        )}
-                        style={{ width: `${learningPercent}%` }}
-                      />
+
+                    {/* Labels mentioning what each specific segment line is */}
+                    <div className="grid grid-cols-3 gap-1.5 text-center">
+                      <span className={cn(
+                        "text-[11px] font-semibold truncate",
+                        learnPercent > 0 ? "text-emerald-600 font-bold" : "text-slate-500"
+                      )}>
+                        Learn
+                      </span>
+                      <span className={cn(
+                        "text-[11px] font-semibold truncate",
+                        isQuizComplete ? "text-emerald-600 font-bold" : "text-slate-400"
+                      )}>
+                        Quiz
+                      </span>
+                      <span className={cn(
+                        "text-[11px] font-semibold truncate",
+                        isEligible ? "text-emerald-600 font-bold" : "text-slate-400"
+                      )}>
+                        Eligible
+                      </span>
                     </div>
                   </div>
                 </div>

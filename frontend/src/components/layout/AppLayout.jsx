@@ -362,38 +362,38 @@ export default function AppLayout({
         </div>
 
         {/* Center Nav Items */}
-        <nav className="flex-1 py-4 flex flex-col items-center gap-3 overflow-visible w-full">
+        <nav className="flex-1 py-4 flex flex-col items-center gap-2 overflow-visible w-full">
           {navItems.map((item, idx) => {
             const active = isActive(item.path);
 
             return (
               <div
                 key={`nav-${item.path}-${idx}`}
-                className="relative w-full h-11 flex items-center overflow-visible z-10 hover:z-50"
+                className="relative flex items-center justify-center w-full"
               >
                 <Link
                   to={item.path}
                   aria-label={item.label}
                   aria-current={active ? 'page' : undefined}
                   className={cn(
-                    'group absolute left-[14px] flex h-11 items-center rounded-xl transition-all duration-150 select-none pointer-events-auto',
+                    'group relative flex h-11 w-11 items-center justify-center rounded-xl transition-colors duration-150 select-none',
                     active
-                      ? 'bg-[#7c3aed] text-white shadow-sm'
-                      : 'text-slate-400 hover:text-white',
-                    // On hover (cursor touches icon), expand into purple pill with white text name in front of the page
-                    'hover:bg-[#7c3aed] hover:text-white hover:shadow-xl hover:shadow-purple-500/25 hover:z-50 hover:w-max hover:px-3.5',
-                    // Unhovered: compact 44px box, icon centered
-                    'w-11 justify-center hover:justify-start'
+                      ? 'bg-[#7c3aed] text-white shadow-sm hover:bg-[#6d28d9]'
+                      : 'text-slate-400 hover:bg-[#7c3aed] hover:text-white hover:shadow-md hover:shadow-purple-500/20'
                   )}
                 >
                   <item.icon
                     className="h-5 w-5 shrink-0"
                     strokeWidth={active ? 2.2 : 1.9}
                   />
-                  {/* Name of the icon shows ONLY when cursor touches/hovers it */}
-                  <span className="hidden group-hover:inline-block ml-2.5 text-sm font-semibold text-white whitespace-nowrap tracking-tight">
-                    {item.label}
-                  </span>
+
+                  {/* Clean purple tooltip label on hover */}
+                  <div className="pointer-events-none absolute left-[calc(100%+10px)] top-1/2 -translate-y-1/2 hidden group-hover:flex items-center z-50">
+                    <div className="relative rounded-lg bg-[#7c3aed] px-3 py-1.5 text-xs font-semibold text-white shadow-lg shadow-purple-500/25 whitespace-nowrap">
+                      {item.label}
+                      <span className="absolute -left-1 top-1/2 -translate-y-1/2 border-y-4 border-y-transparent border-r-4 border-r-[#7c3aed]" />
+                    </div>
+                  </div>
                 </Link>
               </div>
             );
@@ -401,17 +401,22 @@ export default function AppLayout({
         </nav>
 
         {/* Bottom Logout Button */}
-        <div className="shrink-0 p-3 border-t border-slate-100 w-full h-[68px] relative flex items-center overflow-visible z-10 hover:z-50">
+        <div className="shrink-0 p-3 border-t border-slate-100 w-full flex items-center justify-center">
           <button
             type="button"
             onClick={onLogout}
             aria-label="Logout"
-            className="group absolute left-[14px] flex h-11 w-11 items-center justify-center rounded-xl text-slate-400 transition-all duration-150 hover:w-max hover:px-3.5 hover:justify-start hover:bg-red-500 hover:text-white hover:shadow-xl hover:z-50 pointer-events-auto"
+            className="group relative flex h-11 w-11 items-center justify-center rounded-xl text-slate-400 transition-colors duration-150 hover:bg-red-500 hover:text-white hover:shadow-md hover:shadow-red-500/20"
           >
             <LogOut className="h-5 w-5 shrink-0" strokeWidth={1.9} />
-            <span className="hidden group-hover:inline-block ml-2.5 text-sm font-semibold text-white whitespace-nowrap tracking-tight">
-              Logout
-            </span>
+
+            {/* Clean tooltip on hover */}
+            <div className="pointer-events-none absolute left-[calc(100%+10px)] top-1/2 -translate-y-1/2 hidden group-hover:flex items-center z-50">
+              <div className="relative rounded-lg bg-red-600 px-3 py-1.5 text-xs font-semibold text-white shadow-lg shadow-red-500/20 whitespace-nowrap">
+                Logout
+                <span className="absolute -left-1 top-1/2 -translate-y-1/2 border-y-4 border-y-transparent border-r-4 border-r-red-600" />
+              </div>
+            </div>
           </button>
         </div>
       </aside>

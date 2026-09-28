@@ -1,7 +1,7 @@
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
-import { useParams, Link, useLocation, useOutletContext } from 'react-router-dom';
+import { useParams, useOutletContext } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { BookOpen, Menu, ChevronLeft, ChevronRight, FileText, ArrowLeft, PanelLeft } from 'lucide-react';
+import { BookOpen, Menu, ChevronLeft, ChevronRight, FileText, PanelLeft } from 'lucide-react';
 import api from '../../lib/axios';
 import { getCompletedLessonsKey, cn } from '../../lib/utils';
 import { useAuth } from '../../hooks/useAuth';
@@ -13,10 +13,6 @@ import Button from '../../components/ui/Button';
 
 export default function CoursePlayerPage() {
   const { courseId } = useParams();
-  const location = useLocation();
-  const isMyCourses = location.pathname.includes('/my-courses');
-  const backPath = isMyCourses ? '/student/my-courses' : '/student/courses';
-  const backLabel = isMyCourses ? 'My Courses' : 'All Courses';
   const { user } = useAuth();
   const userId = user?.userId;
   const [activeLesson, setActiveLesson] = useState(null);
@@ -88,7 +84,7 @@ export default function CoursePlayerPage() {
   }, [userId]);
 
   // Fetch course structure
-  const { data: course, isLoading } = useQuery({
+  const { data: course, isLoading, isError, refetch } = useQuery({
     queryKey: ['course-player', courseId],
     queryFn: async () => {
       const courseRes = await api.get(`/courses/${courseId}`);
@@ -138,12 +134,11 @@ export default function CoursePlayerPage() {
       course.modules.forEach((m) => { initial[m.moduleId] = true; });
       // eslint-disable-next-line react-hooks/set-state-in-effect
       setExpandedModules(initial);
-      if (course.modules[0].lessons?.length) {
-        const first = course.modules[0].lessons[0];
-        setActiveLesson({ ...first, moduleName: course.modules[0].title, moduleId: course.modules[0].moduleId });
+      if (allLessons.length > 0) {
+        setActiveLesson(allLessons[0]);
       }
     }
-  }, [course, activeLesson]);
+  }, [course, activeLesson, allLessons]);
 
   const toggleModule = (moduleId) => {
     setExpandedModules((prev) => ({ ...prev, [moduleId]: !prev[moduleId] }));
@@ -205,16 +200,6 @@ export default function CoursePlayerPage() {
           <span className="hidden md:inline">{sidebarOpen ? 'Collapse' : 'Expand'}</span>
         </button>
 
-        {/* Back Link to My Courses / All Courses */}
-        <Link
-          to={backPath}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs sm:text-sm font-semibold text-slate-700 bg-slate-100 hover:bg-indigo-50 hover:text-indigo-600 border border-slate-200/80 transition-colors shrink-0"
-          title={`Back to ${backLabel}`}
-        >
-          <ArrowLeft className="h-4 w-4 shrink-0" />
-          <span>Back to {backLabel}</span>
-        </Link>
-
         <div className="h-4 w-px bg-slate-200 shrink-0 hidden sm:block" />
 
         {/* Course Title + Progress Bar */}
@@ -224,7 +209,7 @@ export default function CoursePlayerPage() {
               {course?.title || 'Loading course...'}
             </h1>
             <span className="text-[11px] font-medium text-slate-500 hidden sm:block leading-none mt-0.5">
-              {completedLessons.size} of {allLessons.length} lessons
+              {allLessons.length > 0 ? `${completedLessons.size} of ${allLessons.length} lessons` : ''}
             </span>
           </div>
 
@@ -242,7 +227,7 @@ export default function CoursePlayerPage() {
         </div>
       </div>
     );
-  }, [setHeaderExtra, backPath, backLabel, course?.title, completedLessons.size, allLessons.length, overallProgress, sidebarOpen, courseId]);
+  }, [setHeaderExtra, course?.title, completedLessons.size, allLessons.length, overallProgress, sidebarOpen, courseId]);
 
   // Clean up layout header only when navigating away
   useEffect(() => {
@@ -253,6 +238,23 @@ export default function CoursePlayerPage() {
 
   if (isLoading) {
     return <LoadingSpinner message="Loading course content..." className="h-full bg-slate-50" icon={BookOpen} />;
+  }
+
+  if (isError) {
+    return (
+      <div className="flex flex-col items-center justify-center h-full bg-slate-50 p-6 text-center">
+        <div className="h-14 w-14 rounded-2xl bg-rose-50 border border-rose-200 flex items-center justify-center mb-3 text-rose-500">
+          <BookOpen className="h-7 w-7" />
+        </div>
+        <h2 className="text-base font-bold text-slate-800 mb-1">Failed to load course content</h2>
+        <p className="text-xs text-slate-500 max-w-sm mb-4">
+          There was an issue fetching the modules and lessons for this course.
+        </p>
+        <Button onClick={() => refetch()} size="sm">
+          Retry
+        </Button>
+      </div>
+    );
   }
 
   return (
@@ -280,8 +282,6 @@ export default function CoursePlayerPage() {
         isModuleUnlocked={isModuleUnlocked}
         allLessonsCount={allLessons.length}
         courseLevelsData={courseLevelsData}
-        backPath={backPath}
-        backLabel={backLabel}
       />
 
       {/* Main Content */}
