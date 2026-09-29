@@ -102,9 +102,24 @@ public class Assessment {
 
     // ─── Result settings (instructor-controlled) ────────────────
 
+    /**
+     * Default passing criterion, expressed as a PERCENTAGE of the total marks
+     * (0-100). This is the single source of truth for the default — never inline
+     * a literal here or in a service, otherwise a new assessment whose instructor
+     * never touched the passing criteria would silently require a perfect score
+     * (100% ⇒ passing marks == total marks).
+     */
+    public static final int DEFAULT_PASS_PERCENTAGE = 50;
+
+    /**
+     * Passing criterion as a PERCENTAGE (0-100) of the total marks, NOT an
+     * absolute mark value. The absolute passing marks are derived from this and
+     * the total marks by AssessmentService#scoringPlan, so the instructor
+     * settings page, the exam evaluation and every result view agree.
+     */
     @Column(nullable = false)
     @Builder.Default
-    private Integer passMarks = 100;
+    private Integer passMarks = DEFAULT_PASS_PERCENTAGE;
 
     /**
      * % of a question's marks deducted for a WRONG MCQ answer (0 = no negative
@@ -116,8 +131,8 @@ public class Assessment {
 
     /**
      * Number of questions randomly drawn per student from the question bank when
-     * the exam is opened. NULL = present every question (MCQ/Linux) or the legacy
-     * 1-EASY + 1-MEDIUM draw (coding).
+     * the exam is opened. A positive value is capped at the bank size.
+     * NULL = present every question, for every assessment kind.
      */
     @Column(name = "question_count", nullable = true)
     private Integer questionCount;

@@ -37,8 +37,17 @@ public class Quiz {
     @Column(name = "duration_minutes")
     private Integer durationMinutes;
 
+    /**
+     * Publication state. A newly created quiz is a DRAFT by default and must be
+     * published explicitly before students can take it.
+     *
+     * <p>This previously defaulted to {@code true}. Because both student quiz paths
+     * select the highest-quizId <em>published</em> quiz for a level, creating a new
+     * (still empty) quiz instantly made it the level's active quiz for every
+     * student, withdrawing the quiz they were actually using mid-build.
+     */
     @Column(nullable = false)
-    private Boolean published = true;
+    private Boolean published = false;
 
     @Column(name = "marks_per_question", nullable = false)
     private Integer marksPerQuestion = 1;
@@ -78,8 +87,8 @@ public class Quiz {
     public Integer getPoolSize() { return poolSize; }
     public void setPoolSize(Integer poolSize) { this.poolSize = poolSize; }
 
-    public Boolean getPublished() { return published != null ? published : true; }
-    public void setPublished(Boolean published) { this.published = published != null ? published : true; }
+    public Boolean getPublished() { return published != null ? published : false; }
+    public void setPublished(Boolean published) { this.published = published != null ? published : false; }
 
     public Integer getMarksPerQuestion() { return marksPerQuestion != null && marksPerQuestion > 0 ? marksPerQuestion : 1; }
     public void setMarksPerQuestion(Integer marksPerQuestion) { this.marksPerQuestion = marksPerQuestion; }

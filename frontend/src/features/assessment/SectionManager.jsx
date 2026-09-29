@@ -1,15 +1,15 @@
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
-  Plus, Pencil, Trash2, GripVertical, ChevronDown, ChevronRight,
-  Layers, BookOpen, Terminal, FileText, AlertCircle, CheckCircle2, Lock,
+  Plus, Pencil, Trash2, ChevronDown, ChevronRight,
+  Layers, BookOpen, Terminal, FileText, AlertCircle, CheckCircle2, Lock, SlidersHorizontal,
+  ShieldAlert, RefreshCw,
 } from 'lucide-react';
 import {
   getAssessmentSections,
   createAssessmentSection,
   updateAssessmentSection,
   deleteAssessmentSection,
-  reorderAssessmentSections,
   getEnabledAssessmentCategories,
   getEnabledAssessmentTypesByCategory,
 } from './assessmentService';
@@ -23,11 +23,47 @@ import { toast } from 'react-hot-toast';
  * SectionManager — manages assessment sections (CRUD, reorder, config).
  * Used by instructor/admin assessment management pages.
  */
+// '' -> null (inherit) ; anything numeric -> Number. Keeps "blank means inherit"
+// honest: an empty input must clear the override, not send 0.
+const toNumberOrNull = (v) => {
+  if (v === '' || v === null || v === undefined) return null;
+  const n = Number(v);
+  return Number.isNaN(n) ? null : n;
+};
+
+const toBoolOrNull = (v) => {
+  if (v === '' || v === null || v === undefined) return null;
+  return v === 'true' || v === true;
+};
+
+// The API returns a LocalDateTime without a zone ("2026-09-26T09:45:00"). Feeding that
+// straight into <input type="datetime-local"> renders as invalid/empty in most browsers,
+// so trim it to the "YYYY-MM-DDTHH:mm" the input actually wants.
+const toLocalInput = (v) => {
+  if (!v) return '';
+  return String(v).slice(0, 16);
+};
+
+// One labelled control in the per-section settings grid. The hint keeps the
+// "blank = inherit" rule visible next to every field instead of only in the header.
+function Field({ label, hint, children }) {
+  return (
+    <div>
+      <label className="block text-sm font-medium text-gray-700 mb-1">{label}</label>
+      {children}
+      {hint && <p className="mt-1 text-[11px] text-gray-500">{hint}</p>}
+    </div>
+  );
+}
+
 export default function SectionManager({ assessmentId, onUpdate }) {
   const queryClient = useQueryClient();
   const [expanded, setExpanded] = useState(true);
   const [modalOpen, setModalOpen] = useState(false);
   const [editingSection, setEditingSection] = useState(null);
+  // Section settings use '' to mean "inherit the assessment value" (sent as null).
+  // That is deliberately distinct from the structural fields above, where null means
+  // "leave unchanged" on edit.
   const [form, setForm] = useState({
     title: '',
     description: '',
@@ -36,6 +72,14 @@ export default function SectionManager({ assessmentId, onUpdate }) {
     displayOrder: '',
     navigationMode: 'FREE',
     enabled: true,
+    maxMarks: '',
+    negativeMarking: '',
+    questionsPerAttempt: '',
+    timeLimitMinutes: '',
+    passMarks: '',
+    questionRandomizationEnabled: '',
+    availableFrom: '',
+    availableTo: '',
   });
   const [confirmDelete, setConfirmDelete] = useState(null);
 
@@ -43,7 +87,7 @@ export default function SectionManager({ assessmentId, onUpdate }) {
 
   // Fetch sections. Keep it fresh so a section created/edited in another tab or
   // session can never leave a stale per-section category/type behind on screen.
-  const { data: rawSections, isLoading } = useQuery({
+  const { data: rawSections, isLoading, isError, error, refetch } = useQuery({
     queryKey: ['assessment-sections', assessmentId],
     queryFn: () => getAssessmentSections(assessmentId),
     enabled: !!assessmentId,
@@ -104,15 +148,6 @@ export default function SectionManager({ assessmentId, onUpdate }) {
     onError: (err) => toast.error(err.response?.data?.message || 'Failed to delete section'),
   });
 
-  const reorderMutation = useMutation({
-    mutationFn: () => reorderAssessmentSections(assessmentId),
-    onSuccess: () => {
-      toast.success('Sections reordered');
-      queryClient.invalidateQueries({ queryKey: ['assessment-sections', assessmentId] });
-    },
-    onError: (err) => toast.error(err.response?.data?.message || 'Failed to reorder sections'),
-  });
-
   const resetForm = () => {
     setForm({
       title: '',
@@ -122,6 +157,14 @@ export default function SectionManager({ assessmentId, onUpdate }) {
       displayOrder: '',
       navigationMode: 'FREE',
       enabled: true,
+      maxMarks: '',
+      negativeMarking: '',
+      questionsPerAttempt: '',
+      timeLimitMinutes: '',
+      passMarks: '',
+      questionRandomizationEnabled: '',
+      availableFrom: '',
+      availableTo: '',
     });
   };
 
@@ -142,6 +185,15 @@ export default function SectionManager({ assessmentId, onUpdate }) {
       displayOrder: String(section.displayOrder || ''),
       navigationMode: section.navigationMode || 'FREE',
       enabled: section.enabled ?? true,
+      maxMarks: section.maxMarks ?? '',
+      negativeMarking: section.negativeMarking ?? '',
+      questionsPerAttempt: section.questionsPerAttempt ?? '',
+      timeLimitMinutes: section.timeLimitMinutes ?? '',
+      passMarks: section.passMarks ?? '',
+      questionRandomizationEnabled:
+        section.questionRandomizationEnabled == null ? '' : String(section.questionRandomizationEnabled),
+      availableFrom: toLocalInput(section.availableFrom),
+      availableTo: toLocalInput(section.availableTo),
     });
     setModalOpen(true);
   };
@@ -156,6 +208,15 @@ export default function SectionManager({ assessmentId, onUpdate }) {
       displayOrder: form.displayOrder ? Number(form.displayOrder) : null,
       navigationMode: form.navigationMode,
       enabled: form.enabled,
+      // '' means inherit -> null. A number is an override for THIS section only.
+      maxMarks: toNumberOrNull(form.maxMarks),
+      negativeMarking: toNumberOrNull(form.negativeMarking),
+      questionsPerAttempt: toNumberOrNull(form.questionsPerAttempt),
+      timeLimitMinutes: toNumberOrNull(form.timeLimitMinutes),
+      passMarks: toNumberOrNull(form.passMarks),
+      questionRandomizationEnabled: toBoolOrNull(form.questionRandomizationEnabled),
+      availableFrom: form.availableFrom || null,
+      availableTo: form.availableTo || null,
     };
 
     if (editingSection) {
@@ -165,6 +226,9 @@ export default function SectionManager({ assessmentId, onUpdate }) {
     }
   };
 
+  const inputCls =
+    'w-full rounded-lg border border-gray-300 bg-white py-2 px-3 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/30';
+
   const getCategoryIcon = (section) => {
     const catName = (section.category?.name || '').toLowerCase();
     const typeName = (section.type?.name || '').toLowerCase();
@@ -172,6 +236,37 @@ export default function SectionManager({ assessmentId, onUpdate }) {
     if (catName.includes('mcq') || typeName.includes('mcq') || typeName.includes('objective')) return FileText;
     return Layers;
   };
+
+  // A 403/404 must never reach the empty state below: with no error branch the
+  // failed query simply looks like zero sections, which tells a non-owner the
+  // opposite of the truth ("you have no sections here" instead of "you may not
+  // view this assessment") and hides a real authorization denial.
+  if (isError) {
+    const status = error?.response?.status;
+    return (
+      <div className="rounded-2xl border border-red-200 bg-red-50 p-5">
+        <div className="flex items-start gap-3">
+          <ShieldAlert className="h-5 w-5 text-red-600 shrink-0 mt-0.5" />
+          <div className="min-w-0 flex-1">
+            <p className="text-sm font-semibold text-red-900">
+              {status === 403
+                ? 'You do not have access to these sections'
+                : status === 404
+                  ? 'This assessment no longer exists'
+                  : 'Could not load sections'}
+            </p>
+            <p className="text-sm text-red-800 mt-1">
+              {error?.response?.data?.message
+                || 'You may not own this assessment, or it has been removed.'}
+            </p>
+            <Button variant="secondary" size="sm" className="mt-3" onClick={() => refetch()}>
+              <RefreshCw className="h-3.5 w-3.5" /> Retry
+            </Button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   if (sections.length === 0 && !isLoading) {
     return (
@@ -220,8 +315,14 @@ export default function SectionManager({ assessmentId, onUpdate }) {
             const Icon = getCategoryIcon(section);
             return (
               <div key={section.sectionId} className="flex items-center gap-3 px-6 py-3.5 hover:bg-gray-50/60 transition-colors">
-                <GripVertical className="h-4 w-4 text-gray-300 cursor-grab shrink-0" />
-                <span className="text-xs font-semibold text-gray-400 w-8 text-center shrink-0">
+                {/* The order is set with "Display Order" in the section editor. A drag
+                    handle was shown here but the reorder endpoint takes no client-supplied
+                    order (it only re-compacts display_order to 1..n), so dragging could never
+                    do anything — it looked interactive while being inert. */}
+                <span
+                  className="text-xs font-semibold text-gray-400 w-8 text-center shrink-0"
+                  title={`Display order ${section.displayOrder} — change it with Edit`}
+                >
                   {section.displayOrder}
                 </span>
                 <Icon className="h-4 w-4 text-indigo-500 shrink-0" />
@@ -337,6 +438,94 @@ export default function SectionManager({ assessmentId, onUpdate }) {
                 <option value="FREE">Free Navigation</option>
                 <option value="SEQUENTIAL">Sequential (locked until previous complete)</option>
               </select>
+            </div>
+          </div>
+
+          {/* ---- Per-section settings (V069) ----
+              Every field is an OPTIONAL override. Blank inherits the assessment-level
+              value, so a section that is not configured behaves exactly as before. */}
+          <div className="rounded-xl border border-indigo-100 bg-indigo-50/40 p-4 space-y-4">
+            <div className="flex items-start gap-2">
+              <SlidersHorizontal className="h-4 w-4 text-indigo-600 mt-0.5 shrink-0" />
+              <p className="text-xs text-indigo-900/80">
+                Override the assessment settings for <span className="font-semibold">this section only</span>.
+                Leave a field blank to inherit the assessment value.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-2 gap-4">
+              <Field label="Max Marks" hint="Total marks for this section">
+                <input
+                  type="number" min="0" step="0.5"
+                  value={form.maxMarks}
+                  onChange={(e) => setForm({ ...form, maxMarks: e.target.value })}
+                  placeholder="Inherit"
+                  className={inputCls}
+                />
+              </Field>
+              <Field label="Pass Marks (%)" hint="Percentage needed to pass this section">
+                <input
+                  type="number" min="0" max="100" step="0.5"
+                  value={form.passMarks}
+                  onChange={(e) => setForm({ ...form, passMarks: e.target.value })}
+                  placeholder="Inherit"
+                  className={inputCls}
+                />
+              </Field>
+              <Field label="Questions per Attempt" hint="Drawn from this section's bank">
+                <input
+                  type="number" min="1" step="1"
+                  value={form.questionsPerAttempt}
+                  onChange={(e) => setForm({ ...form, questionsPerAttempt: e.target.value })}
+                  placeholder="Inherit (all)"
+                  className={inputCls}
+                />
+              </Field>
+              <Field label="Negative Marking (%)" hint="Penalty for a wrong answer">
+                <input
+                  type="number" min="0" max="100" step="0.5"
+                  value={form.negativeMarking}
+                  onChange={(e) => setForm({ ...form, negativeMarking: e.target.value })}
+                  placeholder="Inherit"
+                  className={inputCls}
+                />
+              </Field>
+              <Field label="Time Limit (minutes)" hint="Enforced per attempt; blank inherits the exam duration">
+                <input
+                  type="number" min="1" step="1"
+                  value={form.timeLimitMinutes}
+                  onChange={(e) => setForm({ ...form, timeLimitMinutes: e.target.value })}
+                  placeholder="Inherit"
+                  className={inputCls}
+                />
+              </Field>
+              <Field label="Question Randomization" hint="Shuffle order for this section">
+                <select
+                  value={form.questionRandomizationEnabled}
+                  onChange={(e) => setForm({ ...form, questionRandomizationEnabled: e.target.value })}
+                  className={inputCls}
+                >
+                  <option value="">Inherit</option>
+                  <option value="true">On</option>
+                  <option value="false">Off</option>
+                </select>
+              </Field>
+              <Field label="Available From" hint="Section opens at this time">
+                <input
+                  type="datetime-local"
+                  value={form.availableFrom}
+                  onChange={(e) => setForm({ ...form, availableFrom: e.target.value })}
+                  className={inputCls}
+                />
+              </Field>
+              <Field label="Available To" hint="Section closes at this time">
+                <input
+                  type="datetime-local"
+                  value={form.availableTo}
+                  onChange={(e) => setForm({ ...form, availableTo: e.target.value })}
+                  className={inputCls}
+                />
+              </Field>
             </div>
           </div>
 

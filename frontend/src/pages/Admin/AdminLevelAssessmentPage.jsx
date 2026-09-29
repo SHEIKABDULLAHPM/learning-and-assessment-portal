@@ -3,7 +3,7 @@ import { useParams, Link } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'react-hot-toast';
 import {
-  ClipboardCheck, ChevronRight, Plus, Trash2, Pencil, Settings2,
+  ClipboardCheck, ChevronRight, Plus, Trash2, Pencil, Settings2, BarChart3, FileText,
 } from 'lucide-react';
 import PageHeader from '../../components/common/PageHeader';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
@@ -20,6 +20,7 @@ import {
   getEnabledAssessmentTypesByCategory,
 } from '../../features/assessment/assessmentService';
 import SectionManager from '../../features/assessment/SectionManager';
+import { assessmentFormatSummary } from '../../features/assessment/sectionFormats';
 import { formatISTDateTime } from '../../lib/utils';
 import api from '../../lib/axios';
 
@@ -70,6 +71,9 @@ export default function AdminLevelAssessmentPage() {
   });
 
   const { data: assessment, isLoading: loadingAssessment } = assessmentQuery;
+
+  // Names every section's format; the old markup used sections[0] and hid the rest.
+  const formatSummary = assessmentFormatSummary(assessment);
 
   const deleteMutation = useMutation({
     mutationFn: (id) => deleteAssessment(id),
@@ -188,6 +192,30 @@ export default function AdminLevelAssessmentPage() {
             </div>
             <div className="flex items-center gap-2 shrink-0">
               <Badge variant={statusConfig?.variant || 'gray'}>{statusConfig?.label || assessment.status}</Badge>
+              {/* Two distinct, explicit actions, pointed at the ADMIN-scoped results and
+                  report routes (/admin/assessments/...). They previously shared one
+                  unlabelled chart icon linking into /instructor/..., which the
+                  INSTRUCTOR-only outer route gate rejects — so an admin clicking it was
+                  redirected away instead of seeing the data. Both pages are the same
+                  components; only the shell and URL differ. */}
+              <Link
+                to={`/admin/assessments/${assessment.assessmentId}/results`}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium text-indigo-700 bg-indigo-50 hover:bg-indigo-100 transition-colors"
+                title="View section-wise results and overall result for every graded student"
+              >
+                <BarChart3 className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">View Section-wise Result</span>
+                <span className="sm:hidden">Sections</span>
+              </Link>
+              <Link
+                to={`/admin/assessments/${assessment.assessmentId}/results?view=reports`}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium text-gray-700 bg-gray-100 hover:bg-gray-200 transition-colors"
+                title="Open the student report, with answers grouped by section"
+              >
+                <FileText className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Student Report</span>
+                <span className="sm:hidden">Reports</span>
+              </Link>
               <button
                 type="button"
                 onClick={() => setEditOpen(true)}
@@ -223,13 +251,13 @@ export default function AdminLevelAssessmentPage() {
               <div className="min-w-0">
                 <dt className="text-xs font-medium text-gray-500 uppercase tracking-wide">Category</dt>
                 <dd className="text-sm font-medium text-gray-900 mt-1">
-                  {(assessment.category || assessment.sections?.[0]?.category)?.name || '—'}
+                  {assessment.category?.name || formatSummary?.label || '—'}
                 </dd>
               </div>
               <div className="min-w-0">
                 <dt className="text-xs font-medium text-gray-500 uppercase tracking-wide">Type</dt>
                 <dd className="text-sm font-medium text-gray-900 mt-1">
-                  {(assessment.type || assessment.sections?.[0]?.type)?.name || '—'}
+                  {assessment.type?.name || formatSummary?.label || '—'}
                 </dd>
               </div>
               <div className="min-w-0">

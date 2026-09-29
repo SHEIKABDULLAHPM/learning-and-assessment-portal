@@ -46,7 +46,7 @@ export default function LevelAssessmentPage() {
   });
 
   const { data: bookableSlots = [] } = useQuery({
-    queryKey: ['bookable-slots-v2', assessmentData?.assessmentId],
+    queryKey: ['bookable-slots', assessmentData?.assessmentId],
     queryFn: () => getBookableSlots(assessmentData.assessmentId),
     enabled: !!assessmentData?.assessmentId,
     refetchInterval: 15000, // Poll every 15s so slots opening / filling update in real-time.
@@ -59,7 +59,7 @@ export default function LevelAssessmentPage() {
       queryClient.invalidateQueries({ queryKey: ['level-assessment', levelId] });
       queryClient.invalidateQueries({ queryKey: ['level-dashboard', levelId] });
       queryClient.invalidateQueries({ queryKey: ['course-levels', courseId] });
-      queryClient.invalidateQueries({ queryKey: ['bookable-slots-v2', assessmentData?.assessmentId] });
+      queryClient.invalidateQueries({ queryKey: ['bookable-slots', assessmentData?.assessmentId] });
       queryClient.invalidateQueries({ queryKey: ['admin-booking-slots'] });
       setShowBookingModal(false);
       setSelectedSlotId('');
@@ -324,7 +324,11 @@ export default function LevelAssessmentPage() {
           <div className="text-center py-6">
             <Users className="h-10 w-10 mx-auto text-gray-300 mb-3" />
             <p className="text-sm font-medium text-gray-700">No booking slots available</p>
-            <p className="text-xs text-gray-500 mt-1">Please check back later. The administrator has not configured any booking slots for this assessment.</p>
+            <p className="text-xs text-gray-500 mt-1">
+              There is no open time window you can book right now — every eligible window is
+              either not yet open for booking, already full, or shorter than this assessment
+              needs. Please check back later.
+            </p>
           </div>
         ) : (
           <div className="space-y-4">

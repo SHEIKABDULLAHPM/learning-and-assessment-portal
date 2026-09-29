@@ -16,6 +16,14 @@ public interface ProctoringSessionRepository extends JpaRepository<ProctoringSes
 
     List<ProctoringSession> findByAssessment_AssessmentIdOrderByStartedAtDesc(Long assessmentId);
 
+    /**
+     * System-wide session list. Used only by the admin-scoped monitoring summary,
+     * where the caller has already been authorised by role (ADMIN) and no
+     * instructor ownership scope applies. Never call this from a request path
+     * that is reachable by an instructor.
+     */
+    List<ProctoringSession> findAllByOrderByStartedAtDesc();
+
     List<ProctoringSession> findByAssessment_AssessmentIdAndApprovalStatusOrderByStartedAtDesc(
             Long assessmentId, ProctoringSession.ApprovalStatus approvalStatus);
 

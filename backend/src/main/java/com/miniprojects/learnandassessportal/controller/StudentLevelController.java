@@ -412,6 +412,12 @@ public class StudentLevelController {
         // Reconcile a stale BOOKED status (booking deleted/cancelled/expired) so the student
         // is not permanently stuck on "Assessment Booked" and can re-book when appropriate.
         LevelProgress progress = levelProgressionService.reconcileBookedAssessmentStatus(student.getUserId(), levelId);
+        // The reconcile returns null when the student has no progress row for this level
+        // (nothing to reconcile). assertLevelContentAccessible above already rejects that
+        // case, so this is a guard against a future reordering turning it into a 500.
+        if (progress == null) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "You are not enrolled in this level");
+        }
 
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("levelId", levelId);

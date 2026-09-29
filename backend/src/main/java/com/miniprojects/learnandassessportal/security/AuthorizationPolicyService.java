@@ -237,12 +237,16 @@ public class AuthorizationPolicyService {
 
     /** Level quizzes (and levels) are owned by the level's course instructor. */
     public void assertLevelOwner(Long levelId, String email) {
+        // Resolve the level FIRST so a missing level is a 404 for every role. Returning
+        // early for ADMIN before this check made an admin get 200 with an empty list where
+        // an instructor correctly got 404 "Level not found" for the same bad id.
+        // The ADMIN bypass below still waives OWNERSHIP only — never existence.
+        CourseLevel level = courseLevelRepository.findById(levelId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Level not found"));
         User user = requireUser(email);
         if (user.getRole() == User.Role.ADMIN) {
             return;
         }
-        CourseLevel level = courseLevelRepository.findById(levelId)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Level not found"));
         assertCourseOwner(level.getCourse().getCourseId(), email);
     }
 

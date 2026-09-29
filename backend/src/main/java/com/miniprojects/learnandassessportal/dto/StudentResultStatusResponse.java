@@ -6,6 +6,7 @@ import lombok.NoArgsConstructor;
 import lombok.AllArgsConstructor;
 
 import java.time.LocalDateTime;
+import java.util.List;
 
 /**
  * Lightweight, student-safe result status for the completion page.
@@ -34,7 +35,21 @@ public class StudentResultStatusResponse {
     private boolean passed;
     private Integer passMarks;
     private boolean codeReviewEligible;
+    /** Result id, required by the student's code-review request call. */
+    private Long resultId;
+    /** PENDING | REVIEW_REQUESTED | REVIEWED */
+    private String reviewStatus;
+    /** The student's own review comment, echoed back so the page can show what they sent. */
+    private String studentComment;
+    /** The instructor's reply, shown only once the review has been answered. */
+    private String instructorFeedback;
     private Integer attemptNumber;
     private Integer attemptLimit;
     private LocalDateTime completedAt;   // submission time
+    /**
+     * Per-section marks/status for multi-section assessments, mirroring the breakdown the
+     * instructor report shows. Empty for single-section assessments or a result whose
+     * attempt can no longer be resolved.
+     */
+    private List<AssessmentResultResponse.SectionResult> sectionResults;
 }

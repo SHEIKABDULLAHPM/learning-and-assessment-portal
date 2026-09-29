@@ -127,6 +127,7 @@ function AttendancesContent({
     );
 
   const webcamCount = sessions.filter((s) => s.webcamReady).length;
+  const screenCount = sessions.filter((s) => s.screenReady).length;
   const selectedCount = selectedIds.size;
 
   return (
@@ -147,6 +148,12 @@ function AttendancesContent({
         />
         <StatCard
           icon={Monitor}
+          label="Screen Ready"
+          value={screenCount}
+          color="emerald"
+        />
+        <StatCard
+          icon={Clock}
           label="Awaiting Review"
           value={sessions.length - webcamCount}
           color="blue"
@@ -272,6 +279,16 @@ function AttendancesContent({
                       >
                         <Camera className="h-2.5 w-2.5" />
                         Webcam
+                      </span>
+                      <span
+                        className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                          s.screenReady
+                            ? "bg-emerald-50 text-emerald-700 ring-1 ring-inset ring-emerald-200"
+                            : "bg-gray-100 text-gray-500 ring-1 ring-inset ring-gray-200"
+                        }`}
+                      >
+                        <Monitor className="h-2.5 w-2.5" />
+                        Screen
                       </span>
                     </div>
                   </td>

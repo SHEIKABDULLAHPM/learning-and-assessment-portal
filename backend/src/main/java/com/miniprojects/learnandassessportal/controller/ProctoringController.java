@@ -318,7 +318,11 @@ public class ProctoringController {
         if (userDetails == null) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
         }
-        return ResponseEntity.ok(proctoringService.getAllAssessmentLogs(userDetails.getUsername()));
+        // An ADMIN has no instructor ownership scope, so the scope is passed as null to
+        // return a system-wide view. Instructors stay scoped to the assessments they own.
+        String scopeEmail = userDetails.getAuthorities().stream()
+                .anyMatch(a -> a.getAuthority().equals("ROLE_ADMIN")) ? null : userDetails.getUsername();
+        return ResponseEntity.ok(proctoringService.getAllAssessmentLogs(scopeEmail, userDetails.getUsername()));
     }
 
     @GetMapping("/assessments/all/summary")
@@ -328,7 +332,9 @@ public class ProctoringController {
         if (userDetails == null) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
         }
-        return ResponseEntity.ok(proctoringService.getAllAssessmentSummary(userDetails.getUsername()));
+        String scopeEmail = userDetails.getAuthorities().stream()
+                .anyMatch(a -> a.getAuthority().equals("ROLE_ADMIN")) ? null : userDetails.getUsername();
+        return ResponseEntity.ok(proctoringService.getAllAssessmentSummary(scopeEmail, userDetails.getUsername()));
     }
 
     // ─── Faculty Actions ──────────────────────────────────────────

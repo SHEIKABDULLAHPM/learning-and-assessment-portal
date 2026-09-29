@@ -1,6 +1,7 @@
 package com.miniprojects.learnandassessportal.model;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import com.miniprojects.learnandassessportal.util.QuestionFormatResolver;
 import jakarta.persistence.*;
 import lombok.*;
 import java.time.LocalDateTime;
@@ -70,6 +71,52 @@ public class AssessmentSection {
     @Builder.Default
     private Boolean enabled = true;
 
+    // ---------------------------------------------------------------------
+    // Per-section settings.
+    //
+    // A multi-section assessment is ONE assessment with MULTIPLE INDEPENDENTLY
+    // CONFIGURED SECTIONS. These columns are deliberately NULLABLE: a null value
+    // means "inherit the assessment-level setting", so single-section assessments
+    // keep their current behavior untouched and a section only diverges from the
+    // assessment once an explicit override is set for THAT section.
+    // ---------------------------------------------------------------------
+
+    /** Max marks for THIS section. Null = inherit / derive from the section's question marks. */
+    @Column(name = "max_marks")
+    private Double maxMarks;
+
+    /** Negative-marking percentage for THIS section. Null = inherit the assessment's value. */
+    @Column(name = "negative_marking")
+    private Double negativeMarking;
+
+    /** Instructor-configured marks per question for THIS section. Null = inherit each question's own marks. */
+    @Column(name = "marks_per_question")
+    private Integer marksPerQuestion;
+
+    /** How many questions THIS section contributes per attempt. Null = inherit the assessment's question_count. */
+    @Column(name = "questions_per_attempt")
+    private Integer questionsPerAttempt;
+
+    /** Time limit for THIS section, in minutes. Null = no section-specific limit. */
+    @Column(name = "time_limit_minutes")
+    private Integer timeLimitMinutes;
+
+    /** Passing criteria (marks) for THIS section. Null = inherit the assessment's pass_marks. */
+    @Column(name = "pass_marks")
+    private Double passMarks;
+
+    /** Whether questions are randomly ordered/selected for THIS section. Null = inherit the proctoring policy. */
+    @Column(name = "question_randomization_enabled")
+    private Boolean questionRandomizationEnabled;
+
+    /** Optional window during which THIS section becomes available to the student. */
+    @Column(name = "available_from")
+    private LocalDateTime availableFrom;
+
+    /** Optional window after which THIS section is no longer available to the student. */
+    @Column(name = "available_to")
+    private LocalDateTime availableTo;
+
     @Column(name = "created_at", nullable = false)
     @Builder.Default
     private LocalDateTime createdAt = LocalDateTime.now();
@@ -80,6 +127,26 @@ public class AssessmentSection {
     @PreUpdate
     protected void onUpdate() {
         this.updatedAt = LocalDateTime.now();
+    }
+
+    /**
+     * Derived, NOT a column: the question format this section accepts
+     * ("coding" | "mcq" | "linux"), resolved from its OWN category/type and falling back
+     * to the assessment's when the section configures neither.
+     *
+     * <p>This mirrors {@code SectionResponse.questionFormatFor} so that BOTH the section
+     * endpoints and any endpoint returning raw sections (notably the student-facing
+     * assessment payload the exam shell reads) report the identical value.
+     *
+     * <p>It has to live here as well: the exam shell picks the code editor / Linux terminal
+     * / MCQ panel from {@code section.questionFormat}, and when the field was absent the
+     * client silently fell back to the single assessment-level category — which is exactly
+     * the bug that made a Coding section inside an MCQ-typed assessment unanswerable in the
+     * UI even though the server-side gate was already fixed.
+     */
+    @Transient
+    public String getQuestionFormat() {
+        return QuestionFormatResolver.fromSection(this, getAssessment());
     }
 
     public enum NavigationMode {

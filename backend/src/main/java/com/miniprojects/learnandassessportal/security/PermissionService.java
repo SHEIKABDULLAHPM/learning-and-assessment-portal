@@ -15,7 +15,20 @@ public class PermissionService {
         }
 
         return switch (role) {
-            case ADMIN -> EnumSet.allOf(Permission.class);
+            // ADMIN = platform administration and configuration only.
+            // Enumerated explicitly rather than EnumSet.allOf(...) so a permission added
+            // later is NEVER silently inherited by Admin. Deliberately excluded:
+            //   PROCTOR_OVERRIDE / PROCTOR_TERMINATE - live proctoring and live monitoring
+            //       are instructor-owned operational duties, not administration.
+            //   ASSESSMENT_REVIEW - code review and instructor feedback are
+            //       instructor-owned academic operations.
+            // Admin still reaches assessment results and per-student reports through the
+            // administrative report endpoints, which authorise by role, not by authority.
+            case ADMIN -> EnumSet.of(
+                    Permission.COURSE_CREATE,
+                    Permission.COURSE_EDIT,
+                    Permission.COURSE_DELETE,
+                    Permission.MODULE_EDIT);
             case INSTRUCTOR -> EnumSet.of(
                     Permission.COURSE_EDIT,
                     Permission.COURSE_DELETE,

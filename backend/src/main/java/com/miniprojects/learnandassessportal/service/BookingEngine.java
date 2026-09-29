@@ -4,6 +4,7 @@ import com.miniprojects.learnandassessportal.dto.BookingSlotResponse;
 import com.miniprojects.learnandassessportal.dto.StudentBookingResponse;
 import com.miniprojects.learnandassessportal.model.*;
 import com.miniprojects.learnandassessportal.repository.*;
+import com.miniprojects.learnandassessportal.security.AuthorizationPolicyService;
 import com.miniprojects.learnandassessportal.util.AssessmentSlotTimeUtil;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -13,6 +14,8 @@ import org.springframework.http.HttpStatus;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.time.LocalDateTime;
@@ -60,6 +63,7 @@ public class BookingEngine {
     private final VenueAllocationRepository allocationRepository;
     private final LevelProgressionService levelProgressionService;
     private final UserRepository userRepository;
+    private final AuthorizationPolicyService authorizationPolicyService;
 
     /** System settings (reads the admin-configured expired-slot cleanup period). */
     private final SystemSettingRepository systemSettingRepository;
@@ -143,6 +147,8 @@ public class BookingEngine {
             response.setMaxCapacity(slot.getMaxCapacity());
             response.setBookedCount(slot.getBookedCount());
             response.setRemainingCapacity(slot.getRemainingCapacity());
+            response.setOpensAt(slot.getOpensAt());
+            response.setClosesAt(slot.getClosesAt());
             availableSlots.add(response);
         }
 
@@ -224,9 +230,20 @@ public class BookingEngine {
         }
 
         // ── Step 6: Validate slot eligibility for this assessment ──
-        BookingSlotEligibility eligibility = slotEligibilityRepository
-                .findBySlot_SlotIdAndAssessment_AssessmentId(slotId, assessmentId);
-        if (eligibility == null) {
+        // Uses the same scope resolution as the availability query
+        // (BookingSlotRepository.findBookableSlotsForAssessment), so a slot the student was
+        // offered is never rejected here. Eligibility rows are hierarchical wildcards: a
+        // course-wide admin allocation (course set, level/assessment null) is bookable by
+        // every assessment of that course. Matching on an exact assessment_id here made
+        // those admin-configured slots unbookable ("This slot is not eligible...") even
+        // though the read path had listed them.
+        List<BookingSlotEligibility> authorizingEligibilities = slotEligibilityRepository
+                .findAuthorizingEligibilities(
+                        slotId,
+                        assessmentId,
+                        assessment.getCourse().getCourseId(),
+                        assessment.getLevel() != null ? assessment.getLevel().getLevelId() : null);
+        if (authorizingEligibilities.isEmpty()) {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
                     "This slot is not eligible for the selected assessment");
         }
@@ -445,6 +462,158 @@ public class BookingEngine {
                 allExpired.size(), slotsToRecompute.size());
     }
 
+    // ─── Instructor / Admin booking cancellation ───────────────────────
+
+    /** Attempt states that mean the exam is under way, so the booking cannot be cancelled. */
+    private static final Set<AssessmentAttempt.AttemptStatus> IN_FLIGHT_ATTEMPT_STATUSES = Set.of(
+            AssessmentAttempt.AttemptStatus.STARTED,
+            AssessmentAttempt.AttemptStatus.IN_PROGRESS,
+            AssessmentAttempt.AttemptStatus.SUBMITTED,
+            AssessmentAttempt.AttemptStatus.EVALUATING);
+
+    /**
+     * Instructor/admin cancellation of one student's booking.
+     *
+     * <p>Soft-delete only: the row is kept with status CANCELLED so the booking history and
+     * the slot window stay auditable. The seat is released and the student's level status is
+     * reconciled so they can re-book, exactly as the expiry path does. Attempts, submissions,
+     * results and proctoring records are never touched.
+     */
+    @Transactional
+    public Map<String, Object> cancelBookingByStaff(Long assessmentId, Long bookingId, String staffEmail) {
+        this.authorizationPolicyService.assertAssessmentOwner(assessmentId, staffEmail);
+        StudentBooking booking = this.requireBookingForAssessment(assessmentId, bookingId);
+
+        if (!ACTIVE_BOOKING_STATUSES.contains(booking.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "Only an active booking can be cancelled (current status: " + booking.getStatus() + ")");
+        }
+        Integer studentId = booking.getStudent().getUserId();
+        if (this.attemptRepository
+                .existsByAssessment_AssessmentIdAndStudent_UserIdAndStatusIn(
+                        assessmentId, studentId, IN_FLIGHT_ATTEMPT_STATUSES)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "This student is currently sitting the exam; the booking cannot be cancelled");
+        }
+
+        LocalDateTime now = AssessmentSlotTimeUtil.nowDateTime();
+        BookingSlot slot = booking.getSlot();
+        booking.setStatus(StudentBooking.BookingStatus.CANCELLED);
+        booking.setUpdatedAt(now);
+        this.studentBookingRepository.save(booking);
+
+        // Same level roll-back the expiry path performs, so a cancelled slot becomes
+        // re-bookable for the student instead of leaving them blocked on BOOKED.
+        //
+        // It runs AFTER commit, in its own transaction: the reconcile is genuinely
+        // best-effort, and calling it inside this transaction would let any failure
+        // mark it rollback-only, turning a successful cancellation into a 500.
+        Long levelId = booking.getLevel() != null ? booking.getLevel().getLevelId() : null;
+        if (levelId != null) {
+            this.afterCommit(() -> {
+                try {
+                    this.levelProgressionService.reconcileBookedAssessmentStatus(studentId, levelId);
+                } catch (Exception ex) {
+                    log.debug("Could not reconcile level progress after cancellation for student {} level {}: {}",
+                            studentId, levelId, ex.getMessage());
+                }
+            });
+        }
+        this.recomputeSlotSeat(slot);
+
+        Map<String, Object> response = new LinkedHashMap<>();
+        response.put("bookingId", booking.getBookingId());
+        response.put("status", booking.getStatus());
+        response.put("action", "CANCELLED");
+        response.put("studentId", studentId);
+        return response;
+    }
+
+    /**
+     * Runs the given follow-up after the current transaction commits, so its failure
+     * can never roll back or fail the work that has already been durably saved.
+     * Falls back to running inline when there is no active transaction.
+     */
+    private void afterCommit(Runnable followUp) {
+        if (!TransactionSynchronizationManager.isSynchronizationActive()) {
+            followUp.run();
+            return;
+        }
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                followUp.run();
+            }
+        });
+    }
+
+    /**
+     * Instructor/admin removal of one student's booking.
+     *
+     * <p>Hard-deletes the transient booking row so it stops occupying the slot, but ONLY
+     * while no assessment history exists for that student. Once an attempt exists the
+     * booking is part of the audit trail of a real exam, so the caller must cancel instead —
+     * this is what keeps {@code assessment_attempts}/{@code assessment_results} intact.
+     */
+    @Transactional
+    public Map<String, Object> removeBookingByStaff(Long assessmentId, Long bookingId, String staffEmail) {
+        this.authorizationPolicyService.assertAssessmentOwner(assessmentId, staffEmail);
+        StudentBooking booking = this.requireBookingForAssessment(assessmentId, bookingId);
+
+        Integer studentId = booking.getStudent().getUserId();
+        long attempts = this.attemptRepository
+                .countByAssessment_AssessmentIdAndStudent_UserId(assessmentId, studentId);
+        if (attempts > 0) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "This booking has assessment history (" + attempts + " attempt"
+                            + (attempts == 1 ? "" : "s") + "); cancel it instead of removing it");
+        }
+
+        BookingSlot slot = booking.getSlot();
+        LocalDateTime now = AssessmentSlotTimeUtil.nowDateTime();
+        this.studentBookingRepository.delete(booking);
+        this.studentBookingRepository.flush();
+
+        this.recomputeSlotSeat(slot);
+
+        Map<String, Object> response = new LinkedHashMap<>();
+        response.put("bookingId", bookingId);
+        response.put("action", "REMOVED");
+        response.put("studentId", studentId);
+        return response;
+    }
+
+    private StudentBooking requireBookingForAssessment(Long assessmentId, Long bookingId) {
+        StudentBooking booking = (StudentBooking) this.studentBookingRepository.findById(bookingId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Booking not found"));
+        Long bookingAssessmentId = booking.getAssessment() != null
+                ? booking.getAssessment().getAssessmentId() : null;
+        if (!assessmentId.equals(bookingAssessmentId)) {
+            // Do not leak the existence of a booking belonging to another assessment.
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Booking not found");
+        }
+        return booking;
+    }
+
+    /** Recomputes a slot's booked_count from the remaining ACTIVE bookings (counter-drift guard). */
+    private void recomputeSlotSeat(BookingSlot slotRef) {
+        if (slotRef == null || slotRef.getSlotId() == null
+                || slotRef.getStatus() != BookingSlot.SlotStatus.ACTIVE) {
+            return;
+        }
+        Long slotId = slotRef.getSlotId();
+        this.slotRepository.findById(slotId).ifPresent(slot -> {
+            long active = this.studentBookingRepository
+                    .countBySlot_SlotIdAndStatusIn(slotId, ACTIVE_BOOKING_STATUSES);
+            int recomputed = (int) Math.max(0, active);
+            if (slot.getBookedCount() == null || slot.getBookedCount() != recomputed) {
+                slot.setBookedCount(recomputed);
+                slot.setUpdatedAt(AssessmentSlotTimeUtil.nowDateTime());
+                this.slotRepository.save(slot);
+            }
+        });
+    }
+
     /**
      * Hourly: remove EXPIRED booking slots (and their student bookings) once the
      * admin-configured retention period has elapsed after the slot's end time.
@@ -480,6 +649,16 @@ public class BookingEngine {
             return;
         }
 
+        // Detach the PERMANENT attempt history from the TRANSIENT booking rows FIRST.
+        // assessment_attempts.booking_id -> student_bookings.booking_id is NO ACTION, so
+        // deleting a booking that an attempt still references raises an FK violation and
+        // rolls this whole transaction back — which is exactly why expired bookings used
+        // to survive cleanup and keep showing up in the Instructor "Slot Booked Students"
+        // view. Clearing the pointer keeps every attempt, result, submission and
+        // proctoring record (each attempt carries its own started/submitted/completed
+        // timestamps and slot-window snapshot), so no assessment history is lost.
+        int attemptsDetached = attemptRepository.detachFromSlots(staleIds);
+
         // Delete everything with bulk JPQL and work ONLY on slot IDs. Hibernate's
         // persistence context must never see a materialized BookingSlot (or its children)
         // while a bulk @Modifying delete orphans them mid-loop — the next auto-flush would
@@ -495,8 +674,9 @@ public class BookingEngine {
             slotRepository.deleteSlotByIdBulk(slotId);
         }
 
-        log.info("Auto-removed {} expired booking slots (+{} student bookings) older than {}h",
-                staleIds.size(), bookingsDeleted, cleanupHours);
+        log.info("Auto-removed {} expired booking slots (+{} student bookings, {} attempts "
+                        + "detached and preserved) older than {}h",
+                staleIds.size(), bookingsDeleted, attemptsDetached, cleanupHours);
     }
 
     // ─── Validation Helpers ──────────────────────────────────────────
@@ -659,6 +839,13 @@ public class BookingEngine {
                 ? booking.getSlot().getEndDateTime()
                 : AssessmentSlotTimeUtil.nowDateTime().plusMinutes(assessment.getDurationMinutes());
 
+        // V066: snapshot the slot window on the attempt. The booking row is deleted by the
+        // retention sweep / delete cascades, but the attempt is the permanent audit record
+        // the report timeline and the booked-students view read.
+        LocalDateTime slotStart = booking.getSlot() != null
+                ? booking.getSlot().getStartDateTime()
+                : null;
+
         AssessmentAttempt attempt = AssessmentAttempt.builder()
                 .assessment(assessment)
                 .student(student)
@@ -667,6 +854,7 @@ public class BookingEngine {
                 .attemptCycle(attemptCycle)
                 .status(AssessmentAttempt.AttemptStatus.CREATED)
                 .bookedAt(AssessmentSlotTimeUtil.nowDateTime())
+                .slotStartAt(slotStart)
                 .deadlineAt(deadline)
                 .effectiveDeadlineAt(deadline)
                 .totalExtensionMinutes(0)

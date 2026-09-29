@@ -9,6 +9,28 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
+/**
+ * Bookings are the TRANSIENT half of a student's exam; {@code assessment_attempts} is
+ * the permanent half. Do not confuse deleting a booking with deleting the exam.
+ *
+ * <p>A booking row is expected to disappear while the student's history must survive:</p>
+ * <ul>
+ *   <li>the V065 retention sweep deletes expired {@code booking_slots} and their bookings
+ *       ({@link #deleteBySlot_SlotId});</li>
+ *   <li>assessment / course delete cascades remove the remaining bookings
+ *       ({@link #deleteByAssessment_AssessmentId});</li>
+ *   <li>{@link #deleteByStudent_UserId} runs when a user is deleted.</li>
+ * </ul>
+ *
+ * <p>None of these touch {@code assessment_attempts}, which has no booking FK — the
+ * graded attempt, its result, submissions and status history are the student's permanent
+ * record. Consequently every historical read that used to depend on a surviving booking
+ * (report timeline, booked-students list) now resolves the window from the attempt
+ * snapshot instead, and must treat these booking queries as a legacy fallback only:
+ * see {@code AssessmentService.resolveAttemptSlotWindow} and
+ * {@link #findByStudent_UserIdAndAssessment_AssessmentIdOrderByBookedAtDesc}, which is
+ * consulted solely for attempts that predate the V066 {@code slot_start_at} snapshot.</p>
+ */
 public interface StudentBookingRepository extends JpaRepository<StudentBooking, Long> {
 
     /** Active bookings for a student on a specific assessment. */
@@ -23,11 +45,33 @@ public interface StudentBookingRepository extends JpaRepository<StudentBooking, 
     Optional<StudentBooking> findTopByStudent_UserIdAndAssessment_AssessmentIdOrderByBookedAtDesc(
             Integer userId, Long assessmentId);
 
+    /**
+     * All of a student's bookings for an assessment, newest first. Used to match a
+     * historical attempt to the booking that produced it (see
+     * {@code AssessmentService.findBookingForAttempt}) instead of assuming the
+     * newest booking belongs to that attempt.
+     */
+    List<StudentBooking> findByStudent_UserIdAndAssessment_AssessmentIdOrderByBookedAtDesc(
+            Integer userId, Long assessmentId);
+
     /** Count active bookings for a specific booking slot. */
     long countBySlot_SlotIdAndStatusIn(Long slotId, Collection<StudentBooking.BookingStatus> statuses);
 
     /** All bookings for an assessment (any status). */
     List<StudentBooking> findByAssessment_AssessmentIdOrderByBookedAtDesc(Long assessmentId);
+
+    /**
+     * Bookings for an assessment restricted to the ACTIVE lifecycle statuses.
+     *
+     * <p>Used by the Instructor "Slot Booked Students" view, which represents the booking
+     * lifecycle rather than permanent assessment history. Bookings that have reached a
+     * terminal state (EXPIRED, COMPLETED, CANCELLED) are deliberately excluded so a
+     * cleaned-up or long-finished booking does not linger in the active view — the
+     * student's completed history stays available through the results and report
+     * endpoints, which read the permanent attempt/result trail instead.
+     */
+    List<StudentBooking> findByAssessment_AssessmentIdAndStatusInOrderByBookedAtDesc(
+            Long assessmentId, Collection<StudentBooking.BookingStatus> statuses);
 
     /** All active bookings for a student across assessments. */
     List<StudentBooking> findByStudent_UserIdAndStatusIn(Integer userId, Collection<StudentBooking.BookingStatus> statuses);
@@ -61,10 +105,18 @@ public interface StudentBookingRepository extends JpaRepository<StudentBooking, 
             @Param("levelId") Long levelId,
             @Param("statuses") Collection<StudentBooking.BookingStatus> statuses);
 
-    /** Expire bookings whose booking slot has ended. */
+    /**
+     * Expire bookings whose booking slot has ended.
+     *
+     * <p>Covers every ACTIVE lifecycle status (BOOKED, CONFIRMED, CHECKED_IN,
+     * IN_PROGRESS). CHECKED_IN and IN_PROGRESS were previously missing from this query
+     * while {@code BookingEngine.ACTIVE_BOOKING_STATUSES} included them, so a student
+     * who checked in and never completed kept an ACTIVE booking forever — holding a seat
+     * and remaining in the Instructor booked-students view long after their slot ended.
+     */
     @Query("SELECT sb FROM StudentBooking sb " +
            "JOIN sb.slot bs " +
-           "WHERE sb.status IN ('BOOKED', 'CONFIRMED') " +
+           "WHERE sb.status IN ('BOOKED', 'CONFIRMED', 'CHECKED_IN', 'IN_PROGRESS') " +
            "AND bs.endDateTime < :now")
     List<StudentBooking> findExpiredBookings(@Param("now") java.time.LocalDateTime now);
 

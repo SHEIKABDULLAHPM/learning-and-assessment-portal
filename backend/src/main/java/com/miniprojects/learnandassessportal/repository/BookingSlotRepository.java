@@ -18,17 +18,34 @@ public interface BookingSlotRepository extends JpaRepository<BookingSlot, Long> 
      * Joins through BookingSlotEligibility to find slots eligible for the assessment.
      * Only returns slots that are:
      * - ACTIVE
-     * - Opens at <= now
+     * - Opens at <= now (Booking Availability)
+     * - Booking window not yet closed (closesAt null = open until the slot ends)
      * - End time > now
      * - Has remaining capacity
+     *
+     * <p><b>Eligibility rows are scope selectors, not assessment lists.</b> A
+     * {@code booking_slot_eligibilities} row copied from an admin
+     * {@code allocation_eligibilities} row is a hierarchical wildcard: a NULL course
+     * means "all courses", NULL level "all levels in the course" and NULL assessment
+     * "all assessments in the level" (see
+     * {@link AllocationEligibilityRepository#existsDuplicate} and
+     * {@code AllocationEligibilityService}, which both support all three being null).
+     * A venue allocation configured course-wide therefore has to be bookable by every
+     * assessment of that course. Matching {@code be.assessment} by exact id only made
+     * those admin-configured slots invisible to every assessment, which surfaced to
+     * students as "No booking slots available".
+     *
+     * <p>The wildcards never widen visibility across courses: the course predicate still
+     * binds the row to the assessment's own course.
      */
     @Query("SELECT DISTINCT bs FROM BookingSlot bs " +
            "JOIN bs.eligibilities be " +
-           "WHERE be.assessment.assessmentId = :assessmentId " +
+           "WHERE (be.assessment IS NULL OR be.assessment.assessmentId = :assessmentId) " +
             "AND (be.course IS NULL OR be.course.courseId = :courseId) " +
             "AND (be.level IS NULL OR be.level.levelId = :levelId) " +
            "AND bs.status = 'ACTIVE' " +
            "AND bs.opensAt <= :now " +
+           "AND (bs.closesAt IS NULL OR bs.closesAt > :now) " +
            "AND bs.endDateTime > :now " +
            "AND bs.bookedCount < bs.maxCapacity " +
            "ORDER BY bs.startDateTime ASC")
@@ -48,6 +65,7 @@ public interface BookingSlotRepository extends JpaRepository<BookingSlot, Long> 
            "AND be.level.levelId = :levelId " +
            "AND bs.status = 'ACTIVE' " +
            "AND bs.opensAt <= :now " +
+           "AND (bs.closesAt IS NULL OR bs.closesAt > :now) " +
            "AND bs.endDateTime > :now " +
            "AND bs.bookedCount < bs.maxCapacity " +
            "ORDER BY bs.startDateTime ASC")
@@ -64,6 +82,7 @@ public interface BookingSlotRepository extends JpaRepository<BookingSlot, Long> 
            "WHERE be.course.courseId = :courseId " +
            "AND bs.status = 'ACTIVE' " +
            "AND bs.opensAt <= :now " +
+           "AND (bs.closesAt IS NULL OR bs.closesAt > :now) " +
            "AND bs.endDateTime > :now " +
            "AND bs.bookedCount < bs.maxCapacity " +
            "ORDER BY bs.startDateTime ASC")

@@ -1,23 +1,28 @@
 import { useRef, useState } from 'react';
 import {
-  Download, UploadCloud, Loader2, CheckCircle2, XCircle, AlertTriangle, X, FileSpreadsheet,
+  Download, UploadCloud, Loader2, CheckCircle2, XCircle, AlertTriangle, X, FileSpreadsheet, Lock,
 } from 'lucide-react';
 import {
-  uploadQuestionsCsv,
-  previewQuestionsCsv,
-  downloadAssessmentQuestionTemplate,
-  ASSESSMENT_QUESTION_CSV_HEADERS,
-  ASSESSMENT_QUESTION_SAMPLE_ROW,
-  MCQ_QUESTION_CSV_HEADERS,
-  MCQ_QUESTION_SAMPLE_ROW,
-  LINUX_QUESTION_CSV_HEADERS,
-  LINUX_QUESTION_SAMPLE_ROW,
+  uploadSectionQuestionsCsv,
+  previewSectionQuestionsCsv,
+  downloadSectionQuestionTemplate,
+  SECTION_CODING_CSV_HEADERS,
+  SECTION_CODING_SAMPLE_ROW,
+  SECTION_MCQ_CSV_HEADERS,
+  SECTION_MCQ_SAMPLE_ROWS,
+  SECTION_LINUX_CSV_HEADERS,
+  SECTION_LINUX_SAMPLE_ROW,
 } from '../../features/assessment/assessmentService';
 import Modal from '../ui/Modal';
 import toast from 'react-hot-toast';
 
 /**
- * Category-specific CSV bulk upload interface for assessment questions.
+ * Section-locked CSV bulk upload for assessment questions.
+ *
+ * The section travels in the URL, so a sheet can never be filed into the wrong
+ * section: the template columns, the column validation and the section every
+ * imported row is bound to are all decided by the server from the section's own
+ * category/type. There is no "Section" column to mistype and no client-chosen mode.
  *
  * Two-step flow: choose a CSV → the backend validates EVERY row (required fields,
  * question type, correct answers, duplicates) and returns a per-row preview WITHOUT
@@ -25,19 +30,20 @@ import toast from 'react-hot-toast';
  * needed, and only then confirms the real import.
  *
  * @param {string|number} assessmentId
- * @param {function} onUploadSuccess - called after a successful upload to refresh data
- * @param {'coding'|'mcq'|'linux'} mode - question type derived from the assessment category/subtype
+ * @param {object} section - the target section: { sectionId, title, questionFormat }
+ * @param {function} onUploadSuccess - called after a successful import to refresh data
  */
 const MODE_CONFIG = {
   coding: {
     title: 'Coding Bulk Upload',
     badge: 'Coding Questions',
-    headers: ASSESSMENT_QUESTION_CSV_HEADERS,
-    sampleRow: ASSESSMENT_QUESTION_SAMPLE_ROW,
+    headers: SECTION_CODING_CSV_HEADERS,
+    sampleRows: [SECTION_CODING_SAMPLE_ROW],
+    fileName: 'coding_questions_template.csv',
     description:
       'Upload coding questions with sample input/output and up to 6 test cases (2 visible, 4 hidden).',
     requirements: [
-      'Question Title, Difficulty Level (Easy / Medium / Hard) and Problem Description are required.',
+      'Question Title, Difficulty Level (EASY / MEDIUM / HARD) and Problem Description are required.',
       'Test case columns are optional — rows without test cases still import.',
       'Duplicate question texts are detected and reported as row errors.',
     ],
@@ -45,10 +51,11 @@ const MODE_CONFIG = {
   mcq: {
     title: 'MCQ Bulk Upload',
     badge: 'MCQ Questions',
-    headers: MCQ_QUESTION_CSV_HEADERS,
-    sampleRow: MCQ_QUESTION_SAMPLE_ROW,
+    headers: SECTION_MCQ_CSV_HEADERS,
+    sampleRows: SECTION_MCQ_SAMPLE_ROWS,
+    fileName: 'mcq_questions_template.csv',
     description:
-      'Upload mixed single-answer, multiple-answer and fill-in-the-blank questions in one file.',
+      'Upload single-answer, multiple-answer and fill-in-the-blank questions in one file.',
     requirements: [
       'Question, Question Type and Answer are required; Code is optional.',
       'Question Type accepts SINGLE_ANSWER (default), MULTIPLE_ANSWER, or FILL_BLANK.',
@@ -61,8 +68,9 @@ const MODE_CONFIG = {
   linux: {
     title: 'Linux Script Bulk Upload',
     badge: 'Linux Script Questions',
-    headers: LINUX_QUESTION_CSV_HEADERS,
-    sampleRow: LINUX_QUESTION_SAMPLE_ROW,
+    headers: SECTION_LINUX_CSV_HEADERS,
+    sampleRows: [SECTION_LINUX_SAMPLE_ROW],
+    fileName: 'linux_script_questions_template.csv',
     description:
       'Upload Linux script questions with a title, description, difficulty and marks. Scores come from the assessment marked sheet at finish.',
     requirements: [
@@ -73,28 +81,12 @@ const MODE_CONFIG = {
       'Duplicate question texts are detected and reported as row errors.',
     ],
   },
-  mixed: {
-    title: 'Multi-Section Bulk Upload',
-    badge: 'Section-aware Questions',
-    headers: [
-      ...ASSESSMENT_QUESTION_CSV_HEADERS,
-      ...MCQ_QUESTION_CSV_HEADERS.filter((header) => !ASSESSMENT_QUESTION_CSV_HEADERS.includes(header)),
-      ...LINUX_QUESTION_CSV_HEADERS.filter((header) => !ASSESSMENT_QUESTION_CSV_HEADERS.includes(header)),
-    ],
-    sampleRow: [],
-    description:
-      'Upload questions for multiple assessment sections in one CSV. Every row must name its configured Section; that section determines validation and mapping.',
-    requirements: [
-      'The Section column is required and must match a section configured on this assessment.',
-      'Use the columns for the selected section format: Coding, MCQ, or Linux.',
-      'Each row is validated against its own section; other assessments and global category/type lists are ignored.',
-      'Questions are stored against the resolved section and displayed in that section for students.',
-      'Single-section uploads may omit Section for backward compatibility.',
-    ],
-  },
 };
 
-export default function AssessmentCSVUpload({ assessmentId, onUploadSuccess, mode = 'coding' }) {
+const formatLabel = (format) =>
+  format === 'mcq' ? 'MCQ' : format === 'linux' ? 'Linux' : 'Coding';
+
+export default function AssessmentCSVUpload({ assessmentId, section, onUploadSuccess }) {
   const fileInputRef = useRef(null);
   const [showUploadModal, setShowUploadModal] = useState(false);
   const [isPreviewing, setIsPreviewing] = useState(false);
@@ -103,7 +95,11 @@ export default function AssessmentCSVUpload({ assessmentId, onUploadSuccess, mod
   const [pendingFile, setPendingFile] = useState(null);
   const [report, setReport] = useState(null);
 
-  const config = MODE_CONFIG[mode] || MODE_CONFIG.coding;
+  const format = section?.questionFormat || 'coding';
+  const config = MODE_CONFIG[format] || MODE_CONFIG.coding;
+  const sectionTitle = section?.title || 'Section';
+
+  if (section?.sectionId == null) return null;
 
   const resetFlow = () => {
     setPreview(null);
@@ -118,12 +114,15 @@ export default function AssessmentCSVUpload({ assessmentId, onUploadSuccess, mod
     setIsPreviewing(false);
   };
 
+  const downloadTemplate = () =>
+    downloadSectionQuestionTemplate(assessmentId, section.sectionId, config.fileName);
+
   const handleFileChange = async (event) => {
     const file = event.target.files[0];
     if (!file) return;
 
     // Client-side validations
-    if (!file.name.endsWith('.csv')) {
+    if (!file.name.toLowerCase().endsWith('.csv')) {
       toast.error('Only CSV files are supported');
       event.target.value = null;
       return;
@@ -138,7 +137,7 @@ export default function AssessmentCSVUpload({ assessmentId, onUploadSuccess, mod
     setPreview(null);
     setPendingFile(null);
     try {
-      const result = await previewQuestionsCsv(assessmentId, file);
+      const result = await previewSectionQuestionsCsv(assessmentId, section.sectionId, file);
       setPreview(result);
       setPendingFile(file);
       if (result.errorCount === 0) {
@@ -161,12 +160,12 @@ export default function AssessmentCSVUpload({ assessmentId, onUploadSuccess, mod
     if (!pendingFile) return;
     setIsUploading(true);
     try {
-      const result = await uploadQuestionsCsv(assessmentId, pendingFile);
+      const result = await uploadSectionQuestionsCsv(assessmentId, section.sectionId, pendingFile);
       setReport(result);
       closeModal();
 
       if (result.errorCount === 0) {
-        toast.success(`${result.successCount} question(s) imported successfully!`);
+        toast.success(`${result.successCount} question(s) imported into "${sectionTitle}".`);
       } else if (result.successCount > 0) {
         toast.success(`${result.successCount} imported, ${result.errorCount} row(s) had errors`);
       } else {
@@ -190,16 +189,23 @@ export default function AssessmentCSVUpload({ assessmentId, onUploadSuccess, mod
     <div className="space-y-4">
       {/* Action toolbar */}
       <div className="bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden">
-        <div className="px-5 py-3 border-b border-gray-100 flex items-center gap-2">
+        <div className="px-5 py-3 border-b border-gray-100 flex items-center gap-2 flex-wrap">
           <FileSpreadsheet className="h-4 w-4 text-indigo-500" />
           <h3 className="text-sm font-semibold text-gray-800">Bulk Question Upload</h3>
-          <span className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-0.5 bg-indigo-50 text-indigo-700 text-xs font-semibold rounded-full">
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 bg-indigo-50 text-indigo-700 text-xs font-semibold rounded-full">
             {config.badge}
+          </span>
+          <span
+            className="inline-flex items-center gap-1.5 px-2.5 py-0.5 bg-gray-100 text-gray-700 text-xs font-semibold rounded-full"
+            title="Every row in this sheet is bound to this section"
+          >
+            <Lock className="h-3 w-3" />
+            {sectionTitle}
           </span>
         </div>
         <div className="flex items-center gap-3 flex-wrap px-5 py-4">
           <button
-            onClick={() => downloadAssessmentQuestionTemplate(mode)}
+            onClick={downloadTemplate}
             className="inline-flex items-center gap-1.5 px-3.5 py-2 border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 font-medium text-sm transition-colors"
           >
             <Download className="h-4 w-4" />
@@ -232,7 +238,7 @@ export default function AssessmentCSVUpload({ assessmentId, onUploadSuccess, mod
         />
       </div>
 
-      {/* Category-specific bulk upload interface */}
+      {/* Section-specific bulk upload interface */}
       <Modal
         isOpen={showUploadModal}
         onClose={closeModal}
@@ -249,6 +255,17 @@ export default function AssessmentCSVUpload({ assessmentId, onUploadSuccess, mod
               <p className="text-sm text-gray-600">{config.description}</p>
             </div>
 
+            <div className="flex items-start gap-2.5 text-xs text-gray-600 bg-indigo-50/60 border border-indigo-100 rounded-lg p-3">
+              <Lock className="h-4 w-4 text-indigo-500 shrink-0 mt-0.5" />
+              <p>
+                Every row in this file is imported into{' '}
+                <span className="font-semibold text-indigo-800">{sectionTitle}</span>. This section
+                accepts <span className="font-semibold text-indigo-800">{formatLabel(format)}</span>{' '}
+                questions, so the template has no Section column and the columns below are the only
+                ones this sheet may use.
+              </p>
+            </div>
+
             <div className="border border-gray-200 rounded-lg overflow-hidden">
               <div className="overflow-x-auto">
                 <table className="min-w-full text-xs">
@@ -262,13 +279,15 @@ export default function AssessmentCSVUpload({ assessmentId, onUploadSuccess, mod
                     </tr>
                   </thead>
                   <tbody>
-                    <tr className="border-t border-gray-200">
-                      {config.sampleRow.map((cell, idx) => (
-                        <td key={idx} className="px-3 py-2.5 text-gray-600 whitespace-nowrap">
-                          {cell}
-                        </td>
-                      ))}
-                    </tr>
+                    {config.sampleRows.map((sampleRow, rowIdx) => (
+                      <tr key={rowIdx} className="border-t border-gray-200">
+                        {sampleRow.map((cell, idx) => (
+                          <td key={idx} className="px-3 py-2.5 text-gray-600 whitespace-nowrap">
+                            {cell}
+                          </td>
+                        ))}
+                      </tr>
+                    ))}
                   </tbody>
                 </table>
               </div>
@@ -294,7 +313,7 @@ export default function AssessmentCSVUpload({ assessmentId, onUploadSuccess, mod
 
             <div className="flex items-center justify-between gap-2 pt-1 border-t border-gray-100">
               <button
-                onClick={() => downloadAssessmentQuestionTemplate(mode)}
+                onClick={downloadTemplate}
                 className="inline-flex items-center gap-1.5 px-3 py-2 border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 text-sm font-medium"
               >
                 <Download className="h-4 w-4" />
@@ -344,7 +363,7 @@ export default function AssessmentCSVUpload({ assessmentId, onUploadSuccess, mod
               <AlertTriangle className="h-4 w-4 text-amber-500 shrink-0 mt-0.5" />
               <p>
                 Nothing has been imported yet. Fix the rows flagged below in your sheet, then re-choose the file,
-                or confirm the import to add the valid questions.
+                or confirm the import to add the valid questions to <strong>{sectionTitle}</strong>.
               </p>
             </div>
 
@@ -356,7 +375,6 @@ export default function AssessmentCSVUpload({ assessmentId, onUploadSuccess, mod
                     <thead className="bg-gray-50 sticky top-0">
                       <tr>
                         <th className="px-3 py-2.5 text-left font-semibold text-gray-600">Row</th>
-                        <th className="px-3 py-2.5 text-left font-semibold text-gray-600">Section</th>
                         <th className="px-3 py-2.5 text-left font-semibold text-gray-600">Question</th>
                         <th className="px-3 py-2.5 text-left font-semibold text-gray-600">Type</th>
                         <th className="px-3 py-2.5 text-left font-semibold text-gray-600">Status</th>
@@ -367,7 +385,6 @@ export default function AssessmentCSVUpload({ assessmentId, onUploadSuccess, mod
                       {preview.rows.map((row) => (
                         <tr key={row.row} className={row.status === 'OK' ? 'bg-white' : 'bg-red-50/40'}>
                           <td className="px-3 py-2.5 font-mono text-gray-500">{row.row}</td>
-                          <td className="px-3 py-2.5 text-gray-600">{row.section || '—'}</td>
                           <td className="px-3 py-2.5 text-gray-800 font-medium max-w-xs truncate" title={row.title}>
                             {row.title || '—'}
                           </td>
@@ -431,7 +448,7 @@ export default function AssessmentCSVUpload({ assessmentId, onUploadSuccess, mod
       {report && (
         <div className="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden">
           <div className="px-5 py-3 bg-gray-50 border-b border-gray-200 flex items-center justify-between">
-            <h3 className="text-sm font-semibold text-gray-700">Upload Report</h3>
+            <h3 className="text-sm font-semibold text-gray-700">Upload Report — {sectionTitle}</h3>
             <button
               onClick={() => setReport(null)}
               className="p-1 text-gray-400 hover:text-gray-600 rounded"

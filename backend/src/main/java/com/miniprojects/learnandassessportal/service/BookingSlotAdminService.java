@@ -35,6 +35,7 @@ public class BookingSlotAdminService {
     private final BookingSlotAllocationRepository allocationRepository;
     private final VenueAllocationRepository venueAllocationRepository;
     private final AllocationEligibilityRepository allocationEligibilityRepository;
+    private final AllocationScheduleRepository scheduleRepository;
     private final StudentBookingRepository studentBookingRepository;
     private final BookingSlotGenerator slotGenerator;
     private final CourseRepository courseRepository;
@@ -107,6 +108,34 @@ public class BookingSlotAdminService {
         if (durationMinutes < 15) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Slot duration must be at least 15 minutes");
         }
+        // The Slot Date's venue window must never spill past midnight — a wrapping
+        // end time would compare against the wrong date for Open At / expiry.
+        if (!startDateTime.toLocalDate().equals(endDateTime.toLocalDate())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Slot window must not cross midnight: it must start and end on the same date");
+        }
+
+        // Booking Availability (Open At). Blank = open immediately (now), never null —
+        // booking_slots.opens_at is NOT NULL and a null here would 500 on insert.
+        LocalDateTime effectiveOpensAt = opensAt != null ? opensAt : now;
+        validateBookingWindow(effectiveOpensAt, closesAt, startDateTime, endDateTime);
+
+        // Venue side: the slot must sit inside the selected allocations' operating
+        // hours and its capacity must fit within their aggregate pool. This keeps
+        // Open At, Slot Date and Venue Time strictly separate but mutually consistent.
+        if (allocationIds == null || allocationIds.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Select at least one venue allocation for the slot");
+        }
+        int aggregateCapacity = validateSlotAgainstAllocations(startDateTime, endDateTime, allocationIds);
+        if (maxCapacity < 1) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Max capacity must be at least 1");
+        }
+        if (maxCapacity > aggregateCapacity) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Slot capacity (" + maxCapacity + ") exceeds the combined capacity of the selected "
+                    + "venue allocations (" + aggregateCapacity + ")");
+        }
 
         // Check for overlapping slots
         Optional<BookingSlot> existing = slotRepository
@@ -122,7 +151,7 @@ public class BookingSlotAdminService {
                 .durationMinutes(durationMinutes)
                 .maxCapacity(maxCapacity)
                 .bookedCount(0)
-                .opensAt(opensAt != null ? opensAt : now)
+                .opensAt(effectiveOpensAt)
                 .closesAt(closesAt)
                 .status(BookingSlot.SlotStatus.ACTIVE)
                 .createdAt(now)
@@ -184,9 +213,12 @@ public class BookingSlotAdminService {
             slot.setMaxCapacity(newCapacity);
         }
 
-        // Update opens_at if provided
+        // Update opens_at if provided. Blank/null means "open immediately" — map it to
+        // now instead of null (booking_slots.opens_at is NOT NULL; writing null here
+        // used to 500 on insert). The Slot Date itself is never touched by this field.
         if (request.containsKey("opensAt")) {
-            slot.setOpensAt(getOptionalDateTime(request, "opensAt"));
+            LocalDateTime newOpensAt = getOptionalDateTime(request, "opensAt");
+            slot.setOpensAt(newOpensAt != null ? newOpensAt : now);
         }
 
         // Update closes_at if provided
@@ -197,6 +229,10 @@ public class BookingSlotAdminService {
         // Update status if provided
         if (request.containsKey("status")) {
             String statusStr = (String) request.get("status");
+            if (statusStr == null || statusStr.isBlank()) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "A 'status' value is required when the status field is present");
+            }
             try {
                 BookingSlot.SlotStatus newStatus = BookingSlot.SlotStatus.valueOf(statusStr);
                 slot.setStatus(newStatus);
@@ -212,6 +248,40 @@ public class BookingSlotAdminService {
         // separate internal capacity pool.
         List<Long> allocationIds = parseAllocationIds(request);
         List<Map<String, Object>> eligibilities = parseEligibilities(request);
+
+        // Validate the FINAL state against the venue and booking rules. The window may
+        // have changed (start/duration), the Open At may have changed, and the selected
+        // allocations may have changed — all three are checked together so an update can
+        // never leave an inconsistent or dead slot behind.
+        LocalDateTime start = slot.getStartDateTime();
+        LocalDateTime end = slot.getEndDateTime();
+        if (!start.toLocalDate().equals(end.toLocalDate())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Slot window must not cross midnight: it must start and end on the same date");
+        }
+        validateBookingWindow(slot.getOpensAt(), slot.getClosesAt(), start, end);
+
+        // Effective allocations = the newly selected ones, else the slot's current bindings.
+        List<Long> effectiveAllocationIds = allocationIds != null
+                ? allocationIds
+                : allocationRepository.findBySlot_SlotIdOrderByPriorityAsc(slotId).stream()
+                        .map(a -> a.getAllocation().getAllocationId())
+                        .collect(Collectors.toList());
+        if (effectiveAllocationIds.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Select at least one venue allocation for the slot");
+        }
+        int aggregateCapacity = validateSlotAgainstAllocations(start, end, effectiveAllocationIds);
+        int slotCapacity = slot.getMaxCapacity() != null ? slot.getMaxCapacity() : 0;
+        if (slotCapacity < 1) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Max capacity must be at least 1");
+        }
+        if (slotCapacity > aggregateCapacity) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Slot capacity (" + slotCapacity + ") exceeds the combined capacity of the selected "
+                    + "venue allocations (" + aggregateCapacity + ")");
+        }
+
         if (allocationIds != null) {
             allocationRepository.deleteBySlot_SlotId(slotId);
             eligibilityRepository.deleteBySlot_SlotId(slotId);
@@ -277,27 +347,32 @@ public class BookingSlotAdminService {
 
     /**
      * Bulk generate slots from allocation schedules.
-     * Delegates to the centralized BookingSlotGenerator.
+     * Delegates to the centralized BookingSlotGenerator and reports per-Slot-Date
+     * counts, re-synced windows and Open At warnings so the admin can verify every
+     * generated slot's Booking Availability against its Slot Date.
      *
      * @param allocationId specific allocation, or null for all allocations
      * @param selectedDates specific dates to generate for, or null for all scheduled dates
      */
     @Transactional
     public Map<String, Object> bulkGenerateSlots(Long allocationId, List<java.time.LocalDate> selectedDates) {
+        BookingSlotGenerator.GenerationResult result = allocationId != null
+                ? slotGenerator.generateSlotsForAllocationDetailed(allocationId, selectedDates)
+                : slotGenerator.generateAllSlotsDetailed(selectedDates);
+
+        Map<String, Object> response = new LinkedHashMap<>();
+        response.put("message", allocationId != null
+                ? "Slots generated successfully"
+                : "Slots generated successfully for all allocations");
         if (allocationId != null) {
-            int count = slotGenerator.generateSlotsForAllocation(allocationId, selectedDates);
-            return Map.of(
-                    "message", "Slots generated successfully",
-                    "allocationId", allocationId,
-                    "totalGenerated", count
-            );
-        } else {
-            int count = slotGenerator.generateAllSlots(selectedDates);
-            return Map.of(
-                    "message", "Slots generated successfully for all allocations",
-                    "totalGenerated", count
-            );
+            response.put("allocationId", allocationId);
         }
+        response.put("totalGenerated", result.getTotalGenerated());
+        response.put("totalSynced", result.getTotalSynced());
+        response.put("totalSkipped", result.getTotalSkipped());
+        response.put("generatedByDate", result.getGeneratedByDate());
+        response.put("warnings", result.getWarnings());
+        return response;
     }
 
     /**
@@ -398,15 +473,135 @@ public class BookingSlotAdminService {
     private LocalDateTime getRequiredDateTime(Map<String, Object> map, String key) {
         Object val = map.get(key);
         if (val == null) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, key + " is required");
-        try { return LocalDateTime.parse(val.toString()); }
-        catch (Exception e) { throw new ResponseStatusException(HttpStatus.BAD_REQUEST, key + " must be a valid datetime"); }
+        String s = val.toString().trim();
+        if (s.isEmpty()) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, key + " is required");
+        try { return LocalDateTime.parse(s); }
+        catch (Exception e) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    key + " must be a valid date & time (yyyy-MM-ddTHH:mm)");
+        }
     }
 
+    /**
+     * Strict optional datetime: blank/null → null (caller decides the default),
+     * but a MALFORMED value is a 400 — never silently swallowed into null (a
+     * silently-null opensAt used to hit the NOT NULL column and 500).
+     */
     private LocalDateTime getOptionalDateTime(Map<String, Object> map, String key) {
         Object val = map.get(key);
-        if (val == null || val.toString().isEmpty()) return null;
-        try { return LocalDateTime.parse(val.toString()); }
-        catch (Exception e) { return null; }
+        if (val == null || val.toString().trim().isEmpty()) return null;
+        String s = val.toString().trim();
+        try { return LocalDateTime.parse(s); }
+        catch (Exception e) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    key + " must be a valid date & time (yyyy-MM-ddTHH:mm)");
+        }
+    }
+
+    /**
+     * Booking Availability rules (spec §4):
+     * - Open At is mandatory and must be strictly BEFORE the slot start — otherwise
+     *   the slot could never be booked (dead slot).
+     * - Booking Closes At, when set, must be AFTER Open At (the booking window may
+     *   cross dates — it is compared as datetimes, never date-only).
+     * The Slot Date / venue time window and the assessment duration are untouched.
+     */
+    private void validateBookingWindow(LocalDateTime opensAt, LocalDateTime closesAt,
+            LocalDateTime startDateTime, LocalDateTime endDateTime) {
+        if (opensAt == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Open At is required (date and time). Leave it empty only to open the slot immediately.");
+        }
+        if (!opensAt.isBefore(startDateTime)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Open At (" + opensAt + ") must be before the slot start ("
+                    + startDateTime + "). Open At controls when students can start booking — it must never "
+                    + "be at or after the assessment start.");
+        }
+        if (closesAt != null) {
+            if (!closesAt.isAfter(opensAt)) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "Booking Closes At (" + closesAt + ") must be after Open At (" + opensAt + ")");
+            }
+            if (closesAt.isBefore(endDateTime)) {
+                log.info("Slot booking closes at {} before the slot ends at {} (booking window set early on purpose)",
+                        closesAt, endDateTime);
+            }
+        }
+    }
+
+    /**
+     * Venue validation: the slot window must lie inside the operating hours of EVERY
+     * selected allocation's enabled schedule (and not cross midnight), and the
+     * allocations must be enabled. Returns the combined capacity pool.
+     *
+     * <p>An allocation with no enabled schedule has no configured operating hours,
+     * so it imposes no time constraint (matches the generator, which only groups
+     * schedules that exist).
+     */
+    private int validateSlotAgainstAllocations(LocalDateTime startDateTime, LocalDateTime endDateTime,
+            List<Long> allocationIds) {
+        int aggregate = 0;
+        List<String> venueNames = new ArrayList<>();
+
+        for (Long allocationId : new LinkedHashSet<>(allocationIds)) {
+            VenueAllocation allocation = venueAllocationRepository.findById(allocationId)
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
+                            "Venue allocation not found: " + allocationId));
+
+            if (!allocation.getEnabled()) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "Venue allocation " + allocationId + " is disabled and cannot host this slot");
+            }
+
+            aggregate += allocation.getCapacity() != null ? allocation.getCapacity() : 0;
+            String venueLabel = allocation.getVenue() != null
+                    ? allocation.getVenue().getName() + " / allocation " + allocationId
+                    : "allocation " + allocationId;
+            venueNames.add(venueLabel);
+
+            List<AllocationSchedule> schedules = scheduleRepository
+                    .findByAllocation_AllocationIdAndEnabledTrue(allocationId);
+            if (schedules.isEmpty()) continue;
+
+            boolean insideAnySchedule = schedules.stream()
+                    .anyMatch(s -> isInsideScheduleHours(s, startDateTime, endDateTime));
+            if (!insideAnySchedule) {
+                StringBuilder hours = new StringBuilder();
+                for (AllocationSchedule s : schedules) {
+                    if (hours.length() > 0) hours.append(" or ");
+                    hours.append(s.getDailyStartTime()).append(" – ").append(s.getDailyEndTime());
+                    if (s.getStartDate() != null && s.getEndDate() != null) {
+                        hours.append(" on ").append(s.getStartDate()).append(" – ").append(s.getEndDate());
+                    }
+                }
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "Slot window " + startDateTime.toLocalTime() + " – " + endDateTime.toLocalTime()
+                        + " (" + startDateTime.toLocalDate() + ") is outside the venue operating hours of "
+                        + venueLabel + " (" + hours + ")");
+            }
+        }
+
+        if (aggregate <= 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "The selected venue allocations have no capacity");
+        }
+        return aggregate;
+    }
+
+    /** Is [start, end] fully within the schedule's daily window on a date it covers? */
+    private boolean isInsideScheduleHours(AllocationSchedule schedule, LocalDateTime start, LocalDateTime end) {
+        if (schedule.getStartDate() != null && start.toLocalDate().isBefore(schedule.getStartDate())) {
+            return false;
+        }
+        if (schedule.getEndDate() != null && start.toLocalDate().isAfter(schedule.getEndDate())) {
+            return false;
+        }
+        if (schedule.getDailyStartTime() == null || schedule.getDailyEndTime() == null) {
+            return true;
+        }
+        return !start.toLocalTime().isBefore(schedule.getDailyStartTime())
+                && !end.toLocalTime().isAfter(schedule.getDailyEndTime());
     }
 
     /**

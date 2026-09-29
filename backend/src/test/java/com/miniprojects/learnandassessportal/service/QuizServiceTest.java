@@ -45,6 +45,8 @@ class QuizServiceTest {
     void beginLevelQuizAttemptFreezesConfiguredQuestionsPerAttempt() {
         Quiz quiz = new Quiz();
         quiz.setQuizId(7L);
+        // Quizzes are drafts until explicitly published, so a takeable quiz must say so.
+        quiz.setPublished(true);
         quiz.setQuestionsPerAttempt(3);
         List<Question> pool = new ArrayList<>();
         for (int i = 0; i < 10; i++) {
@@ -94,5 +96,30 @@ class QuizServiceTest {
         order.verify(quizAttemptQuestionRepository).deleteByAttempt_Quiz_QuizId(7L);
         order.verify(quizAttemptRepository).deleteByQuiz_QuizId(7L);
         order.verify(quizRepository).delete(quiz);
+    }
+
+    /**
+     * A newly created quiz must be a DRAFT.
+     *
+     * <p>Regression guard: {@code published} used to default to {@code true} while both
+     * student quiz paths select the highest-quizId <em>published</em> quiz for a level.
+     * That let an instructor create a new, still-empty quiz which instantly became the
+     * level's active quiz for every student, withdrawing the one they were actually
+     * using. Publishing is now an explicit act.
+     */
+    @Test
+    void newQuizIsDraftUntilExplicitlyPublished() {
+        Quiz draft = new Quiz();
+        assertEquals(Boolean.FALSE, draft.getPublished(),
+                "a new quiz must default to unpublished");
+
+        // A null assignment must not silently publish either.
+        draft.setPublished(null);
+        assertEquals(Boolean.FALSE, draft.getPublished(),
+                "a null published value must not default to published");
+
+        // ...and an explicit publish still works.
+        draft.setPublished(true);
+        assertEquals(Boolean.TRUE, draft.getPublished());
     }
 }

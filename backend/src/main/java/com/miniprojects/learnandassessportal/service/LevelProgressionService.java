@@ -467,6 +467,21 @@ public class LevelProgressionService {
         } else {
             CourseLevel level = progress.getLevel();
 
+            // A failure must never reopen a settled level. Two sources can deliver a
+            // late failure for an already-decided level: a duplicated finalization of an
+            // older attempt, and a result re-graded after the fact. Reopening would
+            // silently move a COMPLETED level back to IN_PROGRESS (losing its place in
+            // the course) or clear the completion timestamp, and a BLOCKED level must
+            // only ever be released by an instructor/admin decision. The authoritative
+            // progressStatus decision is left to StudentProgressionService.
+            if (progress.getLevelStatus() == LevelProgress.LevelOverallStatus.COMPLETED
+                    || progress.getProgressStatus() == LevelProgress.ProgressStatus.CLEARED
+                    || progress.getProgressStatus() == LevelProgress.ProgressStatus.BLOCKED) {
+                log.info("Ignoring failed assessment for student {} level {} — level is already settled (levelStatus={}, progressStatus={})",
+                        studentId, levelId, progress.getLevelStatus(), progress.getProgressStatus());
+                return progress;
+            }
+
             // Reattempt policy (V062): level.attemptLimit is the per-cycle cap. Counters
             // are incremented at booking time (registerAssessmentAttempt), so at fail time
             // currentCycleAttemptCount already includes this failed attempt.
@@ -504,24 +519,45 @@ public class LevelProgressionService {
     /**
      * Reconcile a stale BOOKED assessment status.
      *
-     * The level-progress assessmentStatus is set to BOOKED when a student books a slot
+     * <p>The level-progress assessmentStatus is set to BOOKED when a student books a slot
      * (bookAssessment), but it is never rolled back when that booking is deleted,
      * cancelled, or expired. Since booking gate logic relies on the persisted status
      * (isAssessmentEligible checks for ELIGIBLE/BOOKING_REQUIRED), a stale BOOKED value
      * leaves the student permanently stuck on the "Assessment Booked" screen with no
-     * way to re-book.
+     * way to re-book.</p>
      *
-     * This method verifies the persisted status against the actual active bookings for
+     * <p>This method verifies the persisted status against the actual active bookings for
      * the level's assessment. If the status is BOOKED but no active booking exists,
      * it resets the status to ELIGIBLE so the student can book again. It is safe to call
-     * on every level-assessment read (the write only happens when the data is stale).
+     * on every level-assessment read (the write only happens when the data is stale).</p>
+     *
+     * <p>Only a stale BOOKED value is ever downgraded. A settled outcome — PASSED,
+     * FAILED, TERMINATED — is a decision about a completed attempt, and a level that is
+     * already COMPLETED or BLOCKED must not be reopened by a booking read.</p>
      *
      * @return the (possibly updated) LevelProgress
      */
     @Transactional
     public LevelProgress reconcileBookedAssessmentStatus(Integer studentId, Long levelId) {
-        LevelProgress progress = getStudentLevelProgress(studentId, levelId);
+        // A reconcile is a best-effort consistency pass driven by booking lifecycle
+        // events, so a student with no progress row for this level simply has nothing
+        // to reconcile. Returning null (instead of throwing 404) is what lets the
+        // caller treat the roll-back as genuinely optional — throwing here would mark
+        // the caller's shared transaction rollback-only and surface a 500 for an
+        // operation that in fact succeeded.
+        LevelProgress progress = levelProgressRepository
+                .findByLevel_LevelIdAndStudent_UserId(levelId, studentId)
+                .orElse(null);
+        if (progress == null) {
+            return null;
+        }
         if (progress.getAssessmentStatus() != LevelProgress.AssessmentStatus.BOOKED) {
+            return progress;
+        }
+        // Defensive: never reopen a level whose outcome is already settled.
+        if (progress.getLevelStatus() == LevelProgress.LevelOverallStatus.COMPLETED
+                || progress.getProgressStatus() == LevelProgress.ProgressStatus.CLEARED
+                || progress.getProgressStatus() == LevelProgress.ProgressStatus.BLOCKED) {
             return progress;
         }
 

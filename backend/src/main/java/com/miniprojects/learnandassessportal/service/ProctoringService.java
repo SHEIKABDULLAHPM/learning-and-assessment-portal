@@ -1720,21 +1720,34 @@ public class ProctoringService {
         return logs;
     }
 
+    /**
+     * System-wide violation log listing.
+     *
+     * @param reviewerEmail ownership scope. An instructor's email restricts the result
+     *                      to violations raised on assessments they own. {@code null}
+     *                      means "no instructor scope" and is only ever produced by the
+     *                      controller for an ADMIN caller, returning violations across
+     *                      all assessments.
+     * @param actorEmail    the authenticated caller, recorded in the audit trail. This is
+     *                      kept separate from {@code reviewerEmail} so a system-wide admin
+     *                      read is still attributed to a real actor instead of "unknown".
+     */
     @Transactional(readOnly = true)
-    public List<ProctoringViolationDto> getAllAssessmentLogs(String reviewerEmail) {
-        List<ProctoringViolationDto> logs = violationRepository
-                .findBySession_Assessment_Instructor_EmailOrderByDetectedAtDesc(reviewerEmail)
-                .stream()
+    public List<ProctoringViolationDto> getAllAssessmentLogs(String reviewerEmail, String actorEmail) {
+        List<ProctoringViolation> rows = (reviewerEmail == null)
+                ? violationRepository.findAllByOrderByDetectedAtDesc()
+                : violationRepository.findBySession_Assessment_Instructor_EmailOrderByDetectedAtDesc(reviewerEmail);
+        List<ProctoringViolationDto> logs = rows.stream()
                 .map(this::toDto)
                 .toList();
         auditLogService.logEvent(
-                reviewerEmail,
+                (actorEmail != null ? actorEmail : reviewerEmail),
                 null,
                 "EVIDENCE",
                 "ALL",
                 "EVIDENCE_ALL_ASSESSMENT_LOG_ACCESS",
                 null,
-                Map.of("count", logs.size()),
+                Map.of("count", logs.size(), "scope", (reviewerEmail == null ? "SYSTEM" : "OWNED")),
                 null,
                 null,
                 "All assessment logs viewed");
@@ -1821,12 +1834,20 @@ public class ProctoringService {
         return payload;
     }
 
+    /**
+     * System-wide monitoring summary. {@code reviewerEmail == null} is the ADMIN
+     * (no instructor scope) case and aggregates across every assessment;
+     * otherwise the result is restricted to assessments the instructor owns.
+     * See {@link #getAllAssessmentLogs(String, String)} for the scope contract.
+     */
     @Transactional(readOnly = true)
-    public Map<String, Object> getAllAssessmentSummary(String reviewerEmail) {
-        List<ProctoringSession> sessions = sessionRepository
-                .findByAssessment_Instructor_EmailOrderByStartedAtDesc(reviewerEmail);
-        List<ProctoringViolation> logs = violationRepository
-                .findBySession_Assessment_Instructor_EmailOrderByDetectedAtDesc(reviewerEmail);
+    public Map<String, Object> getAllAssessmentSummary(String reviewerEmail, String actorEmail) {
+        List<ProctoringSession> sessions = (reviewerEmail == null)
+                ? sessionRepository.findAllByOrderByStartedAtDesc()
+                : sessionRepository.findByAssessment_Instructor_EmailOrderByStartedAtDesc(reviewerEmail);
+        List<ProctoringViolation> logs = (reviewerEmail == null)
+                ? violationRepository.findAllByOrderByDetectedAtDesc()
+                : violationRepository.findBySession_Assessment_Instructor_EmailOrderByDetectedAtDesc(reviewerEmail);
 
         int totalViolations = 0;
         int totalWarnings = 0;
@@ -1886,13 +1907,15 @@ public class ProctoringService {
         payload.put("statusCounts", statusCounts);
         payload.put("candidates", candidates);
         auditLogService.logEvent(
-            reviewerEmail,
+            (actorEmail != null ? actorEmail : reviewerEmail),
             null,
             "EVIDENCE",
             "ALL",
             "EVIDENCE_ALL_SUMMARY_ACCESS",
             null,
-            Map.of("sessionCount", sessions.size(), "violationCount", logs.size()),
+            Map.of("sessionCount", sessions.size(),
+                   "violationCount", logs.size(),
+                   "scope", (reviewerEmail == null ? "SYSTEM" : "OWNED")),
             null,
             null,
             "All assessment summary viewed");
@@ -2797,16 +2820,28 @@ session.setSessionTokenIssuedAt(null);
         return faculty;
     }
 
+    /**
+     * Gate for every live proctoring / live monitoring operation (session queue,
+     * approve/reject, warn/flag/terminate/mark-invalid/override, live session logs,
+     * live camera frames and assessment monitoring summaries).
+     *
+     * <p>Live supervision is an INSTRUCTOR responsibility scoped to the assessments that
+     * instructor owns. ADMIN is deliberately NOT accepted here: administration is platform
+     * configuration and administrative reporting, not real-time supervision of students.
+     * Administrative reporting is unaffected — proctoring details embedded in a historical
+     * result report are served by the result/report endpoints, which authorise through
+     * {@code getStudentReport} / assessment ownership and never call this method.
+     *
+     * <p>Previously ADMIN returned early, which granted an unscoped bypass across every
+     * instructor's live sessions.
+     */
     private void assertFacultyAccessToAssessment(Long assessmentId, String instructorEmail) {
         User faculty = findFacultyByEmail(instructorEmail);
-        if (faculty.getRole() == User.Role.ADMIN) {
-            return;
+        if (faculty.getRole() != User.Role.INSTRUCTOR) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                    "Instructor access required. Live proctoring and monitoring are not an admin responsibility.");
         }
-        if (faculty.getRole() == User.Role.INSTRUCTOR) {
-            authorizationPolicyService.assertAssessmentOwner(assessmentId, instructorEmail);
-            return;
-        }
-        throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Instructor access required");
+        authorizationPolicyService.assertAssessmentOwner(assessmentId, instructorEmail);
     }
 
     private boolean ensureTwoPersonApproval(ProctoringSession session, String actionType, String requestedBy,

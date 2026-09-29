@@ -9,9 +9,11 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import java.time.LocalDateTime;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.util.List;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 @Slf4j
@@ -25,6 +27,7 @@ public class AssessmentSectionService {
     private final AssessmentTypeRepository typeRepository;
     private final AssessmentQuestionRepository questionRepository;
     private final UserRepository userRepository;
+    private final AssessmentSectionProgressService sectionProgressService;
 
     /** Get all sections for an assessment, ordered by display_order. */
     @Transactional
@@ -38,7 +41,7 @@ public class AssessmentSectionService {
             ensureDefaultSection(assessmentId);
         }
         return sectionRepository.findByAssessment_AssessmentIdOrderByDisplayOrderAsc(assessmentId).stream()
-                .map(SectionResponse::from)
+                .map(s -> SectionResponse.from(s, questionRepository.countBySection_SectionId(s.getSectionId())))
                 .collect(Collectors.toList());
     }
 
@@ -50,7 +53,7 @@ public class AssessmentSectionService {
             ensureDefaultSection(assessmentId);
         }
         return sectionRepository.findByAssessment_AssessmentIdAndEnabledTrueOrderByDisplayOrderAsc(assessmentId).stream()
-                .map(SectionResponse::from)
+                .map(s -> SectionResponse.from(s, questionRepository.countBySection_SectionId(s.getSectionId())))
                 .collect(Collectors.toList());
     }
 
@@ -98,7 +101,64 @@ public class AssessmentSectionService {
                 .enabled(request.getEnabled() != null ? request.getEnabled() : true)
                 .build();
 
+        applySectionSettings(section, request);
+
         return SectionResponse.from(sectionRepository.save(section));
+    }
+
+    /**
+     * Writes this section's OWN settings onto this section ONLY.
+     *
+     * Every field is assigned unconditionally from the request, so a null in the
+     * payload means "inherit the assessment-level value" (a cleared override).
+     * Because this only ever touches the single {@code section} instance it is
+     * given, it is structurally impossible for one section's settings to be
+     * applied to — or overwrite — another section's settings.
+     */
+    private void applySectionSettings(AssessmentSection section, AssessmentSectionRequest request) {
+        // Validate BEFORE persisting, for whatever the client actually sent. A provided
+        // value must be in range; an absent key is simply not applied (see the per-field
+        // guards at the bottom), and an explicit null clears the override so the field
+        // falls back to the assessment-level default.
+        if (request.getNegativeMarking() != null
+                && (request.getNegativeMarking() < 0d || request.getNegativeMarking() > 100d)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Negative marking must be between 0 and 100 (a percentage of the question's marks)");
+        }
+        if (request.getMarksPerQuestion() != null && request.getMarksPerQuestion() < 1) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Marks per question must be at least 1");
+        }
+        if (request.getQuestionsPerAttempt() != null && request.getQuestionsPerAttempt() < 1) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Questions per attempt must be at least 1");
+        }
+        if (request.getTimeLimitMinutes() != null && request.getTimeLimitMinutes() < 1) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Time limit must be at least 1 minute");
+        }
+        if (request.getPassMarks() != null
+                && (request.getPassMarks() < 0d || request.getPassMarks() > 100d)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Passing percentage must be between 0 and 100");
+        }
+        if (request.getMaxMarks() != null && request.getMaxMarks() < 0d) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Max marks cannot be negative");
+        }
+        // Apply each setting ONLY when the client actually sent that key. Validation above
+        // still runs for whatever was sent (a provided value must be in range), but an
+        // ABSENT key must not null out the stored value — that was the destructive bug.
+        Set<String> provided = request.getProvidedSettings();
+        if (provided.contains("maxMarks")) section.setMaxMarks(request.getMaxMarks());
+        if (provided.contains("negativeMarking")) section.setNegativeMarking(request.getNegativeMarking());
+        if (provided.contains("marksPerQuestion")) section.setMarksPerQuestion(request.getMarksPerQuestion());
+        if (provided.contains("questionsPerAttempt")) section.setQuestionsPerAttempt(request.getQuestionsPerAttempt());
+        if (provided.contains("timeLimitMinutes")) section.setTimeLimitMinutes(request.getTimeLimitMinutes());
+        if (provided.contains("passMarks")) section.setPassMarks(request.getPassMarks());
+        if (provided.contains("questionRandomizationEnabled")) section.setQuestionRandomizationEnabled(request.getQuestionRandomizationEnabled());
+        if (provided.contains("availableFrom")) section.setAvailableFrom(request.getAvailableFrom());
+        if (provided.contains("availableTo")) section.setAvailableTo(request.getAvailableTo());
     }
 
     /** Update an existing section. */
@@ -119,11 +179,17 @@ public class AssessmentSectionService {
             section.setDescription(request.getDescription());
         }
 
-        if (request.getCategoryId() != null || (request.getCategoryId() == null && request.getTypeId() != null)) {
+        // categoryId / typeId are partial updates like every other structural field above
+        // (null = leave unchanged). They used to be re-resolved whenever EITHER was
+        // present, so a PUT carrying only a typeId silently wiped the section's category;
+        // the section then fell back to the ASSESSMENT's category via
+        // QuestionFormatResolver.fromSection, quietly changing which question format the
+        // section accepted. Settings below remain full-replace (null = inherit).
+        if (request.getCategoryId() != null) {
             section.setCategory(resolveCategory(request.getCategoryId()));
         }
 
-        if (request.getTypeId() != null || (request.getTypeId() == null && request.getCategoryId() != null)) {
+        if (request.getTypeId() != null) {
             section.setType(resolveType(request.getTypeId()));
         }
 
@@ -147,6 +213,18 @@ public class AssessmentSectionService {
         if (request.getEnabled() != null) {
             section.setEnabled(request.getEnabled());
         }
+
+        // Per-section settings are applied FIELD BY FIELD, using the request's record of
+        // which keys the client actually sent:
+        //   absent        -> leave the stored value untouched
+        //   explicit null -> clear the override (how the UI resets a field to "Inherit")
+        //
+        // This used to be applied unconditionally, so a body carrying only some keys — or
+        // an empty {} — silently nulled EVERY setting and destroyed the section's scoring
+        // configuration. Each Instructor UI deliberately sends a partial payload (the
+        // scoring editor omits maxMarks, the section modal omits marksPerQuestion), so
+        // per-field application is also the only contract both of them can satisfy.
+        applySectionSettings(section, request);
 
         return SectionResponse.from(sectionRepository.save(section));
     }
@@ -180,14 +258,22 @@ public class AssessmentSectionService {
     public void reorderSections(Long assessmentId, String callerEmail) {
         getOwnedAssessment(assessmentId, callerEmail);
         List<AssessmentSection> sections = sectionRepository.findByAssessment_AssessmentIdOrderByDisplayOrderAsc(assessmentId);
+        if (sections.isEmpty()) return;
+        // uq_section_assessment_order is UNIQUE (assessment_id, display_order), so
+        // compacting to 1..n in a single pass collides with the orders still stored on
+        // the later rows (3,1,2 -> the first row wants 1 while another row still holds 1)
+        // and failed with a constraint violation — which is why every reorder, and every
+        // deleteSection (it ends by calling this), could 500. Park every row on a
+        // disjoint negative range, flush, then write the final compacted order.
         for (int i = 0; i < sections.size(); i++) {
-            AssessmentSection s = sections.get(i);
-            int expectedOrder = i + 1;
-            if (!s.getDisplayOrder().equals(expectedOrder)) {
-                s.setDisplayOrder(expectedOrder);
-                sectionRepository.save(s);
-            }
+            sections.get(i).setDisplayOrder(-(i + 1));
         }
+        sectionRepository.saveAll(sections);
+        sectionRepository.flush();
+        for (int i = 0; i < sections.size(); i++) {
+            sections.get(i).setDisplayOrder(i + 1);
+        }
+        sectionRepository.saveAll(sections);
     }
 
     /** Ensure at least one section exists for an assessment. Called during assessment creation. */
@@ -223,7 +309,7 @@ public class AssessmentSectionService {
     /** Calculate section availability for a student's attempt. */
     @Transactional(readOnly = true)
     public SectionAvailability calculateSectionAvailability(
-            Long assessmentId, Long sectionId, Long attemptId, Integer studentId) {
+            Long assessmentId, Long sectionId, Integer studentId) {
         AssessmentSection section = sectionRepository.findById(sectionId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Section not found"));
 
@@ -235,12 +321,44 @@ public class AssessmentSectionService {
             return SectionAvailability.LOCKED;
         }
 
+        // A section is independently configured, so it can carry its own availability
+        // window. Outside that window the section is not open for the student regardless
+        // of the navigation mode. A null bound means "no bound on that side", which is how
+        // a section that never overrides inherits the assessment's behaviour.
+        LocalDateTime now = LocalDateTime.now();
+        if (section.getAvailableFrom() != null && now.isBefore(section.getAvailableFrom())) {
+            return SectionAvailability.LOCKED;
+        }
+        if (section.getAvailableTo() != null && now.isAfter(section.getAvailableTo())) {
+            return SectionAvailability.LOCKED;
+        }
+
+        // A section with its own time limit closes once the student has spent the whole
+        // budget on this attempt, whatever the navigation mode: the budget is a property
+        // of the section, not of how the student is allowed to move around. This must be
+        // evaluated BEFORE the FREE shortcut below, otherwise a FREE section would stay
+        // AVAILABLE forever and the student would only discover the exhausted budget as a
+        // 409 on their next write.
+        //
+        // Checked after the configured window and the enabled flag so an out-of-window or
+        // disabled section reports LOCKED for that reason instead.
+        if (studentId != null && sectionProgressService.isSectionTimeExhausted(assessmentId, sectionId, studentId)) {
+            return SectionAvailability.LOCKED;
+        }
+
         // If FREE navigation, section is available if enabled
         if (section.getNavigationMode() == AssessmentSection.NavigationMode.FREE) {
             return SectionAvailability.AVAILABLE;
         }
 
-        // SEQUENTIAL navigation: check if all prior sections are completed
+        // SEQUENTIAL navigation: check if all prior sections are completed.
+        //
+        // The attempt is resolved from the session, never from the request. Taking it from
+        // the client made this read report every prior section as unanswered whenever the
+        // attempt was omitted (the submission query matches on attempt id, so a null one
+        // can never match) — locking a SEQUENTIAL section for a student who had in fact
+        // finished the earlier one.
+        Long attemptId = sectionProgressService.resolveActiveAttemptId(assessmentId, studentId);
         List<AssessmentSection> allSections = sectionRepository
                 .findByAssessment_AssessmentIdAndEnabledTrueOrderByDisplayOrderAsc(assessmentId);
 
@@ -276,16 +394,17 @@ public class AssessmentSectionService {
     private Assessment getOwnedAssessment(Long assessmentId, String callerEmail) {
         Assessment assessment = assessmentRepository.findById(assessmentId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Assessment not found"));
-        // Verify caller has access to this assessment's course
-        if (assessment.getCourse() != null) {
-            User caller = userRepository.findByEmail(callerEmail)
-                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "User not found"));
-            if (caller.getRole() != User.Role.ADMIN) {
-                // Instructors can only manage assessments on their assigned courses
-                if (!assessment.getInstructor().getUserId().equals(caller.getUserId())) {
-                    throw new ResponseStatusException(HttpStatus.FORBIDDEN, "You do not have access to this assessment");
-                }
-            }
+        // Ownership is checked UNCONDITIONALLY. This block used to be wrapped in
+        // `if (assessment.getCourse() != null)`, so on a course-less assessment every
+        // caller reaching createSection / updateSection / deleteSection / reorderSections
+        // skipped authorization entirely. It also dereferenced getInstructor() unguarded,
+        // which NPE'd (500) on an assessment with no instructor.
+        User caller = userRepository.findByEmail(callerEmail)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "User not found"));
+        if (caller.getRole() == User.Role.ADMIN) return assessment;
+        User owner = assessment.getInstructor();
+        if (owner == null || !owner.getUserId().equals(caller.getUserId())) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "You do not have access to this assessment");
         }
         return assessment;
     }

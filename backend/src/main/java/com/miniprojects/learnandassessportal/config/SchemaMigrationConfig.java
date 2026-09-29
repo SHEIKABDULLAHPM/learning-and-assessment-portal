@@ -37,6 +37,12 @@ public class SchemaMigrationConfig {
                 ensureColumn(jdbcTemplate, "assessments", "question_count", "INT NULL");
                 ensureColumn(jdbcTemplate, "assessments", "marks_per_question", "INT NULL");
                 ensureColumn(jdbcTemplate, "assessments", "partial_credit", "INT NULL");
+                // pass_marks is a PERCENTAGE. Its column default was 100, which made the
+                // absolute passing marks equal the total marks (a perfect score) for any
+                // assessment inserted without an explicit criterion. Align it with
+                // Assessment.DEFAULT_PASS_PERCENTAGE; existing rows are left untouched so
+                // instructor-configured values survive. See V068.
+                this.ensureColumnDefault(jdbcTemplate, "assessments", "pass_marks", "50");
 
                 // Quiz enhancements: publish status, marks, and passing percentage
                 ensureColumn(jdbcTemplate, "quizzes", "published", "BOOLEAN NOT NULL DEFAULT TRUE");
@@ -221,6 +227,17 @@ public class SchemaMigrationConfig {
                 // Per-window booking capacity (NULL = legacy global total_slots cap).
                 ensureColumn(jdbcTemplate, "assessments", "capacity_per_slot", "INT NULL");
 
+                // Attempt numbering must be unique per (assessment, student). This key is
+                // declared in the CREATE TABLE above, but an install whose table was
+                // created before that declaration never receives it. Without it two
+                // concurrent/retried bookings can persist the same attempt_number, which
+                // makes findTopBy...OrderByAttemptNumberDesc (used to chain parentAttempt)
+                // non-deterministic and can overwrite a reattempt's lineage. Idempotent:
+                // no-op when the index already exists, and a no-op-with-warning if legacy
+                // duplicate rows would block the ALTER.
+                ensureUniqueIndex(jdbcTemplate, "assessment_attempts", "uq_attempt",
+                        "assessment_id, student_id, attempt_number");
+
                 // Time extension support: the effective deadline and total extension
                 // minutes on the attempt, and the immutable audit table.
                 ensureColumn(jdbcTemplate, "assessment_attempts", "effective_deadline_at", "DATETIME NULL");
@@ -294,6 +311,35 @@ public class SchemaMigrationConfig {
                 // booking slots + their student bookings. Read by BookingEngine's hourly
                 // cleanup sweep; 0/negative disables auto-cleanup.
                 ensureColumn(jdbcTemplate, "system_settings", "booking_slot_cleanup_hours", "INT NOT NULL DEFAULT 24");
+
+                // V066: immutable booking-slot window snapshot on the attempt. The booking
+                // retention sweep (V065) and the assessment/course delete cascades remove
+                // student_bookings, so the historical timeline has to live on the attempt
+                // row (deadline_at already holds the slot end). Best-effort backfill from
+                // the bookings that still exist; readers fall back for the rest.
+                ensureColumn(jdbcTemplate, "assessment_attempts", "slot_start_at", "DATETIME NULL");
+                try {
+                    // Same deterministic match as V066: NOT on booked_at (the booking and the
+                    // attempt are timestamped by two separate now() reads), but on the window
+                    // itself — a slot whose end equals the attempt's deadline_at, then the
+                    // assessment's duration, then booking-time proximity. student_bookings is
+                    // not the update target, so the correlated subquery is legal.
+                    jdbcTemplate.execute("UPDATE assessment_attempts a " +
+                        "JOIN student_bookings b ON b.booking_id = (" +
+                        "  SELECT b2.booking_id FROM student_bookings b2 " +
+                        "  JOIN booking_slots s2 ON s2.slot_id = b2.slot_id " +
+                        "  WHERE b2.student_id = a.student_id AND b2.assessment_id = a.assessment_id " +
+                        "    AND s2.start_datetime IS NOT NULL " +
+                        "  ORDER BY (s2.end_datetime <=> a.deadline_at) DESC, " +
+                        "    (TIMESTAMPDIFF(MINUTE, s2.start_datetime, s2.end_datetime) = " +
+                        "      (SELECT a2.duration_minutes FROM assessments a2 WHERE a2.assessment_id = a.assessment_id)) DESC, " +
+                        "    ABS(TIMESTAMPDIFF(SECOND, b2.booked_at, a.booked_at)) ASC, b2.booked_at DESC LIMIT 1) " +
+                        "JOIN booking_slots s ON s.slot_id = b.slot_id " +
+                        "SET a.slot_start_at = s.start_datetime " +
+                        "WHERE a.slot_start_at IS NULL AND s.start_datetime IS NOT NULL");
+                } catch (Exception ex) {
+                    log.warn("V066 slot_start_at backfill skipped: {}", ex.getMessage());
+                }
 
                 // ─── V037: Level-wise Learning and Assessment Flow ──────────────
                 jdbcTemplate.execute("CREATE TABLE IF NOT EXISTS course_levels (" +
@@ -388,6 +434,45 @@ public class SchemaMigrationConfig {
                 // b-tree range instead of a full PRIMARY scan — prevents cross-allocation
                 // next-key-lock deadlocks (SQL 1213) under concurrent multi-lane bursts.
                 ensureIndex(jdbcTemplate, "student_bookings", "idx_student_bookings_alloc_slot", "allocated_allocation_id");
+
+                // V066: Booking Availability (opens_at) + Booking Closes At (closes_at) on
+                // booking_slots. opens_at is the booking window's start (students may book
+                // only from opens_at), strictly separate from the slot's start_datetime
+                // (Slot Date) and the venue schedule's daily hours. Isolated in its own
+                // try so a missing/legacy booking_slots table cannot abort the other guards.
+                try {
+                    jdbcTemplate.execute("CREATE TABLE IF NOT EXISTS booking_slots (" +
+                        "slot_id BIGINT NOT NULL AUTO_INCREMENT, " +
+                        "start_datetime DATETIME NOT NULL, " +
+                        "end_datetime DATETIME NOT NULL, " +
+                        "duration_minutes INT NOT NULL, " +
+                        "max_capacity INT NOT NULL, " +
+                        "booked_count INT NOT NULL DEFAULT 0, " +
+                        "opens_at DATETIME NOT NULL, " +
+                        "closes_at DATETIME NULL, " +
+                        "status VARCHAR(20) NOT NULL DEFAULT 'ACTIVE', " +
+                        "created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, " +
+                        "updated_at DATETIME NULL, " +
+                        "PRIMARY KEY (slot_id), " +
+                        "UNIQUE KEY uq_booking_slot_window (start_datetime, end_datetime, duration_minutes), " +
+                        "KEY idx_bs_status (status)" +
+                        ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+                    ensureColumn(jdbcTemplate, "booking_slots", "opens_at", "DATETIME NULL");
+                    ensureColumn(jdbcTemplate, "booking_slots", "closes_at", "DATETIME NULL");
+                    // opens_at is NOT NULL in the entity — backfill any legacy null to the
+                    // slot's own start (open at start = immediately bookable) then tighten.
+                    jdbcTemplate.update("UPDATE booking_slots SET opens_at = start_datetime WHERE opens_at IS NULL");
+                    try {
+                        jdbcTemplate.execute("ALTER TABLE booking_slots MODIFY COLUMN opens_at DATETIME NOT NULL");
+                    } catch (Exception ex) {
+                        log.warn("Could not set NOT NULL on booking_slots.opens_at: {}", ex.getMessage());
+                    }
+                    // Availability queries filter (status, opens_at) against :now on every
+                    // student slot listing — index keeps that off a table scan.
+                    ensureIndex(jdbcTemplate, "booking_slots", "idx_bs_status_opens", "status, opens_at");
+                } catch (Exception ex) {
+                    log.warn("Could not ensure booking_slots Open At schema: {}", ex.getMessage());
+                }
 
                 jdbcTemplate.execute("CREATE TABLE IF NOT EXISTS student_level_status_history (" +
                     "history_id BIGINT NOT NULL AUTO_INCREMENT, " +
@@ -559,6 +644,33 @@ public class SchemaMigrationConfig {
                 ensureIndex(jdbcTemplate, "assessment_questions", "idx_aq_section", "section_id");
                 try { jdbcTemplate.execute("ALTER TABLE assessment_questions ADD CONSTRAINT fk_aq_section FOREIGN KEY (section_id) REFERENCES assessment_sections(section_id) ON DELETE SET NULL"); } catch (Exception ex) { log.debug("FK assessment_questions.section_id already exists"); }
 
+                // V070: per-section attempt clock that enforces time_limit_minutes.
+                // Own try/catch: the block above is one big try that swallows sibling
+                // failures, so a failure here must not be reported as the section work
+                // having succeeded.
+                try {
+                    jdbcTemplate.execute(
+                        "CREATE TABLE IF NOT EXISTS assessment_section_progress (" +
+                        "progress_id BIGINT NOT NULL AUTO_INCREMENT, " +
+                        "attempt_id BIGINT NOT NULL, " +
+                        "section_id BIGINT NOT NULL, " +
+                        "time_spent_seconds INT NOT NULL DEFAULT 0, " +
+                        "time_limit_expired BOOLEAN NOT NULL DEFAULT FALSE, " +
+                        "completed BOOLEAN NOT NULL DEFAULT FALSE, " +
+                        "last_entered_at DATETIME NULL, " +
+                        "created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, " +
+                        "updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP, " +
+                        "PRIMARY KEY (progress_id), " +
+                        "UNIQUE KEY uq_section_progress_attempt_section (attempt_id, section_id), " +
+                        "KEY idx_section_progress_attempt (attempt_id), " +
+                        "KEY idx_section_progress_section (section_id, attempt_id), " +
+                        "CONSTRAINT fk_section_progress_attempt FOREIGN KEY (attempt_id) REFERENCES assessment_attempts(attempt_id) ON DELETE CASCADE, " +
+                        "CONSTRAINT fk_section_progress_section FOREIGN KEY (section_id) REFERENCES assessment_sections(section_id) ON DELETE CASCADE" +
+                        ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+                } catch (Exception ex) {
+                    log.debug("assessment_section_progress already exists or is unavailable: {}", ex.getMessage());
+                }
+
                 // Auto-create one default section per existing assessment that has questions but no sections.
                 jdbcTemplate.execute("INSERT IGNORE INTO assessment_sections (assessment_id, title, display_order, category_id, type_id, navigation_mode, enabled) " +
                     "SELECT a.assessment_id, a.title, 1, a.category_id, a.type_id, 'FREE', TRUE " +
@@ -574,6 +686,26 @@ public class SchemaMigrationConfig {
 
             } catch (Exception ex) {
                 log.warn("Schema migration guard skipped or partially applied: {}", ex.getMessage());
+            }
+
+            // V069: Per-section assessment settings. A multi-section assessment is ONE
+            // assessment with MULTIPLE INDEPENDENTLY CONFIGURED SECTIONS, so these
+            // settings must be settable per section. They are NULLABLE on purpose:
+            // NULL means "inherit the assessment-level value", which keeps every
+            // single-section assessment behaving exactly as before.
+            // Own try/catch so a failure here cannot be masked by (or mask) the
+            // block above.
+            try {
+                ensureColumn(jdbcTemplate, "assessment_sections", "max_marks", "DOUBLE NULL");
+                ensureColumn(jdbcTemplate, "assessment_sections", "negative_marking", "DOUBLE NULL");
+                ensureColumn(jdbcTemplate, "assessment_sections", "questions_per_attempt", "INT NULL");
+                ensureColumn(jdbcTemplate, "assessment_sections", "time_limit_minutes", "INT NULL");
+                ensureColumn(jdbcTemplate, "assessment_sections", "pass_marks", "DOUBLE NULL");
+                ensureColumn(jdbcTemplate, "assessment_sections", "question_randomization_enabled", "BOOLEAN NULL");
+                ensureColumn(jdbcTemplate, "assessment_sections", "available_from", "DATETIME NULL");
+                ensureColumn(jdbcTemplate, "assessment_sections", "available_to", "DATETIME NULL");
+            } catch (Exception ex) {
+                log.warn("assessment_sections per-section settings guard skipped: {}", ex.getMessage());
             }
         };
     }
@@ -632,6 +764,42 @@ public class SchemaMigrationConfig {
         String sql = "ALTER TABLE " + table + " ADD COLUMN " + column + " " + generatedDdl;
         jdbcTemplate.execute(sql);
         log.info("Added missing generated column {}.{}", table, column);
+    }
+
+    /**
+     * V068: Align an existing column's DEFAULT with the application's own default.
+     * Only the column default is changed — no existing row is rewritten, so any
+     * instructor-configured value in that column is preserved. Used for
+     * {@code assessments.pass_marks}, whose default of 100 made the absolute
+     * passing marks equal the total marks.
+     */
+    private void ensureColumnDefault(JdbcTemplate jdbcTemplate, String table, String column, String defaultLiteral) {
+        if (!columnExists(jdbcTemplate, table, column)) {
+            return;
+        }
+        ConnectionCallback<String> callback = (conn) -> {
+            try (java.sql.PreparedStatement ps = conn.prepareStatement(
+                    "SELECT COLUMN_DEFAULT FROM information_schema.COLUMNS "
+                            + "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?")) {
+                ps.setString(1, table);
+                ps.setString(2, column);
+                try (java.sql.ResultSet rs = ps.executeQuery()) {
+                    return rs.next() ? rs.getString(1) : null;
+                }
+            }
+            catch (java.sql.SQLException e) {
+                throw new IllegalStateException("Failed to read default for " + table + "." + column, e);
+            }
+        };
+        String current = jdbcTemplate.execute(callback);
+        if (defaultLiteral.equals(current)) {
+            return;
+        }
+        // The column type is preserved by restating it; callers only use this for
+        // simple scalar columns.
+        String sql = "ALTER TABLE " + table + " MODIFY COLUMN " + column + " INT NOT NULL DEFAULT " + defaultLiteral;
+        jdbcTemplate.execute(sql);
+        log.info("Aligned default of {}.{} from {} to {}", table, column, current, defaultLiteral);
     }
 
     private boolean columnExists(JdbcTemplate jdbcTemplate, String table, String column) {

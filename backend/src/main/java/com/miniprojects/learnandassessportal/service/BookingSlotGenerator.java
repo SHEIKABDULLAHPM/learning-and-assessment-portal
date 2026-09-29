@@ -45,6 +45,44 @@ public class BookingSlotGenerator {
     private final AllocationScheduleRepository scheduleRepository;
 
     /**
+     * Result of a generation run. Bulk Generate surfaces this verbatim so the admin
+     * can verify WHAT was created (per Slot Date), what already existed, and which
+     * windows were refused because the configured Open At would have produced a
+     * dead slot (Open At not before the slot start).
+     */
+    @lombok.Getter
+    public static class GenerationResult {
+        /** Newly created slots. */
+        private int totalGenerated;
+        /** Windows that already existed and were only re-synced (capacity/allocation/eligibility). */
+        private int totalSynced;
+        /** Windows skipped because the configured Open At is not before the slot start. */
+        private int totalSkipped;
+        /** Newly created slots keyed by Slot Date (yyyy-MM-dd) — one entry per generated date. */
+        private final Map<String, Integer> generatedByDate = new LinkedHashMap<>();
+        /** Human-readable warnings (skipped windows, invalid configuration). */
+        private final List<String> warnings = new ArrayList<>();
+
+        void recordGenerated(LocalDate slotDate) {
+            totalGenerated++;
+            generatedByDate.merge(slotDate.toString(), 1, Integer::sum);
+        }
+
+        void recordSynced() {
+            totalSynced++;
+        }
+
+        void recordSkipped(String warning) {
+            totalSkipped++;
+            warnings.add(warning);
+        }
+
+        void addWarning(String warning) {
+            warnings.add(warning);
+        }
+    }
+
+    /**
      * Generate BookingSlot entries for all active schedules across all allocations.
      * This is the centralized entry point for slot generation.
      *
@@ -58,6 +96,15 @@ public class BookingSlotGenerator {
 
     @Transactional
     public int generateAllSlots(List<LocalDate> selectedDates) {
+        return generateAllSlotsDetailed(selectedDates).getTotalGenerated();
+    }
+
+    /**
+     * Detailed variant of {@link #generateAllSlots(List)} used by Bulk Generate:
+     * reports per-Slot-Date counts, re-synced windows and Open At warnings.
+     */
+    @Transactional
+    public GenerationResult generateAllSlotsDetailed(List<LocalDate> selectedDates) {
         LocalDateTime now = AssessmentSlotTimeUtil.nowDateTime();
         LocalDate today = now.toLocalDate();
 
@@ -68,15 +115,27 @@ public class BookingSlotGenerator {
         // and date range, to find overlapping windows across allocations
         Map<String, List<AllocationSchedule>> windowGroups = groupSchedulesByWindow(schedules, today);
 
-        int totalGenerated = 0;
+        GenerationResult result = new GenerationResult();
 
         for (Map.Entry<String, List<AllocationSchedule>> entry : windowGroups.entrySet()) {
             List<AllocationSchedule> groupSchedules = entry.getValue();
-            totalGenerated += generateSlotsForWindowGroup(groupSchedules, now, today, selectedDates);
+            generateSlotsForWindowGroup(groupSchedules, now, today, selectedDates, result);
         }
 
-        log.info("Generated {} unique time window slots across all allocations", totalGenerated);
-        return totalGenerated;
+        log.info("Generated {} unique time window slots across all allocations ({} skipped)",
+                result.getTotalGenerated(), result.getTotalSkipped());
+
+        // A run that produced nothing and had nothing to say about it is a silent
+        // dead-end for the admin ("0 slot(s) generated" with no explanation). Surface
+        // an explicit diagnostic so the Bulk Generate result panel is self-describing.
+        if (result.getTotalGenerated() == 0 && result.getTotalSynced() == 0
+                && result.getTotalSkipped() == 0 && result.getWarnings().isEmpty()) {
+            result.addWarning(
+                    "No booking slots were generated. Verify the schedules have an enabled allocation "
+                            + "and either select one or more Slot Dates to generate for or configure a "
+                            + "date-ranged schedule.");
+        }
+        return result;
     }
 
     /**
@@ -90,25 +149,40 @@ public class BookingSlotGenerator {
 
     @Transactional
     public int generateSlotsForAllocation(Long allocationId, List<LocalDate> selectedDates) {
+        return generateSlotsForAllocationDetailed(allocationId, selectedDates).getTotalGenerated();
+    }
+
+    /** Detailed variant used by the per-allocation regenerate action and Bulk Generate. */
+    @Transactional
+    public GenerationResult generateSlotsForAllocationDetailed(Long allocationId, List<LocalDate> selectedDates) {
         LocalDateTime now = AssessmentSlotTimeUtil.nowDateTime();
         LocalDate today = now.toLocalDate();
 
         List<AllocationSchedule> schedules = scheduleRepository
                 .findByAllocation_AllocationIdAndEnabledTrue(allocationId);
 
+        GenerationResult result = new GenerationResult();
         if (schedules.isEmpty()) {
-            return 0;
+            return result;
         }
 
         Map<String, List<AllocationSchedule>> windowGroups = groupSchedulesByWindow(schedules, today);
-        int totalGenerated = 0;
 
         for (Map.Entry<String, List<AllocationSchedule>> entry : windowGroups.entrySet()) {
-            totalGenerated += generateSlotsForWindowGroup(entry.getValue(), now, today, selectedDates);
+            generateSlotsForWindowGroup(entry.getValue(), now, today, selectedDates, result);
         }
 
-        log.info("Generated {} unique time window slots for allocation {}", totalGenerated, allocationId);
-        return totalGenerated;
+        log.info("Generated {} unique time window slots for allocation {} ({} skipped)",
+                result.getTotalGenerated(), allocationId, result.getTotalSkipped());
+
+        if (result.getTotalGenerated() == 0 && result.getTotalSynced() == 0
+                && result.getTotalSkipped() == 0 && result.getWarnings().isEmpty()) {
+            result.addWarning(
+                    "No booking slots were generated. Verify the allocation's schedules are enabled "
+                            + "and either select one or more Slot Dates to generate for or configure a "
+                            + "date-ranged schedule.");
+        }
+        return result;
     }
 
     /**
@@ -162,7 +236,8 @@ public class BookingSlotGenerator {
             List<AllocationSchedule> schedules,
             LocalDateTime now,
             LocalDate today,
-            List<LocalDate> selectedDates) {
+            List<LocalDate> selectedDates,
+            GenerationResult result) {
         if (schedules.isEmpty()) return 0;
         if (selectedDates == null) {
             selectedDates = new ArrayList<>();
@@ -199,17 +274,23 @@ public class BookingSlotGenerator {
         boolean hasSelectedDates = selectedDates != null && !selectedDates.isEmpty();
         // Templates (date-less schedules) never drive automatic generation — they
         // materialize only when the admin explicitly selects dates to generate for.
-        if (!hasSelectedDates && datedSchedules.isEmpty()) return 0;
+        // Accepting the selection silently used to make a date-less schedule set
+        // look like a success ("0 slot(s) generated" with no explanation), so we
+        // surface a warning verbatim in the Bulk Generate result panel instead.
+        if (!hasSelectedDates && datedSchedules.isEmpty()) {
+            if (result.getWarnings().stream().noneMatch(w -> w.contains("No Slot Dates were selected"))) {
+                result.addWarning(
+                        "No Slot Dates were selected and no schedule has a fixed date range — "
+                                + "nothing was generated. Add one or more Slot Dates in the Bulk Generate "
+                                + "dialog (or give a schedule a start/end date) to generate slots from "
+                                + "these date-less recurring templates.");
+            }
+            return 0;
+        }
 
         // Only generate from today or the earliest start date
         LocalDate effectiveStart = minStartDate.isBefore(today) ? today : minStartDate;
         if (!datedSchedules.isEmpty() && effectiveStart.isAfter(maxEndDate)) return 0;
-
-        // Use the earliest bookingOpensAt from all schedules
-        LocalDateTime bookingOpensAt = schedules.stream()
-                .map(s -> s.getBookingOpensAt())
-                .min((a, b) -> a.compareTo(b))
-                .orElse(now);
 
         // Collect all eligible allocations across all schedules in this group
         Set<Long> eligibleAllocationIds = new LinkedHashSet<>();
@@ -262,6 +343,7 @@ public class BookingSlotGenerator {
             // slot's maxCapacity is the true aggregate of the allocations covering it
             // (not a flat sum over allocations from unrelated dates in the same group).
             Set<Long> dateEligibleIds = new LinkedHashSet<>();
+            List<AllocationSchedule> coveringSchedules = new ArrayList<>();
             for (AllocationSchedule schedule : schedules) {
                 VenueAllocation allocation = schedule.getAllocation();
                 boolean coversDate;
@@ -275,8 +357,19 @@ public class BookingSlotGenerator {
                 }
                 if (allocation.getEnabled() && coversDate) {
                     dateEligibleIds.add(allocation.getAllocationId());
+                    coveringSchedules.add(schedule);
                 }
             }
+
+            // Booking Availability (Open At) is computed PER SLOT DATE from the schedules
+            // actually covering that date — the earliest Open At wins. It is completely
+            // independent of Slot Date's venue time window (dayStart/dayEnd below) and of
+            // the assessment duration; it only decides when students may start booking.
+            final LocalDateTime dateOpensAt = coveringSchedules.stream()
+                    .map(AllocationSchedule::getBookingOpensAt)
+                    .filter(Objects::nonNull)
+                    .min(LocalDateTime::compareTo)
+                    .orElse(now);
 
             if (!dateEligibleIds.isEmpty()) {
                 LocalTime slotStart = dayStart;
@@ -292,6 +385,19 @@ public class BookingSlotGenerator {
 
                     // Skip slots whose end time has already passed
                     if (endDateTime.isBefore(now)) {
+                        slotStart = slotStart.plusMinutes(strideMinutes);
+                        continue;
+                    }
+
+                    // Open At must be strictly BEFORE the slot start (spec §4).
+                    // A window whose Open At is at/after the assessment start would be a
+                    // dead slot — students could never book it — so it is refused with a
+                    // warning instead of silently created.
+                    if (dateOpensAt != null && !dateOpensAt.isBefore(startDateTime)) {
+                        result.recordSkipped("Skipped " + startDateTime
+                                + " – " + endDateTime
+                                + " — Booking Availability (Open At " + dateOpensAt
+                                + ") is not before the slot start. Open At must be earlier than the assessment start.");
                         slotStart = slotStart.plusMinutes(strideMinutes);
                         continue;
                     }
@@ -319,14 +425,16 @@ public class BookingSlotGenerator {
                                 .mapToInt(id -> allocationCapacities.getOrDefault(id, 0))
                                 .sum();
 
-                        // Create the slot
+                        // Create the slot. closesAt is left null: the booking window stays
+                        // open until the slot ends (status flip handles expiry); an admin
+                        // can tighten it per slot.
                         BookingSlot slot = BookingSlot.builder()
                                 .startDateTime(startDateTime)
                                 .endDateTime(endDateTime)
                                 .durationMinutes(durationMinutes)
                                 .maxCapacity(maxCapacity)
                                 .bookedCount(0)
-                                .opensAt(bookingOpensAt)
+                                .opensAt(dateOpensAt)
                                 .status(BookingSlot.SlotStatus.ACTIVE)
                                 .createdAt(now)
                                 .build();
@@ -374,9 +482,12 @@ public class BookingSlotGenerator {
 
                         generated.add(slot);
                         newlyCreated++;
+                        result.recordGenerated(dayCursor);
                     } else {
                         // Window already exists (DB): honor it, keep its bookings intact, and
                         // sync any allocations/eligibilities/capacity added since it was last run.
+                        // Existing Open At/closesAt are deliberately NOT overwritten — a per-slot
+                        // Open At set by an admin (or a prior run's schedule value) is preserved.
                         slotRepository
                                 .findByStartDateTimeAndEndDateTimeAndDurationMinutes(
                                         startDateTime, endDateTime, durationMinutes)
@@ -384,6 +495,7 @@ public class BookingSlotGenerator {
                                     syncExistingSlot(existingSlot, dateEligibleIds, allocationMap, allocationCapacities);
                                     generated.add(existingSlot);
                                 });
+                        result.recordSynced();
                     }
 
                     slotStart = slotStart.plusMinutes(strideMinutes);

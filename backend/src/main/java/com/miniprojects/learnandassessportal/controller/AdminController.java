@@ -47,6 +47,7 @@ public class AdminController {
     private final PasswordEncoder passwordEncoder;
     private final CourseLevelRepository courseLevelRepository;
     private final LevelProgressRepository levelProgressRepository;
+    private final StudentLevelStatusHistoryRepository studentLevelStatusHistoryRepository;
     private final com.miniprojects.learnandassessportal.service.LevelProgressionService levelProgressionService;
     private final com.miniprojects.learnandassessportal.service.AdminStudentManagementService studentManagementService;
 
@@ -190,6 +191,18 @@ public class AdminController {
         proctoringSessionRepository.deleteByStudent_UserId(userId);
         codingProfileRepository.deleteByUser_UserId(userId);
         instructorTypeAssignmentRepository.deleteByUser_UserId(userId);
+        // Level progression and its audit trail. Both tables hold NO ACTION foreign
+        // keys to users, so they must be cleared explicitly or deleting any student
+        // enrolled in a levelled course fails with a constraint violation:
+        //   level_progress.student_id               -> users
+        //   student_level_status_history.student_id -> users  (the subject)
+        //   student_level_status_history.changed_by -> users  (the actor)
+        // The changed_by pass matters for instructors/admins: a user who only ever
+        // reviewed someone else's level status is not matched by the student_id
+        // delete, and would remain referenced.
+        studentLevelStatusHistoryRepository.deleteByChangedBy_UserId(userId);
+        studentLevelStatusHistoryRepository.deleteByStudent_UserId(userId);
+        levelProgressRepository.deleteByStudent_UserId(userId);
         courseRepository.updateInstructorNullByInstructorUserId(userId);
         assessmentRepository.updateInstructorNullByInstructorUserId(userId);
         userRepository.deleteById(userId);
@@ -716,6 +729,10 @@ public class AdminController {
             @PathVariable Long levelId,
             @RequestBody Map<String, String> body) {
         String statusStr = body.get("status");
+        if (statusStr == null || statusStr.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "A 'status' value is required");
+        }
         CourseLevel.LevelStatus status;
         try {
             status = CourseLevel.LevelStatus.valueOf(statusStr.toUpperCase());

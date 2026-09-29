@@ -19,6 +19,9 @@ public interface AssessmentQuestionRepository extends JpaRepository<AssessmentQu
     /** All questions belonging to a section. */
     List<AssessmentQuestion> findBySection_SectionId(Long sectionId);
 
+    /** Number of questions currently filed under a section. */
+    long countBySection_SectionId(Long sectionId);
+
     /** Count questions in a section that have submissions for a given attempt+student. */
     @Query("SELECT COUNT(q) FROM AssessmentQuestion q WHERE q.section.sectionId = :sectionId " +
            "AND EXISTS (SELECT 1 FROM AssessmentSubmission s WHERE s.question = q " +

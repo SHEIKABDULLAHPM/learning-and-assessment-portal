@@ -22,6 +22,8 @@ import { toast } from 'react-hot-toast';
 import { formatISTDateTime } from '../../lib/utils';
 
 // ─── Time Formatting Helpers ─────────────────────────────────
+const INPUT_CLS = 'w-full rounded-lg border border-gray-300 bg-white py-2 px-3 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/30';
+
 function fmtDateTime(iso) {
   if (!iso) return '—';
   return formatISTDateTime(iso, {
@@ -31,6 +33,27 @@ function fmtDateTime(iso) {
 }
 
 
+
+// ─── Form Section Card ───────────────────────────────────────
+// Groups one concern of the slot form. Booking Availability (Open At), the
+// Assessment Schedule (Slot Date/Start/Duration) and the Venue must read as
+// three distinct blocks so an admin can never conflate them.
+function FormSection({ icon: Icon, title, hint, accent = 'text-indigo-600 bg-indigo-50', children }) {
+  return (
+    <div className="rounded-xl border border-gray-200 overflow-hidden">
+      <div className="px-4 py-3 bg-gray-50 border-b border-gray-200 flex items-start gap-2.5">
+        <span className={`h-7 w-7 shrink-0 rounded-lg flex items-center justify-center ${accent}`}>
+          <Icon className="h-4 w-4" />
+        </span>
+        <div className="min-w-0">
+          <p className="text-sm font-semibold text-gray-900">{title}</p>
+          {hint && <p className="text-xs text-gray-500 mt-0.5">{hint}</p>}
+        </div>
+      </div>
+      <div className="p-4">{children}</div>
+    </div>
+  );
+}
 
 // ─── Status Badge ─────────────────────────────────────────────
 const SLOT_STATUS = {
@@ -156,16 +179,20 @@ function SlotCard({ slot, onEdit, onDelete }) {
           </div>
         )}
 
-        {/* Timing */}
-        <div className="flex flex-wrap items-center gap-3 text-xs text-gray-500 mt-2">
+        {/* Booking Availability — separate from the slot window shown in the header */}
+        <div className="flex flex-wrap items-center gap-2 text-xs mt-2">
           {slot.opensAt && (
-            <span className="flex items-center gap-1">
-              <Clock className="h-3.5 w-3.5" /> Opens: {fmtDateTime(slot.opensAt)}
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-emerald-50 text-emerald-700 rounded-full font-medium">
+              <Clock className="h-3.5 w-3.5" /> Booking opens {fmtDateTime(slot.opensAt)}
             </span>
           )}
-          {slot.closesAt && (
-            <span className="flex items-center gap-1">
-              <Clock className="h-3.5 w-3.5" /> Closes: {fmtDateTime(slot.closesAt)}
+          {slot.closesAt ? (
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-amber-50 text-amber-700 rounded-full font-medium">
+              <Clock className="h-3.5 w-3.5" /> Booking closes {fmtDateTime(slot.closesAt)}
+            </span>
+          ) : (
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-gray-50 text-gray-500 rounded-full">
+              <Clock className="h-3.5 w-3.5" /> Booking open until the slot ends
             </span>
           )}
         </div>
@@ -274,7 +301,8 @@ export default function AdminBookingSlotsPage() {
   const [editModal, setEditModal] = useState(false);
   const [editingSlot, setEditingSlot] = useState(null);
   const [slotForm, setSlotForm] = useState({
-    startDateTime: '',
+    slotDate: '',
+    slotTime: '',
     durationMinutes: 60,
     maxCapacity: 100,
     opensAt: '',
@@ -287,6 +315,8 @@ export default function AdminBookingSlotsPage() {
   const [bulkModal, setBulkModal] = useState(false);
   const [bulkSelectedDates, setBulkSelectedDates] = useState([]);
   const [bulkDateInput, setBulkDateInput] = useState('');
+  // Last bulk-generate outcome: per-Slot-Date counts + Open At warnings (spec §5).
+  const [bulkResult, setBulkResult] = useState(null);
   const [confirmDeleteSlot, setConfirmDeleteSlot] = useState(null);
 
   // ─── Queries ────────────────────────────────────────────────
@@ -312,24 +342,61 @@ export default function AdminBookingSlotsPage() {
   const enabledAllocations = allAllocations.filter((a) => a.enabled !== false);
 
   const { data: stats } = useQuery({
-    queryKey: ['admin-booking-stats-v2'],
+    queryKey: ['admin-booking-stats'],
     queryFn: getBookingSlotStats,
   });
 
   // ─── Mutations ──────────────────────────────────────────────
   const invalidateSlots = () => {
     queryClient.invalidateQueries({ queryKey: ['admin-booking-slots'] });
-    queryClient.invalidateQueries({ queryKey: ['admin-booking-stats-v2'] });
+    queryClient.invalidateQueries({ queryKey: ['admin-booking-stats'] });
     // Also invalidate student-facing bookable slots
-    queryClient.invalidateQueries({ queryKey: ['bookable-slots-v2'] });
+    queryClient.invalidateQueries({ queryKey: ['bookable-slots'] });
   };
 
+  // The admin form keeps Slot Date and Start Time as SEPARATE fields (spec §7) —
+  // Booking Availability (Open At / Closes At) never edits them. The backend's
+  // canonical window is the single startDateTime = Slot Date + Start Time.
+  const buildStartDateTime = (form) =>
+    form.slotDate && form.slotTime ? `${form.slotDate}T${form.slotTime}` : '';
+
   const cleanSlotPayload = (form) => {
-    const payload = { ...form };
+    const { slotDate, slotTime, ...rest } = form;
+    const payload = { ...rest, startDateTime: buildStartDateTime(form) };
     if (!payload.eligibilities || payload.eligibilities.length === 0) {
       delete payload.eligibilities;
     }
     return payload;
+  };
+
+  // Client-side mirror of the backend Open At rules (spec §4) so the admin gets
+  // an immediate message instead of a round-trip 400.
+  const validateSlotForm = (form) => {
+    const startDateTime = buildStartDateTime(form);
+    if (!startDateTime) return 'Slot Date and Start Time are both required';
+    if (!form.allocationIds || form.allocationIds.length === 0) {
+      return 'Select at least one venue allocation';
+    }
+    if (!(form.maxCapacity >= 1)) return 'Max capacity must be at least 1';
+
+    const opensAt = (form.opensAt || '').trim();
+    const closesAt = (form.closesAt || '').trim();
+    if (opensAt && opensAt >= startDateTime) {
+      return 'Booking Availability (Open At) must be before the slot start — students can never book at or after the assessment starts.';
+    }
+    if (opensAt && closesAt && closesAt <= opensAt) {
+      return 'Booking Closes At must be after Open At.';
+    }
+    return null;
+  };
+
+  const submitSlot = (form, mutate) => {
+    const error = validateSlotForm(form);
+    if (error) {
+      toast.error(error);
+      return;
+    }
+    mutate(form);
   };
 
   const createSlotMutation = useMutation({
@@ -337,7 +404,7 @@ export default function AdminBookingSlotsPage() {
     onSuccess: () => {
       toast.success('Booking slot created');
       setCreateModal(false);
-      setSlotForm({ startDateTime: '', durationMinutes: 60, maxCapacity: 100, opensAt: '', closesAt: '', allocationIds: [], eligibilities: [] });
+      setSlotForm({ slotDate: '', slotTime: '', durationMinutes: 60, maxCapacity: 100, opensAt: '', closesAt: '', allocationIds: [], eligibilities: [] });
       invalidateSlots();
     },
     onError: (err) => toast.error(err.response?.data?.message || 'Failed to create slot'),
@@ -366,8 +433,15 @@ export default function AdminBookingSlotsPage() {
   const bulkGenerateMutation = useMutation({
     mutationFn: (selectedDates) => bulkGenerateBookingSlots(null, selectedDates.length > 0 ? selectedDates : null),
     onSuccess: (result) => {
-      toast.success(`Generated ${result.totalGenerated || 0} booking slots`);
-      setBulkModal(false);
+      const warnings = result.warnings || [];
+      if (warnings.length > 0) {
+        toast(`Generated ${result.totalGenerated || 0} slots — ${warnings.length} warning(s) (see details)`, { icon: '⚠️' });
+      } else if (result.totalGenerated === 0) {
+        toast.info('No slots were generated. Select one or more Slot Dates to generate for.');
+      } else {
+        toast.success(`Generated ${result.totalGenerated || 0} booking slots`);
+      }
+      setBulkResult(result);
       setBulkSelectedDates([]);
       setBulkDateInput('');
       invalidateSlots();
@@ -377,14 +451,16 @@ export default function AdminBookingSlotsPage() {
 
   // ─── Handlers ───────────────────────────────────────────────
   const openCreateModal = () => {
-    setSlotForm({ startDateTime: '', durationMinutes: 60, maxCapacity: 100, opensAt: '', closesAt: '', allocationIds: [], eligibilities: [] });
+    setSlotForm({ slotDate: '', slotTime: '', durationMinutes: 60, maxCapacity: 100, opensAt: '', closesAt: '', allocationIds: [], eligibilities: [] });
     setCreateModal(true);
   };
 
   const openEditModal = (slot) => {
     setEditingSlot(slot);
+    const startIso = slot.startDateTime ? slot.startDateTime.slice(0, 16) : '';
     setSlotForm({
-      startDateTime: slot.startDateTime ? slot.startDateTime.slice(0, 16) : '',
+      slotDate: startIso ? startIso.slice(0, 10) : '',
+      slotTime: startIso ? startIso.slice(11, 16) : '',
       durationMinutes: slot.durationMinutes || 60,
       maxCapacity: slot.maxCapacity || 100,
       opensAt: slot.opensAt ? slot.opensAt.slice(0, 16) : '',
@@ -413,7 +489,7 @@ export default function AdminBookingSlotsPage() {
         subtitle="Manage booking slots as the primary booking entity. Students select eligible time windows, and the system automatically allocates venues."
         actions={
           <div className="flex items-center gap-2">
-            <Button variant="secondary" onClick={() => setBulkModal(true)}>
+            <Button variant="secondary" onClick={() => { setBulkResult(null); setBulkModal(true); }}>
               <Zap className="h-4 w-4" /> Bulk Generate
             </Button>
             <Button variant="primary" onClick={openCreateModal}>
@@ -472,7 +548,7 @@ export default function AdminBookingSlotsPage() {
           description="Create booking slots or use Bulk Generate to create slots from allocation schedules."
           action={
             <div className="flex gap-2 mt-4">
-              <Button variant="secondary" onClick={() => setBulkModal(true)}>
+              <Button variant="secondary" onClick={() => { setBulkResult(null); setBulkModal(true); }}>
                 <Zap className="h-4 w-4" /> Bulk Generate
               </Button>
               <Button variant="primary" onClick={openCreateModal}>
@@ -499,86 +575,148 @@ export default function AdminBookingSlotsPage() {
         isOpen={createModal}
         onClose={() => setCreateModal(false)}
         title="Create Booking Slot"
-        subtitle="Create a new booking slot as the primary booking entity."
+        subtitle="Booking Availability, Assessment Schedule and Venue are configured as separate concerns."
         size="lg"
         icon={Calendar}
       >
-        <form onSubmit={(e) => { e.preventDefault(); createSlotMutation.mutate(slotForm); }} className="space-y-4">
-          <div className="grid grid-cols-2 gap-4">
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">Start Date & Time</label>
-              <input
-                type="datetime-local"
-                required
-                value={slotForm.startDateTime}
-                onChange={(e) => setSlotForm({ ...slotForm, startDateTime: e.target.value })}
-                className="w-full rounded-lg border border-gray-300 bg-white py-2 px-3 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
-              />
-            </div>
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">Duration (minutes)</label>
-              <select
-                value={slotForm.durationMinutes}
-                onChange={(e) => setSlotForm({ ...slotForm, durationMinutes: Number(e.target.value) })}
-                className="w-full rounded-lg border border-gray-300 bg-white py-2 px-3 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
-              >
-                <option value={30}>30 minutes</option>
-                <option value={60}>60 minutes</option>
-                <option value={90}>90 minutes</option>
-                <option value={120}>120 minutes</option>
-              </select>
-            </div>
-          </div>
-
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">Max Capacity</label>
-            <input
-              type="number"
-              required
-              min="1"
-              value={slotForm.maxCapacity}
-              onChange={(e) => setSlotForm({ ...slotForm, maxCapacity: Number(e.target.value) })}
-              className="w-full rounded-lg border border-gray-300 bg-white py-2 px-3 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
-            />
-            <p className="text-xs text-gray-500 mt-1">
-              This is the booking limit for this time window. Venue allocation capacity remains a separate internal pool.
-            </p>
-          </div>
-
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">
-              <Layers className="h-3.5 w-3.5 inline mr-1" /> Venue Allocations (capacity pools)
-            </label>
-            {enabledAllocations.length > 0 ? (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-48 overflow-y-auto rounded-lg border border-gray-200 p-2">
-                {enabledAllocations.map((a) => {
-                  const checked = (slotForm.allocationIds || []).includes(a.allocationId);
-                  return (
-                    <label key={a.allocationId} className={`flex items-start gap-2 rounded-lg border px-2.5 py-2 cursor-pointer text-sm ${checked ? 'border-indigo-300 bg-indigo-50' : 'border-gray-200 bg-white hover:border-gray-300'}`}>
-                      <input
-                        type="checkbox"
-                        checked={checked}
-                        onChange={(e) => {
-                          const cur = slotForm.allocationIds || [];
-                          const next = e.target.checked ? [...cur, a.allocationId] : cur.filter((id) => id !== a.allocationId);
-                          setSlotForm({ ...slotForm, allocationIds: next });
-                        }}
-                        className="mt-0.5"
-                      />
-                      <span>
-                        <span className="flex items-center gap-1 font-medium text-gray-800">
-                          <MapPin className="h-3 w-3 text-gray-400" /> {a.venue?.name || 'Venue'} — {a.name || 'Allocation'}
-                        </span>
-                        <span className="text-xs text-gray-500">{a.capacity} seats • priority {a.priority}</span>
-                      </span>
-                    </label>
-                  );
-                })}
+        <form onSubmit={(e) => { e.preventDefault(); submitSlot(slotForm, createSlotMutation.mutate); }} className="space-y-4">
+          <FormSection
+            icon={Clock}
+            title="Booking Availability"
+            hint="When students may book this window — kept strictly separate from the assessment date and the venue's operating hours."
+            accent="text-emerald-600 bg-emerald-50"
+          >
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">Open At (date &amp; time)</label>
+                <input
+                  type="datetime-local"
+                  value={slotForm.opensAt}
+                  onChange={(e) => setSlotForm({ ...slotForm, opensAt: e.target.value })}
+                  className={INPUT_CLS}
+                />
+                <p className="text-xs text-gray-500 mt-1">When students can start booking. Leave empty to open immediately.</p>
               </div>
-            ) : (
-              <p className="text-xs text-gray-500">No venue allocations configured.</p>
-            )}
-          </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">Booking Closes At (date &amp; time)</label>
+                <input
+                  type="datetime-local"
+                  value={slotForm.closesAt}
+                  onChange={(e) => setSlotForm({ ...slotForm, closesAt: e.target.value })}
+                  className={INPUT_CLS}
+                />
+                <p className="text-xs text-gray-500 mt-1">Optional. Leave empty to keep booking open until the slot ends.</p>
+              </div>
+            </div>
+            <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-2 mt-3 flex items-start gap-1.5">
+              <AlertCircle className="h-3.5 w-3.5 mt-0.5 shrink-0" />
+              Open At must be earlier than the slot start. Changing it never moves the assessment date or the venue hours.
+            </p>
+          </FormSection>
+
+          <FormSection
+            icon={Calendar}
+            title="Assessment Schedule"
+            hint="The exam window itself: Slot Date + Start Time + Duration. Not changed by Booking Availability."
+            accent="text-indigo-600 bg-indigo-50"
+          >
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">Slot Date</label>
+                <input
+                  type="date"
+                  required
+                  value={slotForm.slotDate}
+                  onChange={(e) => setSlotForm({ ...slotForm, slotDate: e.target.value })}
+                  className={INPUT_CLS}
+                />
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">Start Time</label>
+                <input
+                  type="time"
+                  required
+                  value={slotForm.slotTime}
+                  onChange={(e) => setSlotForm({ ...slotForm, slotTime: e.target.value })}
+                  className={INPUT_CLS}
+                />
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">Duration (minutes)</label>
+                <select
+                  value={slotForm.durationMinutes}
+                  onChange={(e) => setSlotForm({ ...slotForm, durationMinutes: Number(e.target.value) })}
+                  className={INPUT_CLS}
+                >
+                  <option value={30}>30 minutes</option>
+                  <option value={60}>60 minutes</option>
+                  <option value={90}>90 minutes</option>
+                  <option value={120}>120 minutes</option>
+                </select>
+              </div>
+            </div>
+            <p className="text-xs text-gray-500 mt-2">
+              The window must start and end on the same date and sit inside the venue's operating hours (set per schedule on the Venues page).
+            </p>
+          </FormSection>
+
+          <FormSection
+            icon={MapPin}
+            title="Venue &amp; Capacity"
+            hint="Seats available for this window and the venue allocations that provide them."
+            accent="text-violet-600 bg-violet-50"
+          >
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">Max Capacity</label>
+              <input
+                type="number"
+                required
+                min="1"
+                value={slotForm.maxCapacity}
+                onChange={(e) => setSlotForm({ ...slotForm, maxCapacity: Number(e.target.value) })}
+                className={INPUT_CLS}
+              />
+              <p className="text-xs text-gray-500 mt-1">
+                Booking limit for this time window — it cannot exceed the combined capacity of the selected venue allocations.
+              </p>
+            </div>
+
+            <div className="mt-4">
+              <label className="block text-sm font-medium text-gray-700 mb-1">
+                <Layers className="h-3.5 w-3.5 inline mr-1" /> Venue Allocations (capacity pools)
+              </label>
+              {enabledAllocations.length > 0 ? (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-48 overflow-y-auto rounded-lg border border-gray-200 p-2">
+                  {enabledAllocations.map((a) => {
+                    const checked = (slotForm.allocationIds || []).includes(a.allocationId);
+                    return (
+                      <label key={a.allocationId} className={`flex items-start gap-2 rounded-lg border px-2.5 py-2 cursor-pointer text-sm ${checked ? 'border-indigo-300 bg-indigo-50' : 'border-gray-200 bg-white hover:border-gray-300'}`}>
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={(e) => {
+                            const cur = slotForm.allocationIds || [];
+                            const next = e.target.checked ? [...cur, a.allocationId] : cur.filter((id) => id !== a.allocationId);
+                            setSlotForm({ ...slotForm, allocationIds: next });
+                          }}
+                          className="mt-0.5"
+                        />
+                        <span>
+                          <span className="flex items-center gap-1 font-medium text-gray-800">
+                            <MapPin className="h-3 w-3 text-gray-400" /> {a.venue?.name || 'Venue'} — {a.name || 'Allocation'}
+                          </span>
+                          <span className="text-xs text-gray-500">{a.capacity} seats • priority {a.priority}</span>
+                        </span>
+                      </label>
+                    );
+                  })}
+                </div>
+              ) : (
+                <p className="text-xs text-gray-500">No venue allocations configured.</p>
+              )}
+              <p className="text-xs text-gray-500 mt-1">At least one allocation is required — it also defines the venue hours the window must fit.</p>
+            </div>
+          </FormSection>
 
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-2">Eligibility (Course / Level / Assessment — optional)</label>
@@ -611,29 +749,6 @@ export default function AdminBookingSlotsPage() {
               Leave course empty for all courses, level empty for all levels, and assessment empty for all assessments of the level.
               If left empty entirely, eligibility is derived from the selected allocations.
             </p>
-          </div>
-
-          <div className="grid grid-cols-2 gap-4">
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">Booking Opens At</label>
-              <input
-                type="datetime-local"
-                value={slotForm.opensAt}
-                onChange={(e) => setSlotForm({ ...slotForm, opensAt: e.target.value })}
-                className="w-full rounded-lg border border-gray-300 bg-white py-2 px-3 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
-              />
-              <p className="text-xs text-gray-500 mt-1">Leave empty to open immediately</p>
-            </div>
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">Booking Closes At</label>
-              <input
-                type="datetime-local"
-                value={slotForm.closesAt}
-                onChange={(e) => setSlotForm({ ...slotForm, closesAt: e.target.value })}
-                className="w-full rounded-lg border border-gray-300 bg-white py-2 px-3 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
-              />
-              <p className="text-xs text-gray-500 mt-1">Leave empty for no closing time</p>
-            </div>
           </div>
 
           <div className="flex justify-end gap-2 pt-2">
@@ -644,92 +759,153 @@ export default function AdminBookingSlotsPage() {
           </div>
         </form>
       </Modal>
-
       {/* ─── Edit Slot Modal ─── */}
       <Modal
         isOpen={editModal}
         onClose={() => { setEditModal(false); setEditingSlot(null); }}
         title="Edit Booking Slot"
-        subtitle="Update the booking slot configuration."
+        subtitle="Booking Availability, Assessment Schedule and Venue are configured as separate concerns."
         size="lg"
         icon={Pencil}
       >
-        <form onSubmit={(e) => { e.preventDefault(); updateSlotMutation.mutate({ id: editingSlot?.slotId, data: slotForm }); }} className="space-y-4">
-          <div className="grid grid-cols-2 gap-4">
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">Start Date & Time</label>
-              <input
-                type="datetime-local"
-                required
-                value={slotForm.startDateTime}
-                onChange={(e) => setSlotForm({ ...slotForm, startDateTime: e.target.value })}
-                className="w-full rounded-lg border border-gray-300 bg-white py-2 px-3 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
-              />
-            </div>
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">Duration (minutes)</label>
-              <select
-                value={slotForm.durationMinutes}
-                onChange={(e) => setSlotForm({ ...slotForm, durationMinutes: Number(e.target.value) })}
-                className="w-full rounded-lg border border-gray-300 bg-white py-2 px-3 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
-              >
-                <option value={30}>30 minutes</option>
-                <option value={60}>60 minutes</option>
-                <option value={90}>90 minutes</option>
-                <option value={120}>120 minutes</option>
-              </select>
-            </div>
-          </div>
-
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">Max Capacity</label>
-            <input
-              type="number"
-              required
-              min="1"
-              value={slotForm.maxCapacity}
-              onChange={(e) => setSlotForm({ ...slotForm, maxCapacity: Number(e.target.value) })}
-              className="w-full rounded-lg border border-gray-300 bg-white py-2 px-3 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
-            />
-            <p className="text-xs text-gray-500 mt-1">
-              This is the booking limit for this time window. Venue allocation capacity remains a separate internal pool.
-            </p>
-          </div>
-
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">
-              <Layers className="h-3.5 w-3.5 inline mr-1" /> Venue Allocations (capacity pools)
-            </label>
-            {enabledAllocations.length > 0 ? (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-48 overflow-y-auto rounded-lg border border-gray-200 p-2">
-                {enabledAllocations.map((a) => {
-                  const checked = (slotForm.allocationIds || []).includes(a.allocationId);
-                  return (
-                    <label key={a.allocationId} className={`flex items-start gap-2 rounded-lg border px-2.5 py-2 cursor-pointer text-sm ${checked ? 'border-indigo-300 bg-indigo-50' : 'border-gray-200 bg-white hover:border-gray-300'}`}>
-                      <input
-                        type="checkbox"
-                        checked={checked}
-                        onChange={(e) => {
-                          const cur = slotForm.allocationIds || [];
-                          const next = e.target.checked ? [...cur, a.allocationId] : cur.filter((id) => id !== a.allocationId);
-                          setSlotForm({ ...slotForm, allocationIds: next });
-                        }}
-                        className="mt-0.5"
-                      />
-                      <span>
-                        <span className="flex items-center gap-1 font-medium text-gray-800">
-                          <MapPin className="h-3 w-3 text-gray-400" /> {a.venue?.name || 'Venue'} — {a.name || 'Allocation'}
-                        </span>
-                        <span className="text-xs text-gray-500">{a.capacity} seats • priority {a.priority}</span>
-                      </span>
-                    </label>
-                  );
-                })}
+        <form onSubmit={(e) => { e.preventDefault(); submitSlot(slotForm, (f) => updateSlotMutation.mutate({ id: editingSlot?.slotId, data: f })); }} className="space-y-4">
+          <FormSection
+            icon={Clock}
+            title="Booking Availability"
+            hint="When students may book this window — kept strictly separate from the assessment date and the venue's operating hours."
+            accent="text-emerald-600 bg-emerald-50"
+          >
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">Open At (date &amp; time)</label>
+                <input
+                  type="datetime-local"
+                  value={slotForm.opensAt}
+                  onChange={(e) => setSlotForm({ ...slotForm, opensAt: e.target.value })}
+                  className={INPUT_CLS}
+                />
+                <p className="text-xs text-gray-500 mt-1">When students can start booking. Leave empty to open immediately.</p>
               </div>
-            ) : (
-              <p className="text-xs text-gray-500">No venue allocations configured.</p>
-            )}
-          </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">Booking Closes At (date &amp; time)</label>
+                <input
+                  type="datetime-local"
+                  value={slotForm.closesAt}
+                  onChange={(e) => setSlotForm({ ...slotForm, closesAt: e.target.value })}
+                  className={INPUT_CLS}
+                />
+                <p className="text-xs text-gray-500 mt-1">Optional. Leave empty to keep booking open until the slot ends.</p>
+              </div>
+            </div>
+            <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-2 mt-3 flex items-start gap-1.5">
+              <AlertCircle className="h-3.5 w-3.5 mt-0.5 shrink-0" />
+              Open At must be earlier than the slot start. Changing it never moves the assessment date or the venue hours.
+            </p>
+          </FormSection>
+
+          <FormSection
+            icon={Calendar}
+            title="Assessment Schedule"
+            hint="The exam window itself: Slot Date + Start Time + Duration. Not changed by Booking Availability."
+            accent="text-indigo-600 bg-indigo-50"
+          >
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">Slot Date</label>
+                <input
+                  type="date"
+                  required
+                  value={slotForm.slotDate}
+                  onChange={(e) => setSlotForm({ ...slotForm, slotDate: e.target.value })}
+                  className={INPUT_CLS}
+                />
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">Start Time</label>
+                <input
+                  type="time"
+                  required
+                  value={slotForm.slotTime}
+                  onChange={(e) => setSlotForm({ ...slotForm, slotTime: e.target.value })}
+                  className={INPUT_CLS}
+                />
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">Duration (minutes)</label>
+                <select
+                  value={slotForm.durationMinutes}
+                  onChange={(e) => setSlotForm({ ...slotForm, durationMinutes: Number(e.target.value) })}
+                  className={INPUT_CLS}
+                >
+                  <option value={30}>30 minutes</option>
+                  <option value={60}>60 minutes</option>
+                  <option value={90}>90 minutes</option>
+                  <option value={120}>120 minutes</option>
+                </select>
+              </div>
+            </div>
+            <p className="text-xs text-gray-500 mt-2">
+              The window must start and end on the same date and sit inside the venue's operating hours (set per schedule on the Venues page).
+            </p>
+          </FormSection>
+
+          <FormSection
+            icon={MapPin}
+            title="Venue &amp; Capacity"
+            hint="Seats available for this window and the venue allocations that provide them."
+            accent="text-violet-600 bg-violet-50"
+          >
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">Max Capacity</label>
+              <input
+                type="number"
+                required
+                min="1"
+                value={slotForm.maxCapacity}
+                onChange={(e) => setSlotForm({ ...slotForm, maxCapacity: Number(e.target.value) })}
+                className={INPUT_CLS}
+              />
+              <p className="text-xs text-gray-500 mt-1">
+                Booking limit for this time window — it cannot exceed the combined capacity of the selected venue allocations.
+              </p>
+            </div>
+
+            <div className="mt-4">
+              <label className="block text-sm font-medium text-gray-700 mb-1">
+                <Layers className="h-3.5 w-3.5 inline mr-1" /> Venue Allocations (capacity pools)
+              </label>
+              {enabledAllocations.length > 0 ? (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-48 overflow-y-auto rounded-lg border border-gray-200 p-2">
+                  {enabledAllocations.map((a) => {
+                    const checked = (slotForm.allocationIds || []).includes(a.allocationId);
+                    return (
+                      <label key={a.allocationId} className={`flex items-start gap-2 rounded-lg border px-2.5 py-2 cursor-pointer text-sm ${checked ? 'border-indigo-300 bg-indigo-50' : 'border-gray-200 bg-white hover:border-gray-300'}`}>
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={(e) => {
+                            const cur = slotForm.allocationIds || [];
+                            const next = e.target.checked ? [...cur, a.allocationId] : cur.filter((id) => id !== a.allocationId);
+                            setSlotForm({ ...slotForm, allocationIds: next });
+                          }}
+                          className="mt-0.5"
+                        />
+                        <span>
+                          <span className="flex items-center gap-1 font-medium text-gray-800">
+                            <MapPin className="h-3 w-3 text-gray-400" /> {a.venue?.name || 'Venue'} — {a.name || 'Allocation'}
+                          </span>
+                          <span className="text-xs text-gray-500">{a.capacity} seats • priority {a.priority}</span>
+                        </span>
+                      </label>
+                    );
+                  })}
+                </div>
+              ) : (
+                <p className="text-xs text-gray-500">No venue allocations configured.</p>
+              )}
+              <p className="text-xs text-gray-500 mt-1">At least one allocation is required — it also defines the venue hours the window must fit.</p>
+            </div>
+          </FormSection>
 
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-2">Eligibility (Course / Level / Assessment — optional)</label>
@@ -764,34 +940,13 @@ export default function AdminBookingSlotsPage() {
             </p>
           </div>
 
-          <div className="grid grid-cols-2 gap-4">
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">Booking Opens At</label>
-              <input
-                type="datetime-local"
-                value={slotForm.opensAt}
-                onChange={(e) => setSlotForm({ ...slotForm, opensAt: e.target.value })}
-                className="w-full rounded-lg border border-gray-300 bg-white py-2 px-3 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
-              />
-            </div>
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">Booking Closes At</label>
-              <input
-                type="datetime-local"
-                value={slotForm.closesAt}
-                onChange={(e) => setSlotForm({ ...slotForm, closesAt: e.target.value })}
-                className="w-full rounded-lg border border-gray-300 bg-white py-2 px-3 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
-              />
-            </div>
-          </div>
-
           {editingSlot && (
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1">Status</label>
               <select
                 value={slotForm.status || editingSlot.status}
                 onChange={(e) => setSlotForm({ ...slotForm, status: e.target.value })}
-                className="w-full rounded-lg border border-gray-300 bg-white py-2 px-3 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
+                className={INPUT_CLS}
               >
                 <option value="ACTIVE">Active</option>
                 <option value="CLOSED">Closed</option>
@@ -808,83 +963,170 @@ export default function AdminBookingSlotsPage() {
           </div>
         </form>
       </Modal>
-
       {/* ─── Bulk Generate Modal ─── */}
       <Modal
         isOpen={bulkModal}
-        onClose={() => { setBulkModal(false); setBulkSelectedDates([]); setBulkDateInput(''); }}
+        onClose={() => { setBulkModal(false); setBulkResult(null); setBulkSelectedDates([]); setBulkDateInput(''); }}
         title="Bulk Generate Slots"
         subtitle="Generate booking slots from allocation schedules for selected dates."
         size="lg"
         icon={Zap}
       >
         <div className="space-y-4">
-          <div className="bg-amber-50 border border-amber-200 rounded-lg p-3">
-            <p className="text-sm text-amber-800">
-              <AlertCircle className="h-4 w-4 inline mr-1" />
-              Add specific dates to generate slots for, or leave the list empty to generate for all scheduled dates.
-              Existing slots will not be duplicated.
-            </p>
-          </div>
+          {bulkResult ? (
+            /* ── Generation report: per-Slot-Date counts + Open At warnings ── */
+            <div className="space-y-4">
+              {bulkResult.totalGenerated > 0 || bulkResult.totalSynced > 0 ? (
+                <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-4">
+                  <div className="flex items-center gap-2 text-emerald-800 font-semibold text-sm">
+                    <CheckCircle2 className="h-4 w-4" />
+                    {bulkResult.totalGenerated || 0} slot(s) generated
+                    {bulkResult.totalSynced ? ` • ${bulkResult.totalSynced} existing window(s) re-synced` : ''}
+                    {bulkResult.totalSkipped ? ` • ${bulkResult.totalSkipped} skipped` : ''}
+                  </div>
+                  <p className="text-xs text-emerald-700 mt-1">
+                    Every new window received its Booking Availability (Open At) from the schedule covering its Slot Date.
+                    Existing windows keep the Open At they already had.
+                  </p>
+                </div>
+              ) : (
+                <div className="rounded-xl border border-amber-200 bg-amber-50 p-4">
+                  <div className="flex items-center gap-2 text-amber-800 font-semibold text-sm">
+                    <AlertCircle className="h-4 w-4" />
+                    No slots were generated{bulkResult.totalSynced ? ` (${bulkResult.totalSynced} existing window(s) re-synced)` : ''}
+                  </div>
+                  <p className="text-xs text-amber-700 mt-1">
+                    Date-less recurring schedules only generate for Slot Dates you pick in the Generate dialog.
+                    Select one or more dates and run again.
+                  </p>
+                </div>
+              )}
 
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-2">Select Booking Date(s)</label>
-            <div className="flex items-start gap-2">
-              <input
-                type="date"
-                value={bulkDateInput}
-                onChange={(e) => setBulkDateInput(e.target.value)}
-                className="w-full rounded-lg border border-gray-300 bg-white py-2 px-3 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
-              />
-              <Button
-                variant="secondary"
-                type="button"
-                disabled={!bulkDateInput || bulkSelectedDates.includes(bulkDateInput)}
-                onClick={() => {
-                  if (bulkDateInput && !bulkSelectedDates.includes(bulkDateInput)) {
-                    setBulkSelectedDates([...bulkSelectedDates, bulkDateInput].sort());
-                    setBulkDateInput('');
-                  }
-                }}
-              >
-                <Plus className="h-4 w-4" /> Add
-              </Button>
-            </div>
+              {Object.keys(bulkResult.generatedByDate || {}).length > 0 && (
+                <div>
+                  <p className="text-sm font-medium text-gray-700 mb-2">Slots per Slot Date</p>
+                  <div className="max-h-56 overflow-y-auto rounded-lg border border-gray-200 divide-y divide-gray-100">
+                    {Object.entries(bulkResult.generatedByDate).sort().map(([date, count]) => (
+                      <div key={date} className="flex items-center justify-between px-3 py-2 text-sm">
+                        <span className="flex items-center gap-2 text-gray-700">
+                          <Calendar className="h-3.5 w-3.5 text-indigo-500" />
+                          {new Date(date + 'T00:00:00').toLocaleDateString('en-GB', { day: '2-digit', month: '2-digit', year: 'numeric' })}
+                        </span>
+                        <span className="font-semibold text-gray-900">
+                          {count} slot{count === 1 ? '' : 's'}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
 
-            {bulkSelectedDates.length > 0 && (
-              <div className="flex flex-wrap gap-1 mt-2">
-                {bulkSelectedDates.map((d) => (
-                  <span key={d} className="inline-flex items-center gap-1 px-2 py-1 bg-indigo-50 text-indigo-700 rounded-full text-xs">
-                    <Calendar className="h-3 w-3" />
-                    {new Date(d + 'T00:00:00').toLocaleDateString('en-GB', { day: '2-digit', month: '2-digit', year: 'numeric' })}
-                    <button
-                      type="button"
-                      onClick={() => setBulkSelectedDates(bulkSelectedDates.filter((x) => x !== d))}
-                      className="text-indigo-400 hover:text-indigo-700"
-                      aria-label={`Remove ${d}`}
-                    >
-                      <X className="h-3 w-3" />
-                    </button>
-                  </span>
-                ))}
+              {(bulkResult.warnings || []).length > 0 && (
+                <div className="rounded-lg border border-amber-200 bg-amber-50 p-3">
+                  <p className="text-xs font-semibold text-amber-800 flex items-center gap-1 mb-1.5">
+                    <AlertCircle className="h-3.5 w-3.5" />
+                    {bulkResult.totalSkipped > 0
+                      ? 'Skipped windows — Booking Availability (Open At) was not before the slot start'
+                      : 'Generation notes'}
+                  </p>
+                  <ul className="space-y-1 text-xs text-amber-800 list-disc list-inside max-h-40 overflow-y-auto">
+                    {bulkResult.warnings.map((w, i) => (
+                      <li key={i}>{w}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              <div className="flex justify-end gap-2">
+                <Button variant="secondary" onClick={() => setBulkResult(null)}>Generate more</Button>
+                <Button variant="primary" onClick={() => { setBulkModal(false); setBulkResult(null); }}>Done</Button>
               </div>
-            )}
+            </div>
+          ) : (
+            <>
+              <div className="bg-amber-50 border border-amber-200 rounded-lg p-3">
+                <p className="text-sm text-amber-800">
+                  <AlertCircle className="h-4 w-4 inline mr-1" />
+                  Select one or more Slot Dates below, then Generate Slots. Schedules without a fixed date
+                  range only generate for the dates you pick — an empty list produces nothing.
+                  Existing slots will not be duplicated and keep their Open At.
+                </p>
+              </div>
 
-            <p className="text-xs text-gray-500 mt-1">
-              Leave the list empty to generate for all scheduled dates. Existing slots will not be duplicated.
-            </p>
-          </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-2">Select Slot Date(s)</label>
+                <div className="flex items-start gap-2">
+                  <input
+                    type="date"
+                    value={bulkDateInput}
+                    onChange={(e) => setBulkDateInput(e.target.value)}
+                    className={INPUT_CLS}
+                  />
+                  <Button
+                    variant="secondary"
+                    type="button"
+                    disabled={!bulkDateInput || bulkSelectedDates.includes(bulkDateInput)}
+                    onClick={() => {
+                      if (bulkDateInput && !bulkSelectedDates.includes(bulkDateInput)) {
+                        setBulkSelectedDates([...bulkSelectedDates, bulkDateInput].sort());
+                        setBulkDateInput('');
+                      }
+                    }}
+                  >
+                    <Plus className="h-4 w-4" /> Add
+                  </Button>
+                  <Button
+                    variant="outline"
+                    type="button"
+                    onClick={() => { setBulkSelectedDates([]); }}
+                    disabled={bulkSelectedDates.length === 0}
+                  >
+                    <X className="h-4 w-4" /> Clear
+                  </Button>
+                </div>
 
-          <div className="flex justify-end gap-2">
-            <Button variant="secondary" onClick={() => { setBulkModal(false); setBulkSelectedDates([]); setBulkDateInput(''); }}>Cancel</Button>
-            <Button
-              variant="primary"
-              loading={bulkGenerateMutation.isPending}
-              onClick={() => bulkGenerateMutation.mutate(bulkSelectedDates)}
-            >
-              <RefreshCw className="h-4 w-4" /> Generate Slots
-            </Button>
-          </div>
+                {bulkSelectedDates.length > 0 && (
+                  <div className="flex flex-wrap gap-1 mt-2">
+                    {bulkSelectedDates.map((d) => (
+                      <span key={d} className="inline-flex items-center gap-1 px-2 py-1 bg-indigo-50 text-indigo-700 rounded-full text-xs">
+                        <Calendar className="h-3 w-3" />
+                        {new Date(d + 'T00:00:00').toLocaleDateString('en-GB', { day: '2-digit', month: '2-digit', year: 'numeric' })}
+                        <button
+                          type="button"
+                          onClick={() => setBulkSelectedDates(bulkSelectedDates.filter((x) => x !== d))}
+                          className="text-indigo-400 hover:text-indigo-700"
+                          aria-label={`Remove ${d}`}
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                )}
+
+                <p className="text-xs text-gray-500 mt-1">
+                  Each generated window gets its Booking Availability (Open At) from the schedule covering that date.
+                  Blank Open At schedules open immediately when the window starts.
+                </p>
+              </div>
+
+              <div className="flex justify-end gap-2">
+                <Button variant="secondary" onClick={() => { setBulkModal(false); setBulkResult(null); setBulkSelectedDates([]); setBulkDateInput(''); }}>Cancel</Button>
+                <Button
+                  variant="primary"
+                  loading={bulkGenerateMutation.isPending}
+                  onClick={() => {
+                    // Include a date that is typed but not yet chip-added so a
+                    // picked date is never silently dropped from the request.
+                    const pending = bulkDateInput && !bulkSelectedDates.includes(bulkDateInput) ? [bulkDateInput] : [];
+                    bulkGenerateMutation.mutate([...bulkSelectedDates, ...pending]);
+                  }}
+                >
+                  <RefreshCw className="h-4 w-4" /> Generate Slots
+                </Button>
+              </div>
+            </>
+          )}
         </div>
       </Modal>
 

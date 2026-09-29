@@ -26,6 +26,7 @@ import { getCourseLevels, getAssessmentByLevel } from '../../features/instructor
 import QuizQuestionsManager from '../../components/quiz/QuizQuestionsManager';
 import QuizSettingsModal from '../../components/quiz/QuizSettingsModal';
 import { ASSESSMENT_STATUS } from '../../features/assessment/assessmentService';
+import { assessmentFormatSummary, distinctSectionFormats } from '../../features/assessment/sectionFormats';
 
 const TABS = [
   { key: 'learning', label: 'Learning', icon: BookOpen, color: 'indigo' },
@@ -769,6 +770,14 @@ function AssessmentTab({ courseId, levelId, assessment, isLoading, selectedLevel
     );
   }
 
+
+// A card used to label itself with sections[0]'s category/type, which hid every
+// other section's format. This summarises every section instead.
+const formatSummaryOf = (a) => assessmentFormatSummary(a)?.label || null;
+const formatDetailOf = (a) => distinctSectionFormats(a)
+  .map((f) => `${f.label}: ${f.sectionTitles.join(', ')}`)
+  .join(' \u00b7 ') || null;
+
   const statusVariant =
     assessment.status === 'SCHEDULED' ? 'blue' :
     assessment.status === 'COMPLETED' ? 'green' :
@@ -784,8 +793,12 @@ function AssessmentTab({ courseId, levelId, assessment, isLoading, selectedLevel
           <Badge variant={statusVariant}>
             {ASSESSMENT_STATUS[assessment.status]?.label || assessment.status}
           </Badge>
-          {(assessment.category || assessment.sections?.[0]?.category) && <Badge variant="blue">{(assessment.category || assessment.sections?.[0]?.category)?.name}</Badge>}
-          {(assessment.type || assessment.sections?.[0]?.type) && <Badge variant="indigo">{(assessment.type || assessment.sections?.[0]?.type)?.name}</Badge>}
+          {assessment.category?.name && <Badge variant="blue">{assessment.category.name}</Badge>}
+          {(assessment.type?.name || formatSummaryOf(assessment)) && (
+            <Badge variant="indigo" title={formatDetailOf(assessment)}>
+              {assessment.type?.name || formatSummaryOf(assessment)}
+            </Badge>
+          )}
         </div>
         <div className="flex flex-wrap items-center gap-4 text-xs text-gray-500">
           <span>{assessment.questions?.length || 0} question{(assessment.questions?.length || 0) !== 1 ? 's' : ''}</span>

@@ -82,6 +82,10 @@ public class InstructorLevelController {
         CourseLevel level = levelProgressionService.getLevelById(levelId);
         authorizationPolicyService.assertCourseOwner(level.getCourse().getCourseId(), userDetails.getUsername());
         String statusStr = body.get("status");
+        if (statusStr == null || statusStr.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "A 'status' value is required");
+        }
         CourseLevel.LevelStatus status;
         try {
             status = CourseLevel.LevelStatus.valueOf(statusStr.toUpperCase());
