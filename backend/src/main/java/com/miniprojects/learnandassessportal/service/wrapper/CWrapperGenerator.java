@@ -39,6 +39,17 @@ public class CWrapperGenerator implements LanguageWrapperGenerator {
         String normalizedCode = studentCode.replace("\r\n", "\n").trim();
         int studentLineCount = normalizedCode.split("\n", -1).length;
 
+        // If the student wrote a full runnable C program with a main() function, execute it directly
+        if (normalizedCode.contains("main(") || normalizedCode.contains("main (")) {
+            return WrappedSource.builder()
+                    .sourceCode(normalizedCode)
+                    .studentLineOffset(0)
+                    .studentLineCount(studentLineCount)
+                    .fileName("solution.c")
+                    .language("c")
+                    .build();
+        }
+
         StringBuilder header = new StringBuilder();
         header.append("#include <stdio.h>\n");
         header.append("#include <stdlib.h>\n");

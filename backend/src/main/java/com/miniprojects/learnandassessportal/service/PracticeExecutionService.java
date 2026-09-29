@@ -47,6 +47,10 @@ public class PracticeExecutionService {
      * Returns the program's output, execution time, and any error diagnostics.
      */
     public PracticeRunResponse runWithCustomInput(Long problemId, String sourceCode, String customStdin, Integer userId) {
+        return runWithCustomInput(problemId, sourceCode, "java", customStdin, userId);
+    }
+
+    public PracticeRunResponse runWithCustomInput(Long problemId, String sourceCode, String language, String customStdin, Integer userId) {
         if (!cooldownService.checkAndRecordRun(userId)) {
             throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS, "Please wait a moment before running again.");
         }
@@ -54,10 +58,11 @@ public class PracticeExecutionService {
         PracticeProblem problem = problemRepository.findById(problemId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Practice problem not found"));
 
+        String lang = (language != null && !language.isBlank()) ? language.trim().toLowerCase() : "java";
         String effectiveCode = normalizeSourceCode(problem, sourceCode);
 
         // Stage 1: Pre-compilation Code Validation
-        ValidationResult validation = codeGenerationPipeline.validate(problem, effectiveCode, "java");
+        ValidationResult validation = codeGenerationPipeline.validate(problem, effectiveCode, lang);
         if (!validation.isValid()) {
             return PracticeRunResponse.builder()
                     .status(validation.getErrorType())
@@ -71,7 +76,7 @@ public class PracticeExecutionService {
         // Stage 2 & 3: Wrapper Generation
         WrappedSource wrapped;
         try {
-            wrapped = codeGenerationPipeline.wrap(problem, effectiveCode, "java");
+            wrapped = codeGenerationPipeline.wrap(problem, effectiveCode, lang);
         } catch (Exception e) {
             log.error("Internal code generation failure: {}", e.getMessage(), e);
             return PracticeRunResponse.builder()
@@ -84,7 +89,7 @@ public class PracticeExecutionService {
         }
 
         CodeExecutionRequest req = new CodeExecutionRequest();
-        req.setLanguage("java");
+        req.setLanguage(lang);
         req.setSourceCode(wrapped.getSourceCode());
         req.setStdin(customStdin != null ? prepareStdinForExecution(customStdin) : "");
 
@@ -141,6 +146,10 @@ public class PracticeExecutionService {
      * Does not evaluate hidden test cases, does not update solved status, does not save submission.
      */
     public PracticeRunResponse runPublicTests(Long problemId, String sourceCode, Integer userId) {
+        return runPublicTests(problemId, sourceCode, "java", userId);
+    }
+
+    public PracticeRunResponse runPublicTests(Long problemId, String sourceCode, String language, Integer userId) {
         if (!cooldownService.checkAndRecordRun(userId)) {
             throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS, "Please wait a moment before running again.");
         }
@@ -151,10 +160,11 @@ public class PracticeExecutionService {
         List<TestCase> publicCases = testCaseRepository
                 .findByProblem_ProblemIdAndIsHiddenOrderByTestCaseOrderAsc(problemId, false);
 
+        String lang = (language != null && !language.isBlank()) ? language.trim().toLowerCase() : "java";
         String effectiveCode = normalizeSourceCode(problem, sourceCode);
 
         // Stage 1: Pre-compilation Code Validation
-        ValidationResult validation = codeGenerationPipeline.validate(problem, effectiveCode, "java");
+        ValidationResult validation = codeGenerationPipeline.validate(problem, effectiveCode, lang);
         if (!validation.isValid()) {
             return PracticeRunResponse.builder()
                     .status(validation.getErrorType())
@@ -168,7 +178,7 @@ public class PracticeExecutionService {
         // Stage 2 & 3: Wrapper Generation
         WrappedSource wrapped;
         try {
-            wrapped = codeGenerationPipeline.wrap(problem, effectiveCode, "java");
+            wrapped = codeGenerationPipeline.wrap(problem, effectiveCode, lang);
         } catch (Exception e) {
             log.error("Internal code generation failure: {}", e.getMessage(), e);
             return PracticeRunResponse.builder()
@@ -188,7 +198,7 @@ public class PracticeExecutionService {
 
         for (TestCase tc : publicCases) {
             CodeExecutionRequest req = new CodeExecutionRequest();
-            req.setLanguage("java");
+            req.setLanguage(lang);
             req.setSourceCode(wrapped.getSourceCode());
             req.setStdin(prepareStdinForExecution(tc.getInput()));
 
@@ -264,8 +274,12 @@ public class PracticeExecutionService {
      * Executes public + hidden test cases, records official submission, enforces 15-second cooldown,
      * updates student progress, and returns result with hidden inputs strictly protected.
      */
-    @Transactional
     public PracticeSubmitResponse submitSolution(Long problemId, String sourceCode, Integer userId) {
+        return submitSolution(problemId, sourceCode, "java", userId);
+    }
+
+    @Transactional
+    public PracticeSubmitResponse submitSolution(Long problemId, String sourceCode, String language, Integer userId) {
         long remainingCooldown = cooldownService.checkAndRecordSubmit(userId, problemId);
         if (remainingCooldown > 0) {
             return PracticeSubmitResponse.builder()
@@ -285,16 +299,17 @@ public class PracticeExecutionService {
 
         List<TestCase> allCases = testCaseRepository.findByProblem_ProblemIdOrderByTestCaseOrderAsc(problemId);
 
+        String lang = (language != null && !language.isBlank()) ? language.trim().toLowerCase() : "java";
         String effectiveCode = normalizeSourceCode(problem, sourceCode);
 
         // Stage 1: Pre-compilation Code Validation
-        ValidationResult validation = codeGenerationPipeline.validate(problem, effectiveCode, "java");
+        ValidationResult validation = codeGenerationPipeline.validate(problem, effectiveCode, lang);
         if (!validation.isValid()) {
             PracticeSubmission submission = PracticeSubmission.builder()
                     .problem(problem)
                     .user(user)
                     .sourceCode(sourceCode)
-                    .language("java")
+                    .language(lang)
                     .status(PracticeSubmission.SubmissionStatus.COMPILATION_ERROR)
                     .passedTestCases(0)
                     .totalTestCases(allCases.size())
@@ -324,7 +339,7 @@ public class PracticeExecutionService {
         // Stage 2 & 3: Wrapper Generation
         WrappedSource wrapped;
         try {
-            wrapped = codeGenerationPipeline.wrap(problem, effectiveCode, "java");
+            wrapped = codeGenerationPipeline.wrap(problem, effectiveCode, lang);
         } catch (Exception e) {
             log.error("Internal code generation error: {}", e.getMessage(), e);
             return PracticeSubmitResponse.builder()
@@ -346,7 +361,7 @@ public class PracticeExecutionService {
 
         for (TestCase tc : allCases) {
             CodeExecutionRequest req = new CodeExecutionRequest();
-            req.setLanguage("java");
+            req.setLanguage(lang);
             req.setSourceCode(wrapped.getSourceCode());
             req.setStdin(prepareStdinForExecution(tc.getInput()));
 

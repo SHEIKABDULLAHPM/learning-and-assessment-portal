@@ -155,6 +155,8 @@ export default function AppRoutes() {
           <Route path="/student/assessment/:assessmentId/exam" element={<SecureAssessmentPage />} />
           <Route path="/student/practice/java" element={<PracticePage />} />
           <Route path="/student/practice/java/:problemId" element={<PracticePage />} />
+          <Route path="/student/practice/:language" element={<PracticePage />} />
+          <Route path="/student/practice/:language/:problemId" element={<PracticePage />} />
         </Route>
 
         {/* Instructor routes – INSTRUCTOR role */}

@@ -16,11 +16,12 @@ import Button from '../../components/ui/Button';
 import { cn, enterFullscreen, exitFullscreen } from '../../lib/utils';
 
 export default function PracticePage() {
-  const { problemId } = useParams();
+  const { problemId, language: routeLang } = useParams();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [activeProblem, setActiveProblem] = useState(null);
   const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [language, setLanguage] = useState(routeLang || 'java');
   const [code, setCode] = useState('');
   const [isFullscreen, setIsFullscreen] = useState(() =>
     Boolean(typeof document !== 'undefined' && (document.fullscreenElement || document.webkitFullscreenElement))
@@ -178,19 +179,19 @@ export default function PracticePage() {
     setExecutionData(null);
     setExecutionError(null);
     if (problem?.problemId) {
-      navigate(`/student/practice/java/${problem.problemId}`, { replace: true });
+      navigate(`/student/practice/${language}/${problem.problemId}`, { replace: true });
     }
-  }, [navigate]);
+  }, [navigate, language]);
 
   // Run solution: compiles & executes program against student's manual input
-  const handleRun = useCallback(async (sourceCode) => {
+  const handleRun = useCallback(async (sourceCode, currentLang = language) => {
     if (!activeProblem?.problemId || isRunning) return;
 
     setIsRunning(true);
     setExecutionError(null);
 
     try {
-      const res = await runPracticeSolution(activeProblem.problemId, sourceCode, 'java', manualInput);
+      const res = await runPracticeSolution(activeProblem.problemId, sourceCode, currentLang, manualInput);
       setExecutionData({ mode: 'run', data: res });
     } catch (err) {
       const msg = err.response?.data?.message || err.message || 'Run execution failed.';
@@ -198,7 +199,7 @@ export default function PracticePage() {
     } finally {
       setIsRunning(false);
     }
-  }, [activeProblem?.problemId, isRunning, manualInput]);
+  }, [activeProblem?.problemId, isRunning, language, manualInput]);
 
   // Drag handler for split pane
   const handleSplitDragStart = (e) => {
@@ -350,6 +351,8 @@ export default function PracticePage() {
                 problem={activeProblem}
                 code={code}
                 setCode={setCode}
+                language={language}
+                setLanguage={setLanguage}
                 onRun={handleRun}
                 isRunning={isRunning}
               />

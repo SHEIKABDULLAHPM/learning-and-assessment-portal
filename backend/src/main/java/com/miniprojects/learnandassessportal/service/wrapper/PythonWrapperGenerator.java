@@ -31,6 +31,19 @@ public class PythonWrapperGenerator implements LanguageWrapperGenerator {
         String normalizedCode = studentCode.replace("\r\n", "\n").trim();
         int studentLineCount = normalizedCode.split("\n", -1).length;
 
+        // If student wrote a full runnable script or problem has no methodName
+        if (problem == null || problem.getMethodName() == null || problem.getMethodName().isBlank()
+                || normalizedCode.contains("__main__")
+                || (!normalizedCode.contains("def " + methodName) && (normalizedCode.contains("print(") || normalizedCode.contains("input(")))) {
+            return WrappedSource.builder()
+                    .sourceCode(normalizedCode)
+                    .studentLineOffset(0)
+                    .studentLineCount(studentLineCount)
+                    .fileName("solution.py")
+                    .language("python")
+                    .build();
+        }
+
         StringBuilder header = new StringBuilder();
         header.append("import sys\nimport json\nimport math\n\n");
         header.append("class Solution:\n");

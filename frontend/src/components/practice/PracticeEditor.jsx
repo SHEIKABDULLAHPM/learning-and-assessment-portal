@@ -1,12 +1,14 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import Editor from '@monaco-editor/react';
-import { Play, RotateCcw, Settings, Lock, ShieldAlert } from 'lucide-react';
+import { Play, RotateCcw, Settings, ShieldAlert, ChevronDown } from 'lucide-react';
 import { cn } from '../../lib/utils';
 
 export default function PracticeEditor({
   problem,
   code,
   setCode,
+  language = 'java',
+  setLanguage,
   onRun,
   isRunning,
 }) {
@@ -22,12 +24,17 @@ export default function PracticeEditor({
     return '';
   }, []);
 
-  // Sync problem code when problem changes or initial load, prioritizing saved draft
+  // Sync problem code when problem changes, language changes, or initial load, prioritizing saved draft
   useEffect(() => {
     if (!problem) return;
     let saved = null;
     try {
-      saved = localStorage.getItem(`practice_code_${problem.problemId}`);
+      // 1. Try language-specific saved code first
+      saved = localStorage.getItem(`practice_code_${problem.problemId}_${language}`);
+      // 2. If not found and language is java, check legacy key to preserve existing work
+      if ((saved === null || saved === undefined) && language === 'java') {
+        saved = localStorage.getItem(`practice_code_${problem.problemId}`);
+      }
     } catch {
       // Ignore localStorage access errors
     }
@@ -38,7 +45,7 @@ export default function PracticeEditor({
       const initial = getStarterCode(problem);
       setCode(initial);
     }
-  }, [problem, getStarterCode, setCode]);
+  }, [problem, language, getStarterCode, setCode]);
 
   const triggerPasteWarning = useCallback((message = 'Pasting is disabled in Manual Coding Mode. Please write your code manually.') => {
     setPasteWarning(message);
@@ -77,11 +84,49 @@ export default function PracticeEditor({
     if (!problem) return;
     const initial = getStarterCode(problem);
     try {
-      localStorage.removeItem(`practice_code_${problem.problemId}`);
+      localStorage.removeItem(`practice_code_${problem.problemId}_${language}`);
+      if (language === 'java') {
+        localStorage.removeItem(`practice_code_${problem.problemId}`);
+      }
     } catch {
       // Ignore localStorage access errors
     }
     setCode(initial);
+  };
+
+  const handleLanguageChange = (newLang) => {
+    if (newLang === language) return;
+
+    // 1. Save current language draft before switching to prevent loss of work
+    if (problem?.problemId && code !== undefined && code !== null) {
+      try {
+        localStorage.setItem(`practice_code_${problem.problemId}_${language}`, code);
+        if (language === 'java') {
+          localStorage.setItem(`practice_code_${problem.problemId}`, code);
+        }
+      } catch {
+        // Ignore localStorage error
+      }
+    }
+
+    // 2. Notify parent of language change
+    if (setLanguage) {
+      setLanguage(newLang);
+    }
+
+    // 3. Load saved draft for the target language (or empty starter)
+    if (problem?.problemId) {
+      let saved = null;
+      try {
+        saved = localStorage.getItem(`practice_code_${problem.problemId}_${newLang}`);
+        if ((saved === null || saved === undefined) && newLang === 'java') {
+          saved = localStorage.getItem(`practice_code_${problem.problemId}`);
+        }
+      } catch {
+        // Ignore
+      }
+      setCode(saved !== null && saved !== undefined && saved.length > 0 ? saved : getStarterCode(problem));
+    }
   };
 
   // Keyboard shortcut & clipboard restriction listener on editor container
@@ -124,7 +169,7 @@ export default function PracticeEditor({
       if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
         e.preventDefault();
         if (!isRunning && code.trim()) {
-          onRun?.(code);
+          onRun?.(code, language);
         }
       }
     };
@@ -172,7 +217,7 @@ export default function PracticeEditor({
       container.removeEventListener('contextmenu', handleContextMenu, true);
       if (warningTimerRef.current) clearTimeout(warningTimerRef.current);
     };
-  }, [code, isRunning, onRun, triggerPasteWarning]);
+  }, [code, isRunning, onRun, language, triggerPasteWarning]);
 
   const canRun = !isRunning && code.trim().length > 0;
 
@@ -189,21 +234,21 @@ export default function PracticeEditor({
       {/* Toolbar */}
       <div className="flex items-center justify-between px-3 py-2 bg-slate-50 border-b border-gray-200 shrink-0">
         <div className="flex items-center gap-2">
-          {/* Java Language Lock Badge */}
-          <div className="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-white border border-gray-200 rounded-lg text-xs font-semibold text-gray-800 shadow-sm">
-            <span className="h-2 w-2 rounded-full bg-emerald-500" />
-            <span>Java (OpenJDK 21)</span>
+          {/* Language Selection Dropdown (Java, C, Python) */}
+          <div className="relative inline-flex items-center">
+            <select
+              id="practice-language-select"
+              value={language}
+              onChange={(e) => handleLanguageChange(e.target.value)}
+              className="appearance-none bg-white border border-gray-300 hover:border-gray-400 text-gray-800 text-xs font-semibold rounded-lg pl-3 pr-7 py-1.5 shadow-xs focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 cursor-pointer transition-all"
+              title="Select Programming Language"
+            >
+              <option value="java">Java</option>
+              <option value="c">C</option>
+              <option value="python">Python</option>
+            </select>
+            <ChevronDown className="absolute right-2 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-gray-500 pointer-events-none" />
           </div>
-
-          {/* Manual Coding Mode Badge */}
-          <div
-            className="inline-flex items-center gap-1 px-2.5 py-1 bg-amber-50 border border-amber-200 rounded-lg text-[11px] font-semibold text-amber-800"
-            title="Copy, paste, and external code insertion are strictly restricted. Code must be written manually."
-          >
-            <Lock className="h-3 w-3 text-amber-600" />
-            <span>Manual Mode</span>
-          </div>
-
 
           {/* Divider */}
           <div className="h-5 w-px bg-gray-200 hidden sm:block" />
@@ -249,7 +294,7 @@ export default function PracticeEditor({
         <div className="flex items-center gap-2">
           {/* Run Button */}
           <button
-            onClick={() => onRun?.(code)}
+            onClick={() => onRun?.(code, language)}
             disabled={!canRun}
             className={cn(
               'inline-flex items-center gap-1.5 px-4 py-1.5 text-xs font-semibold rounded-lg transition-all shadow-sm cursor-pointer',
@@ -281,14 +326,17 @@ export default function PracticeEditor({
       <div className="flex-1 min-h-0">
         <Editor
           height="100%"
-          language="java"
+          language={language === 'c' ? 'c' : language === 'python' ? 'python' : 'java'}
           value={code}
           onChange={(val) => {
             const newCode = val || '';
             setCode(newCode);
             if (problem?.problemId) {
               try {
-                localStorage.setItem(`practice_code_${problem.problemId}`, newCode);
+                localStorage.setItem(`practice_code_${problem.problemId}_${language}`, newCode);
+                if (language === 'java') {
+                  localStorage.setItem(`practice_code_${problem.problemId}`, newCode);
+                }
               } catch {
                 // Ignore localStorage errors
               }

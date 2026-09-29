@@ -88,11 +88,12 @@ public class PracticeProblemController {
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "User not found"));
         String sourceCode = body != null ? (body.get("sourceCode") != null ? body.get("sourceCode") : body.get("code")) : null;
         String stdin = body != null ? body.get("stdin") : null;
+        String language = body != null && body.get("language") != null ? body.get("language") : "java";
         com.miniprojects.learnandassessportal.dto.practice.PracticeRunResponse result;
         if (stdin != null) {
-            result = practiceExecutionService.runWithCustomInput(problemId, sourceCode, stdin, user.getUserId());
+            result = practiceExecutionService.runWithCustomInput(problemId, sourceCode, language, stdin, user.getUserId());
         } else {
-            result = practiceExecutionService.runPublicTests(problemId, sourceCode, user.getUserId());
+            result = practiceExecutionService.runPublicTests(problemId, sourceCode, language, user.getUserId());
         }
         return ResponseEntity.ok(result);
     }
@@ -113,8 +114,9 @@ public class PracticeProblemController {
         User user = userRepository.findByEmail(userDetails.getUsername())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "User not found"));
         String sourceCode = body != null ? (body.get("sourceCode") != null ? body.get("sourceCode") : body.get("code")) : null;
+        String language = body != null && body.get("language") != null ? body.get("language") : "java";
         com.miniprojects.learnandassessportal.dto.practice.PracticeSubmitResponse result =
-                practiceExecutionService.submitSolution(problemId, sourceCode, user.getUserId());
+                practiceExecutionService.submitSolution(problemId, sourceCode, language, user.getUserId());
 
         if ("SUBMISSION_COOLDOWN".equals(result.getStatus())) {
             return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS).body(result);
