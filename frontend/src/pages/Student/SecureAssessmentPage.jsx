@@ -302,12 +302,12 @@ function SecureAssessmentPage() {
   const [saveStatus, setSaveStatus] = useState("idle"); // 'idle' | 'saving' | 'saved'
   const saveTimerRef = useRef(null);
   const lastActionRef = useRef("run"); // 'run' | 'submit' — decides output panel mode
-  const [examStarted, setExamStarted] = useState(false);
+  const [examStarted, setExamStarted] = useState(true);
   const outputDragRef = useRef(null);
 
-  // ─── Pre-exam 30s overview countdown (after setup, before exam UI) ──
-  const [preExamCountdown, setPreExamCountdown] = useState(30);
-  const [showPreExamOverview, setShowPreExamOverview] = useState(true);
+  // Direct exam writing after completing setup
+  const [preExamCountdown, setPreExamCountdown] = useState(0);
+  const [showPreExamOverview, setShowPreExamOverview] = useState(false);
 
   const toggleEditorTheme = () => {
     setEditorTheme((prev) => {
@@ -2033,10 +2033,6 @@ function SecureAssessmentPage() {
           progress={linuxProgress}
           evaluating={evaluateProgressMutation.isPending}
         />
-      )}
-
-      {examStarted && sectionProgress?.sections?.length > 0 && (
-        <LiveSectionMarks progress={sectionProgress} />
       )}
 
       {(aiProctoringEnabled || webcamMonitoringEnabled) && webcamReady && (

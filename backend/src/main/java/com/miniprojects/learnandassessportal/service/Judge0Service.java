@@ -60,7 +60,8 @@ public class Judge0Service {
             "python", 71,
             "cpp", 54,
             "c", 50,
-            "javascript", 63
+            "javascript", 63,
+            "js", 63
     );
 
     private final CodeExecutionRepository codeExecutionRepository;

@@ -31,6 +31,18 @@ public class JavaScriptWrapperGenerator implements LanguageWrapperGenerator {
         String normalizedCode = studentCode.replace("\r\n", "\n").trim();
         int studentLineCount = normalizedCode.split("\n", -1).length;
 
+        // If the student wrote a full runnable script or problem has no methodName
+        if (problem == null || problem.getMethodName() == null || problem.getMethodName().isBlank()
+                || (!normalizedCode.contains("function " + methodName) && (normalizedCode.contains("console.log") || normalizedCode.contains("readline") || normalizedCode.contains("process.stdin") || normalizedCode.contains("require(")))) {
+            return WrappedSource.builder()
+                    .sourceCode(normalizedCode)
+                    .studentLineOffset(0)
+                    .studentLineCount(studentLineCount)
+                    .fileName("solution.js")
+                    .language("javascript")
+                    .build();
+        }
+
         StringBuilder header = new StringBuilder();
         header.append("const fs = require('fs');\n\n");
         header.append("function ").append(methodName).append("(input) {\n");

@@ -466,7 +466,7 @@ export default function LevelQuizPage() {
                 Retake Quiz
               </Button>
             )}
-            <Link to={passed ? `/student/courses/${courseId}/levels/${levelId}/assessment` : `/student/courses/${courseId}`}>
+            <Link to={passed ? `/student/courses/${courseId}/learn` : `/student/courses/${courseId}`}>
               <Button variant={passed ? 'success' : 'secondary'}>
                 {passed ? 'Continue to Assessment' : 'Back to Course'}
                 <ArrowRight className="h-4 w-4" />

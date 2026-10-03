@@ -38,6 +38,7 @@ import {
 } from '../../features/assessment/assessmentService';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
 import Button from '../../components/ui/Button';
+import AssessmentTopHeader from '../../components/student/AssessmentTopHeader';
 
 export default function AssessmentGuidelinesPage() {
   const { assessmentId } = useParams();
@@ -77,8 +78,10 @@ export default function AssessmentGuidelinesPage() {
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4 py-6">
-      <div className="w-full max-w-2xl animate-fadeIn">
+    <div className="min-h-screen bg-slate-50 flex flex-col">
+      <AssessmentTopHeader />
+      <div className="flex-1 flex items-center justify-center p-4 py-8">
+        <div className="w-full max-w-2xl animate-fadeIn">
         {/* Header */}
         <div className="text-center mb-5">
           <div className="inline-flex items-center justify-center h-12 w-12 rounded-xl bg-gradient-to-br from-indigo-600 to-violet-600 shadow-md shadow-indigo-600/25 mb-3">
@@ -184,6 +187,7 @@ export default function AssessmentGuidelinesPage() {
             </Button>
           </div>
         </div>
+      </div>
       </div>
     </div>
   );

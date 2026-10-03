@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 import { cn } from '../../lib/utils';
 
@@ -32,11 +33,11 @@ export default function Modal({ isOpen, onClose, title, subtitle, children, size
     '4xl': 'max-w-4xl',
   };
 
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+  const modalNode = (
+    <div className="fixed inset-0 z-[9999] flex items-center justify-center p-4 sm:p-6 overflow-y-auto">
       {/* Backdrop */}
       <div
-        className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm"
+        className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs transition-opacity"
         onClick={() => showClose && onClose()}
       />
 
@@ -45,12 +46,12 @@ export default function Modal({ isOpen, onClose, title, subtitle, children, size
         role="dialog"
         aria-modal="true"
         className={cn(
-          'relative bg-white rounded-2xl shadow-2xl w-full mx-auto max-h-[90dvh] flex flex-col animate-scaleIn overflow-hidden',
+          'relative z-10 bg-white rounded-2xl shadow-2xl w-full mx-auto max-h-[90dvh] flex flex-col animate-scaleIn overflow-hidden my-auto',
           sizeClasses[size]
         )}
       >
         {/* Header */}
-        <div className="flex items-start justify-between px-6 py-5 border-b border-gray-100 bg-gradient-to-br from-slate-50 to-white">
+        <div className="flex items-start justify-between px-6 py-5 border-b border-gray-100 bg-gradient-to-br from-slate-50 to-white shrink-0">
           <div className="flex items-center gap-3 min-w-0">
             {Icon && (
               <div className="h-10 w-10 rounded-xl bg-indigo-50 flex items-center justify-center shrink-0">
@@ -65,7 +66,7 @@ export default function Modal({ isOpen, onClose, title, subtitle, children, size
           {showClose && (
             <button
               onClick={onClose}
-              className="p-1.5 rounded-lg text-gray-400 hover:text-gray-600 hover:bg-gray-100 transition-colors shrink-0"
+              className="p-1.5 rounded-lg text-gray-400 hover:text-gray-600 hover:bg-gray-100 transition-colors shrink-0 cursor-pointer"
               aria-label="Close"
             >
               <X className="h-5 w-5" />
@@ -78,4 +79,8 @@ export default function Modal({ isOpen, onClose, title, subtitle, children, size
       </div>
     </div>
   );
+
+  return typeof document !== 'undefined'
+    ? createPortal(modalNode, document.body)
+    : modalNode;
 }

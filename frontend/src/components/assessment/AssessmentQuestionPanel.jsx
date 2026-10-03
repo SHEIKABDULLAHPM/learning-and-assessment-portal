@@ -103,12 +103,6 @@ export default function AssessmentQuestionPanel({ question, index }) {
               {diff.label}
             </span>
           </div>
-          {question.marks != null && (
-            <span className="ml-auto shrink-0 inline-flex items-center gap-1 rounded-lg bg-white border border-gray-200 px-2.5 py-1 text-[11px] font-semibold text-gray-600">
-              <Hash className="h-3 w-3 text-indigo-500" />
-              {question.marks} mark{question.marks === 1 ? "" : "s"}
-            </span>
-          )}
         </div>
 
         {/* Statement — the primary content, no separate section chrome */}

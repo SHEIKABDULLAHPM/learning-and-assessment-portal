@@ -10,9 +10,11 @@ import com.miniprojects.learnandassessportal.model.Quiz;
 import com.miniprojects.learnandassessportal.model.QuizAttempt;
 import com.miniprojects.learnandassessportal.model.QuizAttemptQuestion;
 import com.miniprojects.learnandassessportal.model.Question;
+import com.miniprojects.learnandassessportal.model.AssessmentResult;
 import com.miniprojects.learnandassessportal.model.User;
 import com.miniprojects.learnandassessportal.repository.AssessmentAttemptRepository;
 import com.miniprojects.learnandassessportal.repository.AssessmentRepository;
+import com.miniprojects.learnandassessportal.repository.AssessmentResultRepository;
 import com.miniprojects.learnandassessportal.repository.CourseEnrollmentRepository;
 import com.miniprojects.learnandassessportal.repository.CourseLevelRepository;
 import com.miniprojects.learnandassessportal.repository.CourseRepository;
@@ -31,6 +33,8 @@ import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.time.Duration;
+import java.time.LocalDateTime;
 import java.util.*;
 import java.util.stream.Collectors;
 
@@ -52,6 +56,7 @@ public class StudentLevelController {
     private final QuizAttemptRepository quizAttemptRepository;
     private final AssessmentRepository assessmentRepository;
     private final AssessmentAttemptRepository assessmentAttemptRepository;
+    private final AssessmentResultRepository assessmentResultRepository;
     private final UserRepository userRepository;
     private final StudentBookingRepository studentBookingRepository;
     private final QuizService quizService;
@@ -467,11 +472,104 @@ public class StudentLevelController {
                 result.put("attemptsRemaining", Math.max(0L, (long) cycleLimit - cycleUsed));
             }
 
-            // Include existing booking info if assessment is booked.
-            // Search the student's active booking across all of this level's assessments
-            // (a level can hold multiple assessments) so the display reflects whatever the
-            // student actually booked, even if the current "first" assessment differs.
-            if (progress.getAssessmentStatus() == LevelProgress.AssessmentStatus.BOOKED) {
+            // 1. Check if student failed the previous attempt on this assessment
+            Optional<AssessmentResult> latestResultOpt = assessmentResultRepository
+                    .findTopByAssessment_AssessmentIdAndStudent_UserIdOrderByAttemptNumberDesc(
+                            assessment.getAssessmentId(), student.getUserId());
+
+            boolean isCooldownActive = false;
+            LocalDateTime cooldownEnd = null;
+            LocalDateTime referenceTime = null;
+            String cooldownReason = null;
+
+            if (latestResultOpt.isPresent()) {
+                AssessmentResult latestResult = latestResultOpt.get();
+                double passMarks = assessment.getPassMarks() != null ? assessment.getPassMarks() : 50.0;
+                boolean isFailed = latestResult.getFinalStatus() == AssessmentResult.FinalStatus.NOT_CLEARED
+                        || latestResult.getFinalStatus() == AssessmentResult.FinalStatus.BLOCKED
+                        || (latestResult.getFinalStatus() != AssessmentResult.FinalStatus.CLEARED && latestResult.getPercentage() < passMarks);
+
+                if (isFailed && latestResult.getCompletedAt() != null) {
+                    LocalDateTime failedAt = latestResult.getCompletedAt();
+                    LocalDateTime end = failedAt.plusHours(24);
+                    LocalDateTime now = LocalDateTime.now();
+
+                    if (now.isBefore(end)) {
+                        isCooldownActive = true;
+                        cooldownEnd = end;
+                        referenceTime = failedAt;
+                        cooldownReason = "FAILED";
+                    }
+                }
+            }
+
+            // 2. Check if student had a booking where they were absent, did not attend, or slot expired
+            var pastBookingOpt = studentBookingRepository
+                    .findTopByStudent_UserIdAndAssessment_AssessmentIdOrderByBookedAtDesc(
+                            student.getUserId(), assessment.getAssessmentId());
+
+            if (!isCooldownActive && pastBookingOpt.isPresent()) {
+                var pastBooking = pastBookingOpt.get();
+                LocalDateTime slotEnd = pastBooking.getSlot() != null ? pastBooking.getSlot().getEndDateTime() : null;
+                LocalDateTime ref = slotEnd != null ? slotEnd : pastBooking.getUpdatedAt();
+                LocalDateTime now = LocalDateTime.now();
+
+                boolean isUnattendedOrExpired = pastBooking.getStatus() == com.miniprojects.learnandassessportal.model.StudentBooking.BookingStatus.EXPIRED
+                        || pastBooking.getStatus() == com.miniprojects.learnandassessportal.model.StudentBooking.BookingStatus.CANCELLED
+                        || (slotEnd != null && now.isAfter(slotEnd));
+
+                boolean hasPassed = latestResultOpt.isPresent()
+                        && (latestResultOpt.get().getFinalStatus() == AssessmentResult.FinalStatus.CLEARED
+                            || (latestResultOpt.get().getPercentage() >= (assessment.getPassMarks() != null ? assessment.getPassMarks() : 50.0)));
+
+                if (isUnattendedOrExpired && !hasPassed && ref != null) {
+                    LocalDateTime end = ref.plusHours(24);
+                    if (now.isBefore(end)) {
+                        isCooldownActive = true;
+                        cooldownEnd = end;
+                        referenceTime = ref;
+                        cooldownReason = "NOT_ATTENDED";
+                    }
+                }
+            }
+
+            if (isCooldownActive && cooldownEnd != null) {
+                isEligible = false; // Disable booking button during 1-day cooldown
+                result.put("isBookingCooldownActive", true);
+                result.put("cooldownEndsAt", cooldownEnd.toString());
+                result.put("cooldownReferenceTime", referenceTime != null ? referenceTime.toString() : null);
+                result.put("cooldownReason", cooldownReason);
+                result.put("cooldownRemainingSeconds", Duration.between(LocalDateTime.now(), cooldownEnd).getSeconds());
+
+                if (pastBookingOpt.isPresent()) {
+                    var pastBooking = pastBookingOpt.get();
+                    result.put("pastBookingId", pastBooking.getBookingId());
+                    if (pastBooking.getSlot() != null) {
+                        result.put("pastBookingSlotId", pastBooking.getSlot().getSlotId());
+                        result.put("pastBookingStartDateTime", pastBooking.getSlot().getStartDateTime());
+                        result.put("pastBookingEndDateTime", pastBooking.getSlot().getEndDateTime());
+                        result.put("pastBookingDurationMinutes", pastBooking.getSlot().getDurationMinutes());
+                        result.put("pastVenueName", pastBooking.getAllocatedVenueName());
+                    } else {
+                        if (latestResultOpt.isPresent() && latestResultOpt.get().getAttempt() != null) {
+                            result.put("pastBookingStartDateTime", latestResultOpt.get().getAttempt().getSlotStartAt());
+                            result.put("pastBookingEndDateTime", latestResultOpt.get().getAttempt().getDeadlineAt());
+                        }
+                        result.put("pastVenueName", pastBooking.getAllocatedVenueName());
+                    }
+                    result.put("pastBookingStatus", pastBooking.getStatus().name());
+                } else if (latestResultOpt.isPresent() && latestResultOpt.get().getAttempt() != null) {
+                    result.put("pastBookingStartDateTime", latestResultOpt.get().getAttempt().getSlotStartAt());
+                    result.put("pastBookingEndDateTime", latestResultOpt.get().getAttempt().getDeadlineAt());
+                    result.put("pastVenueName", assessment.getVenue());
+                }
+            } else {
+                result.put("isBookingCooldownActive", false);
+                result.put("cooldownExpired", true);
+            }
+
+            // Include existing ACTIVE booking info if assessment is currently BOOKED
+            if (progress.getAssessmentStatus() == LevelProgress.AssessmentStatus.BOOKED && !isCooldownActive) {
                 var activeBooking = studentBookingRepository
                         .findActiveBookingsForLevel(student.getUserId(), levelId,
                                 List.of(
@@ -494,7 +592,43 @@ public class StudentLevelController {
             }
         }
 
+        result.put("eligible", isEligible);
         return ResponseEntity.ok(result);
+    }
+
+    /**
+     * POST /api/student/levels/{levelId}/mark-absent
+     * Mark student absent for their booked slot on this level, triggering the 1-day cooldown.
+     */
+    @PostMapping("/levels/{levelId}/mark-absent")
+    public ResponseEntity<Map<String, Object>> markAbsent(
+            @PathVariable Long levelId,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        User student = resolveStudent(userDetails);
+        levelProgressionService.assertLevelContentAccessible(student.getUserId(), levelId);
+
+        var activeBookings = studentBookingRepository.findActiveBookingsForLevel(
+                student.getUserId(), levelId,
+                List.of(
+                        com.miniprojects.learnandassessportal.model.StudentBooking.BookingStatus.BOOKED,
+                        com.miniprojects.learnandassessportal.model.StudentBooking.BookingStatus.CONFIRMED,
+                        com.miniprojects.learnandassessportal.model.StudentBooking.BookingStatus.CHECKED_IN,
+                        com.miniprojects.learnandassessportal.model.StudentBooking.BookingStatus.IN_PROGRESS));
+
+        LocalDateTime now = LocalDateTime.now();
+        for (var booking : activeBookings) {
+            booking.setStatus(com.miniprojects.learnandassessportal.model.StudentBooking.BookingStatus.EXPIRED);
+            booking.setUpdatedAt(now);
+            studentBookingRepository.save(booking);
+        }
+
+        levelProgressionService.reconcileBookedAssessmentStatus(student.getUserId(), levelId);
+
+        Map<String, Object> resp = new LinkedHashMap<>();
+        resp.put("success", true);
+        resp.put("message", "Attendance marked as Absent. 1-day notice active.");
+        resp.put("cooldownEndsAt", now.plusHours(24).toString());
+        return ResponseEntity.ok(resp);
     }
 
     // ─── Helpers ─────────────────────────────────────────────────────

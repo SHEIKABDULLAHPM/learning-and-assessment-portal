@@ -208,6 +208,9 @@ public class InstructorLevelController {
             @RequestParam(value = "description", defaultValue = "Uploaded Quiz") String description,
             @RequestParam(value = "questionsPerAttempt", required = false) Integer questionsPerAttempt,
             @RequestParam(value = "durationMinutes", required = false) Integer durationMinutes,
+            @RequestParam(value = "published", required = false) Boolean published,
+            @RequestParam(value = "marksPerQuestion", required = false) Integer marksPerQuestion,
+            @RequestParam(value = "passingPercentage", required = false) Double passingPercentage,
             @AuthenticationPrincipal UserDetails userDetails) {
         if (userDetails == null) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
@@ -225,6 +228,15 @@ public class InstructorLevelController {
             if (durationMinutes != null && durationMinutes > 0) {
                 quiz.setDurationMinutes(durationMinutes);
             }
+            if (published != null) {
+                quiz.setPublished(published);
+            }
+            if (marksPerQuestion != null && marksPerQuestion > 0) {
+                quiz.setMarksPerQuestion(marksPerQuestion);
+            }
+            if (passingPercentage != null && passingPercentage >= 0 && passingPercentage <= 100) {
+                quiz.setPassingPercentage(passingPercentage);
+            }
 
             Quiz savedQuiz = quizService.saveLevelQuiz(levelId, quiz, userDetails.getUsername());
 
@@ -232,11 +244,15 @@ public class InstructorLevelController {
                     "quiz", savedQuiz,
                     "questionsCount", questions.size(),
                     "message", "Successfully uploaded " + questions.size() + " questions."));
+        } catch (ResponseStatusException e) {
+            throw e;
+        } catch (org.springframework.security.access.AccessDeniedException e) {
+            throw e;
         } catch (IllegalArgumentException e) {
             return ResponseEntity.badRequest().body(Map.of("error", e.getMessage()));
         } catch (Exception e) {
             return ResponseEntity.internalServerError().body(Map.of(
-                    "error", "Failed to process the uploaded file"));
+                    "error", e.getMessage() != null ? e.getMessage() : "Failed to process the uploaded file"));
         }
     }
 
@@ -253,15 +269,20 @@ public class InstructorLevelController {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
         }
         try {
+            authorizationPolicyService.assertLevelOwner(levelId, userDetails.getUsername());
             List<Question> questions = quizUploadService.processUploadedFile(file);
             return ResponseEntity.ok(Map.of(
                     "questions", questions,
                     "questionsCount", questions.size()));
+        } catch (ResponseStatusException e) {
+            throw e;
+        } catch (org.springframework.security.access.AccessDeniedException e) {
+            throw e;
         } catch (IllegalArgumentException e) {
             return ResponseEntity.badRequest().body(Map.of("error", e.getMessage()));
         } catch (Exception e) {
             return ResponseEntity.internalServerError().body(Map.of(
-                    "error", "Failed to process the uploaded file"));
+                    "error", e.getMessage() != null ? e.getMessage() : "Failed to process the uploaded file"));
         }
     }
 

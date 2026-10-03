@@ -445,4 +445,66 @@ public class CodeGenerationPipelineTest {
         assertTrue(PracticeExecutionService.isOutputMatching("\"hello\"", "hello"), "outer quotes stripped");
         assertTrue(PracticeExecutionService.isOutputMatching("[1, 2]", "1 2"), "array representation normalized");
     }
+
+    // ─── C++ Wrapper Generator Tests ───
+
+    @Test
+    @DisplayName("C++ full runnable program with main() returns intact source")
+    public void testCppFullRunnableProgram() {
+        String code = "#include <iostream>\nusing namespace std;\n\nint main() {\n    cout << \"Hello C++\" << endl;\n    return 0;\n}";
+        ValidationResult val = pipeline.validate(findMaxProblem, code, "cpp");
+        assertTrue(val.isValid());
+
+        WrappedSource wrapped = pipeline.wrap(findMaxProblem, code, "cpp");
+        assertEquals("cpp", wrapped.getLanguage());
+        assertEquals("solution.cpp", wrapped.getFileName());
+        assertEquals(0, wrapped.getStudentLineOffset());
+        assertEquals(code.trim(), wrapped.getSourceCode().trim());
+    }
+
+    @Test
+    @DisplayName("C++ function snippet wraps in Solution class and includes headers")
+    public void testCppFunctionSnippetWrapping() {
+        String code = "int maxVal = arr[0];\nreturn maxVal;";
+        ValidationResult val = pipeline.validate(findMaxProblem, code, "cpp");
+        assertTrue(val.isValid());
+
+        WrappedSource wrapped = pipeline.wrap(findMaxProblem, code, "cpp");
+        assertEquals("cpp", wrapped.getLanguage());
+        assertEquals("solution.cpp", wrapped.getFileName());
+        assertTrue(wrapped.getSourceCode().contains("class Solution {"));
+        assertTrue(wrapped.getSourceCode().contains("int findMaximum("));
+        assertTrue(wrapped.getSourceCode().contains("int maxVal = arr[0];"));
+    }
+
+    // ─── JavaScript Wrapper Generator Tests ───
+
+    @Test
+    @DisplayName("JavaScript full runnable script with console.log returns intact source")
+    public void testJavaScriptFullRunnableScript() {
+        String code = "const fs = require('fs');\nconst input = fs.readFileSync(0, 'utf-8').trim();\nconsole.log(input);";
+        ValidationResult val = pipeline.validate(findMaxProblem, code, "javascript");
+        assertTrue(val.isValid());
+
+        WrappedSource wrapped = pipeline.wrap(findMaxProblem, code, "javascript");
+        assertEquals("javascript", wrapped.getLanguage());
+        assertEquals("solution.js", wrapped.getFileName());
+        assertEquals(0, wrapped.getStudentLineOffset());
+        assertEquals(code.trim(), wrapped.getSourceCode().trim());
+    }
+
+    @Test
+    @DisplayName("JavaScript function snippet wraps in solve/methodName function")
+    public void testJavaScriptFunctionSnippetWrapping() {
+        String code = "return input.length;";
+        ValidationResult val = pipeline.validate(findMaxProblem, code, "javascript");
+        assertTrue(val.isValid());
+
+        WrappedSource wrapped = pipeline.wrap(findMaxProblem, code, "javascript");
+        assertEquals("javascript", wrapped.getLanguage());
+        assertEquals("solution.js", wrapped.getFileName());
+        assertTrue(wrapped.getSourceCode().contains("function findMaximum(input) {"));
+        assertTrue(wrapped.getSourceCode().contains("return input.length;"));
+        assertTrue(wrapped.getSourceCode().contains("console.log(findMaximum("));
+    }
 }

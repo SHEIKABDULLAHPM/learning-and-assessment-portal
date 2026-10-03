@@ -1,3 +1,4 @@
+import { useState, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   BookOpen, X, Lock, Video, FileText, File,
@@ -5,6 +6,7 @@ import {
   Presentation, ChevronRight, Calendar
 } from 'lucide-react';
 import { cn } from '../../lib/utils';
+import AssessmentBookingModal from './AssessmentBookingModal';
 
 /**
  * Modern model sidebar for the Learning Phase matching the reference UI design.
@@ -31,19 +33,33 @@ export default function CourseSidebar({
   isModuleUnlocked,
   allLessonsCount,
   courseLevelsData,
+  assessmentData,
   backPath = '/student/courses',
   backLabel = 'All Courses',
+  isAssessmentBooked: isBookedProp,
+  onOpenBookingModal,
+  onToggleSlotPanel,
 }) {
   const navigate = useNavigate();
+  const [isBookingModalOpen, setIsBookingModalOpen] = useState(false);
   const courseTitle = course?.title || 'Course Content';
   const modules = course?.modules || course?.levels || [];
   
-  // Calculate completed count
-  const completedCount = completedLessons instanceof Set 
-    ? completedLessons.size 
-    : (typeof completedLessons === 'number' ? completedLessons : 0);
+  // Flatten current valid lessons from modules to accurately match completed IDs
+  const allCurrentLessons = useMemo(() => {
+    return modules.flatMap((m) => m.lessons || []);
+  }, [modules]);
+
+  // Calculate completed count accurately against valid lessons in this course
+  const completedCount = useMemo(() => {
+    if (typeof completedLessons === 'number') return completedLessons;
+    if (completedLessons instanceof Set) {
+      return allCurrentLessons.filter((l) => completedLessons.has(l.lessonId)).length;
+    }
+    return 0;
+  }, [allCurrentLessons, completedLessons]);
     
-  const totalLessons = allLessonsCount || modules.reduce((acc, m) => acc + (m.lessons?.length || 0), 0);
+  const totalLessons = allLessonsCount || allCurrentLessons.length;
   const progressPct = totalLessons > 0 ? Math.round((completedCount / totalLessons) * 100) : 0;
 
   // Unified per-level model: learning = lessons of the level's linked module(s),
@@ -60,13 +76,18 @@ export default function CourseSidebar({
 
   const targetLevel = courseLevelsData?.levels?.find((l) => l.levelId === targetLevelId) || null;
 
-  const learningDone = targetLevel?.learningStatus === 'COMPLETED';
+  // Strict rule: Learning is only done and the quiz is ONLY unlocked once all learning modules/lessons are completed
+  const allLessonsDone = totalLessons > 0 && completedCount >= totalLessons;
+  const learningDone = allLessonsDone;
+
   const hasLevelQuiz = Boolean(targetLevel?.hasQuiz);
   const levelQuizStatus = targetLevel?.quizStatus;
   const quizPassed = levelQuizStatus === 'PASSED';
   const quizFailed = levelQuizStatus === 'FAILED';
   const quizInProgress = levelQuizStatus === 'IN_PROGRESS';
-  const quizReady = hasLevelQuiz && (levelQuizStatus === 'AVAILABLE' || quizInProgress || quizFailed);
+
+  // Quiz is ONLY ready and unlocked if all lessons are completed AND quiz is not locked
+  const quizReady = hasLevelQuiz && allLessonsDone && (levelQuizStatus === 'AVAILABLE' || quizInProgress || quizFailed || !levelQuizStatus);
   const assessmentEligible = learningDone && (!hasLevelQuiz || quizPassed);
 
   const assessPath = backPath?.includes('my-courses')
@@ -77,9 +98,13 @@ export default function CourseSidebar({
     ? `/student/my-courses/${course?.courseId}/levels/${targetLevelId}/quiz`
     : `/student/courses/${course?.courseId}/levels/${targetLevelId}/quiz`;
 
+  const isBookingCooldownActive = Boolean(assessmentData?.isBookingCooldownActive);
+
   const isAssessmentBooked =
-    courseLevelsData?.levels?.some((l) => l.assessmentStatus === 'BOOKED') ||
-    modules.some((m) => m.assessmentStatus === 'BOOKED');
+    ((isBookedProp !== undefined
+      ? isBookedProp
+      : courseLevelsData?.levels?.some((l) => l.assessmentStatus === 'BOOKED') ||
+        modules.some((m) => m.assessmentStatus === 'BOOKED')) && !isBookingCooldownActive);
 
   return (
     <aside
@@ -445,18 +470,18 @@ export default function CourseSidebar({
               <div className="flex items-center gap-2.5">
                 <Lock className="h-4 w-4 text-gray-400 shrink-0" />
                 <div>
-                  <span className="text-xs font-semibold text-gray-500 block">Level Quiz Locked</span>
-                  <span className="text-[10px] text-gray-400">Pass requirement to unlock the assessment</span>
+                  <span className="text-xs font-semibold text-gray-600 block">Level Quiz Locked</span>
+                  <span className="text-[10px] text-gray-400">Complete all learning modules to unlock</span>
                 </div>
               </div>
-              <span className="text-[11px] text-gray-400 font-medium">
-                Complete all lessons first
+              <span className="text-[11px] text-indigo-600 font-semibold bg-indigo-50 px-2 py-0.5 rounded-md border border-indigo-100">
+                {completedCount}/{totalLessons} lessons
               </span>
             </div>
           )
         )}
 
-        {assessmentEligible && (
+        {assessmentEligible && !isAssessmentBooked && !isBookingCooldownActive && (
           <div className="p-3 rounded-xl border border-indigo-100 bg-gradient-to-b from-indigo-50/80 via-white to-white shadow-sm animate-fadeIn">
             <div className="flex items-center gap-2 mb-1.5">
               <div className="h-6 w-6 rounded-lg bg-emerald-100 text-emerald-600 flex items-center justify-center shrink-0">
@@ -471,16 +496,29 @@ export default function CourseSidebar({
             </p>
             <button
               type="button"
-              onClick={() => navigate(assessPath)}
+              onClick={() => {
+                if (onOpenBookingModal) onOpenBookingModal();
+                else setIsBookingModalOpen(true);
+              }}
               className="w-full bg-indigo-600 hover:bg-indigo-700 active:bg-indigo-800 text-white font-bold text-xs py-2.5 px-3 rounded-xl flex items-center justify-center gap-2 shadow-md hover:shadow-indigo-500/25 transition-all cursor-pointer group"
             >
               <Calendar className="h-4 w-4" />
-              <span>{isAssessmentBooked ? 'View Booked Slot' : 'Book Assessment Slot'}</span>
+              <span>Slot Booking</span>
               <ChevronRight className="h-4 w-4 group-hover:translate-x-1 transition-transform" />
             </button>
           </div>
         )}
       </div>
+
+      {/* Standalone fallback booking modal if not controlled externally */}
+      {!onOpenBookingModal && (
+        <AssessmentBookingModal
+          isOpen={isBookingModalOpen}
+          onClose={() => setIsBookingModalOpen(false)}
+          courseId={course?.courseId}
+          levelId={targetLevelId}
+        />
+      )}
 
       </div>
     </aside>

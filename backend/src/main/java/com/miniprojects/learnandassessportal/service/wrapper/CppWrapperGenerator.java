@@ -39,6 +39,17 @@ public class CppWrapperGenerator implements LanguageWrapperGenerator {
         String normalizedCode = studentCode.replace("\r\n", "\n").trim();
         int studentLineCount = normalizedCode.split("\n", -1).length;
 
+        // If the student wrote a full runnable C++ program with a main() function, execute it directly
+        if (normalizedCode.contains("main(") || normalizedCode.contains("main (")) {
+            return WrappedSource.builder()
+                    .sourceCode(normalizedCode)
+                    .studentLineOffset(0)
+                    .studentLineCount(studentLineCount)
+                    .fileName("solution.cpp")
+                    .language("cpp")
+                    .build();
+        }
+
         StringBuilder header = new StringBuilder();
         header.append("#include <iostream>\n");
         header.append("#include <vector>\n");

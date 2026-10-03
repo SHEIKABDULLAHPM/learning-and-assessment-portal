@@ -112,16 +112,11 @@ public class BookingEngine {
         List<BookingSlot> bookableSlots = slotRepository
             .findBookableSlotsForAssessment(assessmentId, courseId, levelId, now);
 
-        // Filter by duration compatibility (slot duration must be >= assessment duration)
-        List<BookingSlot> compatibleSlots = bookableSlots.stream()
-                .filter(slot -> slot.getDurationMinutes() >= assessmentDuration)
-                .collect(Collectors.toList());
-
         // Group by time window (already unique due to BookingSlot design)
         // But we need to aggregate capacity across eligible venues
         List<BookingSlotResponse> availableSlots = new ArrayList<>();
 
-        for (BookingSlot slot : compatibleSlots) {
+        for (BookingSlot slot : bookableSlots) {
             // Check if this window overlaps any of the student's existing active bookings
             if (studentBookingRepository.existsOverlappingBooking(
                     studentId, slot.getStartDateTime(), slot.getEndDateTime())) {
@@ -715,12 +710,6 @@ public class BookingEngine {
             slot.setStatus(BookingSlot.SlotStatus.EXPIRED);
             slotRepository.save(slot);
             throw new ResponseStatusException(HttpStatus.CONFLICT, "This booking slot has expired");
-        }
-        // Slot duration must be >= assessment duration
-        if (slot.getDurationMinutes() < assessmentDuration) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT,
-                    "This booking slot duration (" + slot.getDurationMinutes()
-                    + " min) is shorter than the required assessment duration (" + assessmentDuration + " min)");
         }
         // Check remaining capacity
         if (slot.getRemainingCapacity() <= 0) {

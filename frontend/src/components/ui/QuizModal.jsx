@@ -157,7 +157,7 @@ export default function QuizModal({ levelId, levelTitle, onClose, onChanged, lev
 
       if (data.error) {
         setErrorMessage(data.error);
-        toast.error('Failed to parse questions.', { id: toastId });
+        toast.error(data.error || 'Failed to parse questions.', { id: toastId });
         return;
       }
 
@@ -165,9 +165,9 @@ export default function QuizModal({ levelId, levelTitle, onClose, onChanged, lev
       toast.success(`Parsed ${data.questionsCount} questions! Review below.`, { id: toastId });
     } catch (error) {
       console.error('Preview error:', error);
-      const msg = error.response?.data?.error || 'Failed to parse questions from file.';
+      const msg = error.response?.data?.error || error.response?.data?.message || error.message || 'Failed to parse questions from file.';
       setErrorMessage(msg);
-      toast.error('Failed to parse questions.', { id: toastId });
+      toast.error(typeof msg === 'string' ? msg : 'Failed to parse questions.', { id: toastId });
     } finally {
       setIsPreviewing(false);
     }
@@ -194,6 +194,13 @@ export default function QuizModal({ levelId, levelTitle, onClose, onChanged, lev
       if (durationMinutes) {
         formData.append('durationMinutes', durationMinutes);
       }
+      formData.append('published', isPublished);
+      if (marksPerQuestion) {
+        formData.append('marksPerQuestion', marksPerQuestion);
+      }
+      if (passingPercentage) {
+        formData.append('passingPercentage', passingPercentage);
+      }
 
       const { data } = await api.post(`${baseUrl}/upload`, formData, {
         headers: { 'Content-Type': 'multipart/form-data' },
@@ -202,7 +209,7 @@ export default function QuizModal({ levelId, levelTitle, onClose, onChanged, lev
 
       if (data.error) {
         setErrorMessage(data.error);
-        toast.error('Upload failed.', { id: toastId });
+        toast.error(data.error || 'Upload failed.', { id: toastId });
         return;
       }
 
@@ -213,9 +220,9 @@ export default function QuizModal({ levelId, levelTitle, onClose, onChanged, lev
       onChanged?.();
     } catch (error) {
       console.error('Upload error:', error);
-      const msg = error.response?.data?.error || 'Failed to upload quiz.';
+      const msg = error.response?.data?.error || error.response?.data?.message || error.message || 'Failed to upload quiz.';
       setErrorMessage(msg);
-      toast.error('Upload failed.', { id: toastId });
+      toast.error(typeof msg === 'string' ? msg : 'Upload failed.', { id: toastId });
     } finally {
       setIsUploading(false);
     }

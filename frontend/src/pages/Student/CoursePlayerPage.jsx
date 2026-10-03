@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useParams, useOutletContext } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { BookOpen, Menu, ChevronLeft, ChevronRight, FileText, PanelLeft } from 'lucide-react';
 import api from '../../lib/axios';
 import { getCompletedLessonsKey, cn } from '../../lib/utils';
@@ -9,10 +9,14 @@ import LoadingSpinner from '../../components/common/LoadingSpinner';
 import ContentRenderer from '../../components/student/ContentRenderer';
 import NotesDownloadModal from '../../components/student/NotesDownloadModal';
 import CourseSidebar from '../../components/student/CourseSidebar';
+import BookedSlotSidePanel from '../../components/student/BookedSlotSidePanel';
+import StudentSlotAttendanceFullScreen from '../../components/student/StudentSlotAttendanceFullScreen';
+import AssessmentBookingModal from '../../components/student/AssessmentBookingModal';
 import Button from '../../components/ui/Button';
 
 export default function CoursePlayerPage() {
   const { courseId } = useParams();
+  const queryClient = useQueryClient();
   const { user } = useAuth();
   const userId = user?.userId;
   const [activeLesson, setActiveLesson] = useState(null);
@@ -37,10 +41,7 @@ export default function CoursePlayerPage() {
     }
   }, [completedLessons, courseId, userId]);
 
-  // Load server-persisted progress and merge with the localStorage cache. The
-  // server is the source of truth; any completions that exist only locally
-  // (e.g. made while offline) are pushed up in the background so the two
-  // converge. If the server is unreachable, the local cache simply stays put.
+  // Load server-persisted progress and merge with the localStorage cache.
   useEffect(() => {
     if (!userId || !courseId) return;
     let cancelled = false;
@@ -77,11 +78,13 @@ export default function CoursePlayerPage() {
       return next;
     });
     if (userId) {
-      // Best-effort sync; localStorage (persisted by the effect above) remains
-      // the offline fallback if this request fails.
-      api.put(`/lessons/${lessonId}/progress`, { completed: completing }).catch(() => {});
+      api.put(`/lessons/${lessonId}/progress`, { completed: completing })
+        .then(() => {
+          queryClient.invalidateQueries({ queryKey: ['course-levels', courseId] });
+        })
+        .catch(() => {});
     }
-  }, [userId]);
+  }, [userId, courseId, queryClient]);
 
   // Fetch course structure
   const { data: course, isLoading, isError, refetch } = useQuery({
@@ -100,6 +103,80 @@ export default function CoursePlayerPage() {
     enabled: !!courseId,
   });
 
+  const targetLevelId =
+    courseLevelsData?.levels?.[0]?.levelId ||
+    course?.modules?.[0]?.level?.levelId ||
+    course?.modules?.[0]?.levelId ||
+    courseId;
+
+  // Fetch assessment & booking status for the level
+  const { data: assessmentData } = useQuery({
+    queryKey: ['level-assessment', targetLevelId],
+    queryFn: async () => {
+      if (!targetLevelId) return null;
+      const res = await api.get(`/student/levels/${targetLevelId}/assessment`);
+      return res.data;
+    },
+    enabled: !!targetLevelId,
+  });
+
+  const isBookingCooldownActive = Boolean(assessmentData?.isBookingCooldownActive);
+
+  const isAssessmentBooked =
+    (assessmentData?.assessmentStatus === 'BOOKED' ||
+    Boolean(assessmentData?.bookingStartDateTime) ||
+    courseLevelsData?.levels?.some((l) => l.assessmentStatus === 'BOOKED')) &&
+    !isBookingCooldownActive;
+
+  const showPastSlot =
+    isBookingCooldownActive &&
+    Boolean(
+      assessmentData?.pastBookingStartDateTime ||
+      assessmentData?.bookingStartDateTime
+    );
+
+  const shouldShowSlotPanel = isAssessmentBooked || showPastSlot;
+
+  const [showSlotDetailsPanel, setShowSlotDetailsPanel] = useState(false);
+  const [isBookingModalOpen, setIsBookingModalOpen] = useState(false);
+  const [currentTimestamp, setCurrentTimestamp] = useState(() => Date.now());
+  const [isFullScreenDismissed, setIsFullScreenDismissed] = useState(false);
+  const hasInitializedSidebarRef = useRef(false);
+
+  // Continuously poll time every second to detect when slot test assessment time arrives
+  useEffect(() => {
+    const timer = setInterval(() => {
+      setCurrentTimestamp(Date.now());
+    }, 1000);
+    return () => clearInterval(timer);
+  }, []);
+
+  const slotStartTimestamp = useMemo(() => {
+    if (!isAssessmentBooked || !assessmentData?.bookingStartDateTime) return null;
+    const normalized = assessmentData.bookingStartDateTime.replace(' ', 'T');
+    const d = new Date(normalized);
+    return isNaN(d.getTime()) ? null : d.getTime();
+  }, [isAssessmentBooked, assessmentData?.bookingStartDateTime]);
+
+  const isSlotTimeReached = Boolean(
+    isAssessmentBooked &&
+    slotStartTimestamp &&
+    currentTimestamp >= slotStartTimestamp
+  );
+
+  // Automatically manage sidebar and slot details panel based on active booking or 1-day cooldown past slot
+  useEffect(() => {
+    if (assessmentData !== undefined || courseLevelsData !== undefined) {
+      if (shouldShowSlotPanel) {
+        setSidebarOpen(false);
+        setShowSlotDetailsPanel(true);
+      } else {
+        // Cooldown completed / not booked -> remove slot details panel
+        setShowSlotDetailsPanel(false);
+      }
+    }
+  }, [assessmentData, courseLevelsData, shouldShowSlotPanel]);
+
   /** Check if all lessons in a module are completed */
   const areAllLessonsComplete = useCallback((module) => {
     const lessons = module.lessons || [];
@@ -107,17 +184,10 @@ export default function CoursePlayerPage() {
     return lessons.every((l) => completedLessons.has(l.lessonId));
   }, [completedLessons]);
 
-  /** Check if a module is unlocked: the first module is free; each later module
-   * unlocks once every lesson of the previous module is completed (the single
-   * per-level quiz/assessment gate is handled by the level flow, not here). */
-  const isModuleUnlocked = useCallback((moduleIndex) => {
-    if (moduleIndex === 0) return true;
-    const prevModule = course?.modules?.[moduleIndex - 1];
-    if (!prevModule) return false;
-    return areAllLessonsComplete(prevModule);
-  }, [course, areAllLessonsComplete]);
+  /** All learning modules in an enrolled course are freely accessible and unlocked */
+  const isModuleUnlocked = useCallback(() => true, []);
 
-  // Flatten all lessons for prev/next navigation (include moduleIndex for lock checks)
+  // Flatten all lessons for prev/next navigation
   const allLessons = useMemo(() => {
     if (!course?.modules) return [];
     return course.modules.flatMap((mod, modIdx) =>
@@ -144,21 +214,14 @@ export default function CoursePlayerPage() {
     setExpandedModules((prev) => ({ ...prev, [moduleId]: !prev[moduleId] }));
   };
 
-  /** Check whether the next lesson (in the given direction) lives in a locked module */
-  const isNextLessonLocked = useCallback((direction) => {
-    const newIndex = currentIndex + direction;
-    if (newIndex < 0 || newIndex >= allLessons.length) return false;
-    const target = allLessons[newIndex];
-    return !isModuleUnlocked(target.moduleIndex);
-  }, [currentIndex, allLessons, isModuleUnlocked]);
+  /** Check whether the next lesson is locked (always false since all learning modules are unlocked) */
+  const isNextLessonLocked = useCallback(() => false, []);
 
   const navigateLesson = (direction) => {
     const newIndex = currentIndex + direction;
     if (newIndex < 0 || newIndex >= allLessons.length) return;
 
-    // Block navigation into a locked module
     const target = allLessons[newIndex];
-    if (!isModuleUnlocked(target.moduleIndex)) return;
 
     // Auto-mark current lesson as completed when navigating forward
     if (direction > 0 && activeLesson) {
@@ -167,14 +230,27 @@ export default function CoursePlayerPage() {
         next.add(activeLesson.lessonId);
         return next;
       });
+      if (userId) {
+        api.put(`/lessons/${activeLesson.lessonId}/progress`, { completed: true })
+          .then(() => {
+            queryClient.invalidateQueries({ queryKey: ['course-levels', courseId] });
+          })
+          .catch(() => {});
+      }
     }
     setActiveLesson(target);
   };
 
   const { setHeaderExtra } = useOutletContext() || {};
 
+  // Accurately count only completed lessons that belong to the current course/level
+  const completedCount = useMemo(() => {
+    if (!allLessons.length) return 0;
+    return allLessons.filter((l) => completedLessons.has(l.lessonId)).length;
+  }, [allLessons, completedLessons]);
+
   const overallProgress = allLessons.length > 0
-    ? Math.round((completedLessons.size / allLessons.length) * 100)
+    ? Math.round((completedCount / allLessons.length) * 100)
     : 0;
 
   // Push course title and progress into top layout header to fill empty space seamlessly
@@ -209,7 +285,7 @@ export default function CoursePlayerPage() {
               {course?.title || 'Loading course...'}
             </h1>
             <span className="text-[11px] font-medium text-slate-500 hidden sm:block leading-none mt-0.5">
-              {allLessons.length > 0 ? `${completedLessons.size} of ${allLessons.length} lessons` : ''}
+              {allLessons.length > 0 ? `${completedCount} of ${allLessons.length} lessons` : ''}
             </span>
           </div>
 
@@ -227,7 +303,7 @@ export default function CoursePlayerPage() {
         </div>
       </div>
     );
-  }, [setHeaderExtra, course?.title, completedLessons.size, allLessons.length, overallProgress, sidebarOpen, courseId]);
+  }, [setHeaderExtra, course?.title, completedCount, allLessons.length, overallProgress, sidebarOpen, courseId]);
 
   // Clean up layout header only when navigating away
   useEffect(() => {
@@ -257,6 +333,20 @@ export default function CoursePlayerPage() {
     );
   }
 
+  if (isSlotTimeReached) {
+    return (
+      <StudentSlotAttendanceFullScreen
+        assessmentData={assessmentData}
+        course={course}
+        levelId={targetLevelId}
+        onAbsentRecorded={() => {
+          queryClient.invalidateQueries({ queryKey: ['level-assessment', targetLevelId] });
+          queryClient.invalidateQueries({ queryKey: ['course-levels', courseId] });
+        }}
+      />
+    );
+  }
+
   return (
     <div className="flex h-full w-full bg-slate-50 overflow-hidden min-h-0">
       {/* Mobile backdrop for CourseSidebar */}
@@ -282,10 +372,14 @@ export default function CoursePlayerPage() {
         isModuleUnlocked={isModuleUnlocked}
         allLessonsCount={allLessons.length}
         courseLevelsData={courseLevelsData}
+        assessmentData={assessmentData}
+        isAssessmentBooked={isAssessmentBooked}
+        onOpenBookingModal={() => setIsBookingModalOpen(true)}
+        onToggleSlotPanel={() => setShowSlotDetailsPanel((prev) => !prev)}
       />
 
-      {/* Main Content */}
-      <main className="flex-1 flex flex-col h-full relative min-w-0 min-h-0 overflow-hidden">
+      {/* Main Content (Video Area - dynamically reduces width when right panel is open) */}
+      <main className="flex-1 flex flex-col h-full relative min-w-0 min-h-0 overflow-hidden transition-all duration-300 ease-in-out">
         {/* Content area */}
         <div className="flex-1 overflow-hidden bg-slate-900 min-h-0 relative flex items-center justify-center">
           {activeLesson ? (
@@ -339,6 +433,30 @@ export default function CoursePlayerPage() {
           </div>
         )}
       </main>
+
+      {/* Right-Side Booked Slot Details Panel */}
+      {showSlotDetailsPanel && shouldShowSlotPanel && (
+        <BookedSlotSidePanel
+          assessmentData={assessmentData}
+          course={course}
+          isSlotTimeReached={isSlotTimeReached}
+        />
+      )}
+
+      {/* Available Slots Booking Modal */}
+      <AssessmentBookingModal
+        isOpen={isBookingModalOpen}
+        onClose={() => setIsBookingModalOpen(false)}
+        courseId={courseId}
+        levelId={targetLevelId}
+        onSlotBooked={() => {
+          setSidebarOpen(false);
+          setShowSlotDetailsPanel(true);
+          queryClient.invalidateQueries({ queryKey: ['level-assessment', targetLevelId] });
+          queryClient.invalidateQueries({ queryKey: ['course-levels', courseId] });
+          queryClient.invalidateQueries({ queryKey: ['level-assessment'] });
+        }}
+      />
 
       {/* Notes Modal */}
       {activeLesson && (

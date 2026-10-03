@@ -245,7 +245,9 @@ export default function PracticeEditor({
             >
               <option value="java">Java</option>
               <option value="c">C</option>
+              <option value="cpp">C++</option>
               <option value="python">Python</option>
+              <option value="javascript">JavaScript</option>
             </select>
             <ChevronDown className="absolute right-2 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-gray-500 pointer-events-none" />
           </div>
@@ -326,7 +328,7 @@ export default function PracticeEditor({
       <div className="flex-1 min-h-0">
         <Editor
           height="100%"
-          language={language === 'c' ? 'c' : language === 'python' ? 'python' : 'java'}
+          language={language === 'c' ? 'c' : language === 'cpp' ? 'cpp' : language === 'python' ? 'python' : (language === 'javascript' || language === 'js') ? 'javascript' : 'java'}
           value={code}
           onChange={(val) => {
             const newCode = val || '';

@@ -684,6 +684,62 @@ public class SchemaMigrationConfig {
                     "SET q.section_id = s.section_id " +
                     "WHERE q.section_id IS NULL");
 
+                // Code Review feature tables
+                try {
+                    jdbcTemplate.execute(
+                        "CREATE TABLE IF NOT EXISTS code_reviews (" +
+                        "id BIGINT NOT NULL AUTO_INCREMENT, " +
+                        "student_id INT NOT NULL, " +
+                        "instructor_id INT NULL, " +
+                        "course_id INT NULL, " +
+                        "assessment_id BIGINT NULL, " +
+                        "result_id BIGINT NULL, " +
+                        "title VARCHAR(255) NOT NULL, " +
+                        "code_snippet LONGTEXT NOT NULL, " +
+                        "language VARCHAR(50) NOT NULL DEFAULT 'java', " +
+                        "reason LONGTEXT NOT NULL, " +
+                        "status VARCHAR(30) NOT NULL DEFAULT 'OPEN', " +
+                        "test_score DOUBLE NULL, " +
+                        "test_max_score DOUBLE NULL, " +
+                        "test_percentage DOUBLE NULL, " +
+                        "test_passed BOOLEAN NULL, " +
+                        "created_at DATETIME NOT NULL, " +
+                        "updated_at DATETIME NOT NULL, " +
+                        "PRIMARY KEY (id), " +
+                        "KEY idx_cr_student (student_id), " +
+                        "KEY idx_cr_instructor (instructor_id), " +
+                        "KEY idx_cr_course (course_id), " +
+                        "KEY idx_cr_assessment (assessment_id), " +
+                        "KEY idx_cr_status (status)" +
+                        ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+
+                    ensureColumn(jdbcTemplate, "code_reviews", "assessment_id", "BIGINT NULL");
+                    ensureColumn(jdbcTemplate, "code_reviews", "result_id", "BIGINT NULL");
+                    ensureColumn(jdbcTemplate, "code_reviews", "test_score", "DOUBLE NULL");
+                    ensureColumn(jdbcTemplate, "code_reviews", "test_max_score", "DOUBLE NULL");
+                    ensureColumn(jdbcTemplate, "code_reviews", "test_percentage", "DOUBLE NULL");
+                    ensureColumn(jdbcTemplate, "code_reviews", "test_passed", "BOOLEAN NULL");
+                } catch (Exception ex) {
+                    log.debug("code_reviews table setup: {}", ex.getMessage());
+                }
+
+                try {
+                    jdbcTemplate.execute(
+                        "CREATE TABLE IF NOT EXISTS code_review_messages (" +
+                        "id BIGINT NOT NULL AUTO_INCREMENT, " +
+                        "review_id BIGINT NOT NULL, " +
+                        "sender_id INT NOT NULL, " +
+                        "message LONGTEXT NOT NULL, " +
+                        "code_snippet LONGTEXT NULL, " +
+                        "created_at DATETIME NOT NULL, " +
+                        "PRIMARY KEY (id), " +
+                        "KEY idx_crm_review (review_id), " +
+                        "KEY idx_crm_sender (sender_id)" +
+                        ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+                } catch (Exception ex) {
+                    log.debug("code_review_messages table setup: {}", ex.getMessage());
+                }
+
             } catch (Exception ex) {
                 log.warn("Schema migration guard skipped or partially applied: {}", ex.getMessage());
             }
@@ -745,12 +801,16 @@ public class SchemaMigrationConfig {
     }
 
     private void ensureColumn(JdbcTemplate jdbcTemplate, String table, String column, String sqlType) {
-        if (columnExists(jdbcTemplate, table, column)) {
-            return;
+        try {
+            if (columnExists(jdbcTemplate, table, column)) {
+                return;
+            }
+            String sql = "ALTER TABLE " + table + " ADD COLUMN " + column + " " + sqlType;
+            jdbcTemplate.execute(sql);
+            log.info("Added missing column {}.{}", table, column);
+        } catch (Exception ex) {
+            log.warn("Could not ensure column {}.{}: {}", table, column, ex.getMessage());
         }
-        String sql = "ALTER TABLE " + table + " ADD COLUMN " + column + " " + sqlType;
-        jdbcTemplate.execute(sql);
-        log.info("Added missing column {}.{}", table, column);
     }
 
     /**
@@ -758,12 +818,16 @@ public class SchemaMigrationConfig {
      * uniqueness guard). The DDL string includes the GENERATED ALWAYS AS expression.
      */
     private void ensureGeneratedColumn(JdbcTemplate jdbcTemplate, String table, String column, String generatedDdl) {
-        if (columnExists(jdbcTemplate, table, column)) {
-            return;
+        try {
+            if (columnExists(jdbcTemplate, table, column)) {
+                return;
+            }
+            String sql = "ALTER TABLE " + table + " ADD COLUMN " + column + " " + generatedDdl;
+            jdbcTemplate.execute(sql);
+            log.info("Added missing generated column {}.{}", table, column);
+        } catch (Exception ex) {
+            log.warn("Could not ensure generated column {}.{}: {}", table, column, ex.getMessage());
         }
-        String sql = "ALTER TABLE " + table + " ADD COLUMN " + column + " " + generatedDdl;
-        jdbcTemplate.execute(sql);
-        log.info("Added missing generated column {}.{}", table, column);
     }
 
     /**
@@ -774,32 +838,36 @@ public class SchemaMigrationConfig {
      * passing marks equal the total marks.
      */
     private void ensureColumnDefault(JdbcTemplate jdbcTemplate, String table, String column, String defaultLiteral) {
-        if (!columnExists(jdbcTemplate, table, column)) {
-            return;
-        }
-        ConnectionCallback<String> callback = (conn) -> {
-            try (java.sql.PreparedStatement ps = conn.prepareStatement(
-                    "SELECT COLUMN_DEFAULT FROM information_schema.COLUMNS "
-                            + "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?")) {
-                ps.setString(1, table);
-                ps.setString(2, column);
-                try (java.sql.ResultSet rs = ps.executeQuery()) {
-                    return rs.next() ? rs.getString(1) : null;
+        try {
+            if (!columnExists(jdbcTemplate, table, column)) {
+                return;
+            }
+            ConnectionCallback<String> callback = (conn) -> {
+                try (java.sql.PreparedStatement ps = conn.prepareStatement(
+                        "SELECT COLUMN_DEFAULT FROM information_schema.COLUMNS "
+                                + "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?")) {
+                    ps.setString(1, table);
+                    ps.setString(2, column);
+                    try (java.sql.ResultSet rs = ps.executeQuery()) {
+                        return rs.next() ? rs.getString(1) : null;
+                    }
                 }
+                catch (java.sql.SQLException e) {
+                    throw new IllegalStateException("Failed to read default for " + table + "." + column, e);
+                }
+            };
+            String current = jdbcTemplate.execute(callback);
+            if (defaultLiteral.equals(current)) {
+                return;
             }
-            catch (java.sql.SQLException e) {
-                throw new IllegalStateException("Failed to read default for " + table + "." + column, e);
-            }
-        };
-        String current = jdbcTemplate.execute(callback);
-        if (defaultLiteral.equals(current)) {
-            return;
+            // The column type is preserved by restating it; callers only use this for
+            // simple scalar columns.
+            String sql = "ALTER TABLE " + table + " MODIFY COLUMN " + column + " INT NOT NULL DEFAULT " + defaultLiteral;
+            jdbcTemplate.execute(sql);
+            log.info("Aligned default of {}.{} from {} to {}", table, column, current, defaultLiteral);
+        } catch (Exception ex) {
+            log.warn("Could not align default for {}.{}: {}", table, column, ex.getMessage());
         }
-        // The column type is preserved by restating it; callers only use this for
-        // simple scalar columns.
-        String sql = "ALTER TABLE " + table + " MODIFY COLUMN " + column + " INT NOT NULL DEFAULT " + defaultLiteral;
-        jdbcTemplate.execute(sql);
-        log.info("Aligned default of {}.{} from {} to {}", table, column, current, defaultLiteral);
     }
 
     private boolean columnExists(JdbcTemplate jdbcTemplate, String table, String column) {

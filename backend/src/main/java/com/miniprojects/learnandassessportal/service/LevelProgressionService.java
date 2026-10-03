@@ -37,6 +37,8 @@ public class LevelProgressionService {
     private final QuizAttemptRepository quizAttemptRepository;
     private final StudentBookingRepository studentBookingRepository;
     private final UserRepository userRepository;
+    private final AssessmentRepository assessmentRepository;
+    private final AssessmentResultRepository assessmentResultRepository;
 
     // ────────────────────────────────────────────────────────────────
     // Level CRUD
@@ -389,7 +391,68 @@ public class LevelProgressionService {
         if (!areAllLevelLessonsCompleted(studentId, levelId)) {
             return false;
         }
+        // Check 1-day (24-hour) cooldown after failed assessment
+        if (isAssessmentCooldownActive(studentId, levelId)) {
+            return false;
+        }
         return true;
+    }
+
+    /**
+     * Check if a student is in the 1-day (24 hours) booking cooldown period after failing an assessment,
+     * being absent, or not attending the test during their booked slot.
+     */
+    @Transactional(readOnly = true)
+    public boolean isAssessmentCooldownActive(Integer studentId, Long levelId) {
+        if (levelId == null || studentId == null) return false;
+        Assessment assessment = assessmentRepository.findFirstByLevel_LevelIdOrderByCreatedAtDesc(levelId).orElse(null);
+        if (assessment == null) return false;
+
+        LocalDateTime now = LocalDateTime.now();
+
+        // 1. Check if latest assessment result was failed
+        Optional<AssessmentResult> latestResultOpt = assessmentResultRepository
+                .findTopByAssessment_AssessmentIdAndStudent_UserIdOrderByAttemptNumberDesc(assessment.getAssessmentId(), studentId);
+        if (latestResultOpt.isPresent()) {
+            AssessmentResult result = latestResultOpt.get();
+            double passMarks = assessment.getPassMarks() != null ? assessment.getPassMarks() : 50.0;
+            boolean isFailed = result.getFinalStatus() == AssessmentResult.FinalStatus.NOT_CLEARED
+                    || result.getFinalStatus() == AssessmentResult.FinalStatus.BLOCKED
+                    || (result.getFinalStatus() != AssessmentResult.FinalStatus.CLEARED && result.getPercentage() < passMarks);
+
+            if (isFailed && result.getCompletedAt() != null) {
+                LocalDateTime cooldownEnd = result.getCompletedAt().plusHours(24);
+                if (now.isBefore(cooldownEnd)) {
+                    return true;
+                }
+            }
+        }
+
+        // 2. Check if student had a booking whose slot ended / expired / student was absent / not attended without passing
+        var latestBookingOpt = studentBookingRepository
+                .findTopByStudent_UserIdAndAssessment_AssessmentIdOrderByBookedAtDesc(studentId, assessment.getAssessmentId());
+        if (latestBookingOpt.isPresent()) {
+            StudentBooking booking = latestBookingOpt.get();
+            LocalDateTime slotEnd = booking.getSlot() != null ? booking.getSlot().getEndDateTime() : null;
+            LocalDateTime referenceTime = slotEnd != null ? slotEnd : booking.getUpdatedAt();
+
+            boolean isUnattendedOrExpired = booking.getStatus() == StudentBooking.BookingStatus.EXPIRED
+                    || booking.getStatus() == StudentBooking.BookingStatus.CANCELLED
+                    || (slotEnd != null && now.isAfter(slotEnd));
+
+            boolean hasPassed = latestResultOpt.isPresent()
+                    && (latestResultOpt.get().getFinalStatus() == AssessmentResult.FinalStatus.CLEARED
+                        || (latestResultOpt.get().getPercentage() >= (assessment.getPassMarks() != null ? assessment.getPassMarks() : 50.0)));
+
+            if (isUnattendedOrExpired && !hasPassed && referenceTime != null) {
+                LocalDateTime cooldownEnd = referenceTime.plusHours(24);
+                if (now.isBefore(cooldownEnd)) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -910,6 +973,9 @@ public class LevelProgressionService {
         if (progress.getQuizStatus() == LevelProgress.QuizStatus.PASSED
                 && (progress.getAssessmentStatus() == LevelProgress.AssessmentStatus.ELIGIBLE
                     || progress.getAssessmentStatus() == LevelProgress.AssessmentStatus.BOOKING_REQUIRED)) {
+            if (isAssessmentCooldownActive(progress.getStudent().getUserId(), progress.getLevel().getLevelId())) {
+                return "COOLDOWN_ACTIVE";
+            }
             return "BOOK_ASSESSMENT";
         }
         if (progress.getAssessmentStatus() == LevelProgress.AssessmentStatus.BOOKED) {

@@ -534,6 +534,11 @@ private Integer normalizeQuestionsPerAttempt(Integer requested, List<Question> q
         quiz.setQuestionsPerAttempt(normalizeQuestionsPerAttempt(
                 quiz.getQuestionsPerAttempt(), quiz.getQuestions()));
 
+        if (quiz.getPassingPercentage() != null && quiz.getPassingPercentage() >= 0 && quiz.getPassingPercentage() <= 100) {
+            level.setQuizPassPercent(quiz.getPassingPercentage());
+            courseLevelRepository.save(level);
+        }
+
         return quizRepository.save(quiz);
     }
 

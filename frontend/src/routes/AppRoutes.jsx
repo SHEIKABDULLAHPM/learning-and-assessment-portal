@@ -16,7 +16,6 @@ const CoursePlayerPage = lazy(() => import('../pages/Student/CoursePlayerPage'))
 const StudentMyCoursesPage = lazy(() => import('../pages/Student/StudentMyCoursesPage'));
 const CourseOverviewPage = lazy(() => import('../pages/Student/CourseOverviewPage'));
 const LevelQuizPage = lazy(() => import('../pages/Student/LevelQuizPage'));
-const LevelAssessmentPage = lazy(() => import('../pages/Student/LevelAssessmentPage'));
 const InstructorLayout = lazy(() => import('../features/instructor/InstructorLayout'));
 const InstructorDashboard = lazy(() => import('../pages/Instructor/InstructorDashboard'));
 const MyCoursesPage = lazy(() => import('../pages/Instructor/MyCoursesPage'));
@@ -33,6 +32,7 @@ const PracticeProblemsPage = lazy(() => import('../pages/Instructor/PracticeProb
 const AssessmentGuidelinesPage = lazy(() => import('../pages/Student/AssessmentGuidelinesPage'));
 const SecureAssessmentPage = lazy(() => import('../pages/Student/SecureAssessmentPage'));
 const AssessmentResultPage = lazy(() => import('../pages/Student/AssessmentResultPage'));
+const StudentCodeReviewsPage = lazy(() => import('../pages/Student/StudentCodeReviewsPage'));
 
 // Assessment pages - Instructor
 const ManageAssessmentsPage = lazy(() => import('../pages/Instructor/ManageAssessmentsPage'));
@@ -144,21 +144,23 @@ export default function AppRoutes() {
             {/* Course & level routes — inside layout for sidebar */}
             <Route path="courses/:courseId" element={<CourseOverviewPage />} />
             <Route path="courses/:courseId/levels/:levelId/quiz" element={<LevelQuizPage />} />
-            <Route path="courses/:courseId/levels/:levelId/assessment" element={<LevelAssessmentPage />} />
+            <Route path="courses/:courseId/levels/:levelId/assessment" element={<Navigate to="/student/courses" replace />} />
             {/* Alias routes for My Courses to keep sidebar active */}
             <Route path="my-courses/:courseId" element={<CourseOverviewPage />} />
             <Route path="my-courses/:courseId/levels/:levelId/quiz" element={<LevelQuizPage />} />
-            <Route path="my-courses/:courseId/levels/:levelId/assessment" element={<LevelAssessmentPage />} />
-            {/* Assessment sub-pages — inside layout for sidebar */}
-            <Route path="assessment/:assessmentId/guidelines" element={<AssessmentGuidelinesPage />} />
-            <Route path="assessment/:assessmentId/proctoring" element={<ProctoringSetupPage />} />
+            <Route path="my-courses/:courseId/levels/:levelId/assessment" element={<Navigate to="/student/my-courses" replace />} />
             {/* Course player (Learning Phase) — inside layout so main sidebar displays */}
             <Route path="courses/:courseId/learn" element={<CoursePlayerPage />} />
             <Route path="my-courses/:courseId/learn" element={<CoursePlayerPage />} />
-{/* Practice Mode Start Page */}
+            {/* Code Review Routes */}
+            <Route path="code-reviews" element={<StudentCodeReviewsPage />} />
+            <Route path="code-reviews/:reviewId" element={<StudentCodeReviewsPage />} />
+            {/* Practice Mode Start Page */}
             <Route path="practice" element={<PracticeStartPage />} />
           </Route>
           {/* Full-screen pages — NO sidebar (intentionally immersive) */}
+          <Route path="/student/assessment/:assessmentId/guidelines" element={<AssessmentGuidelinesPage />} />
+          <Route path="/student/assessment/:assessmentId/proctoring" element={<ProctoringSetupPage />} />
           <Route path="/student/assessment/:assessmentId/exam" element={<SecureAssessmentPage />} />
           <Route path="/student/practice/java" element={<PracticePage />} />
           <Route path="/student/practice/java/:problemId" element={<PracticePage />} />
@@ -189,6 +191,8 @@ export default function AppRoutes() {
             <Route path="assessments/:assessmentId/questions" element={<ManageAssessmentQuestionsPage />} />
             <Route path="assessments/:assessmentId/students" element={<BookedStudentsPage />} />
             <Route path="assessments/reviews" element={<ReviewSubmissionsPage />} />
+            <Route path="code-reviews" element={<ReviewSubmissionsPage />} />
+            <Route path="code-reviews/:reviewId" element={<ReviewSubmissionsPage />} />
             <Route path="monitoring" element={<LiveMonitoringHub />} />
             <Route path="monitoring/streams" element={<InstructorMonitorDashboard />} />
             <Route path="monitoring/attendances" element={<AssessmentAttendancesPage />} />

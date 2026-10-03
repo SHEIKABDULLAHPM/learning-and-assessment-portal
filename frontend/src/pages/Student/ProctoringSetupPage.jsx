@@ -28,6 +28,7 @@ import { isAiProctoringEnabled } from "../../features/proctoring/proctoringPolic
 import { getMediaStreams } from "../../features/proctoring/mediaSessionManager";
 import { startApprovedSession } from "../../features/proctoring/proctoringService";
 import DesktopOnlyGate from "../../components/common/DesktopOnlyGate";
+import AssessmentTopHeader from "../../components/student/AssessmentTopHeader";
 import toast from "react-hot-toast";
 
 function StepIndicator({ steps, currentStep }) {
@@ -1531,9 +1532,11 @@ export default function ProctoringSetupPage() {
 
   return (
     <DesktopOnlyGate>
-      <div className="min-h-screen bg-gradient-to-br from-slate-50 to-indigo-50/30 p-4 md:p-6">
-      <div className="mx-auto max-w-3xl">
-        <div className="bg-white rounded-2xl shadow-lg border border-gray-100 overflow-hidden">
+      <div className="min-h-screen bg-gradient-to-br from-slate-50 to-indigo-50/30 flex flex-col">
+        <AssessmentTopHeader />
+        <div className="flex-1 p-4 md:p-6 flex items-center justify-center">
+          <div className="mx-auto max-w-3xl w-full">
+            <div className="bg-white rounded-2xl shadow-lg border border-gray-100 overflow-hidden">
           <div
             className={`px-6 py-5 ${showNonAi ? "bg-emerald-600" : "bg-indigo-600"}`}
           >
@@ -1736,6 +1739,7 @@ export default function ProctoringSetupPage() {
             </div>
           </div>
         </div>
+      </div>
       </div>
       </div>
     </DesktopOnlyGate>

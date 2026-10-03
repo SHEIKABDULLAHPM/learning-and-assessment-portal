@@ -1,14 +1,12 @@
 import { useNavigate } from 'react-router-dom';
-import { LayoutGrid, PlaySquare, Code2 } from 'lucide-react';
+import { LayoutGrid, PlaySquare, Code2, MessageSquareCode } from 'lucide-react';
 import { useAuth } from '../../hooks/useAuth';
 import AppLayout from '../../components/layout/AppLayout';
 
-// The student code-review loop (request, comment, instructor reply) lives on each
-// assessment's result page, where review eligibility is already shown, so there is no
-// separate "Assessment Review" list screen.
 const navItems = [
   { icon: LayoutGrid, label: 'Available Courses', path: '/student/courses' },
   { icon: PlaySquare, label: 'My Course', path: '/student/my-courses' },
+  { icon: MessageSquareCode, label: 'Code Review', path: '/student/code-reviews' },
   { icon: Code2, label: 'Practice', path: '/student/practice' },
 ];
 

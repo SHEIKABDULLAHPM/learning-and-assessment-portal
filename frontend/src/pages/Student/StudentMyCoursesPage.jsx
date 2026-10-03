@@ -14,6 +14,7 @@ import Badge from '../../components/ui/Badge';
 import { cn, getCompletedLessonsKey } from '../../lib/utils';
 import { getCourseThumbnail } from '../../lib/courseImages';
 import { useAuth } from '../../hooks/useAuth';
+import AssessmentBookingModal from '../../components/student/AssessmentBookingModal';
 
 const S = {
   COMPLETED:    { icon: CheckCircle2, color: 'text-emerald-500', bg: 'bg-emerald-50', badge: 'green', label: 'Completed' },
@@ -23,7 +24,7 @@ const S = {
   FAILED:       { icon: Lock,         color: 'text-red-500',    bg: 'bg-red-50',    badge: 'red',    label: 'Failed' },
 };
 
-function LevelRow({ lv, cid, idx, expanded, toggle }) {
+function LevelRow({ lv, cid, idx, expanded, toggle, onViewBooking }) {
   const st = S[lv.levelStatus] || S.LOCKED;
   const locked = lv.levelStatus === 'LOCKED';
   const current = lv.levelStatus === 'AVAILABLE' || lv.levelStatus === 'IN_PROGRESS';
@@ -112,13 +113,28 @@ function LevelRow({ lv, cid, idx, expanded, toggle }) {
             </div>
           </div>
           {lv.assessmentStatus === 'BOOKED' && (
-            <div className="mt-3 bg-amber-50 border border-amber-200 rounded-lg p-3 flex items-center gap-3">
+            <div
+              className="mt-3 bg-amber-50 border border-amber-200 rounded-lg p-3 flex items-center gap-3 cursor-pointer hover:bg-amber-100/60 transition-colors"
+              onClick={(e) => {
+                e.stopPropagation();
+                if (onViewBooking) onViewBooking({ courseId: cid, levelId: lv.levelId });
+              }}
+            >
               <Clock className="h-4 w-4 text-amber-500 shrink-0" />
               <div className="flex-1 min-w-0">
                 <p className="text-xs font-medium text-amber-800">Booked Slot</p>
                 <p className="text-[11px] text-amber-600">{lv.bookingInfo?.date || 'Booked'}{lv.bookingInfo?.time ? ` at ${lv.bookingInfo.time}` : ''}</p>
               </div>
-              <Link to={`/student/my-courses/${cid}/levels/${lv.levelId}/assessment`} className="text-xs font-medium text-amber-700 hover:text-amber-900">View →</Link>
+              <button
+                type="button"
+                className="text-xs font-medium text-amber-700 hover:text-amber-900 cursor-pointer"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (onViewBooking) onViewBooking({ courseId: cid, levelId: lv.levelId });
+                }}
+              >
+                View →
+              </button>
             </div>
           )}
         </div>
@@ -166,6 +182,7 @@ export default function MyCoursesPage() {
   const navigate = useNavigate();
   const { user } = useAuth();
   const userId = user?.userId;
+  const [bookingModalState, setBookingModalState] = useState(null);
 
   const { data: courses, isLoading, isError } = useQuery({
     queryKey: ['my-courses'],
@@ -411,7 +428,13 @@ export default function MyCoursesPage() {
         </div>
       )}
 
-
+      {/* In-place Booking Popup Modal */}
+      <AssessmentBookingModal
+        isOpen={!!bookingModalState}
+        onClose={() => setBookingModalState(null)}
+        courseId={bookingModalState?.courseId}
+        levelId={bookingModalState?.levelId}
+      />
     </div>
   );
 }
