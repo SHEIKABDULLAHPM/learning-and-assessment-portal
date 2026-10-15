@@ -16,6 +16,7 @@ export default function CodeReviewThread({
   currentUserId,
   onStatusChange,
   onNewMessage,
+  onOpenStudentDetails,
 }) {
   const queryClient = useQueryClient();
   const messagesEndRef = useRef(null);
@@ -129,10 +130,18 @@ export default function CodeReviewThread({
             </div>
             <h1 className="text-xl font-bold text-slate-900 tracking-tight">{review.title}</h1>
             <div className="flex flex-wrap items-center gap-3 text-xs text-slate-500 pt-1">
-              <span className="flex items-center gap-1 font-medium text-slate-700">
+              <button
+                type="button"
+                onClick={onOpenStudentDetails}
+                className="inline-flex items-center gap-1.5 font-bold text-indigo-600 hover:text-indigo-800 hover:underline cursor-pointer transition-colors bg-indigo-50/70 hover:bg-indigo-100/70 px-2.5 py-1 rounded-lg border border-indigo-200/80 shadow-2xs"
+                title="Click to view complete student details and actual test assessment answers"
+              >
                 <User className="w-3.5 h-3.5 text-indigo-600" />
-                {review.studentName || review.studentEmail}
-              </span>
+                <span>{review.studentName || review.studentEmail}</span>
+                <span className="text-[10px] font-semibold text-indigo-500 bg-white px-1.5 py-0.2 rounded border border-indigo-200">
+                  View Profile & Test Answers
+                </span>
+              </button>
               <span>•</span>
               <span className="flex items-center gap-1">
                 <Clock className="w-3.5 h-3.5 text-slate-400" />
@@ -220,10 +229,18 @@ export default function CodeReviewThread({
 
         {/* Initial Question & Reason Card */}
         <div className="bg-white rounded-2xl border border-indigo-100 shadow-sm p-5 space-y-4">
-          <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-indigo-700">
-            <MessageSquare className="w-4 h-4 text-indigo-600" />
-            Student Question & Query Submitted
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-indigo-700">
+              <MessageSquare className="w-4 h-4 text-indigo-600" />
+              Student Query & Submitted Code
+            </div>
+            {review.questionNumber != null && (
+              <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">
+                Question {review.questionNumber}{review.questionTitle ? `: ${review.questionTitle}` : ''}
+              </span>
+            )}
           </div>
+
           <p className="text-sm text-slate-800 leading-relaxed whitespace-pre-wrap bg-indigo-50/40 p-3.5 rounded-xl border border-indigo-100/60 font-medium">
             {review.reason}
           </p>
@@ -363,92 +380,101 @@ export default function CodeReviewThread({
         <div ref={messagesEndRef} />
       </div>
 
-      {/* Reply Composer */}
-      <div className="p-4 sm:p-5 border-t border-slate-200/80 bg-white">
-        <form onSubmit={handleSendReply} className="space-y-3">
-          <div className="relative rounded-xl border border-slate-300 focus-within:border-indigo-500 focus-within:ring-2 focus-within:ring-indigo-500/20 transition-all bg-white overflow-hidden">
-            <textarea
-              rows={3}
-              placeholder={
-                currentUserRole === 'INSTRUCTOR' || currentUserRole === 'ADMIN'
-                  ? 'Reply to student with explanation or feedback... (Ctrl+Enter to send)'
-                  : 'Reply or ask a follow-up question... (Ctrl+Enter to send)'
-              }
-              value={replyText}
-              onChange={(e) => setReplyText(e.target.value)}
-              onKeyDown={handleKeyDown}
-              className="w-full p-3.5 text-sm text-slate-800 placeholder:text-slate-400 focus:outline-none resize-y"
-            />
-
-            {/* Optional Code Snippet inside reply */}
-            {showCodeInput && (
-              <div className="border-t border-slate-200 bg-slate-900 p-3">
-                <div className="flex items-center justify-between text-xs text-slate-400 font-mono mb-2">
-                  <span className="flex items-center gap-1.5 text-indigo-300">
-                    <Code2 className="w-3.5 h-3.5" /> Include Code Solution / Snippet
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setShowCodeInput(false)}
-                    className="text-slate-400 hover:text-slate-200 text-xs cursor-pointer"
-                  >
-                    Remove Code
-                  </button>
-                </div>
-                <textarea
-                  rows={6}
-                  placeholder={`// Paste suggested ${review.language || 'java'} code snippet here...`}
-                  value={replyCode}
-                  onChange={(e) => setReplyCode(e.target.value)}
-                  className="w-full font-mono text-xs text-slate-100 bg-transparent placeholder:text-slate-600 focus:outline-none resize-y"
-                  spellCheck={false}
-                />
-              </div>
-            )}
-
-            {/* Composer Toolbar */}
-            <div className="flex items-center justify-between px-3 py-2 bg-slate-50 border-t border-slate-100 text-xs text-slate-500">
-              <button
-                type="button"
-                onClick={() => setShowCodeInput(!showCodeInput)}
-                className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
-                  showCodeInput
-                    ? 'bg-indigo-100 text-indigo-700 font-semibold'
-                    : 'hover:bg-slate-200/70 text-slate-600'
-                }`}
-              >
-                <Code2 className="w-3.5 h-3.5" />
-                {showCodeInput ? 'Code Attached' : 'Attach Code Snippet'}
-              </button>
-
-              <span className="hidden sm:inline text-[11px] text-slate-400">
-                Press <kbd className="px-1.5 py-0.5 rounded bg-slate-200 text-slate-700 font-mono text-[10px]">Ctrl+Enter</kbd> to send
-              </span>
+      {/* Reply Composer - Only available for Instructors / Admins (Students cannot reply) */}
+      {(currentUserRole === 'INSTRUCTOR' || currentUserRole === 'ADMIN') ? (
+        <div className="p-4 sm:p-5 border-t border-slate-200/80 bg-white space-y-3">
+          <div className="flex items-center justify-between">
+            <div>
+              <h4 className="text-xs font-bold uppercase tracking-wider text-slate-800 flex items-center gap-1.5">
+                <Sparkles className="w-3.5 h-3.5 text-indigo-600" />
+                Reply with Reason or Explanation
+              </h4>
+              <p className="text-[11px] text-slate-500 mt-0.5">
+                Only the instructor can reply. Your explanation will be displayed in the student's portal under Code Review.
+              </p>
             </div>
           </div>
+          <form onSubmit={handleSendReply} className="space-y-3">
+            <div className="relative rounded-xl border border-slate-300 focus-within:border-indigo-500 focus-within:ring-2 focus-within:ring-indigo-500/20 transition-all bg-white overflow-hidden">
+              <textarea
+                rows={3}
+                placeholder="Write your reason, explanation, or guidance for the student's query... (Ctrl+Enter to send)"
+                value={replyText}
+                onChange={(e) => setReplyText(e.target.value)}
+                onKeyDown={handleKeyDown}
+                className="w-full p-3.5 text-sm text-slate-800 placeholder:text-slate-400 focus:outline-none resize-y"
+              />
 
-          {/* Send Button */}
-          <div className="flex items-center justify-end gap-3">
-            <button
-              type="submit"
-              disabled={messageMutation.isPending || !replyText.trim()}
-              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-sm font-semibold text-white bg-indigo-600 hover:bg-indigo-700 shadow-md shadow-indigo-200 transition-all disabled:opacity-50 active:scale-95 cursor-pointer"
-            >
-              {messageMutation.isPending ? (
-                <>
-                  <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                  Sending...
-                </>
-              ) : (
-                <>
-                  <Send className="w-4 h-4" />
-                  Send Reply
-                </>
+              {/* Optional Code Snippet inside reply */}
+              {showCodeInput && (
+                <div className="border-t border-slate-200 bg-slate-900 p-3">
+                  <div className="flex items-center justify-between text-xs text-slate-400 font-mono mb-2">
+                    <span className="flex items-center gap-1.5 text-indigo-300">
+                      <Code2 className="w-3.5 h-3.5" /> Include Instructor Solution Snippet
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setShowCodeInput(false)}
+                      className="text-slate-400 hover:text-slate-200 text-xs cursor-pointer"
+                    >
+                      Remove Code
+                    </button>
+                  </div>
+                  <textarea
+                    rows={6}
+                    placeholder={`// Paste suggested ${review.language || 'java'} solution code here...`}
+                    value={replyCode}
+                    onChange={(e) => setReplyCode(e.target.value)}
+                    className="w-full font-mono text-xs text-slate-100 bg-transparent placeholder:text-slate-600 focus:outline-none resize-y"
+                    spellCheck={false}
+                  />
+                </div>
               )}
-            </button>
-          </div>
-        </form>
-      </div>
+
+              {/* Composer Toolbar */}
+              <div className="flex items-center justify-between px-3 py-2 bg-slate-50 border-t border-slate-100 text-xs text-slate-500">
+                <button
+                  type="button"
+                  onClick={() => setShowCodeInput(!showCodeInput)}
+                  className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+                    showCodeInput
+                      ? 'bg-indigo-100 text-indigo-700 font-semibold'
+                      : 'hover:bg-slate-200/70 text-slate-600'
+                  }`}
+                >
+                  <Code2 className="w-3.5 h-3.5" />
+                  {showCodeInput ? 'Solution Code Attached' : 'Attach Solution Code'}
+                </button>
+
+                <span className="hidden sm:inline text-[11px] text-slate-400">
+                  Press <kbd className="px-1.5 py-0.5 rounded bg-slate-200 text-slate-700 font-mono text-[10px]">Ctrl+Enter</kbd> to send
+                </span>
+              </div>
+            </div>
+
+            {/* Send Button */}
+            <div className="flex items-center justify-end gap-3">
+              <button
+                type="submit"
+                disabled={messageMutation.isPending || !replyText.trim()}
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-sm font-semibold text-white bg-indigo-600 hover:bg-indigo-700 shadow-md shadow-indigo-200 transition-all disabled:opacity-50 active:scale-95 cursor-pointer"
+              >
+                {messageMutation.isPending ? (
+                  <>
+                    <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                    Sending Explanation...
+                  </>
+                ) : (
+                  <>
+                    <Send className="w-4 h-4" />
+                    Send Reason & Explanation
+                  </>
+                )}
+              </button>
+            </div>
+          </form>
+        </div>
+      ) : null}
     </div>
   );
 }

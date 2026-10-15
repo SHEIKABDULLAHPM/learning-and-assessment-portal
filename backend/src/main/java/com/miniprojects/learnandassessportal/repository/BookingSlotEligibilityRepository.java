@@ -78,7 +78,7 @@ public interface BookingSlotEligibilityRepository extends JpaRepository<BookingS
      * Delete all eligibilities referencing the given assessment.
      */
     @Modifying(flushAutomatically = true)
-    @Query("DELETE FROM BookingSlotEligibility e WHERE e.assessment.id = :assessmentId")
+    @Query("DELETE FROM BookingSlotEligibility e WHERE e.assessment.assessmentId = :assessmentId")
     void deleteByAssessment_AssessmentId(@Param("assessmentId") Long assessmentId);
 
     /**

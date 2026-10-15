@@ -350,8 +350,11 @@ export default function AdminBookingSlotsPage() {
   const invalidateSlots = () => {
     queryClient.invalidateQueries({ queryKey: ['admin-booking-slots'] });
     queryClient.invalidateQueries({ queryKey: ['admin-booking-stats'] });
-    // Also invalidate student-facing bookable slots
+    // Invalidate student-facing bookable slots & assessments so any slot changes reflect immediately
     queryClient.invalidateQueries({ queryKey: ['bookable-slots'] });
+    queryClient.invalidateQueries({ queryKey: ['level-assessment'] });
+    queryClient.invalidateQueries({ queryKey: ['course-levels'] });
+    queryClient.invalidateQueries({ queryKey: ['my-courses'] });
   };
 
   // The admin form keeps Slot Date and Start Time as SEPARATE fields (spec §7) —

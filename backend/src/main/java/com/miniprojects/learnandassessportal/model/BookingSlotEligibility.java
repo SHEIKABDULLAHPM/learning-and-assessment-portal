@@ -21,6 +21,7 @@ import java.time.LocalDateTime;
  * The eligibility determines which students can see and book this slot.
  */
 @Entity
+
 @Table(name = "booking_slot_eligibilities")
 @Data
 @Builder

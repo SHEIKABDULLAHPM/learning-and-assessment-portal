@@ -871,8 +871,12 @@ export const getSectionProgress = async (assessmentId) => {
 
 // ─── Booking Slots (Student — slot-based system) ──────────
 
-export const getBookableSlots = async (assessmentId) => {
-  const response = await api.get('/student/bookings/available', { params: { assessmentId } });
+export const getBookableSlots = async (assessmentId, courseId, levelId) => {
+  const params = {};
+  if (assessmentId) params.assessmentId = assessmentId;
+  if (courseId) params.courseId = courseId;
+  if (levelId) params.levelId = levelId;
+  const response = await api.get('/student/bookings/available', { params });
   return response.data;
 };
 

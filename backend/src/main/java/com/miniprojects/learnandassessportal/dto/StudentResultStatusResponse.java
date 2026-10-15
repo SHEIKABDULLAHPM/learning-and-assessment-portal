@@ -35,6 +35,14 @@ public class StudentResultStatusResponse {
     private boolean passed;
     private Integer passMarks;
     private boolean codeReviewEligible;
+    private boolean codeReviewCriteriaEnabled;
+    private boolean codeReviewCriteriaMet;
+    private String codeReviewCriteriaFeedback;
+    private String codeReviewRules;
+    private Double codeReviewMinPercentage;
+    private Double codeReviewMaxPercentage;
+    private Boolean codeReviewRequireAllTests;
+    private Boolean codeReviewRequireCleanCode;
     /** Result id, required by the student's code-review request call. */
     private Long resultId;
     /** PENDING | REVIEW_REQUESTED | REVIEWED */
@@ -52,4 +60,24 @@ public class StudentResultStatusResponse {
      * attempt can no longer be resolved.
      */
     private List<AssessmentResultResponse.SectionResult> sectionResults;
+
+    /**
+     * The questions attended by the student in this assessment attempt, with their submitted code.
+     */
+    private List<AttendedQuestionDTO> attendedQuestions;
+
+    @Data
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class AttendedQuestionDTO {
+        private Long questionId;
+        private Integer questionNumber;
+        private String questionTitle;
+        private String language;
+        private String sourceCode;
+        private Integer totalPassed;
+        private Integer totalTestCases;
+        private Double score;
+    }
 }

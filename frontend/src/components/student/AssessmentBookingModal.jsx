@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import {
@@ -35,30 +35,72 @@ export default function AssessmentBookingModal({ isOpen, onClose, courseId, leve
   const queryClient = useQueryClient();
   const [selectedSlotId, setSelectedSlotId] = useState('');
 
-  const { data: assessmentData, isLoading, isError, refetch } = useQuery({
-    queryKey: ['level-assessment', levelId],
-    queryFn: async () => {
-      const res = await api.get(`/student/levels/${levelId}/assessment`);
-      return res.data;
-    },
-    enabled: !!levelId && isOpen,
+  // Always fetch course levels when modal is open to ensure accurate level resolution
+  const { data: courseLevels } = useQuery({
+    queryKey: ['course-levels', courseId],
+    queryFn: () => api.get(`/student/courses/${courseId}/levels`).then((r) => r.data).catch(() => null),
+    enabled: !!courseId && isOpen,
   });
 
+  // Resolve the true levelId belonging to this course
+  const resolvedLevelId = useMemo(() => {
+    if (courseLevels?.levels?.length) {
+      // If a valid levelId belonging to this course was passed, use it
+      if (levelId && courseLevels.levels.some((l) => l.levelId === Number(levelId))) {
+        return Number(levelId);
+      }
+      // Otherwise find the active eligible or in-progress level
+      const eligible = courseLevels.levels.find(
+        (l) => l.assessmentStatus === 'ELIGIBLE' || l.assessmentStatus === 'BOOKING_REQUIRED' || l.assessmentStatus === 'IN_PROGRESS' || l.levelStatus === 'IN_PROGRESS'
+      );
+      if (eligible) return eligible.levelId;
+      const unlocked = courseLevels.levels.find((l) => l.levelStatus !== 'LOCKED');
+      if (unlocked) return unlocked.levelId;
+      return courseLevels.levels[0].levelId;
+    }
+    // Prevent accidentally using courseId as a levelId
+    if (levelId && Number(levelId) !== Number(courseId)) {
+      return Number(levelId);
+    }
+    return null;
+  }, [courseLevels, levelId, courseId]);
+
+  const { data: assessmentData, isLoading, isError, refetch } = useQuery({
+    queryKey: ['level-assessment', resolvedLevelId],
+    queryFn: async () => {
+      const res = await api.get(`/student/levels/${resolvedLevelId}/assessment`);
+      return res.data;
+    },
+    enabled: !!resolvedLevelId && isOpen,
+    staleTime: 0,
+  });
+
+  useEffect(() => {
+    if (isOpen) {
+      if (courseId) {
+        queryClient.invalidateQueries({ queryKey: ['course-levels', courseId] });
+      }
+      if (resolvedLevelId) {
+        queryClient.invalidateQueries({ queryKey: ['level-assessment', resolvedLevelId] });
+      }
+    }
+  }, [isOpen, courseId, resolvedLevelId, queryClient]);
+
   const { data: bookableSlots = [], isLoading: isLoadingSlots } = useQuery({
-    queryKey: ['bookable-slots', assessmentData?.assessmentId],
-    queryFn: () => getBookableSlots(assessmentData.assessmentId),
-    enabled: !!assessmentData?.assessmentId && isOpen,
-    refetchInterval: isOpen ? 15000 : false, // Poll every 15s so slots opening/filling update in real-time
+    queryKey: ['bookable-slots', assessmentData?.assessmentId, courseId, resolvedLevelId],
+    queryFn: () => getBookableSlots(assessmentData?.assessmentId, courseId, resolvedLevelId),
+    enabled: (!!assessmentData?.assessmentId || !!courseId) && isOpen,
+    refetchInterval: isOpen ? 3000 : false, // Poll every 3s so newly created/edited slots appear in real-time
   });
 
   const bookMutation = useMutation({
-    mutationFn: (slotId) => bookBookingSlot(slotId, assessmentData.assessmentId),
+    mutationFn: (slotId) => bookBookingSlot(slotId, assessmentData?.assessmentId),
     onSuccess: () => {
       toast.success('Assessment slot booked successfully!');
-      queryClient.invalidateQueries({ queryKey: ['level-assessment', levelId] });
-      queryClient.invalidateQueries({ queryKey: ['level-dashboard', levelId] });
-      queryClient.invalidateQueries({ queryKey: ['course-levels', courseId] });
-      queryClient.invalidateQueries({ queryKey: ['bookable-slots', assessmentData?.assessmentId] });
+      queryClient.invalidateQueries({ queryKey: ['level-assessment'] });
+      queryClient.invalidateQueries({ queryKey: ['level-dashboard'] });
+      queryClient.invalidateQueries({ queryKey: ['course-levels'] });
+      queryClient.invalidateQueries({ queryKey: ['bookable-slots'] });
       queryClient.invalidateQueries({ queryKey: ['admin-booking-slots'] });
       queryClient.invalidateQueries({ queryKey: ['my-courses'] });
       setSelectedSlotId('');
@@ -247,22 +289,83 @@ export default function AssessmentBookingModal({ isOpen, onClose, courseId, leve
               ) : (
                 <div className="space-y-3.5">
                   <div>
-                    <label htmlFor="available-slot-select" className="block text-xs font-bold text-gray-800 mb-1.5">
-                      Select Available Slot
+                    <label className="block text-xs font-bold text-gray-800 mb-1.5 flex items-center justify-between">
+                      <span>Available Time Slots ({bookableSlots.length})</span>
+                      {selectedSlotId && (
+                        <span className="text-[11px] font-semibold text-indigo-600">
+                          1 slot selected
+                        </span>
+                      )}
                     </label>
-                    <select
-                      id="available-slot-select"
-                      value={selectedSlotId}
-                      onChange={(e) => setSelectedSlotId(e.target.value)}
-                      className="w-full rounded-xl border border-gray-300 bg-white py-2.5 px-3 text-xs font-medium text-gray-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-500"
-                    >
-                      <option value="">-- Choose a slot --</option>
-                      {bookableSlots.map((slot) => (
-                        <option key={slot.slotId} value={slot.slotId}>
-                          {fmtAvailableSlot(slot)}
-                        </option>
-                      ))}
-                    </select>
+
+                    {/* Interactive Slot Cards */}
+                    <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
+                      {bookableSlots.map((slot) => {
+                        const isSelected = String(selectedSlotId) === String(slot.slotId);
+                        const remaining = slot.remainingCapacity ?? (slot.maxCapacity != null ? slot.maxCapacity - (slot.bookedCount || 0) : null);
+                        const isFull = (remaining !== null && remaining <= 0) || slot.status === 'FULL';
+                        const isOverlapping = slot.status === 'OVERLAPPING';
+                        const isDisabled = isFull || isOverlapping;
+
+                        return (
+                          <div
+                            key={slot.slotId}
+                            onClick={() => !isDisabled && setSelectedSlotId(String(slot.slotId))}
+                            className={cn(
+                              "border rounded-xl p-3 transition-all flex items-center justify-between gap-3 text-left",
+                              isSelected
+                                ? "border-indigo-600 bg-indigo-50/70 shadow-xs ring-1 ring-indigo-500 cursor-pointer"
+                                : isDisabled
+                                ? "border-slate-200 bg-slate-50 opacity-60 cursor-not-allowed"
+                                : "border-slate-200 bg-white hover:border-indigo-200 hover:bg-slate-50/60 cursor-pointer"
+                            )}
+                          >
+                            <div className="flex items-start gap-2.5 min-w-0">
+                              <div className={cn(
+                                "h-8 w-8 rounded-lg flex items-center justify-center shrink-0 mt-0.5",
+                                isSelected ? "bg-indigo-600 text-white" : "bg-slate-100 text-slate-600"
+                              )}>
+                                <Calendar className="h-4 w-4" />
+                              </div>
+                              <div className="min-w-0">
+                                <p className="text-xs font-bold text-slate-900 flex items-center gap-2">
+                                  <span>{slot.date ? fmtSlotDateTime(`${slot.date}T${slot.startTime || '00:00'}:00`).split(',')[0] : 'Scheduled Date'}</span>
+                                  <span className="text-slate-400 font-normal">·</span>
+                                  <span className="text-indigo-600 font-semibold">{slot.startTime} – {slot.endTime}</span>
+                                </p>
+                                <p className="text-[11px] text-slate-500 mt-0.5 flex items-center gap-1.5 flex-wrap">
+                                  <Clock className="h-3 w-3" />
+                                  <span>{slot.durationMinutes || 60} mins</span>
+                                  {remaining !== null && (
+                                    <>
+                                      <span>·</span>
+                                      <span className={cn(isFull ? "text-rose-600 font-semibold" : remaining <= 3 ? "text-amber-600 font-semibold" : "text-emerald-600 font-medium")}>
+                                        {isFull ? 'Full (0 seats)' : `${remaining} seat${remaining === 1 ? '' : 's'} available`}
+                                      </span>
+                                    </>
+                                  )}
+                                  {isOverlapping && (
+                                    <>
+                                      <span>·</span>
+                                      <span className="text-amber-600 font-semibold">(Time Conflict)</span>
+                                    </>
+                                  )}
+                                </p>
+                              </div>
+                            </div>
+
+                            <div className="shrink-0">
+                              <div className={cn(
+                                "h-5 w-5 rounded-full border flex items-center justify-center transition-all",
+                                isSelected ? "border-indigo-600 bg-indigo-600 text-white" : "border-slate-300 bg-white"
+                              )}>
+                                {isSelected && <CheckCircle2 className="h-3.5 w-3.5" />}
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
                   </div>
 
                   <Button

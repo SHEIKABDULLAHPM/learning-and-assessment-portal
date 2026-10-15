@@ -1,9 +1,9 @@
-﻿import { useState, useEffect, useMemo, useRef } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import { useParams, Link, useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   Save, BookOpen,
-  ListOrdered
+  ListOrdered, MessageSquareCode, CheckCircle2, ShieldCheck, Sparkles
 } from 'lucide-react';
 import {
   getAssessment, updateAssessmentSettings, ASSESSMENT_STATUS,
@@ -303,6 +303,9 @@ export default function AssessmentSettingsPage() {
   const [form, setForm] = useState({
     title: '',
     description: '',
+    codeReviewCriteriaEnabled: false,
+    codeReviewMinPercentage: '',
+    codeReviewMaxPercentage: '',
   });
 
   useEffect(() => {
@@ -311,6 +314,9 @@ export default function AssessmentSettingsPage() {
         setForm({
           title: assessment.title || '',
           description: assessment.description || '',
+          codeReviewCriteriaEnabled: Boolean(assessment.codeReviewCriteriaEnabled),
+          codeReviewMinPercentage: assessment.codeReviewMinPercentage != null ? assessment.codeReviewMinPercentage : '',
+          codeReviewMaxPercentage: assessment.codeReviewMaxPercentage != null ? assessment.codeReviewMaxPercentage : '',
         });
       }, 0);
       return () => window.clearTimeout(timer);
@@ -437,6 +443,12 @@ export default function AssessmentSettingsPage() {
     saveMutation.mutate({
       title: form.title,
       description: form.description,
+      passMarks: Math.round(passPercentage),
+      attemptLimit: resultSettings.attemptLimit !== '' ? Number(resultSettings.attemptLimit) : null,
+      resultVisibility: resultSettings.resultVisibility,
+      codeReviewCriteriaEnabled: Boolean(form.codeReviewCriteriaEnabled),
+      codeReviewMinPercentage: form.codeReviewMinPercentage !== '' ? Number(form.codeReviewMinPercentage) : null,
+      codeReviewMaxPercentage: form.codeReviewMaxPercentage !== '' ? Number(form.codeReviewMaxPercentage) : null,
     });
   };
 
@@ -985,6 +997,80 @@ export default function AssessmentSettingsPage() {
                     <option value="MANUAL">Manual — instructor issues a verdict</option>
                   </select>
                 </Field>
+              </div>
+            </section>
+
+            {/* ── Code Review Criteria Setup Card ── */}
+            <section className={CARD_CLASS}>
+              <header className={CARD_HEADER_CLASS}>
+                <MessageSquareCode className="h-4 w-4 text-indigo-600 shrink-0" />
+                <div>
+                  <h2 className="text-sm font-semibold text-gray-900">Code Review Criteria</h2>
+                  <p className="text-[11px] text-gray-500">Evaluation rules for this specific assessment</p>
+                </div>
+              </header>
+              <div className="p-5 space-y-4">
+                {/* Criteria Enable Toggle */}
+                <div className="flex items-center justify-between p-3 rounded-xl bg-slate-50 border border-slate-200">
+                  <div className="pr-3">
+                    <label htmlFor="cr-criteria-enabled" className="text-xs font-semibold text-slate-800 cursor-pointer block">
+                      Enable Code Review Criteria
+                    </label>
+                    <p className="text-[11px] text-slate-500 mt-0.5 leading-tight">
+                      When enabled, code review status is &ldquo;Yes&rdquo; only if the student&apos;s score satisfies both minimum and maximum required scores.
+                    </p>
+                  </div>
+                  <label className="relative inline-flex items-center cursor-pointer shrink-0">
+                    <input
+                      id="cr-criteria-enabled"
+                      type="checkbox"
+                      checked={form.codeReviewCriteriaEnabled}
+                      onChange={(e) => setForm({ ...form, codeReviewCriteriaEnabled: e.target.checked })}
+                      className="sr-only peer"
+                    />
+                    <div className="w-10 h-5 bg-slate-300 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-indigo-600"></div>
+                  </label>
+                </div>
+
+                {form.codeReviewCriteriaEnabled && (
+                  <div className="space-y-3.5 pt-1">
+                    {/* Feature 1: Minimum Score Required */}
+                    <Field
+                      label="Minimum Score Required (%)"
+                      htmlFor="cr-min-score"
+                      hint={`Lowest score percentage the student must achieve (e.g. ${passPercentage}%)`}
+                    >
+                      <input
+                        id="cr-min-score"
+                        type="number"
+                        min="0"
+                        max="100"
+                        placeholder={`e.g. ${passPercentage}`}
+                        value={form.codeReviewMinPercentage}
+                        onChange={(e) => setForm({ ...form, codeReviewMinPercentage: e.target.value })}
+                        className={INPUT_CLASS}
+                      />
+                    </Field>
+
+                    {/* Feature 2: Maximum Score Required */}
+                    <Field
+                      label="Maximum Score Required (%)"
+                      htmlFor="cr-max-score"
+                      hint="Highest score percentage allowed for code review eligibility (e.g. 100%)"
+                    >
+                      <input
+                        id="cr-max-score"
+                        type="number"
+                        min="0"
+                        max="100"
+                        placeholder="e.g. 100"
+                        value={form.codeReviewMaxPercentage}
+                        onChange={(e) => setForm({ ...form, codeReviewMaxPercentage: e.target.value })}
+                        className={INPUT_CLASS}
+                      />
+                    </Field>
+                  </div>
+                )}
               </div>
             </section>
           </div>

@@ -44,6 +44,23 @@ public class SchemaMigrationConfig {
                 // instructor-configured values survive. See V068.
                 this.ensureColumnDefault(jdbcTemplate, "assessments", "pass_marks", "50");
 
+                // Code review criteria configuration (assessment-specific)
+                ensureColumn(jdbcTemplate, "assessments", "code_review_criteria_enabled", "BOOLEAN NOT NULL DEFAULT FALSE");
+                ensureColumn(jdbcTemplate, "assessments", "code_review_min_percentage", "DOUBLE NULL");
+                ensureColumn(jdbcTemplate, "assessments", "code_review_max_percentage", "DOUBLE NULL");
+                ensureColumn(jdbcTemplate, "assessments", "code_review_require_all_tests", "BOOLEAN NOT NULL DEFAULT TRUE");
+                ensureColumn(jdbcTemplate, "assessments", "code_review_require_clean_code", "BOOLEAN NOT NULL DEFAULT FALSE");
+                ensureColumn(jdbcTemplate, "assessments", "code_review_criteria_rules", "TEXT NULL");
+
+                // Code reviews enhancements for instructor solution, comments, and formatted slot/course
+                ensureColumn(jdbcTemplate, "code_reviews", "instructor_comments", "LONGTEXT NULL");
+                ensureColumn(jdbcTemplate, "code_reviews", "instructor_solution", "LONGTEXT NULL");
+                ensureColumn(jdbcTemplate, "code_reviews", "slot_timing", "VARCHAR(100) NULL");
+                ensureColumn(jdbcTemplate, "code_reviews", "course_name_with_level", "VARCHAR(255) NULL");
+                ensureColumn(jdbcTemplate, "code_reviews", "question_id", "BIGINT NULL");
+                ensureColumn(jdbcTemplate, "code_reviews", "question_number", "INT NULL");
+                ensureColumn(jdbcTemplate, "code_reviews", "question_title", "VARCHAR(255) NULL");
+
                 // Quiz enhancements: publish status, marks, and passing percentage
                 ensureColumn(jdbcTemplate, "quizzes", "published", "BOOLEAN NOT NULL DEFAULT TRUE");
                 ensureColumn(jdbcTemplate, "quizzes", "marks_per_question", "INT NOT NULL DEFAULT 1");
@@ -738,6 +755,28 @@ public class SchemaMigrationConfig {
                         ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
                 } catch (Exception ex) {
                     log.debug("code_review_messages table setup: {}", ex.getMessage());
+                }
+
+                // Ensure courses, assessments, and code reviews created by ADMIN are reallocated to the INSTRUCTOR
+                try {
+                    jdbcTemplate.execute(
+                        "UPDATE courses c " +
+                        "JOIN users u ON c.instructor_id = u.user_id " +
+                        "SET c.instructor_id = (SELECT user_id FROM (SELECT user_id FROM users WHERE role = 'INSTRUCTOR' ORDER BY user_id ASC LIMIT 1) AS tmp_inst) " +
+                        "WHERE u.role = 'ADMIN'");
+
+                    jdbcTemplate.execute(
+                        "UPDATE assessments a " +
+                        "JOIN users u ON a.instructor_id = u.user_id " +
+                        "SET a.instructor_id = (SELECT user_id FROM (SELECT user_id FROM users WHERE role = 'INSTRUCTOR' ORDER BY user_id ASC LIMIT 1) AS tmp_inst) " +
+                        "WHERE u.role = 'ADMIN'");
+
+                    jdbcTemplate.execute(
+                        "UPDATE code_reviews cr " +
+                        "SET cr.instructor_id = (SELECT user_id FROM (SELECT user_id FROM users WHERE role = 'INSTRUCTOR' ORDER BY user_id ASC LIMIT 1) AS tmp_inst) " +
+                        "WHERE cr.instructor_id IN (SELECT user_id FROM (SELECT user_id FROM users WHERE role = 'ADMIN') AS tmp_admin) OR cr.instructor_id IS NULL");
+                } catch (Exception ex) {
+                    log.debug("reallocating admin courses/assessments/reviews to instructor: {}", ex.getMessage());
                 }
 
             } catch (Exception ex) {

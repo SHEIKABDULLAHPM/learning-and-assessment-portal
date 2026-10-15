@@ -76,6 +76,27 @@ public class CodeReviewQuery {
     @Column(name = "test_passed")
     private Boolean testPassed;
 
+    @Column(name = "instructor_comments", columnDefinition = "LONGTEXT")
+    private String instructorComments;
+
+    @Column(name = "instructor_solution", columnDefinition = "LONGTEXT")
+    private String instructorSolution;
+
+    @Column(name = "slot_timing", length = 100)
+    private String slotTiming;
+
+    @Column(name = "course_name_with_level", length = 255)
+    private String courseNameWithLevel;
+
+    @Column(name = "question_id")
+    private Long questionId;
+
+    @Column(name = "question_number")
+    private Integer questionNumber;
+
+    @Column(name = "question_title")
+    private String questionTitle;
+
     @Column(name = "created_at", nullable = false)
     @Builder.Default
     private LocalDateTime createdAt = LocalDateTime.now();

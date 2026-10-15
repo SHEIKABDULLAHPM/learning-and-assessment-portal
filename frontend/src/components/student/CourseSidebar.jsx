@@ -67,12 +67,14 @@ export default function CourseSidebar({
   // Assessment section at the bottom are driven by the FIRST level (the active
   // learning level); the module accordion surface plays all of that level's lessons.
   const targetLevelId =
+    courseLevelsData?.levels?.find((l) => l.assessmentStatus === 'ELIGIBLE' || l.assessmentStatus === 'BOOKING_REQUIRED' || l.assessmentStatus === 'IN_PROGRESS' || l.levelStatus === 'IN_PROGRESS')?.levelId ||
+    courseLevelsData?.levels?.find((l) => l.levelStatus !== 'LOCKED')?.levelId ||
     courseLevelsData?.levels?.[0]?.levelId ||
     modules[0]?.level?.levelId ||
     modules[modules.length - 1]?.level?.levelId ||
     modules[0]?.levelId ||
     modules[modules.length - 1]?.moduleId ||
-    course?.courseId;
+    null;
 
   const targetLevel = courseLevelsData?.levels?.find((l) => l.levelId === targetLevelId) || null;
 
@@ -88,7 +90,8 @@ export default function CourseSidebar({
 
   // Quiz is ONLY ready and unlocked if all lessons are completed AND quiz is not locked
   const quizReady = hasLevelQuiz && allLessonsDone && (levelQuizStatus === 'AVAILABLE' || quizInProgress || quizFailed || !levelQuizStatus);
-  const assessmentEligible = learningDone && (!hasLevelQuiz || quizPassed);
+  const isServerEligible = targetLevel?.assessmentStatus === 'ELIGIBLE' || assessmentData?.eligible === true || targetLevel?.nextAction === 'BOOK_ASSESSMENT';
+  const assessmentEligible = isServerEligible || (learningDone && (!hasLevelQuiz || quizPassed));
 
   const assessPath = backPath?.includes('my-courses')
     ? `/student/my-courses/${course?.courseId}/levels/${targetLevelId}/assessment`

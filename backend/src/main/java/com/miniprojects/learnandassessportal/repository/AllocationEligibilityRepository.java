@@ -14,7 +14,7 @@ public interface AllocationEligibilityRepository extends JpaRepository<Allocatio
     void deleteByAllocation_AllocationId(Long allocationId);
 
     @Modifying(flushAutomatically = true)
-    @Query("DELETE FROM AllocationEligibility e WHERE e.assessment.id = :assessmentId")
+    @Query("DELETE FROM AllocationEligibility e WHERE e.assessment.assessmentId = :assessmentId")
     void deleteByAssessment_AssessmentId(@Param("assessmentId") Long assessmentId);
 
     /**
@@ -31,10 +31,10 @@ public interface AllocationEligibilityRepository extends JpaRepository<Allocatio
      * emitted {@code level_id = null} which never matches in MySQL.
      */
     @Query("SELECT COUNT(e) > 0 FROM AllocationEligibility e " +
-           "WHERE e.allocation.id = :allocationId " +
-           "AND ((:courseId IS NULL AND e.course IS NULL) OR (:courseId IS NOT NULL AND e.course.id = :courseId)) " +
-           "AND ((:levelId IS NULL AND e.level IS NULL) OR (:levelId IS NOT NULL AND e.level.id = :levelId)) " +
-           "AND ((:assessmentId IS NULL AND e.assessment IS NULL) OR (:assessmentId IS NOT NULL AND e.assessment.id = :assessmentId))")
+           "WHERE e.allocation.allocationId = :allocationId " +
+           "AND ((:courseId IS NULL AND e.course IS NULL) OR (:courseId IS NOT NULL AND e.course.courseId = :courseId)) " +
+           "AND ((:levelId IS NULL AND e.level IS NULL) OR (:levelId IS NOT NULL AND e.level.levelId = :levelId)) " +
+           "AND ((:assessmentId IS NULL AND e.assessment IS NULL) OR (:assessmentId IS NOT NULL AND e.assessment.assessmentId = :assessmentId))")
     boolean existsDuplicate(
             @Param("allocationId") Long allocationId,
             @Param("courseId") Integer courseId,

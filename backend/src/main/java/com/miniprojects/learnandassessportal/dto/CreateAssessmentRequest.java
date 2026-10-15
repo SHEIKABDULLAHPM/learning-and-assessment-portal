@@ -35,6 +35,12 @@ public class CreateAssessmentRequest {
     private Integer partialCredit;
     private Integer attemptLimit;
     private String resultVisibility;
+    private Boolean codeReviewCriteriaEnabled;
+    private Double codeReviewMinPercentage;
+    private Double codeReviewMaxPercentage;
+    private Boolean codeReviewRequireAllTests;
+    private Boolean codeReviewRequireCleanCode;
+    private String codeReviewCriteriaRules;
     private List<AssessmentQuestionRequest> questions;
     private ProctoringPolicyRequest proctoringPolicy;
 }

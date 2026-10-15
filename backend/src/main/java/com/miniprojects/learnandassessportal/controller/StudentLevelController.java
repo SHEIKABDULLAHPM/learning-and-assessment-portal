@@ -22,6 +22,7 @@ import com.miniprojects.learnandassessportal.repository.ModuleRepository;
 import com.miniprojects.learnandassessportal.repository.QuizAttemptRepository;
 import com.miniprojects.learnandassessportal.repository.QuizRepository;
 import com.miniprojects.learnandassessportal.repository.StudentBookingRepository;
+import com.miniprojects.learnandassessportal.repository.LevelProgressRepository;
 import com.miniprojects.learnandassessportal.repository.UserRepository;
 import com.miniprojects.learnandassessportal.service.LevelProgressionService;
 import com.miniprojects.learnandassessportal.service.QuizService;
@@ -60,6 +61,7 @@ public class StudentLevelController {
     private final UserRepository userRepository;
     private final StudentBookingRepository studentBookingRepository;
     private final QuizService quizService;
+    private final LevelProgressRepository levelProgressRepository;
 
     // ─── Available Courses ────────────────────────────────────────────
 
@@ -432,12 +434,28 @@ public class StudentLevelController {
         // then the level's (single overall) quiz, then the assessment. No course-wide
         // module/quiz scan; a level without a published quiz has no quiz gate.
         boolean hasQuiz = levelProgressionService.levelHasPublishedQuiz(levelId);
-        boolean learningCompleted = progress.getLearningStatus() == LevelProgress.LearningStatus.COMPLETED;
         boolean lessonsDone = levelProgressionService.areAllLevelLessonsCompleted(student.getUserId(), levelId);
+        boolean learningCompleted = progress.getLearningStatus() == LevelProgress.LearningStatus.COMPLETED || lessonsDone;
+        
+        // Auto-heal learningStatus if all lessons are verified completed
+        if (lessonsDone && progress.getLearningStatus() != LevelProgress.LearningStatus.COMPLETED) {
+            progress.setLearningStatus(LevelProgress.LearningStatus.COMPLETED);
+            progress = levelProgressRepository.save(progress);
+        }
+
         boolean quizPassed = progress.getQuizStatus() == LevelProgress.QuizStatus.PASSED;
+
+        // Auto-heal assessmentStatus to ELIGIBLE if both learning and quiz are completed
+        if (learningCompleted && (!hasQuiz || quizPassed)) {
+            if (progress.getAssessmentStatus() == LevelProgress.AssessmentStatus.LOCKED) {
+                progress.setAssessmentStatus(LevelProgress.AssessmentStatus.ELIGIBLE);
+                progress = levelProgressRepository.save(progress);
+            }
+        }
+
         boolean levelEligible = (progress.getAssessmentStatus() == LevelProgress.AssessmentStatus.ELIGIBLE
                 || progress.getAssessmentStatus() == LevelProgress.AssessmentStatus.BOOKING_REQUIRED);
-        boolean isEligible = levelEligible && learningCompleted && lessonsDone && (!hasQuiz || quizPassed);
+        boolean isEligible = (levelEligible || (learningCompleted && (!hasQuiz || quizPassed))) && learningCompleted && (!hasQuiz || quizPassed);
 
         result.put("eligible", isEligible);
         result.put("learningCompleted", learningCompleted);
@@ -655,6 +673,7 @@ public class StudentLevelController {
                 .learningStatus(progress.getLearningStatus().name())
                 .quizStatus(progress.getQuizStatus().name())
                 .assessmentStatus(progress.getAssessmentStatus().name())
+                .nextAction(levelProgressionService.determineNextAction(progress))
                 .completedAt(progress.getCompletedAt())
                 .build();
     }

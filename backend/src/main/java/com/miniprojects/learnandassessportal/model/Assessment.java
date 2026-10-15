@@ -159,6 +159,29 @@ public class Assessment {
     @Builder.Default
     private ResultVisibility resultVisibility = ResultVisibility.IMMEDIATE;
 
+    // ─── Code Review Criteria (Assessment-specific) ───────────────
+
+    @Column(name = "code_review_criteria_enabled", nullable = false)
+    @Builder.Default
+    private Boolean codeReviewCriteriaEnabled = false;
+
+    @Column(name = "code_review_min_percentage")
+    private Double codeReviewMinPercentage;
+
+    @Column(name = "code_review_max_percentage")
+    private Double codeReviewMaxPercentage;
+
+    @Column(name = "code_review_require_all_tests", nullable = false)
+    @Builder.Default
+    private Boolean codeReviewRequireAllTests = true;
+
+    @Column(name = "code_review_require_clean_code", nullable = false)
+    @Builder.Default
+    private Boolean codeReviewRequireCleanCode = false;
+
+    @Column(name = "code_review_criteria_rules", columnDefinition = "TEXT")
+    private String codeReviewCriteriaRules;
+
     /**
      * The marking script (bash) evaluated against the student's container state when a
      * Linux assessment is finished. Blank/null means the bundled default marked sheet

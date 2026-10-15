@@ -39,12 +39,17 @@ public interface BookingSlotRepository extends JpaRepository<BookingSlot, Long> 
      * binds the row to the assessment's own course.
      */
     @Query("SELECT DISTINCT bs FROM BookingSlot bs " +
-           "JOIN bs.eligibilities be " +
-           "WHERE (be.assessment IS NULL OR be.assessment.assessmentId = :assessmentId) " +
-            "AND (be.course IS NULL OR be.course.courseId = :courseId) " +
-            "AND (be.level IS NULL OR be.level.levelId = :levelId) " +
+           "LEFT JOIN bs.eligibilities be " +
+           "LEFT JOIN be.assessment a " +
+           "LEFT JOIN be.course c " +
+           "LEFT JOIN be.level l " +
+           "WHERE (be.eligibilityId IS NULL OR (" +
+           "  (a.assessmentId IS NULL OR a.assessmentId = :assessmentId) " +
+           "  AND (c.courseId IS NULL OR c.courseId = :courseId) " +
+           "  AND (l.levelId IS NULL OR l.levelId = :levelId)" +
+           ")) " +
            "AND bs.status = 'ACTIVE' " +
-           "AND bs.opensAt <= :now " +
+           "AND (bs.opensAt IS NULL OR bs.opensAt <= :now) " +
            "AND (bs.closesAt IS NULL OR bs.closesAt > :now) " +
            "AND bs.endDateTime > :now " +
            "AND bs.bookedCount < bs.maxCapacity " +
@@ -60,11 +65,15 @@ public interface BookingSlotRepository extends JpaRepository<BookingSlot, Long> 
      * Joins through BookingSlotEligibility to find eligible slots.
      */
     @Query("SELECT DISTINCT bs FROM BookingSlot bs " +
-           "JOIN bs.eligibilities be " +
-           "WHERE be.course.courseId = :courseId " +
-           "AND be.level.levelId = :levelId " +
+           "LEFT JOIN bs.eligibilities be " +
+           "LEFT JOIN be.course c " +
+           "LEFT JOIN be.level l " +
+           "WHERE (be.eligibilityId IS NULL OR (" +
+           "  (c.courseId IS NULL OR c.courseId = :courseId) " +
+           "  AND (l.levelId IS NULL OR l.levelId = :levelId)" +
+           ")) " +
            "AND bs.status = 'ACTIVE' " +
-           "AND bs.opensAt <= :now " +
+           "AND (bs.opensAt IS NULL OR bs.opensAt <= :now) " +
            "AND (bs.closesAt IS NULL OR bs.closesAt > :now) " +
            "AND bs.endDateTime > :now " +
            "AND bs.bookedCount < bs.maxCapacity " +
@@ -78,10 +87,11 @@ public interface BookingSlotRepository extends JpaRepository<BookingSlot, Long> 
      * Find all active, bookable slots for a course (all levels/assessments).
      */
     @Query("SELECT DISTINCT bs FROM BookingSlot bs " +
-           "JOIN bs.eligibilities be " +
-           "WHERE be.course.courseId = :courseId " +
+           "LEFT JOIN bs.eligibilities be " +
+           "LEFT JOIN be.course c " +
+           "WHERE (be.eligibilityId IS NULL OR c.courseId IS NULL OR c.courseId = :courseId) " +
            "AND bs.status = 'ACTIVE' " +
-           "AND bs.opensAt <= :now " +
+           "AND (bs.opensAt IS NULL OR bs.opensAt <= :now) " +
            "AND (bs.closesAt IS NULL OR bs.closesAt > :now) " +
            "AND bs.endDateTime > :now " +
            "AND bs.bookedCount < bs.maxCapacity " +
@@ -147,8 +157,9 @@ public interface BookingSlotRepository extends JpaRepository<BookingSlot, Long> 
      * Find all slots for admin filtering by course.
      */
     @Query("SELECT DISTINCT bs FROM BookingSlot bs " +
-           "JOIN bs.eligibilities be " +
-           "WHERE be.course.courseId = :courseId " +
+           "LEFT JOIN bs.eligibilities be " +
+           "LEFT JOIN be.course c " +
+           "WHERE (be.eligibilityId IS NULL OR c.courseId IS NULL OR c.courseId = :courseId) " +
            "ORDER BY bs.startDateTime ASC")
     List<BookingSlot> findByCourseId(@Param("courseId") Integer courseId);
 
@@ -169,8 +180,9 @@ public interface BookingSlotRepository extends JpaRepository<BookingSlot, Long> 
      * Find all slots for admin filtering by assessment.
      */
     @Query("SELECT DISTINCT bs FROM BookingSlot bs " +
-           "JOIN bs.eligibilities be " +
-           "WHERE be.assessment.assessmentId = :assessmentId " +
+           "LEFT JOIN bs.eligibilities be " +
+           "LEFT JOIN be.assessment a " +
+           "WHERE (be.eligibilityId IS NULL OR a.assessmentId IS NULL OR a.assessmentId = :assessmentId) " +
            "ORDER BY bs.startDateTime ASC")
     List<BookingSlot> findByAssessmentId(@Param("assessmentId") Long assessmentId);
 }

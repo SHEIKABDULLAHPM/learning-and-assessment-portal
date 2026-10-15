@@ -11,8 +11,12 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 import java.util.stream.Collectors;
 
@@ -29,6 +33,8 @@ public class CodeReviewService {
     private final AssessmentRepository assessmentRepository;
     private final AssessmentResultRepository assessmentResultRepository;
     private final AssessmentSubmissionRepository assessmentSubmissionRepository;
+    private final StudentBookingRepository studentBookingRepository;
+    private final AssessmentAttemptRepository attemptRepository;
 
     @Transactional
     public CodeReviewResponse createReviewQuery(CreateCodeReviewRequest request, String studentEmail) {
@@ -58,26 +64,79 @@ public class CodeReviewService {
             }
         }
 
-        Course course = null;
-        if (request.getCourseId() != null) {
-            course = courseRepository.findById(request.getCourseId()).orElse(null);
-        } else if (assessment != null && assessment.getCourse() != null) {
-            course = assessment.getCourse();
+        // Criteria validation: If instructor has configured criteria for this assessment, ensure student satisfies it
+        if (assessment != null && assessmentResult != null) {
+            boolean criteriaEnabled = Boolean.TRUE.equals(assessment.getCodeReviewCriteriaEnabled());
+            if (criteriaEnabled) {
+                double studentScorePct = assessmentResult.getPercentage() != null ? assessmentResult.getPercentage() : 0.0;
+                double minScore = assessment.getCodeReviewMinPercentage() != null
+                        ? assessment.getCodeReviewMinPercentage()
+                        : (assessment.getPassMarks() != null ? assessment.getPassMarks() : 50.0);
+                double maxScore = assessment.getCodeReviewMaxPercentage() != null
+                        ? assessment.getCodeReviewMaxPercentage()
+                        : 100.0;
+                boolean minSatisfied = studentScorePct >= minScore;
+                boolean maxSatisfied = studentScorePct <= maxScore;
+                if (!minSatisfied || !maxSatisfied) {
+                    throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                            "Submitted score (" + Math.round(studentScorePct) + "%) does not satisfy the instructor-defined code review criteria (" + (int) minScore + "% - " + (int) maxScore + "%).");
+                }
+            }
         }
 
+        Course course = null;
+        if (assessment != null && assessment.getCourse() != null) {
+            course = assessment.getCourse();
+        } else if (request.getCourseId() != null) {
+            course = courseRepository.findById(request.getCourseId()).orElse(null);
+        }
+
+        // Query must be received by the instructor assigned to that specific course
         User instructor = null;
-        if (request.getInstructorId() != null) {
-            instructor = userRepository.findById(request.getInstructorId()).orElse(null);
-        } else if (assessment != null && assessment.getInstructor() != null) {
+        if (course != null && course.getInstructor() != null && course.getInstructor().getRole() == User.Role.INSTRUCTOR) {
+            instructor = course.getInstructor();
+        } else if (assessment != null && assessment.getInstructor() != null && assessment.getInstructor().getRole() == User.Role.INSTRUCTOR) {
             instructor = assessment.getInstructor();
         } else if (course != null && course.getInstructor() != null) {
             instructor = course.getInstructor();
+        } else if (assessment != null && assessment.getInstructor() != null) {
+            instructor = assessment.getInstructor();
+        } else if (request.getInstructorId() != null) {
+            instructor = userRepository.findById(request.getInstructorId()).orElse(null);
         }
 
-        // Title resolution
+        if (instructor == null || instructor.getRole() == User.Role.ADMIN) {
+            List<User> activeInstructors = userRepository.findByRole(User.Role.INSTRUCTOR);
+            if (!activeInstructors.isEmpty()) {
+                instructor = activeInstructors.get(0);
+            }
+        }
+
+        // Title & Question resolution
+        Long questionId = request.getQuestionId();
+        Integer questionNumber = request.getQuestionNumber();
+        String questionTitle = request.getQuestionTitle();
+
+        if (assessment != null && (questionNumber == null || questionTitle == null)) {
+            List<AssessmentQuestion> aQuestions = assessment.getQuestions();
+            if (aQuestions != null) {
+                int qNum = 1;
+                for (AssessmentQuestion aq : aQuestions) {
+                    if (aq != null && aq.getQuestionId() != null && aq.getQuestionId().equals(questionId)) {
+                        if (questionNumber == null) questionNumber = qNum;
+                        if (questionTitle == null) questionTitle = aq.getTitle();
+                        break;
+                    }
+                    qNum++;
+                }
+            }
+        }
+
         String title = request.getTitle();
         if (title == null || title.trim().isEmpty()) {
-            if (assessment != null) {
+            if (questionNumber != null && questionTitle != null) {
+                title = "Question " + questionNumber + ": " + questionTitle;
+            } else if (assessment != null) {
                 title = "Test Review: " + assessment.getTitle();
             } else {
                 title = "Code Review Request";
@@ -92,6 +151,25 @@ public class CodeReviewService {
             submissions = assessmentSubmissionRepository
                     .findByAssessment_AssessmentIdAndStudent_UserIdOrderBySubmittedAtDesc(
                             assessment.getAssessmentId(), student.getUserId());
+
+            if (questionId != null) {
+                AssessmentSubmission selectedSub = submissions.stream()
+                        .filter(s -> (s.getQuestion() != null && s.getQuestion().getQuestionId().equals(questionId)) || s.getSubmissionId().equals(questionId))
+                        .findFirst()
+                        .orElse(null);
+
+                if (selectedSub != null) {
+                    if (codeSnippet == null || codeSnippet.trim().isEmpty()) {
+                        codeSnippet = selectedSub.getSourceCode() != null ? selectedSub.getSourceCode() : "// No code recorded";
+                    }
+                    if (language == null || language.trim().isEmpty()) {
+                        language = selectedSub.getLanguage();
+                    }
+                    if (questionTitle == null && selectedSub.getQuestion() != null) {
+                        questionTitle = selectedSub.getQuestion().getTitle();
+                    }
+                }
+            }
 
             if ((codeSnippet == null || codeSnippet.trim().isEmpty()) && !submissions.isEmpty()) {
                 StringBuilder sb = new StringBuilder();
@@ -126,7 +204,7 @@ public class CodeReviewService {
         if (assessmentResult != null) {
             testPassed = assessmentResult.getFinalStatus() == AssessmentResult.FinalStatus.CLEARED
                     || (assessmentResult.getPercentage() != null && assessmentResult.getPercentage() >= 50.0);
-            
+
             // Mark result state
             assessmentResult.setReviewStatus(AssessmentResult.ReviewStatus.REVIEW_REQUESTED);
             assessmentResult.setStudentComment(request.getReason().trim());
@@ -139,6 +217,9 @@ public class CodeReviewService {
                 .course(course)
                 .assessment(assessment)
                 .assessmentResult(assessmentResult)
+                .questionId(questionId)
+                .questionNumber(questionNumber)
+                .questionTitle(questionTitle)
                 .title(title.trim())
                 .codeSnippet(codeSnippet)
                 .language(language.trim().toLowerCase())
@@ -152,15 +233,25 @@ public class CodeReviewService {
                 .updatedAt(LocalDateTime.now())
                 .build();
 
+        query.setCourseNameWithLevel(resolveCourseName(query));
+        query.setSlotTiming(resolveSlotTiming(query));
+
         CodeReviewQuery saved = reviewQueryRepository.save(query);
-        log.info("Created Code Review query #{} for student {} from test {}", saved.getId(), studentEmail, assessment != null ? assessment.getTitle() : "N/A");
+        log.info("Created Code Review query #{} for student {} on question {} from test {}", saved.getId(), studentEmail, questionNumber != null ? questionNumber : "All", assessment != null ? assessment.getTitle() : "N/A");
         return toDetailResponse(saved);
     }
 
     @Transactional(readOnly = true)
     public List<CodeReviewResponse> getStudentReviews(String studentEmail) {
         List<CodeReviewQuery> queries = reviewQueryRepository.findByStudent_EmailOrderByCreatedAtDesc(studentEmail);
-        return queries.stream().map(this::toSummaryResponse).collect(Collectors.toList());
+        List<CodeReviewResponse> responses = new ArrayList<>();
+        int sNo = 1;
+        for (CodeReviewQuery q : queries) {
+            CodeReviewResponse res = toSummaryResponse(q);
+            res.setSNo(sNo++);
+            responses.add(res);
+        }
+        return responses;
     }
 
     @Transactional(readOnly = true)
@@ -175,7 +266,14 @@ public class CodeReviewService {
             queries = reviewQueryRepository.findRelevantForInstructor(user.getUserId());
         }
 
-        return queries.stream().map(this::toSummaryResponse).collect(Collectors.toList());
+        List<CodeReviewResponse> responses = new ArrayList<>();
+        int sNo = 1;
+        for (CodeReviewQuery q : queries) {
+            CodeReviewResponse res = toSummaryResponse(q);
+            res.setSNo(sNo++);
+            responses.add(res);
+        }
+        return responses;
     }
 
     @Transactional(readOnly = true)
@@ -195,6 +293,68 @@ public class CodeReviewService {
     }
 
     @Transactional
+    public CodeReviewResponse submitInstructorSolution(Long reviewId, SendInstructorSolutionRequest request, String instructorEmail) {
+        User instructor = userRepository.findByEmail(instructorEmail)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Instructor not found"));
+
+        if (instructor.getRole() != User.Role.INSTRUCTOR && instructor.getRole() != User.Role.ADMIN) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Only instructors can submit solutions");
+        }
+
+        CodeReviewQuery query = null;
+        if (reviewId != null) {
+            query = reviewQueryRepository.findById(reviewId)
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Code review query not found"));
+        } else if (request.getReviewId() != null) {
+            query = reviewQueryRepository.findById(request.getReviewId())
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Code review query not found"));
+        } else if (request.getResultId() != null) {
+            List<CodeReviewQuery> all = reviewQueryRepository.findAll();
+            for (CodeReviewQuery q : all) {
+                if (q.getAssessmentResult() != null && q.getAssessmentResult().getResultId().equals(request.getResultId())) {
+                    query = q;
+                    break;
+                }
+            }
+        }
+
+        if (query == null) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Code review query not found");
+        }
+
+        String comments = request.getComments() != null ? request.getComments().trim() : "";
+        String solution = request.getSolution() != null ? request.getSolution().trim() : "";
+
+        query.setInstructor(instructor);
+        query.setInstructorComments(comments);
+        query.setInstructorSolution(solution);
+        query.setStatus(CodeReviewStatus.RESOLVED);
+        query.setUpdatedAt(LocalDateTime.now());
+
+        if (!comments.isEmpty() || !solution.isEmpty()) {
+            CodeReviewMessage msg = CodeReviewMessage.builder()
+                    .reviewQuery(query)
+                    .sender(instructor)
+                    .message(!comments.isEmpty() ? comments : "Instructor submitted solution.")
+                    .codeSnippet(!solution.isEmpty() ? solution : null)
+                    .createdAt(LocalDateTime.now())
+                    .build();
+            messageRepository.save(msg);
+        }
+
+        if (query.getAssessmentResult() != null) {
+            AssessmentResult ar = query.getAssessmentResult();
+            ar.setReviewStatus(AssessmentResult.ReviewStatus.REVIEWED);
+            ar.setInstructorFeedback(comments);
+            assessmentResultRepository.save(ar);
+        }
+
+        CodeReviewQuery saved = reviewQueryRepository.save(query);
+        log.info("Instructor {} submitted solution for code review #{}", instructorEmail, saved.getId());
+        return toDetailResponse(saved);
+    }
+
+    @Transactional
     public CodeReviewMessageDTO addMessage(Long reviewId, AddCodeReviewMessageRequest request, String senderEmail) {
         if (request.getMessage() == null || request.getMessage().trim().isEmpty()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Message text cannot be empty");
@@ -206,12 +366,10 @@ public class CodeReviewService {
         User sender = userRepository.findByEmail(senderEmail)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Sender not found"));
 
-        // Auth check
-        boolean isStudent = query.getStudent().getEmail().equalsIgnoreCase(senderEmail);
+        // Auth check: Students cannot reply per requirement (only instructor or admin)
         boolean isInstructorOrAdmin = sender.getRole() == User.Role.INSTRUCTOR || sender.getRole() == User.Role.ADMIN;
-
-        if (!isStudent && !isInstructorOrAdmin) {
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Not authorized to reply to this code review");
+        if (!isInstructorOrAdmin) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Student reply is not permitted. Only instructors can provide code review solutions and feedback.");
         }
 
         CodeReviewMessage message = CodeReviewMessage.builder()
@@ -226,20 +384,23 @@ public class CodeReviewService {
 
         // Update query state
         query.setUpdatedAt(LocalDateTime.now());
-        if (isInstructorOrAdmin) {
-            if (query.getInstructor() == null) {
-                query.setInstructor(sender);
-            }
-            if (query.getStatus() == CodeReviewStatus.OPEN) {
-                query.setStatus(CodeReviewStatus.IN_REVIEW);
-            }
-            // If linked to an assessment result, sync feedback
-            if (query.getAssessmentResult() != null) {
-                AssessmentResult ar = query.getAssessmentResult();
-                ar.setReviewStatus(AssessmentResult.ReviewStatus.REVIEWED);
-                ar.setInstructorFeedback(request.getMessage().trim());
-                assessmentResultRepository.save(ar);
-            }
+        if (query.getInstructor() == null) {
+            query.setInstructor(sender);
+        }
+        if (request.getCodeSnippet() != null && !request.getCodeSnippet().trim().isEmpty()) {
+            query.setInstructorSolution(request.getCodeSnippet().trim());
+        }
+        if (request.getMessage() != null && !request.getMessage().trim().isEmpty()) {
+            query.setInstructorComments(request.getMessage().trim());
+        }
+        query.setStatus(CodeReviewStatus.RESOLVED);
+
+        // If linked to an assessment result, sync feedback
+        if (query.getAssessmentResult() != null) {
+            AssessmentResult ar = query.getAssessmentResult();
+            ar.setReviewStatus(AssessmentResult.ReviewStatus.REVIEWED);
+            ar.setInstructorFeedback(request.getMessage().trim());
+            assessmentResultRepository.save(ar);
         }
         reviewQueryRepository.save(query);
 
@@ -258,10 +419,9 @@ public class CodeReviewService {
         User user = userRepository.findByEmail(userEmail)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found"));
 
-        boolean isStudent = query.getStudent().getEmail().equalsIgnoreCase(userEmail);
         boolean isInstructorOrAdmin = user.getRole() == User.Role.INSTRUCTOR || user.getRole() == User.Role.ADMIN;
 
-        if (!isStudent && !isInstructorOrAdmin) {
+        if (!isInstructorOrAdmin) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Not authorized to update status");
         }
 
@@ -316,6 +476,128 @@ public class CodeReviewService {
                 .build();
     }
 
+    public String resolveCourseName(CodeReviewQuery query) {
+        if (query.getCourseNameWithLevel() != null && !query.getCourseNameWithLevel().trim().isEmpty()) {
+            return query.getCourseNameWithLevel();
+        }
+        if (query.getAssessment() != null) {
+            Assessment a = query.getAssessment();
+            Course c = a.getCourse();
+            CourseLevel lvl = a.getLevel();
+            if (c != null && lvl != null && lvl.getLevelNumber() != null) {
+                return c.getTitle() + " - Level " + lvl.getLevelNumber();
+            } else if (c != null) {
+                return c.getTitle() + " - Level 1";
+            } else if (lvl != null && lvl.getLevelNumber() != null) {
+                return a.getTitle() + " - Level " + lvl.getLevelNumber();
+            } else {
+                return a.getTitle();
+            }
+        }
+        if (query.getCourse() != null) {
+            return query.getCourse().getTitle() + " - Level 1";
+        }
+        return query.getTitle() != null ? query.getTitle() : "Course";
+    }
+
+    public String resolveSlotTiming(CodeReviewQuery query) {
+        if (query.getSlotTiming() != null && !query.getSlotTiming().trim().isEmpty()) {
+            return query.getSlotTiming();
+        }
+
+        LocalDateTime start = null;
+        LocalDateTime end = null;
+
+        // Try from assessment result attempt
+        if (query.getAssessmentResult() != null && query.getAssessmentResult().getAttempt() != null) {
+            AssessmentAttempt att = query.getAssessmentResult().getAttempt();
+            start = att.getSlotStartAt() != null ? att.getSlotStartAt() : att.getStartedAt();
+            end = att.getDeadlineAt() != null ? att.getDeadlineAt() : att.getCompletedAt();
+        }
+
+        // Try from StudentBooking
+        if (start == null && query.getStudent() != null && query.getAssessment() != null) {
+            try {
+                var optBooking = studentBookingRepository.findTopByStudent_UserIdAndAssessment_AssessmentIdOrderByBookedAtDesc(
+                        query.getStudent().getUserId(), query.getAssessment().getAssessmentId());
+                if (optBooking.isPresent() && optBooking.get().getSlot() != null) {
+                    var slot = optBooking.get().getSlot();
+                    start = slot.getStartDateTime();
+                    end = slot.getEndDateTime();
+                }
+            } catch (Exception ignored) {}
+        }
+
+        if (start == null) {
+            start = query.getCreatedAt() != null ? query.getCreatedAt() : LocalDateTime.now();
+            end = start.plusMinutes(90);
+        }
+
+        return formatSlotWindow(start, end);
+    }
+
+    public String formatSlotWindow(LocalDateTime start, LocalDateTime end) {
+        if (start == null) return "";
+        try {
+            DateTimeFormatter dateFormatter = DateTimeFormatter.ofPattern("dd MMM yyyy", Locale.ENGLISH);
+            DateTimeFormatter timeFormatter = DateTimeFormatter.ofPattern("hh:mm a", Locale.ENGLISH);
+            String dateStr = start.format(dateFormatter);
+            String startTimeStr = start.format(timeFormatter).toLowerCase(Locale.ENGLISH);
+            String endTimeStr = (end != null ? end : start.plusMinutes(90)).format(timeFormatter).toLowerCase(Locale.ENGLISH);
+            return String.format("%s (%s - %s)", dateStr, startTimeStr, endTimeStr);
+        } catch (Exception e) {
+            return start.toString();
+        }
+    }
+
+    public String resolveComments(CodeReviewQuery query) {
+        if (query.getInstructorComments() != null && !query.getInstructorComments().trim().isEmpty()) {
+            return query.getInstructorComments().trim();
+        }
+        if (query.getMessages() != null && !query.getMessages().isEmpty()) {
+            for (int i = query.getMessages().size() - 1; i >= 0; i--) {
+                CodeReviewMessage msg = query.getMessages().get(i);
+                if (msg.getSender() != null && (msg.getSender().getRole() == User.Role.INSTRUCTOR || msg.getSender().getRole() == User.Role.ADMIN)) {
+                    if (msg.getMessage() != null && !msg.getMessage().trim().isEmpty()) {
+                        return msg.getMessage().trim();
+                    }
+                }
+            }
+        }
+        if (query.getAssessmentResult() != null && query.getAssessmentResult().getInstructorFeedback() != null) {
+            return query.getAssessmentResult().getInstructorFeedback().trim();
+        }
+        return "";
+    }
+
+    public String resolveSolution(CodeReviewQuery query) {
+        if (query.getInstructorSolution() != null && !query.getInstructorSolution().trim().isEmpty()) {
+            return query.getInstructorSolution().trim();
+        }
+        if (query.getMessages() != null && !query.getMessages().isEmpty()) {
+            for (int i = query.getMessages().size() - 1; i >= 0; i--) {
+                CodeReviewMessage msg = query.getMessages().get(i);
+                if (msg.getCodeSnippet() != null && !msg.getCodeSnippet().trim().isEmpty()) {
+                    return msg.getCodeSnippet().trim();
+                }
+            }
+        }
+        return null;
+    }
+
+    public String resolveStatusLabel(CodeReviewQuery query) {
+        if (query.getStatus() == CodeReviewStatus.RESOLVED || query.getStatus() == CodeReviewStatus.CLOSED) {
+            return "Review Completed";
+        }
+        if (query.getInstructorComments() != null && !query.getInstructorComments().trim().isEmpty()) {
+            return "Review Completed";
+        }
+        if (query.getAssessmentResult() != null && query.getAssessmentResult().getInstructorFeedback() != null && !query.getAssessmentResult().getInstructorFeedback().trim().isEmpty()) {
+            return "Review Completed";
+        }
+        return "Pending Review";
+    }
+
     private CodeReviewResponse toSummaryResponse(CodeReviewQuery query) {
         List<CodeReviewMessage> msgs = query.getMessages();
         int count = msgs != null ? msgs.size() : 0;
@@ -330,17 +612,48 @@ public class CodeReviewService {
             latestAt = last.getCreatedAt();
         }
 
+        String courseName = resolveCourseName(query);
+        String slot = resolveSlotTiming(query);
+        String comments = resolveComments(query);
+        String solution = resolveSolution(query);
+        String statusLabel = resolveStatusLabel(query);
+
+        User student = query.getStudent();
+        String studentName = student != null ? student.getFullName() : null;
+        String studentEmail = student != null ? student.getEmail() : null;
+        String studentAvatarUrl = student != null ? student.getAvatarUrl() : null;
+        String studentRollNumber = student != null ? student.getRollNumber() : null;
+        String studentDepartment = student != null ? student.getDepartment() : null;
+        String studentProgram = student != null ? student.getProgram() : null;
+        String studentYear = student != null ? student.getYear() : null;
+        String studentSemester = student != null ? student.getSemester() : null;
+        String studentPhone = student != null ? student.getPhone() : null;
+
         return CodeReviewResponse.builder()
                 .id(query.getId())
+                .courseName(courseName)
+                .slot(slot)
+                .comments(comments)
+                .solution(solution)
+                .statusLabel(statusLabel)
                 .title(query.getTitle())
+                .questionId(query.getQuestionId())
+                .questionNumber(query.getQuestionNumber())
+                .questionTitle(query.getQuestionTitle())
                 .codeSnippet(query.getCodeSnippet())
                 .language(query.getLanguage())
                 .reason(query.getReason())
                 .status(query.getStatus())
-                .studentId(query.getStudent() != null ? query.getStudent().getUserId() : null)
-                .studentName(query.getStudent() != null ? query.getStudent().getFullName() : null)
-                .studentEmail(query.getStudent() != null ? query.getStudent().getEmail() : null)
-                .studentAvatarUrl(query.getStudent() != null ? query.getStudent().getAvatarUrl() : null)
+                .studentId(student != null ? student.getUserId() : null)
+                .studentName(studentName)
+                .studentEmail(studentEmail)
+                .studentAvatarUrl(studentAvatarUrl)
+                .studentRollNumber(studentRollNumber)
+                .studentDepartment(studentDepartment)
+                .studentProgram(studentProgram)
+                .studentYear(studentYear)
+                .studentSemester(studentSemester)
+                .studentPhone(studentPhone)
                 .instructorId(query.getInstructor() != null ? query.getInstructor().getUserId() : null)
                 .instructorName(query.getInstructor() != null ? query.getInstructor().getFullName() : null)
                 .instructorEmail(query.getInstructor() != null ? query.getInstructor().getEmail() : null)
@@ -359,7 +672,56 @@ public class CodeReviewService {
                 .latestMessageSnippet(latestSnippet)
                 .latestMessageSenderName(latestSender)
                 .latestMessageAt(latestAt)
+                .testSubmissions(loadTestSubmissions(query))
                 .build();
+    }
+
+    private List<CodeReviewResponse.TestSubmissionSummary> loadTestSubmissions(CodeReviewQuery query) {
+        if (query.getAssessment() == null || query.getStudent() == null) {
+            return new ArrayList<>();
+        }
+        try {
+            List<AssessmentSubmission> subs = assessmentSubmissionRepository
+                    .findByAssessment_AssessmentIdAndStudent_UserIdOrderBySubmittedAtDesc(
+                            query.getAssessment().getAssessmentId(), query.getStudent().getUserId());
+
+            Map<Long, Integer> qNumMap = new HashMap<>();
+            List<AssessmentQuestion> aQuestions = query.getAssessment().getQuestions();
+            if (aQuestions != null) {
+                int qNum = 1;
+                for (AssessmentQuestion aq : aQuestions) {
+                    if (aq != null && aq.getQuestionId() != null) {
+                        qNumMap.put(aq.getQuestionId(), qNum++);
+                    }
+                }
+            }
+
+            List<CodeReviewResponse.TestSubmissionSummary> subSummaries = new ArrayList<>();
+            for (AssessmentSubmission sub : subs) {
+                Long qId = sub.getQuestion() != null ? sub.getQuestion().getQuestionId() : null;
+                Integer qNum = qId != null ? qNumMap.get(qId) : null;
+                String qTitle = sub.getQuestion() != null ? sub.getQuestion().getTitle() : "Problem #" + sub.getSubmissionId();
+                subSummaries.add(CodeReviewResponse.TestSubmissionSummary.builder()
+                        .submissionId(sub.getSubmissionId())
+                        .questionId(qId)
+                        .questionNumber(qNum)
+                        .questionTitle(qTitle)
+                        .language(sub.getLanguage())
+                        .sourceCode(sub.getSourceCode())
+                        .totalTestCases(sub.getTotalTestCases())
+                        .totalPassed(sub.getTotalPassed())
+                        .score(sub.getScore())
+                        .status(sub.getStatus() != null ? sub.getStatus().name() : "PENDING")
+                        .submittedAt(sub.getSubmittedAt())
+                        .output(sub.getOutput())
+                        .error(sub.getError())
+                        .build());
+            }
+            return subSummaries;
+        } catch (Exception e) {
+            log.warn("Error loading test submissions for code review #{}: {}", query.getId(), e.getMessage());
+            return new ArrayList<>();
+        }
     }
 
     private CodeReviewResponse toDetailResponse(CodeReviewQuery query) {
@@ -368,31 +730,6 @@ public class CodeReviewService {
         if (msgs != null) {
             response.setMessages(msgs.stream().map(this::toMessageDTO).collect(Collectors.toList()));
         }
-
-        // Fetch submissions for test history detail
-        if (query.getAssessment() != null && query.getStudent() != null) {
-            List<AssessmentSubmission> subs = assessmentSubmissionRepository
-                    .findByAssessment_AssessmentIdAndStudent_UserIdOrderBySubmittedAtDesc(
-                            query.getAssessment().getAssessmentId(), query.getStudent().getUserId());
-
-            List<CodeReviewResponse.TestSubmissionSummary> subSummaries = new ArrayList<>();
-            for (AssessmentSubmission sub : subs) {
-                String qTitle = sub.getQuestion() != null ? sub.getQuestion().getTitle() : "Problem #" + sub.getSubmissionId();
-                subSummaries.add(CodeReviewResponse.TestSubmissionSummary.builder()
-                        .submissionId(sub.getSubmissionId())
-                        .questionId(sub.getQuestion() != null ? sub.getQuestion().getQuestionId() : null)
-                        .questionTitle(qTitle)
-                        .language(sub.getLanguage())
-                        .sourceCode(sub.getSourceCode())
-                        .totalTestCases(sub.getTotalTestCases())
-                        .totalPassed(sub.getTotalPassed())
-                        .score(sub.getScore())
-                        .status(sub.getStatus() != null ? sub.getStatus().name() : "PENDING")
-                        .build());
-            }
-            response.setTestSubmissions(subSummaries);
-        }
-
         return response;
     }
 

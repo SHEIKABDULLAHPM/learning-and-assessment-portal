@@ -952,7 +952,7 @@ public class LevelProgressionService {
      * Determine the next valid action for a student at their current level state.
      * This is the single source of truth for what the student should do next.
      */
-    private String determineNextAction(LevelProgress progress) {
+    public String determineNextAction(LevelProgress progress) {
         if (progress.getLevelStatus() == LevelProgress.LevelOverallStatus.COMPLETED) {
             return "CONTINUE_TO_NEXT_LEVEL";
         }

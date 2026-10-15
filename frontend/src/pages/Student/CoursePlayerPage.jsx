@@ -104,10 +104,12 @@ export default function CoursePlayerPage() {
   });
 
   const targetLevelId =
+    courseLevelsData?.levels?.find((l) => l.assessmentStatus === 'ELIGIBLE' || l.assessmentStatus === 'BOOKING_REQUIRED' || l.assessmentStatus === 'IN_PROGRESS' || l.levelStatus === 'IN_PROGRESS')?.levelId ||
+    courseLevelsData?.levels?.find((l) => l.levelStatus !== 'LOCKED')?.levelId ||
     courseLevelsData?.levels?.[0]?.levelId ||
     course?.modules?.[0]?.level?.levelId ||
     course?.modules?.[0]?.levelId ||
-    courseId;
+    null;
 
   // Fetch assessment & booking status for the level
   const { data: assessmentData } = useQuery({

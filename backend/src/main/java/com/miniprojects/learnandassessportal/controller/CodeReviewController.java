@@ -64,6 +64,23 @@ public class CodeReviewController {
         return ResponseEntity.status(HttpStatus.CREATED).body(message);
     }
 
+    @PostMapping("/{id}/solution")
+    public ResponseEntity<CodeReviewResponse> submitInstructorSolution(
+            @PathVariable("id") Long id,
+            @RequestBody SendInstructorSolutionRequest request,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        CodeReviewResponse response = codeReviewService.submitInstructorSolution(id, request, userDetails.getUsername());
+        return ResponseEntity.ok(response);
+    }
+
+    @PostMapping("/solution")
+    public ResponseEntity<CodeReviewResponse> submitInstructorSolutionDirect(
+            @RequestBody SendInstructorSolutionRequest request,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        CodeReviewResponse response = codeReviewService.submitInstructorSolution(request.getReviewId(), request, userDetails.getUsername());
+        return ResponseEntity.ok(response);
+    }
+
     @PatchMapping("/{id}/status")
     public ResponseEntity<CodeReviewResponse> updateStatus(
             @PathVariable("id") Long id,

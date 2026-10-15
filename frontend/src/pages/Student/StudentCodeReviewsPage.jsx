@@ -1,292 +1,503 @@
 import React, { useState, useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { useParams, useNavigate } from 'react-router-dom';
 import {
-  Code2, MessageSquare, Search, Filter, Clock, CheckCircle2,
-  HelpCircle, User, ArrowRight, MessageSquareCode, Sparkles, BookOpen,
-  ChevronRight, RefreshCw, Trophy
+  Search, Filter, ArrowUpDown, ChevronUp, ChevronDown,
+  Code2, CheckCircle2, Clock, X, Copy, Check, MessageSquare,
+  Sparkles, FileCode, AlertCircle
 } from 'lucide-react';
-import { getStudentCodeReviews, getCodeReviewById } from '../../features/codereview/codeReviewService';
-import { useAuth } from '../../hooks/useAuth';
-import PageHeader from '../../components/common/PageHeader';
-import StatCard from '../../components/common/StatCard';
+import { getStudentCodeReviews } from '../../features/codereview/codeReviewService';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
-import EmptyState from '../../components/ui/EmptyState';
-import CodeReviewStatusBadge from '../../components/codereview/CodeReviewStatusBadge';
-import CodeReviewThread from '../../components/codereview/CodeReviewThread';
+import CodeSnippetViewer from '../../components/codereview/CodeSnippetViewer';
+import toast from 'react-hot-toast';
 
 export default function StudentCodeReviewsPage() {
-  const { user } = useAuth();
-  const { reviewId } = useParams();
-  const navigate = useNavigate();
-
-  const [selectedReviewId, setSelectedReviewId] = useState(reviewId ? parseInt(reviewId, 10) : null);
   const [searchQuery, setSearchQuery] = useState('');
+  const [sortField, setSortField] = useState('sNo');
+  const [sortOrder, setSortOrder] = useState('asc'); // 'asc' | 'desc'
+  const [isFilterOpen, setIsFilterOpen] = useState(false);
   const [statusFilter, setStatusFilter] = useState('ALL');
+  const [selectedReview, setSelectedReview] = useState(null);
+  const [copied, setCopied] = useState(false);
 
-  // Fetch student's list of code reviews
+  // Fetch reviews directly from backend database API
   const {
     data: reviews = [],
-    isLoading: isListLoading,
-    refetch: refetchList,
-    isRefetching,
+    isLoading,
+    isError,
+    refetch,
   } = useQuery({
     queryKey: ['student-code-reviews'],
     queryFn: getStudentCodeReviews,
   });
 
-  // Auto-select first review on desktop if none selected
-  const activeId = selectedReviewId || (reviews.length > 0 ? reviews[0].id : null);
-
-  // Fetch active review details (with full messages & submissions)
-  const {
-    data: activeReview,
-    isLoading: isReviewLoading,
-  } = useQuery({
-    queryKey: ['code-review', activeId],
-    queryFn: () => getCodeReviewById(activeId),
-    enabled: !!activeId,
-  });
-
-  // Filter reviews
-  const filteredReviews = useMemo(() => {
-    return reviews.filter((r) => {
-      const matchesStatus =
-        statusFilter === 'ALL' || r.status === statusFilter;
-      const matchesSearch =
-        !searchQuery.trim() ||
-        r.title?.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        r.reason?.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        r.assessmentTitle?.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        r.courseTitle?.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        r.language?.toLowerCase().includes(searchQuery.toLowerCase());
-      return matchesStatus && matchesSearch;
-    });
-  }, [reviews, statusFilter, searchQuery]);
-
-  // Stats calculation
-  const totalCount = reviews.length;
-  const openCount = reviews.filter((r) => r.status === 'OPEN').length;
-  const inReviewCount = reviews.filter((r) => r.status === 'IN_REVIEW').length;
-  const resolvedCount = reviews.filter((r) => r.status === 'RESOLVED').length;
-
-  const handleSelectReview = (id) => {
-    setSelectedReviewId(id);
-    navigate(`/student/code-reviews/${id}`, { replace: true });
-  };
-
-  const formatDate = (dateString) => {
-    if (!dateString) return '';
-    try {
-      const d = new Date(dateString);
-      return d.toLocaleDateString(undefined, {
-        month: 'short',
-        day: 'numeric',
-        hour: '2-digit',
-        minute: '2-digit',
-      });
-    } catch {
-      return dateString;
+  // Handle column sorting
+  const handleSort = (field) => {
+    if (sortField === field) {
+      setSortOrder((prev) => (prev === 'asc' ? 'desc' : 'asc'));
+    } else {
+      setSortField(field);
+      setSortOrder('asc');
     }
   };
 
-  if (isListLoading) {
-    return <LoadingSpinner message="Loading your code review queries..." className="h-64" />;
+  // Filter and sort reviews
+  const processedReviews = useMemo(() => {
+    let result = [...reviews];
+
+    // Filter by status
+    if (statusFilter !== 'ALL') {
+      result = result.filter((r) => {
+        const statusLabel = r.statusLabel || (r.status === 'RESOLVED' || r.status === 'CLOSED' ? 'Review Completed' : 'Pending Review');
+        return statusFilter === 'COMPLETED'
+          ? statusLabel === 'Review Completed'
+          : statusLabel !== 'Review Completed';
+      });
+    }
+
+    // Filter by search query
+    if (searchQuery.trim()) {
+      const q = searchQuery.toLowerCase().trim();
+      result = result.filter((r) => {
+        const courseName = (r.courseName || r.courseTitle || '').toLowerCase();
+        const slot = (r.slot || '').toLowerCase();
+        const comments = (r.comments || r.reason || '').toLowerCase();
+        const status = (r.statusLabel || r.status || '').toLowerCase();
+        return (
+          courseName.includes(q) ||
+          slot.includes(q) ||
+          comments.includes(q) ||
+          status.includes(q)
+        );
+      });
+    }
+
+    // Sort
+    result.sort((a, b) => {
+      let aVal = a[sortField];
+      let bVal = b[sortField];
+
+      if (sortField === 'sNo') {
+        aVal = a.sNo != null ? a.sNo : a.id || 0;
+        bVal = b.sNo != null ? b.sNo : b.id || 0;
+        return sortOrder === 'asc' ? aVal - bVal : bVal - aVal;
+      }
+
+      if (sortField === 'courseName') {
+        aVal = a.courseName || a.courseTitle || '';
+        bVal = b.courseName || b.courseTitle || '';
+      } else if (sortField === 'slot') {
+        aVal = a.slot || '';
+        bVal = b.slot || '';
+      } else if (sortField === 'comments') {
+        aVal = a.comments || a.reason || '';
+        bVal = b.comments || b.reason || '';
+      } else if (sortField === 'status') {
+        aVal = a.statusLabel || a.status || '';
+        bVal = b.statusLabel || b.status || '';
+      }
+
+      const cmp = String(aVal).localeCompare(String(bVal), undefined, { numeric: true });
+      return sortOrder === 'asc' ? cmp : -cmp;
+    });
+
+    return result;
+  }, [reviews, searchQuery, sortField, sortOrder, statusFilter]);
+
+  const handleCopySolution = (code) => {
+    if (!code) return;
+    navigator.clipboard.writeText(code);
+    setCopied(true);
+    toast.success('Solution copied to clipboard!');
+    setTimeout(() => setCopied(false), 2000);
+  };
+
+  if (isLoading) {
+    return (
+      <div className="flex items-center justify-center min-h-[400px]">
+        <LoadingSpinner message="Loading code reviews..." />
+      </div>
+    );
   }
 
   return (
-    <div className="space-y-6 pb-12">
-      {/* Header (without Add Query button per requirements) */}
-      <PageHeader
-        variant="hero"
-        eyebrow="Mentorship & Learning"
-        icon={MessageSquareCode}
-        title="Code Reviews"
-        subtitle="Review instructor feedback, explanation threads, and follow up on code queries from your completed tests."
-      />
-
-      {/* Stats Cards */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <StatCard
-          label="Total Reviews"
-          value={totalCount}
-          icon={MessageSquare}
-          color="indigo"
-          colorSoft="bg-indigo-50 text-indigo-600"
-          accent="from-indigo-500 to-indigo-600"
-        />
-        <StatCard
-          label="Awaiting Reply"
-          value={openCount}
-          icon={HelpCircle}
-          color="amber"
-          colorSoft="bg-amber-50 text-amber-600"
-          accent="from-amber-500 to-orange-500"
-        />
-        <StatCard
-          label="In Discussion"
-          value={inReviewCount}
-          icon={Clock}
-          color="blue"
-          colorSoft="bg-blue-50 text-blue-600"
-          accent="from-blue-500 to-cyan-500"
-        />
-        <StatCard
-          label="Resolved"
-          value={resolvedCount}
-          icon={CheckCircle2}
-          color="green"
-          colorSoft="bg-emerald-50 text-emerald-600"
-          accent="from-emerald-500 to-teal-500"
-        />
-      </div>
-
-      {/* Filter and Search Bar */}
-      <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm flex flex-col sm:flex-row items-center justify-between gap-4">
-        {/* Search */}
-        <div className="relative w-full sm:w-80">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+    <div className="space-y-4 max-w-7xl mx-auto py-2 px-1">
+      {/* Top Search and Filter Bar matching reference UI */}
+      <div className="flex items-center gap-2 relative">
+        {/* Search Input Box */}
+        <div className="relative w-72">
           <input
             type="text"
-            placeholder="Search test name, questions, feedback..."
+            placeholder="Search..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            className="w-full pl-9 pr-4 py-2 bg-slate-50 rounded-xl border border-slate-200 text-sm text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500 transition-all"
+            className="w-full pl-3.5 pr-4 py-2 bg-[#f1f5f9]/70 hover:bg-[#f1f5f9] focus:bg-white rounded-lg border border-slate-200/80 text-sm text-slate-700 placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-indigo-400 transition-all shadow-2xs"
           />
         </div>
 
-        {/* Filter Pills */}
-        <div className="flex items-center gap-1.5 w-full sm:w-auto overflow-x-auto pb-1 sm:pb-0">
-          {[
-            { id: 'ALL', label: 'All Reviews' },
-            { id: 'OPEN', label: 'Open' },
-            { id: 'IN_REVIEW', label: 'In Review' },
-            { id: 'RESOLVED', label: 'Resolved' },
-          ].map((tab) => (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => setStatusFilter(tab.id)}
-              className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition-all cursor-pointer ${
-                statusFilter === tab.id
-                  ? 'bg-indigo-600 text-white shadow-xs'
-                  : 'bg-slate-100 text-slate-600 hover:bg-slate-200/70'
-              }`}
-            >
-              {tab.label}
-            </button>
-          ))}
-
+        {/* Filter Button */}
+        <div className="relative">
           <button
             type="button"
-            onClick={() => refetchList()}
-            title="Refresh list"
-            className="p-2 rounded-xl text-slate-400 hover:text-slate-600 hover:bg-slate-100 transition-colors ml-1"
+            onClick={() => setIsFilterOpen(!isFilterOpen)}
+            title="Filter by status"
+            className={`p-2.5 rounded-lg border transition-all cursor-pointer flex items-center justify-center ${
+              isFilterOpen || statusFilter !== 'ALL'
+                ? 'bg-indigo-50 border-indigo-300 text-indigo-600 shadow-xs'
+                : 'bg-white border-slate-200/90 text-slate-500 hover:bg-slate-50 hover:text-slate-700'
+            }`}
           >
-            <RefreshCw className={`w-4 h-4 ${isRefetching ? 'animate-spin' : ''}`} />
+            <Filter className="w-4 h-4" />
           </button>
+
+          {/* Filter Dropdown Popover */}
+          {isFilterOpen && (
+            <div className="absolute left-0 mt-2 w-48 bg-white border border-slate-200 rounded-xl shadow-xl z-30 py-1.5 animate-in fade-in zoom-in-95 duration-150">
+              <div className="px-3 py-1.5 text-[11px] font-bold text-slate-400 uppercase tracking-wider border-b border-slate-100">
+                Filter by Status
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setStatusFilter('ALL');
+                  setIsFilterOpen(false);
+                }}
+                className={`w-full text-left px-3 py-2 text-xs font-medium transition-colors cursor-pointer flex items-center justify-between ${
+                  statusFilter === 'ALL'
+                    ? 'bg-indigo-50 text-indigo-700 font-semibold'
+                    : 'text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                <span>All Statuses</span>
+                {statusFilter === 'ALL' && <Check className="w-3.5 h-3.5 text-indigo-600" />}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setStatusFilter('COMPLETED');
+                  setIsFilterOpen(false);
+                }}
+                className={`w-full text-left px-3 py-2 text-xs font-medium transition-colors cursor-pointer flex items-center justify-between ${
+                  statusFilter === 'COMPLETED'
+                    ? 'bg-indigo-50 text-indigo-700 font-semibold'
+                    : 'text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                <span>Review Completed</span>
+                {statusFilter === 'COMPLETED' && <Check className="w-3.5 h-3.5 text-indigo-600" />}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setStatusFilter('PENDING');
+                  setIsFilterOpen(false);
+                }}
+                className={`w-full text-left px-3 py-2 text-xs font-medium transition-colors cursor-pointer flex items-center justify-between ${
+                  statusFilter === 'PENDING'
+                    ? 'bg-indigo-50 text-indigo-700 font-semibold'
+                    : 'text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                <span>Pending Review</span>
+                {statusFilter === 'PENDING' && <Check className="w-3.5 h-3.5 text-indigo-600" />}
+              </button>
+            </div>
+          )}
         </div>
       </div>
 
-      {/* Main Content Area: Split View */}
-      {reviews.length === 0 ? (
-        <EmptyState
-          icon={MessageSquareCode}
-          title="No code reviews requested yet"
-          description="When you complete a test, you can request a code review from your instructor via the post-test prompt."
-        />
-      ) : (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          {/* Left Column: List of Queries */}
-          <div className="lg:col-span-5 space-y-3">
-            {filteredReviews.length === 0 ? (
-              <div className="bg-white rounded-2xl border border-slate-200 p-8 text-center text-slate-500">
-                <Search className="w-8 h-8 mx-auto mb-2 text-slate-400" />
-                <p className="text-sm font-semibold text-slate-700">No matching reviews found</p>
-                <p className="text-xs text-slate-400 mt-1">Try clearing your search query or filter.</p>
-              </div>
-            ) : (
-              filteredReviews.map((r) => {
-                const isSelected = r.id === activeId;
+      {/* Main Table Card matching reference image UI */}
+      <div className="bg-white rounded-xl border border-slate-200/90 shadow-2xs overflow-hidden">
+        <div className="overflow-x-auto">
+          <table className="w-full text-left border-collapse text-sm">
+            <thead>
+              <tr className="border-b border-slate-200/80 bg-[#f8fafc]/90 text-slate-800 select-none">
+                {/* 1. S. No */}
+                <th
+                  scope="col"
+                  className="py-3.5 px-4 font-bold text-xs text-slate-900 w-14"
+                >
+                  S. No
+                </th>
 
-                return (
-                  <div
-                    key={r.id}
-                    onClick={() => handleSelectReview(r.id)}
-                    className={`p-4 rounded-2xl border transition-all cursor-pointer ${
-                      isSelected
-                        ? 'bg-indigo-50/50 border-indigo-300 ring-2 ring-indigo-500/20 shadow-md'
-                        : 'bg-white border-slate-200 hover:border-slate-300 hover:shadow-sm'
-                    }`}
-                  >
-                    <div className="flex items-start justify-between gap-2 mb-2">
-                      <div className="flex items-center gap-2">
-                        <span className="px-2 py-0.5 rounded bg-indigo-100 text-indigo-800 text-[10px] font-mono uppercase font-bold">
-                          {r.language}
-                        </span>
-                        {r.testPercentage != null && (
-                          <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 text-[10px] font-bold flex items-center gap-1">
-                            <Trophy className="w-3 h-3 text-amber-500" />
-                            {Math.round(r.testPercentage)}%
-                          </span>
-                        )}
-                        {r.assessmentTitle && (
-                          <span className="text-[11px] font-medium text-slate-500 truncate max-w-[130px]">
-                            {r.assessmentTitle}
-                          </span>
-                        )}
-                      </div>
-                      <CodeReviewStatusBadge status={r.status} />
-                    </div>
+                {/* 2. Course Name */}
+                <th
+                  scope="col"
+                  onClick={() => handleSort('courseName')}
+                  className="py-3.5 px-4 font-bold text-xs text-slate-900 cursor-pointer hover:bg-slate-100/70 transition-colors"
+                >
+                  <span className="inline-flex items-center gap-1">
+                    Course & Slot
+                    <ArrowUpDown className="w-3 h-3 text-slate-400 shrink-0" />
+                  </span>
+                </th>
 
-                    <h3 className="text-sm font-bold text-slate-900 line-clamp-1 mb-1.5">
-                      {r.title}
-                    </h3>
+                {/* 3. Question */}
+                <th
+                  scope="col"
+                  className="py-3.5 px-4 font-bold text-xs text-slate-900 min-w-[160px]"
+                >
+                  Question
+                </th>
 
-                    <p className="text-xs text-slate-600 line-clamp-2 mb-3">
-                      {r.reason}
+                {/* 4. My Query */}
+                <th
+                  scope="col"
+                  className="py-3.5 px-4 font-bold text-xs text-slate-900 max-w-xs"
+                >
+                  My Query
+                </th>
+
+                {/* 5. Instructor Reason / Explanation */}
+                <th
+                  scope="col"
+                  onClick={() => handleSort('comments')}
+                  className="py-3.5 px-4 font-bold text-xs text-slate-900 cursor-pointer hover:bg-slate-100/70 transition-colors max-w-sm"
+                >
+                  <span className="inline-flex items-center gap-1">
+                    Instructor Reason / Explanation
+                    <ArrowUpDown className="w-3 h-3 text-slate-400 shrink-0" />
+                  </span>
+                </th>
+
+                {/* 6. Status */}
+                <th
+                  scope="col"
+                  onClick={() => handleSort('status')}
+                  className="py-3.5 px-4 font-bold text-xs text-slate-900 cursor-pointer hover:bg-slate-100/70 transition-colors text-right sm:text-left min-w-[130px]"
+                >
+                  <span className="inline-flex items-center gap-1">
+                    Status
+                    <ArrowUpDown className="w-3 h-3 text-slate-400 shrink-0" />
+                  </span>
+                </th>
+              </tr>
+            </thead>
+
+            <tbody className="divide-y divide-slate-100 text-slate-700">
+              {processedReviews.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="py-12 text-center text-slate-400">
+                    <Code2 className="w-8 h-8 mx-auto mb-2 text-slate-300" />
+                    <p className="text-sm font-semibold text-slate-700">No code reviews found</p>
+                    <p className="text-xs text-slate-400 mt-0.5">
+                      {searchQuery ? 'Try clearing your search filters' : 'When you complete an assessment, your code reviews will appear here.'}
                     </p>
+                  </td>
+                </tr>
+              ) : (
+                processedReviews.map((r, index) => {
+                  const sNo = r.sNo != null ? r.sNo : index + 1;
+                  const courseName = r.courseName || r.courseTitle || 'Course';
+                  const slot = r.slot || 'Assessment Slot';
+                  const explanation = r.comments || r.instructorFeedback || '';
+                  const statusLabel = r.statusLabel || (r.status === 'RESOLVED' || r.status === 'CLOSED' ? 'Review Completed' : 'Pending Review');
+                  const isCompleted = statusLabel === 'Review Completed' || Boolean(explanation);
 
-                    <div className="flex items-center justify-between text-[11px] text-slate-400 pt-2 border-t border-slate-100">
-                      <span className="flex items-center gap-1 text-slate-500">
-                        <MessageSquare className="w-3 h-3 text-slate-400" />
-                        {r.messageCount || 0} {r.messageCount === 1 ? 'reply' : 'replies'}
-                      </span>
-                      <span>{formatDate(r.updatedAt || r.createdAt)}</span>
-                    </div>
-                  </div>
-                );
-              })
-            )}
-          </div>
+                  return (
+                    <tr
+                      key={r.id || index}
+                      onClick={() => setSelectedReview(r)}
+                      className="hover:bg-slate-50/80 transition-colors cursor-pointer group"
+                    >
+                      {/* 1. S. No */}
+                      <td className="py-4 px-4 text-xs font-medium text-slate-600 align-top">
+                        {sNo}
+                      </td>
 
-          {/* Right Column: Selected Thread View */}
-          <div className="lg:col-span-7 h-[700px]">
-            {isReviewLoading ? (
-              <div className="bg-white rounded-2xl border border-slate-200 p-12 h-full flex items-center justify-center">
-                <LoadingSpinner message="Loading review conversation..." />
-              </div>
-            ) : activeReview ? (
-              <CodeReviewThread
-                review={activeReview}
-                currentUserRole="STUDENT"
-                currentUserId={user?.userId}
-                onStatusChange={() => {
-                  refetchList();
-                }}
-                onNewMessage={() => {
-                  refetchList();
-                }}
-              />
-            ) : (
-              <div className="bg-white rounded-2xl border border-slate-200 p-12 h-full flex flex-col items-center justify-center text-center text-slate-400">
-                <Code2 className="w-12 h-12 text-slate-300 mb-3" />
-                <p className="text-base font-semibold text-slate-700">Select a Code Review</p>
-                <p className="text-xs text-slate-400 max-w-sm mt-1">
-                  Choose a review query from the list on the left to view the code snippet, instructor feedback, and discussion thread.
+                      {/* 2. Course Name & Slot */}
+                      <td className="py-4 px-4 text-xs font-semibold text-slate-900 align-top">
+                        <div className="space-y-0.5">
+                          <span className="group-hover:text-indigo-600 transition-colors font-bold block">
+                            {courseName}
+                          </span>
+                          <span className="text-[11px] font-normal text-slate-500 block">
+                            {slot}
+                          </span>
+                        </div>
+                      </td>
+
+                      {/* 3. Question */}
+                      <td className="py-4 px-4 text-xs text-slate-800 align-top">
+                        <div className="flex items-center gap-1.5">
+                          <span className="px-2 py-0.5 rounded bg-indigo-50 text-indigo-700 font-bold text-[10px] shrink-0 border border-indigo-100">
+                            Q{r.questionNumber || 1}
+                          </span>
+                          <span className="truncate max-w-[150px] font-medium" title={r.questionTitle || r.title}>
+                            {r.questionTitle || r.title || `Question #${r.questionNumber || 1}`}
+                          </span>
+                        </div>
+                      </td>
+
+                      {/* 4. My Query */}
+                      <td className="py-4 px-4 text-xs text-slate-700 align-top max-w-xs">
+                        <p className="line-clamp-2 italic text-slate-600" title={r.reason}>
+                          "{r.reason}"
+                        </p>
+                      </td>
+
+                      {/* 5. Instructor Reason / Explanation */}
+                      <td className="py-4 px-4 text-xs text-slate-800 align-top max-w-sm">
+                        {explanation ? (
+                          <div className="space-y-1">
+                            <span className="line-clamp-2 font-medium text-emerald-900 bg-emerald-50/80 p-2 rounded-lg border border-emerald-100 block" title={explanation}>
+                              {explanation}
+                            </span>
+                            {r.solution && (
+                              <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-indigo-600">
+                                <Code2 className="w-3 h-3" /> Solution code included
+                              </span>
+                            )}
+                          </div>
+                        ) : (
+                          <span className="text-slate-400 italic text-[11px] flex items-center gap-1">
+                            <Clock className="w-3 h-3" /> Awaiting instructor reply
+                          </span>
+                        )}
+                      </td>
+
+                      {/* 6. Status */}
+                      <td className="py-4 px-4 text-xs font-medium text-slate-900 align-top whitespace-nowrap">
+                        <span
+                          className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold ${
+                            isCompleted
+                              ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+                              : 'bg-amber-100 text-amber-800 border border-amber-200'
+                          }`}
+                        >
+                          {isCompleted ? (
+                            <CheckCircle2 className="w-3 h-3 text-emerald-600" />
+                          ) : (
+                            <Clock className="w-3 h-3 text-amber-600" />
+                          )}
+                          <span>{isCompleted ? 'Review Completed' : 'Pending Review'}</span>
+                        </span>
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* Instructor Solution & Explanation Modal (Only student viewing, NO reply option) */}
+      {selectedReview && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs animate-in fade-in duration-150">
+          <div
+            className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-2xl max-h-[90vh] flex flex-col overflow-hidden animate-in zoom-in-95 duration-150"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Modal Header */}
+            <div className="p-5 border-b border-slate-100 flex items-start justify-between gap-4 bg-[#f8fafc]">
+              <div>
+                <div className="flex items-center gap-2 mb-1">
+                  <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
+                    {selectedReview.statusLabel || (selectedReview.comments ? 'Review Completed' : 'Pending Review')}
+                  </span>
+                  <span className="px-2 py-0.5 rounded bg-indigo-600 text-white text-[10px] font-bold">
+                    Question {selectedReview.questionNumber || 1}
+                  </span>
+                  {selectedReview.language && (
+                    <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-200 text-[10px] font-mono uppercase font-bold">
+                      {selectedReview.language}
+                    </span>
+                  )}
+                </div>
+                <h3 className="text-base font-bold text-slate-900">
+                  {selectedReview.questionTitle || selectedReview.title || 'Code Review'}
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Course: <span className="font-semibold text-slate-700">{selectedReview.courseName || selectedReview.courseTitle || 'N/A'}</span>
+                  {selectedReview.slot && ` • Slot: ${selectedReview.slot}`}
                 </p>
               </div>
-            )}
+
+              <button
+                type="button"
+                onClick={() => setSelectedReview(null)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 transition-colors cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Modal Body */}
+            <div className="p-5 overflow-y-auto space-y-5 flex-1">
+              {/* Student Query Section */}
+              <div className="space-y-1.5">
+                <label className="text-xs font-bold uppercase tracking-wider text-slate-600 flex items-center gap-1.5">
+                  <Sparkles className="w-3.5 h-3.5 text-indigo-600" />
+                  Your Submitted Query
+                </label>
+                <div className="bg-indigo-50/50 rounded-xl p-3.5 border border-indigo-100 text-sm text-indigo-950 leading-relaxed font-medium">
+                  {selectedReview.reason || 'No query text recorded.'}
+                </div>
+              </div>
+
+              {/* Instructor Explanation & Reason Section */}
+              <div className="space-y-1.5">
+                <label className="text-xs font-bold uppercase tracking-wider text-slate-700 flex items-center justify-between">
+                  <span className="flex items-center gap-1.5">
+                    <MessageSquare className="w-3.5 h-3.5 text-emerald-600" />
+                    Instructor Reason & Explanation
+                  </span>
+                  <span className="text-[10px] font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-100">
+                    Verified Instructor Feedback
+                  </span>
+                </label>
+                <div className="bg-emerald-50/60 rounded-xl p-4 border border-emerald-200/80 text-sm text-emerald-950 leading-relaxed whitespace-pre-wrap font-medium">
+                  {selectedReview.comments || selectedReview.instructorFeedback || (
+                    <span className="text-slate-400 italic">
+                      The instructor has not yet provided an explanation for this query. Please check back shortly.
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              {/* Instructor Solution Code Section (if provided) */}
+              {(selectedReview.solution || selectedReview.codeSnippet) && (
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <label className="text-xs font-bold uppercase tracking-wider text-slate-600 flex items-center gap-1.5">
+                      <Code2 className="w-3.5 h-3.5 text-indigo-600" />
+                      Instructor Solution Code
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => handleCopySolution(selectedReview.solution || selectedReview.codeSnippet)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold text-indigo-600 bg-indigo-50 hover:bg-indigo-100 transition-colors cursor-pointer"
+                    >
+                      {copied ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
+                      <span>{copied ? 'Copied' : 'Copy Solution'}</span>
+                    </button>
+                  </div>
+
+                  <CodeSnippetViewer
+                    code={selectedReview.solution || selectedReview.codeSnippet}
+                    language={selectedReview.language || 'java'}
+                    title="Instructor Solution"
+                    maxHeight="max-h-72"
+                    collapsible={false}
+                    defaultExpanded={true}
+                  />
+                </div>
+              )}
+            </div>
+
+            {/* Modal Footer (No reply option for student) */}
+            <div className="p-4 border-t border-slate-100 bg-slate-50 flex items-center justify-between">
+              <span className="text-[11px] text-slate-400 italic">
+                Only the course instructor can provide explanations and solutions for code review queries.
+              </span>
+              <button
+                type="button"
+                onClick={() => setSelectedReview(null)}
+                className="px-5 py-2 rounded-xl text-xs font-bold text-slate-700 bg-white border border-slate-200 hover:bg-slate-100 transition-colors cursor-pointer"
+              >
+                Close
+              </button>
+            </div>
           </div>
         </div>
       )}

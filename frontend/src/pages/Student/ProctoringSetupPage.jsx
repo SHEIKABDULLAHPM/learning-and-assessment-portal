@@ -500,15 +500,6 @@ export default function ProctoringSetupPage() {
     startInFlight.current = true;
     setStartAttempted(true);
     try {
-      if (completedResult?.resultId) {
-        toast(
-          "You have already completed this assessment. Showing your result.",
-        );
-        navigate(`/student/assessment/${assessmentId}/result`, {
-          replace: true,
-        });
-        return;
-      }
       await startSession();
     } finally {
       startInFlight.current = false;

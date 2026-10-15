@@ -533,7 +533,38 @@ public class AssessmentService {
                         .build());
             }
         }
-        Assessment copy = Assessment.builder().assessmentId(a.getAssessmentId()).title(a.getTitle()).description(a.getDescription()).course(a.getCourse()).level(a.getLevel()).instructor(a.getInstructor()).category(a.getCategory()).type(a.getType()).allowedCompilers(a.getAllowedCompilers()).scheduledAt(a.getScheduledAt()).durationMinutes(a.getDurationMinutes()).venue(a.getVenue()).status(a.getStatus()).createdAt(a.getCreatedAt()).proctoringPolicy(a.getProctoringPolicy()).passMarks(a.getPassMarks()).negativeMarking(a.getNegativeMarking()).questionCount(a.getQuestionCount()).attemptLimit(a.getAttemptLimit()).resultVisibility(a.getResultVisibility()).marksPerQuestion(a.getMarksPerQuestion()).partialCredit(a.getPartialCredit()).questions(sanitized).sections(sectionsCopy).build();
+        Assessment copy = Assessment.builder()
+                .assessmentId(a.getAssessmentId())
+                .title(a.getTitle())
+                .description(a.getDescription())
+                .course(a.getCourse())
+                .level(a.getLevel())
+                .instructor(a.getInstructor())
+                .category(a.getCategory())
+                .type(a.getType())
+                .allowedCompilers(a.getAllowedCompilers())
+                .scheduledAt(a.getScheduledAt())
+                .durationMinutes(a.getDurationMinutes())
+                .venue(a.getVenue())
+                .status(a.getStatus())
+                .createdAt(a.getCreatedAt())
+                .proctoringPolicy(a.getProctoringPolicy())
+                .passMarks(a.getPassMarks())
+                .negativeMarking(a.getNegativeMarking())
+                .questionCount(a.getQuestionCount())
+                .attemptLimit(a.getAttemptLimit())
+                .resultVisibility(a.getResultVisibility())
+                .marksPerQuestion(a.getMarksPerQuestion())
+                .partialCredit(a.getPartialCredit())
+                .codeReviewCriteriaEnabled(a.getCodeReviewCriteriaEnabled())
+                .codeReviewMinPercentage(a.getCodeReviewMinPercentage())
+                .codeReviewMaxPercentage(a.getCodeReviewMaxPercentage())
+                .codeReviewRequireAllTests(a.getCodeReviewRequireAllTests())
+                .codeReviewRequireCleanCode(a.getCodeReviewRequireCleanCode())
+                .codeReviewCriteriaRules(a.getCodeReviewCriteriaRules())
+                .questions(sanitized)
+                .sections(sectionsCopy)
+                .build();
         return copy;
     }
 
@@ -689,6 +720,24 @@ public class AssessmentService {
         }
         if (request.getResultVisibility() != null) {
             assessment.setResultVisibility(this.parseResultVisibility(request.getResultVisibility()));
+        }
+        if (request.getCodeReviewCriteriaEnabled() != null) {
+            assessment.setCodeReviewCriteriaEnabled(request.getCodeReviewCriteriaEnabled());
+        }
+        if (request.getCodeReviewMinPercentage() != null) {
+            assessment.setCodeReviewMinPercentage(request.getCodeReviewMinPercentage());
+        }
+        if (request.getCodeReviewMaxPercentage() != null) {
+            assessment.setCodeReviewMaxPercentage(request.getCodeReviewMaxPercentage());
+        }
+        if (request.getCodeReviewRequireAllTests() != null) {
+            assessment.setCodeReviewRequireAllTests(request.getCodeReviewRequireAllTests());
+        }
+        if (request.getCodeReviewRequireCleanCode() != null) {
+            assessment.setCodeReviewRequireCleanCode(request.getCodeReviewRequireCleanCode());
+        }
+        if (request.getCodeReviewCriteriaRules() != null) {
+            assessment.setCodeReviewCriteriaRules(request.getCodeReviewCriteriaRules());
         }
         if (assessment.getStatus() == Assessment.AssessmentStatus.DRAFT && assessment.getScheduledAt() != null && assessment.getDurationMinutes() != null) {
             assessment.setStatus(Assessment.AssessmentStatus.SCHEDULED);
@@ -4571,6 +4620,71 @@ public class AssessmentService {
                     this.buildQuestionDetails(assessmentId, userId, result.getAttempt().getAttemptId()),
                     result.getAttempt());
         }
+        CodeReviewCriteriaResult crResult = this.evaluateCodeReviewCriteria(assessment, result, userId);
+
+        List<StudentResultStatusResponse.AttendedQuestionDTO> attendedQuestions = new ArrayList<>();
+        try {
+            Long resultAttemptId = result.getAttempt() != null ? result.getAttempt().getAttemptId() : null;
+            List<AssessmentSubmission> allSubs = this.submissionsForAttempt(assessmentId, userId, resultAttemptId);
+            if (allSubs == null || allSubs.isEmpty()) {
+                allSubs = this.submissionRepository
+                        .findByAssessment_AssessmentIdAndStudent_UserIdOrderBySubmittedAtDesc(assessmentId, userId);
+            }
+            List<AssessmentQuestion> assignedQuestions = this.readOnlyAssignedQuestions(assessment, result.getAttempt());
+            if (assignedQuestions == null || assignedQuestions.isEmpty()) {
+                assignedQuestions = assessment.getQuestions();
+            }
+            if (assignedQuestions == null) {
+                assignedQuestions = Collections.emptyList();
+            }
+
+            Map<Long, AssessmentSubmission> latestPerQ = new LinkedHashMap<>();
+            for (AssessmentSubmission sub : allSubs) {
+                if (sub == null) continue;
+                Long qId = sub.getQuestion() != null ? sub.getQuestion().getQuestionId() : sub.getSubmissionId();
+                if (qId != null && !latestPerQ.containsKey(qId)) {
+                    latestPerQ.put(qId, sub);
+                }
+            }
+
+            Set<Long> processedQIds = new HashSet<>();
+            int idx = 1;
+            for (AssessmentQuestion q : assignedQuestions) {
+                if (q == null || q.getQuestionId() == null) continue;
+                Long qId = q.getQuestionId();
+                processedQIds.add(qId);
+                AssessmentSubmission sub = latestPerQ.get(qId);
+                attendedQuestions.add(StudentResultStatusResponse.AttendedQuestionDTO.builder()
+                        .questionId(qId)
+                        .questionNumber(idx++)
+                        .questionTitle(q.getTitle() != null ? q.getTitle() : "Question #" + idx)
+                        .language(sub != null && sub.getLanguage() != null ? sub.getLanguage() : "java")
+                        .sourceCode(sub != null && sub.getSourceCode() != null ? sub.getSourceCode() : "// No code submitted for this question")
+                        .totalPassed(sub != null && sub.getTotalPassed() != null ? sub.getTotalPassed() : 0)
+                        .totalTestCases(sub != null && sub.getTotalTestCases() != null ? sub.getTotalTestCases() : 0)
+                        .score(sub != null && sub.getScore() != null ? sub.getScore() : 0.0)
+                        .build());
+            }
+
+            for (Map.Entry<Long, AssessmentSubmission> entry : latestPerQ.entrySet()) {
+                Long qId = entry.getKey();
+                if (!processedQIds.contains(qId)) {
+                    AssessmentSubmission sub = entry.getValue();
+                    attendedQuestions.add(StudentResultStatusResponse.AttendedQuestionDTO.builder()
+                            .questionId(qId)
+                            .questionNumber(idx++)
+                            .questionTitle(sub.getQuestion() != null ? sub.getQuestion().getTitle() : "Problem #" + qId)
+                            .language(sub.getLanguage() != null ? sub.getLanguage() : "java")
+                            .sourceCode(sub.getSourceCode() != null ? sub.getSourceCode() : "// No code recorded")
+                            .totalPassed(sub.getTotalPassed() != null ? sub.getTotalPassed() : 0)
+                            .totalTestCases(sub.getTotalTestCases() != null ? sub.getTotalTestCases() : 0)
+                            .score(sub.getScore() != null ? sub.getScore() : 0.0)
+                            .build());
+                }
+            }
+            attendedQuestions.sort(Comparator.comparing(StudentResultStatusResponse.AttendedQuestionDTO::getQuestionNumber, Comparator.nullsLast(Comparator.naturalOrder())));
+        } catch (Exception ignored) {}
+
         return StudentResultStatusResponse.builder()
                 .hasResult(true)
                 .assessmentId(assessment.getAssessmentId())
@@ -4585,7 +4699,15 @@ public class AssessmentService {
                 .percentage(result.getPercentage())
                 .passed(passed)
                 .passMarks(assessment.getPassMarks())
-                .codeReviewEligible(Boolean.TRUE.equals(result.getCodeReviewEligible()))
+                .codeReviewEligible(crResult.isCriteriaMet())
+                .codeReviewCriteriaEnabled(crResult.isCriteriaEnabled())
+                .codeReviewCriteriaMet(crResult.isCriteriaMet())
+                .codeReviewCriteriaFeedback(crResult.getFeedback())
+                .codeReviewRules(assessment.getCodeReviewCriteriaRules())
+                .codeReviewMinPercentage(assessment.getCodeReviewMinPercentage())
+                .codeReviewMaxPercentage(assessment.getCodeReviewMaxPercentage())
+                .codeReviewRequireAllTests(assessment.getCodeReviewRequireAllTests())
+                .codeReviewRequireCleanCode(assessment.getCodeReviewRequireCleanCode())
                 .resultId(result.getResultId())
                 .reviewStatus(result.getReviewStatus() != null ? result.getReviewStatus().name() : "PENDING")
                 .studentComment(result.getStudentComment())
@@ -4594,7 +4716,63 @@ public class AssessmentService {
                 .attemptLimit(assessment.getAttemptLimit())
                 .completedAt(result.getCompletedAt())
                 .sectionResults(sectionResults)
+                .attendedQuestions(attendedQuestions)
                 .build();
+    }
+
+    public static class CodeReviewCriteriaResult {
+        private final boolean criteriaEnabled;
+        private final boolean criteriaMet;
+        private final String feedback;
+
+        public CodeReviewCriteriaResult(boolean criteriaEnabled, boolean criteriaMet, String feedback) {
+            this.criteriaEnabled = criteriaEnabled;
+            this.criteriaMet = criteriaMet;
+            this.feedback = feedback;
+        }
+
+        public boolean isCriteriaEnabled() { return criteriaEnabled; }
+        public boolean isCriteriaMet() { return criteriaMet; }
+        public String getFeedback() { return feedback; }
+    }
+
+    public CodeReviewCriteriaResult evaluateCodeReviewCriteria(Assessment assessment, AssessmentResult result, Integer userId) {
+        if (assessment == null || result == null) {
+            return new CodeReviewCriteriaResult(false, false, "No assessment result found.");
+        }
+        boolean enabled = Boolean.TRUE.equals(assessment.getCodeReviewCriteriaEnabled());
+        if (!enabled) {
+            return new CodeReviewCriteriaResult(false, false, "Code review criteria are not configured for this assessment.");
+        }
+
+        double studentScorePct = result.getPercentage() != null ? result.getPercentage() : 0.0;
+        double minScore = assessment.getCodeReviewMinPercentage() != null
+                ? assessment.getCodeReviewMinPercentage()
+                : (double) resolvePassPercentage(assessment);
+        double maxScore = assessment.getCodeReviewMaxPercentage() != null
+                ? assessment.getCodeReviewMaxPercentage()
+                : 100.0;
+
+        boolean minSatisfied = studentScorePct >= minScore;
+        boolean maxSatisfied = studentScorePct <= maxScore;
+        boolean criteriaMet = minSatisfied && maxSatisfied;
+
+        String feedback;
+        if (criteriaMet) {
+            feedback = "Submitted score (" + Math.round(studentScorePct) + "%) satisfies the required criteria range ("
+                    + (int) minScore + "% - " + (int) maxScore + "%).";
+        } else {
+            List<String> unfulfilled = new ArrayList<>();
+            if (!minSatisfied) {
+                unfulfilled.add("Score (" + Math.round(studentScorePct) + "%) is below minimum required " + (int) minScore + "%");
+            }
+            if (!maxSatisfied) {
+                unfulfilled.add("Score (" + Math.round(studentScorePct) + "%) exceeds maximum allowed " + (int) maxScore + "%");
+            }
+            feedback = "Submitted score does not satisfy review criteria (" + String.join("; ", unfulfilled) + ").";
+        }
+
+        return new CodeReviewCriteriaResult(true, criteriaMet, feedback);
     }
 
     /**

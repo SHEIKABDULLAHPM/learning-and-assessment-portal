@@ -18,4 +18,7 @@ public class CreateCodeReviewRequest {
     private Integer instructorId;
     private Long assessmentId;
     private Long resultId;
+    private Long questionId;
+    private Integer questionNumber;
+    private String questionTitle;
 }

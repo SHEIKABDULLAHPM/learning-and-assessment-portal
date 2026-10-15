@@ -16,6 +16,13 @@ import java.util.List;
 @AllArgsConstructor
 public class CodeReviewResponse {
     private Long id;
+    private Integer sNo;
+    private String courseName;
+    private String slot;
+    private String comments;
+    private String solution;
+    private String statusLabel;
+
     private String title;
     private String codeSnippet;
     private String language;
@@ -26,6 +33,12 @@ public class CodeReviewResponse {
     private String studentName;
     private String studentEmail;
     private String studentAvatarUrl;
+    private String studentRollNumber;
+    private String studentDepartment;
+    private String studentProgram;
+    private String studentYear;
+    private String studentSemester;
+    private String studentPhone;
 
     private Integer instructorId;
     private String instructorName;
@@ -37,6 +50,10 @@ public class CodeReviewResponse {
     private Long assessmentId;
     private String assessmentTitle;
     private Long resultId;
+
+    private Long questionId;
+    private Integer questionNumber;
+    private String questionTitle;
 
     private Double testScore;
     private Double testMaxScore;
@@ -64,6 +81,7 @@ public class CodeReviewResponse {
     public static class TestSubmissionSummary {
         private Long submissionId;
         private Long questionId;
+        private Integer questionNumber;
         private String questionTitle;
         private String language;
         private String sourceCode;
@@ -71,5 +89,8 @@ public class CodeReviewResponse {
         private Integer totalPassed;
         private Double score;
         private String status;
+        private LocalDateTime submittedAt;
+        private String output;
+        private String error;
     }
 }

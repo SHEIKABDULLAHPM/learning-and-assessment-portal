@@ -49,9 +49,18 @@ export const updateReviewStatus = async (reviewId, status) => {
 };
 
 /**
+ * Submits an instructor solution and comments for an eligible student review query.
+ */
+export const submitInstructorSolution = async (reviewId, payload) => {
+  const response = await api.post(`/code-reviews/${reviewId}/solution`, payload);
+  return response.data;
+};
+
+/**
  * Gets available courses and instructors for the new query form.
  */
 export const getCodeReviewOptions = async () => {
   const response = await api.get('/code-reviews/options');
   return response.data;
 };
+

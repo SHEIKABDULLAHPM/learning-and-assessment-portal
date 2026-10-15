@@ -38,17 +38,26 @@ public class StudentBookingController {
     private final UserRepository userRepository;
 
     /**
-     * GET /api/student/bookings/available?assessmentId=1
-     * Returns available booking times for the student's specific assessment.
+     * GET /api/student/bookings/available?assessmentId=1 OR ?courseId=2&levelId=2
+     * Returns available booking times for the student's specific assessment or enrolled course.
      * Only returns currently valid and bookable times.
      * Each time window is shown only once, regardless of how many venues support it.
      */
     @GetMapping("/available")
     public ResponseEntity<List<BookingSlotResponse>> getAvailableSlots(
-            @RequestParam Long assessmentId,
+            @RequestParam(required = false) Long assessmentId,
+            @RequestParam(required = false) Integer courseId,
+            @RequestParam(required = false) Long levelId,
             @AuthenticationPrincipal UserDetails userDetails) {
         User student = requireStudent(userDetails);
-        List<BookingSlotResponse> slots = bookingEngine.findAvailableSlots(student.getUserId(), assessmentId);
+        List<BookingSlotResponse> slots;
+        if (assessmentId != null) {
+            slots = bookingEngine.findAvailableSlots(student.getUserId(), assessmentId);
+        } else if (courseId != null) {
+            slots = bookingEngine.findAvailableSlotsForCourse(student.getUserId(), courseId, levelId);
+        } else {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "assessmentId or courseId is required");
+        }
         return ResponseEntity.ok(slots);
     }
 

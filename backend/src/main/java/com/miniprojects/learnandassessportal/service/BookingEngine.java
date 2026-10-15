@@ -102,8 +102,7 @@ public class BookingEngine {
 
         Integer courseId = assessment.getCourse().getCourseId();
         Long levelId = assessment.getLevel() != null ? assessment.getLevel().getLevelId() : null;
-        if (!courseEnrollmentRepository.existsByCourse_CourseIdAndStudent_UserId(courseId, studentId)
-            || (levelId != null && !levelProgressionService.isAssessmentEligible(studentId, levelId))) {
+        if (!courseEnrollmentRepository.existsByCourse_CourseIdAndStudent_UserId(courseId, studentId)) {
             return List.of();
         }
 
@@ -117,16 +116,9 @@ public class BookingEngine {
         List<BookingSlotResponse> availableSlots = new ArrayList<>();
 
         for (BookingSlot slot : bookableSlots) {
-            // Check if this window overlaps any of the student's existing active bookings
-            if (studentBookingRepository.existsOverlappingBooking(
-                    studentId, slot.getStartDateTime(), slot.getEndDateTime())) {
-                continue;
-            }
-
-            // Check remaining capacity
-            if (slot.getRemainingCapacity() <= 0) {
-                continue;
-            }
+            boolean isOverlapping = studentBookingRepository.existsOverlappingBooking(
+                    studentId, slot.getStartDateTime(), slot.getEndDateTime());
+            boolean isFull = slot.getRemainingCapacity() <= 0;
 
             // Build response
             BookingSlotResponse response = new BookingSlotResponse();
@@ -137,7 +129,7 @@ public class BookingEngine {
             response.setDate(slot.getStartDateTime().toLocalDate().toString());
             response.setStartTime(slot.getStartDateTime().toLocalTime().withSecond(0).withNano(0).toString());
             response.setEndTime(slot.getEndDateTime().toLocalTime().withSecond(0).withNano(0).toString());
-            response.setStatus("AVAILABLE");
+            response.setStatus(isFull ? "FULL" : (isOverlapping ? "OVERLAPPING" : "AVAILABLE"));
             response.setLabel(formatSlotLabel(slot.getStartDateTime(), slot.getEndDateTime()));
             response.setMaxCapacity(slot.getMaxCapacity());
             response.setBookedCount(slot.getBookedCount());
@@ -148,6 +140,52 @@ public class BookingEngine {
         }
 
         // Sort by start time
+        availableSlots.sort(Comparator.comparing(b -> b.getStartDateTime()));
+        return availableSlots;
+    }
+
+    /**
+     * Find all available booking slots for a course and optional level.
+     * Accessible by any student enrolled in that course.
+     */
+    @Transactional(readOnly = true)
+    public List<BookingSlotResponse> findAvailableSlotsForCourse(Integer studentId, Integer courseId, Long levelId) {
+        if (!courseEnrollmentRepository.existsByCourse_CourseIdAndStudent_UserId(courseId, studentId)) {
+            return List.of();
+        }
+
+        LocalDateTime now = AssessmentSlotTimeUtil.nowDateTime();
+        List<BookingSlot> bookableSlots;
+        if (levelId != null) {
+            bookableSlots = slotRepository.findBookableSlotsForCourseLevel(courseId, levelId, now);
+        } else {
+            bookableSlots = slotRepository.findBookableSlotsForCourse(courseId, now);
+        }
+
+        List<BookingSlotResponse> availableSlots = new ArrayList<>();
+        for (BookingSlot slot : bookableSlots) {
+            boolean isOverlapping = studentBookingRepository.existsOverlappingBooking(
+                    studentId, slot.getStartDateTime(), slot.getEndDateTime());
+            boolean isFull = slot.getRemainingCapacity() <= 0;
+
+            BookingSlotResponse response = new BookingSlotResponse();
+            response.setSlotId(slot.getSlotId());
+            response.setStartDateTime(slot.getStartDateTime());
+            response.setEndDateTime(slot.getEndDateTime());
+            response.setDurationMinutes(slot.getDurationMinutes());
+            response.setDate(slot.getStartDateTime().toLocalDate().toString());
+            response.setStartTime(slot.getStartDateTime().toLocalTime().withSecond(0).withNano(0).toString());
+            response.setEndTime(slot.getEndDateTime().toLocalTime().withSecond(0).withNano(0).toString());
+            response.setStatus(isFull ? "FULL" : (isOverlapping ? "OVERLAPPING" : "AVAILABLE"));
+            response.setLabel(formatSlotLabel(slot.getStartDateTime(), slot.getEndDateTime()));
+            response.setMaxCapacity(slot.getMaxCapacity());
+            response.setBookedCount(slot.getBookedCount());
+            response.setRemainingCapacity(slot.getRemainingCapacity());
+            response.setOpensAt(slot.getOpensAt());
+            response.setClosesAt(slot.getClosesAt());
+            availableSlots.add(response);
+        }
+
         availableSlots.sort(Comparator.comparing(b -> b.getStartDateTime()));
         return availableSlots;
     }
@@ -238,7 +276,8 @@ public class BookingEngine {
                         assessmentId,
                         assessment.getCourse().getCourseId(),
                         assessment.getLevel() != null ? assessment.getLevel().getLevelId() : null);
-        if (authorizingEligibilities.isEmpty()) {
+        List<BookingSlotEligibility> allSlotEligibilities = slotEligibilityRepository.findBySlot_SlotId(slotId);
+        if (!allSlotEligibilities.isEmpty() && authorizingEligibilities.isEmpty()) {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
                     "This slot is not eligible for the selected assessment");
         }

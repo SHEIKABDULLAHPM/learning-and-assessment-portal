@@ -18,6 +18,7 @@ import PageHeader from '../../components/common/PageHeader';
 import EmptyState from '../../components/ui/EmptyState';
 import CodeReviewStatusBadge from '../../components/codereview/CodeReviewStatusBadge';
 import CodeReviewThread from '../../components/codereview/CodeReviewThread';
+import StudentAssessmentDetailModal from '../../components/codereview/StudentAssessmentDetailModal';
 import toast from 'react-hot-toast';
 
 export default function ReviewSubmissionsPage() {
@@ -28,6 +29,7 @@ export default function ReviewSubmissionsPage() {
   const [selectedReviewId, setSelectedReviewId] = useState(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('ALL');
+  const [detailModalReview, setDetailModalReview] = useState(null);
 
   // For assessment submissions
   const [expandedResult, setExpandedResult] = useState(null);
@@ -286,16 +288,17 @@ export default function ReviewSubmissionsPage() {
                       <div
                         key={r.id}
                         onClick={() => setSelectedReviewId(r.id)}
-                        className={`p-4 rounded-2xl border transition-all cursor-pointer ${
+                        className={`p-4 rounded-2xl border transition-all cursor-pointer space-y-3 ${
                           isSelected
                             ? 'bg-indigo-50/50 border-indigo-300 ring-2 ring-indigo-500/20 shadow-md'
                             : 'bg-white border-slate-200 hover:border-slate-300 hover:shadow-sm'
                         }`}
                       >
-                        <div className="flex items-start justify-between gap-2 mb-2">
+                        {/* Header: Course, Language, Status */}
+                        <div className="flex items-start justify-between gap-2">
                           <div className="flex items-center gap-2">
                             <span className="px-2 py-0.5 rounded bg-indigo-100 text-indigo-800 text-[10px] font-mono uppercase font-bold">
-                              {r.language}
+                              {r.language || 'java'}
                             </span>
                             {r.courseTitle && (
                               <span className="text-[11px] font-medium text-slate-500 truncate max-w-[140px]">
@@ -306,19 +309,61 @@ export default function ReviewSubmissionsPage() {
                           <CodeReviewStatusBadge status={r.status} />
                         </div>
 
-                        <h3 className="text-sm font-bold text-slate-900 line-clamp-1 mb-1">
-                          {r.title}
-                        </h3>
+                        {/* Student Name (Clickable link to view details & actual test answers) */}
+                        <div className="flex items-center justify-between">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setDetailModalReview(r);
+                            }}
+                            className="inline-flex items-center gap-1.5 font-bold text-sm text-indigo-600 hover:text-indigo-800 hover:underline cursor-pointer transition-colors group/btn"
+                            title="Click to view complete student details and actual test assessment answers"
+                          >
+                            <div className="w-6 h-6 rounded-lg bg-indigo-100 text-indigo-700 flex items-center justify-center font-bold text-xs group-hover/btn:bg-indigo-600 group-hover/btn:text-white transition-colors">
+                              {(r.studentName || r.studentEmail || 'S').charAt(0).toUpperCase()}
+                            </div>
+                            <span>{r.studentName || r.studentEmail}</span>
+                          </button>
 
-                        <p className="text-xs text-slate-600 line-clamp-2 mb-3">
-                          {r.reason}
-                        </p>
-
-                        <div className="flex items-center justify-between text-[11px] text-slate-400 pt-2 border-t border-slate-100">
-                          <span className="flex items-center gap-1.5 font-medium text-slate-700">
-                            <User className="w-3.5 h-3.5 text-indigo-600" />
-                            {r.studentName || r.studentEmail}
+                          <span className="text-[10px] text-slate-400">
+                            {formatDate(r.createdAt)}
                           </span>
+                        </div>
+
+                        {/* Question Badge and Title */}
+                        <div className="flex items-center gap-1.5 text-xs font-bold text-slate-800 bg-slate-50 p-2 rounded-xl border border-slate-100">
+                          <span className="px-2 py-0.5 rounded-md bg-indigo-600 text-white font-bold text-[10px] shrink-0">
+                            Question {r.questionNumber || 1}
+                          </span>
+                          <span className="truncate">
+                            {r.questionTitle || r.title}
+                          </span>
+                        </div>
+
+                        {/* Submitted Query Feedback */}
+                        <div className="bg-amber-50/50 rounded-xl p-2.5 border border-amber-100/70 text-xs text-slate-700">
+                          <span className="text-[10px] uppercase font-bold text-amber-700 block mb-0.5">
+                            Submitted Query:
+                          </span>
+                          <p className="line-clamp-2 font-medium text-slate-800">
+                            {r.reason}
+                          </p>
+                        </div>
+
+                        {/* Answer History & Test Result Pill */}
+                        <div className="flex items-center justify-between text-[11px] text-slate-500 pt-2 border-t border-slate-100">
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-slate-400 font-medium">Answer History:</span>
+                            <span className={`px-2 py-0.2 rounded font-bold text-[10px] ${
+                              r.testPassed
+                                ? 'bg-emerald-100 text-emerald-800'
+                                : 'bg-rose-100 text-rose-800'
+                            }`}>
+                              {r.testPassed ? 'Passed' : 'Not Cleared'} ({r.testPercentage != null ? `${Math.round(r.testPercentage)}%` : 'Completed'})
+                            </span>
+                          </div>
+
                           <span className="flex items-center gap-1 text-slate-500">
                             <MessageSquare className="w-3 h-3 text-slate-400" />
                             {r.messageCount || 0} {r.messageCount === 1 ? 'reply' : 'replies'}
@@ -346,6 +391,9 @@ export default function ReviewSubmissionsPage() {
                     }}
                     onNewMessage={() => {
                       refetchCodeReviews();
+                    }}
+                    onOpenStudentDetails={() => {
+                      setDetailModalReview(activeReview);
                     }}
                   />
                 ) : (
@@ -494,6 +542,13 @@ export default function ReviewSubmissionsPage() {
           )}
         </div>
       )}
+
+      {/* Complete Student Details & Actual Test Answers Modal */}
+      <StudentAssessmentDetailModal
+        isOpen={Boolean(detailModalReview)}
+        onClose={() => setDetailModalReview(null)}
+        review={detailModalReview}
+      />
     </div>
   );
 }

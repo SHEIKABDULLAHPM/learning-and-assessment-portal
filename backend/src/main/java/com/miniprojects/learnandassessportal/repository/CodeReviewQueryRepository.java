@@ -17,7 +17,9 @@ public interface CodeReviewQueryRepository extends JpaRepository<CodeReviewQuery
     @Query("SELECT cr FROM CodeReviewQuery cr " +
            "WHERE cr.instructor.userId = :instructorId " +
            "   OR (cr.course IS NOT NULL AND cr.course.instructor.userId = :instructorId) " +
-           "   OR (cr.instructor IS NULL AND cr.course IS NULL) " +
+           "   OR (cr.assessment IS NOT NULL AND cr.assessment.instructor.userId = :instructorId) " +
+           "   OR (cr.course IS NOT NULL AND cr.course.instructor.role = com.miniprojects.learnandassessportal.model.User.Role.ADMIN) " +
+           "   OR (cr.instructor IS NOT NULL AND cr.instructor.role = com.miniprojects.learnandassessportal.model.User.Role.ADMIN) " +
            "ORDER BY cr.createdAt DESC")
     List<CodeReviewQuery> findRelevantForInstructor(@Param("instructorId") Integer instructorId);
 
@@ -28,7 +30,9 @@ public interface CodeReviewQueryRepository extends JpaRepository<CodeReviewQuery
     @Query("SELECT COUNT(cr) FROM CodeReviewQuery cr " +
            "WHERE (cr.instructor.userId = :instructorId " +
            "   OR (cr.course IS NOT NULL AND cr.course.instructor.userId = :instructorId) " +
-           "   OR (cr.instructor IS NULL AND cr.course IS NULL)) " +
+           "   OR (cr.assessment IS NOT NULL AND cr.assessment.instructor.userId = :instructorId) " +
+           "   OR (cr.course IS NOT NULL AND cr.course.instructor.role = com.miniprojects.learnandassessportal.model.User.Role.ADMIN) " +
+           "   OR (cr.instructor IS NOT NULL AND cr.instructor.role = com.miniprojects.learnandassessportal.model.User.Role.ADMIN)) " +
            "AND cr.status = :status")
     long countRelevantForInstructorByStatus(@Param("instructorId") Integer instructorId, @Param("status") CodeReviewStatus status);
 }

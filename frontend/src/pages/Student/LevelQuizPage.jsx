@@ -200,6 +200,10 @@ export default function LevelQuizPage() {
         });
         queryClient.invalidateQueries({ queryKey: ['level-dashboard', levelId] });
         queryClient.invalidateQueries({ queryKey: ['course-levels', courseId] });
+        queryClient.invalidateQueries({ queryKey: ['level-assessment', levelId] });
+        queryClient.invalidateQueries({ queryKey: ['level-assessment'] });
+        queryClient.invalidateQueries({ queryKey: ['bookable-slots'] });
+        queryClient.invalidateQueries({ queryKey: ['my-courses'] });
 
         if (levelRes.data.passed) {
           toast.success('Quiz passed! Assessment is now available.');
