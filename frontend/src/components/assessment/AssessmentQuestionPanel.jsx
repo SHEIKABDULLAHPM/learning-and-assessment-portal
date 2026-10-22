@@ -18,7 +18,8 @@ import { DIFFICULTY_BADGE } from "../../features/assessment/assessmentService";
  * blocks (input/output format, constraints, examples, test cases) are collapsible
  * so the student can focus on the problem without a wall of boxes.
  */
-function SpecSection({ icon: Icon, title, defaultOpen = true, children }) {
+function SpecSection({ icon, title, defaultOpen = true, children }) {
+  const Icon = icon;
   const [open, setOpen] = useState(defaultOpen);
   return (
     <div className="border border-gray-200 bg-white rounded-xl overflow-hidden">
@@ -103,6 +104,12 @@ export default function AssessmentQuestionPanel({ question, index }) {
               {diff.label}
             </span>
           </div>
+          {question.marks != null && (
+            <span className="ml-auto shrink-0 inline-flex items-center gap-1 rounded-lg bg-white border border-gray-200 px-2.5 py-1 text-[11px] font-semibold text-gray-600">
+              <Hash className="h-3 w-3 text-indigo-500" />
+              {question.marks} mark{question.marks === 1 ? "" : "s"}
+            </span>
+          )}
         </div>
 
         {/* Statement — the primary content, no separate section chrome */}

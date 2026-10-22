@@ -105,6 +105,9 @@ public interface BookingSlotRepository extends JpaRepository<BookingSlot, Long> 
      */
     List<BookingSlot> findByStatusOrderByStartDateTimeAsc(BookingSlot.SlotStatus status);
 
+    /** Slots with a given status — lets the admin list filter in the database. */
+    List<BookingSlot> findByStatus(BookingSlot.SlotStatus status);
+
     /**
      * Find slots by status and end time (for expiration sweep).
      */
@@ -126,6 +129,17 @@ public interface BookingSlotRepository extends JpaRepository<BookingSlot, Long> 
     List<Long> findIdsByStatusAndEndDateTimeBefore(
             @Param("status") BookingSlot.SlotStatus status,
             @Param("cutoff") LocalDateTime cutoff);
+
+    /**
+     * Scalar facts about one slot — status and end time only, no entity.
+     *
+     * <p>The admin delete path reads the window/status it needs and then bulk-deletes the
+     * whole subtree, so it must never hold a managed {@link BookingSlot}: a materialized
+     * slot orphaned by a {@code @Modifying} delete is what turns the final flush into
+     * {@code TransientObjectException}. Empty list = the slot does not exist.
+     */
+    @Query("SELECT bs.status, bs.endDateTime FROM BookingSlot bs WHERE bs.slotId = :slotId")
+    List<Object[]> findSlotFacts(@Param("slotId") Long slotId);
 
     /**
      * Bulk-delete a booking slot row by ID (used as the final step of expired-slot cleanup,

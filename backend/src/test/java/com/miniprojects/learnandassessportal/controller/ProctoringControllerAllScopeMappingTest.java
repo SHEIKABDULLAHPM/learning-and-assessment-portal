@@ -14,7 +14,7 @@ import org.springframework.security.core.userdetails.UserDetails;
 
 import java.util.List;
 
-import static org.mockito.ArgumentMatchers.any;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.verify;
@@ -53,29 +53,73 @@ class ProctoringControllerAllScopeMappingTest {
 
     @Test
     void allLogsForAdminUsesNullScopeAndKeepsAuditActor() {
-        controller.getAllAssessmentLogs(admin());
+        controller.getAllAssessmentLogs(null, null, admin());
 
-        verify(proctoringService).getAllAssessmentLogs(isNull(), eq(ADMIN));
+        verify(proctoringService).getAllAssessmentLogs(isNull(), isNull(), isNull(), eq(ADMIN));
     }
 
     @Test
     void allSummaryForAdminUsesNullScopeAndKeepsAuditActor() {
-        controller.getAllAssessmentSummary(admin());
+        controller.getAllAssessmentSummary(null, null, false, admin());
 
-        verify(proctoringService).getAllAssessmentSummary(isNull(), eq(ADMIN));
+        verify(proctoringService).getAllAssessmentSummary(isNull(), isNull(), isNull(), eq(ADMIN), eq(false));
     }
 
     @Test
     void allLogsForInstructorStaysScopedToTheirOwnEmail() {
-        controller.getAllAssessmentLogs(instructor());
+        controller.getAllAssessmentLogs(null, null, instructor());
 
-        verify(proctoringService).getAllAssessmentLogs(eq(INSTRUCTOR), eq(INSTRUCTOR));
+        verify(proctoringService).getAllAssessmentLogs(eq(INSTRUCTOR), isNull(), isNull(), eq(INSTRUCTOR));
     }
 
     @Test
     void allSummaryForInstructorStaysScopedToTheirOwnEmail() {
-        controller.getAllAssessmentSummary(instructor());
+        controller.getAllAssessmentSummary(null, null, false, instructor());
 
-        verify(proctoringService).getAllAssessmentSummary(eq(INSTRUCTOR), eq(INSTRUCTOR));
+        verify(proctoringService).getAllAssessmentSummary(eq(INSTRUCTOR), isNull(), isNull(), eq(INSTRUCTOR), eq(false));
+    }
+
+    /**
+     * The course/level filter replaces the per-assessment selector, so the controller
+     * must forward the ids untouched — including for an admin, whose scope stays null.
+     * Dropping either id here would silently widen a filtered view back to everything.
+     */
+    @Test
+    void allLogsForwardsCourseAndLevelFilterIds() {
+        controller.getAllAssessmentLogs(1, 42L, admin());
+
+        verify(proctoringService).getAllAssessmentLogs(isNull(), eq(1), eq(42L), eq(ADMIN));
+    }
+
+    @Test
+    void allSummaryForwardsCourseAndLevelFilterIds() {
+        controller.getAllAssessmentSummary(7, null, true, instructor());
+
+        verify(proctoringService).getAllAssessmentSummary(eq(INSTRUCTOR), eq(7), isNull(), eq(INSTRUCTOR), eq(true));
+    }
+
+    /** Monitor reads take the same filters and map ADMIN to a null scope. */
+    @Test
+    void monitorForwardsFiltersAndMapsAdminToNullScope() {
+        controller.getMonitorSessions(11L, 3, 44L, admin());
+
+        verify(proctoringService).getMonitorSessions(eq(11L), eq(3), eq(44L), isNull());
+    }
+
+    /**
+     * The separate session-approval surface is gone: there is no pending list and
+     * no approve endpoint any more, because attendance is the single source of
+     * truth for eligibility.
+     */
+    @Test
+    void thereIsNoPendingOrApproveEndpoint() {
+        boolean hasPending = false;
+        boolean hasApprove = false;
+        for (java.lang.reflect.Method m : ProctoringController.class.getDeclaredMethods()) {
+            if ("getPendingSessions".equals(m.getName())) hasPending = true;
+            if ("approveSession".equals(m.getName())) hasApprove = true;
+        }
+        assertFalse(hasPending, "the pending-approval endpoint must be gone");
+        assertFalse(hasApprove, "the approve endpoint must be gone");
     }
 }

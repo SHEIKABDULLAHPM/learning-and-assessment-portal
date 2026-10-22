@@ -3,16 +3,15 @@ package com.miniprojects.learnandassessportal.service;
 import com.miniprojects.learnandassessportal.model.AssessmentAttempt;
 import com.miniprojects.learnandassessportal.model.BookingSlot;
 import com.miniprojects.learnandassessportal.model.StudentBooking;
-import com.miniprojects.learnandassessportal.model.SystemSetting;
 import com.miniprojects.learnandassessportal.repository.AssessmentAttemptRepository;
 import com.miniprojects.learnandassessportal.repository.BookingSlotAllocationRepository;
 import com.miniprojects.learnandassessportal.repository.BookingSlotEligibilityRepository;
 import com.miniprojects.learnandassessportal.repository.BookingSlotRepository;
 import com.miniprojects.learnandassessportal.repository.StudentBookingRepository;
-import com.miniprojects.learnandassessportal.repository.SystemSettingRepository;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
+import org.mockito.Captor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -21,14 +20,12 @@ import org.mockito.quality.Strictness;
 
 import java.time.LocalDateTime;
 import java.util.List;
-import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyCollection;
-import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -53,14 +50,15 @@ class BookingSlotRetentionCleanupTest {
     @Mock private BookingSlotEligibilityRepository slotEligibilityRepository;
     @Mock private StudentBookingRepository studentBookingRepository;
     @Mock private AssessmentAttemptRepository attemptRepository;
-    @Mock private SystemSettingRepository systemSettingRepository;
+    /** Reads system_settings.booking_slot_cleanup_hours — the sweep's only config input. */
+    @Mock private BookingNoticeService bookingNoticeService;
 
     @InjectMocks private BookingEngine bookingEngine;
 
+    @Captor private ArgumentCaptor<java.util.Collection<Long>> slotIdsCaptor;
+
     private void stubSettings(int cleanupHours) {
-        SystemSetting setting = new SystemSetting();
-        setting.setBookingSlotCleanupHours(cleanupHours);
-        when(systemSettingRepository.findById(1)).thenReturn(Optional.of(setting));
+        when(bookingNoticeService.retentionHours()).thenReturn(cleanupHours);
     }
 
     @Test
@@ -76,9 +74,8 @@ class BookingSlotRetentionCleanupTest {
 
         // The detach MUST happen, and it must carry the stale slot ids so every attempt
         // pointing at a booking on those slots is released first.
-        ArgumentCaptor<java.util.Collection<Long>> captor = ArgumentCaptor.forClass(java.util.Collection.class);
-        verify(attemptRepository).detachFromSlots(captor.capture());
-        assertEquals(List.of(42L), List.copyOf(captor.getValue()));
+        verify(attemptRepository).detachFromSlots(slotIdsCaptor.capture());
+        assertEquals(List.of(42L), List.copyOf(slotIdsCaptor.getValue()));
 
         // Only then is the booking/slot subtree removed.
         verify(studentBookingRepository).deleteBySlot_SlotId(42L);
@@ -143,7 +140,7 @@ class BookingSlotRetentionCleanupTest {
     void cleanupIsNoOpWhenNoSettingsRowExists() {
         // A missing settings row must not delete anything — the repository lookup simply
         // yields empty, and the sweep short-circuits.
-        when(systemSettingRepository.findById(1)).thenReturn(Optional.empty());
+        when(bookingNoticeService.retentionHours()).thenReturn(24);
         when(slotRepository.findIdsByStatusAndEndDateTimeBefore(any(), any()))
                 .thenReturn(List.of(9L));
 
@@ -166,8 +163,14 @@ class BookingSlotRetentionCleanupTest {
 
         verify(slotRepository).findIdsByStatusAndEndDateTimeBefore(
                 org.mockito.ArgumentMatchers.eq(BookingSlot.SlotStatus.EXPIRED), cutoff.capture());
-        // now - 72h; allow a small window for the clock advancing between the two reads.
-        long hoursBeforeNow = java.time.Duration.between(cutoff.getValue(), LocalDateTime.now()).toHours();
+        // The cutoff is derived from AssessmentSlotTimeUtil.nowDateTime() (IST, UTC+5:30), so
+        // the measurement must use the SAME clock. Comparing against LocalDateTime.now() reads
+        // the JVM default zone — UTC in the build container — which is 5h30m behind IST and made
+        // this assertion report 66h for a correct 72h cutoff.
+        // Allow a small window for the clock advancing between the two reads.
+        long hoursBeforeNow = java.time.Duration.between(
+                cutoff.getValue(),
+                com.miniprojects.learnandassessportal.util.AssessmentSlotTimeUtil.nowDateTime()).toHours();
         assertTrue(hoursBeforeNow >= 71 && hoursBeforeNow <= 72,
                 "cutoff should sit ~72h in the past but was " + hoursBeforeNow + "h ago");
     }
@@ -177,7 +180,6 @@ class BookingSlotRetentionCleanupTest {
         // Stage 1 of the chain: an ACTIVE slot whose window has passed becomes EXPIRED.
         // Stage 2 (cleanupExpiredSlots) only reaps EXPIRED slots, so without this the
         // retention sweep would never see a slot that simply aged out.
-        LocalDateTime now = com.miniprojects.learnandassessportal.util.AssessmentSlotTimeUtil.nowDateTime();
         BookingSlot stale = new BookingSlot();
         stale.setSlotId(11L);
         stale.setStatus(BookingSlot.SlotStatus.ACTIVE);

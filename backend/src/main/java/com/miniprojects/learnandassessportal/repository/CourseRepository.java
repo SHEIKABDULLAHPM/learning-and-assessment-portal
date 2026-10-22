@@ -10,6 +10,9 @@ public interface CourseRepository extends JpaRepository<Course, Integer> {
 
     List<Course> findByInstructor_Email(String email);
 
+    /** Courses with no instructor assigned yet. */
+    List<Course> findByInstructorIsNull();
+
     @Modifying
     @Query("UPDATE Course c SET c.instructor = null WHERE c.instructor.userId = :userId")
     void updateInstructorNullByInstructorUserId(Integer userId);

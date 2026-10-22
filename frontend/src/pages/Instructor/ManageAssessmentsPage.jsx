@@ -2,7 +2,7 @@ import { useState, useMemo } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
-  Users, Trash2, Search, Code2, BookOpen, Settings, FileText, Upload, Shield,
+  Trash2, Search, Code2, BookOpen, Settings, FileText, Upload, Shield,
   Layers, AlertTriangle, RefreshCw, ChevronDown, Plus, ClipboardCheck,
 } from 'lucide-react';
 import {
@@ -17,6 +17,8 @@ import ConfirmDialog from '../../components/common/ConfirmDialog';
 import PageHeader from '../../components/common/PageHeader';
 import Badge from '../../components/ui/Badge';
 import toast from 'react-hot-toast';
+
+const ASSESSMENT_STATUS_VARIANT = { SCHEDULED: 'blue', COMPLETED: 'green', DRAFT: 'gray' };
 
 export default function ManageAssessmentsPage() {
   const queryClient = useQueryClient();
@@ -68,7 +70,7 @@ export default function ManageAssessmentsPage() {
         levels.map(async (level) => {
           try {
             const res = await getAssessmentByLevel(level.levelId);
-            map[level.levelId] = res && res.assessmentId ? res : null;
+            map[level.levelId] = res?.assessmentId ? res : null;
           } catch {
             map[level.levelId] = null;
           }
@@ -243,6 +245,9 @@ const formatDetailOf = (a) => distinctSectionFormats(a)
           {groupedData.map(({ course, levels }) => {
             const isExpanded = expandedCourses.has(course.courseId);
             const visibleLevels = isExpanded ? levels : levels.slice(0, 2);
+            const firstLevelId = levels[0]?.level.levelId;
+            const manageHref = '/instructor/courses/' + course.courseId + '/manage?tab=assessment'
+              + (firstLevelId ? '&levelId=' + firstLevelId : '');
 
             return (
               <div
@@ -251,12 +256,12 @@ const formatDetailOf = (a) => distinctSectionFormats(a)
               >
                 {/* Course Header — click to open this course at its corresponding level */}
                 <Link
-                  to={`/instructor/courses/${course.courseId}/manage?tab=assessment${levels[0]?.level.levelId ? `&levelId=${levels[0].level.levelId}` : ''}`}
+                  to={manageHref}
                   className="block p-5 pb-3 transition-colors hover:bg-indigo-50/40"
                   title={`Manage ${course.title}`}
                 >
                   <div className="flex items-start justify-between gap-2 mb-3">
-                    <div className="h-11 w-11 rounded-xl bg-gradient-to-br from-indigo-50 to-violet-100 flex items-center justify-center shrink-0">
+                    <div className="h-11 w-11 rounded-xl bg-linear-to-br from-indigo-50 to-violet-100 flex items-center justify-center shrink-0">
                       <BookOpen className="h-5 w-5 text-indigo-600" />
                     </div>
                     <span className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold rounded-full bg-indigo-50 text-indigo-600 border border-indigo-100">
@@ -330,11 +335,7 @@ const formatDetailOf = (a) => distinctSectionFormats(a)
                           </div>
                           {levelAssessment && (
                             <div className="flex flex-wrap items-center gap-1 mt-2 pt-2 border-t border-gray-100">
-                              <Badge variant={
-                                levelAssessment.status === 'SCHEDULED' ? 'blue' :
-                                levelAssessment.status === 'COMPLETED' ? 'green' :
-                                levelAssessment.status === 'DRAFT' ? 'gray' : 'gray'
-                              } className="text-[10px]">
+                              <Badge variant={ASSESSMENT_STATUS_VARIANT[levelAssessment.status] ?? 'gray'} className="text-[10px]">
                                 {ASSESSMENT_STATUS[levelAssessment.status]?.label || levelAssessment.status}
                               </Badge>
                               {levelAssessment.category?.name && (
@@ -373,13 +374,6 @@ const formatDetailOf = (a) => distinctSectionFormats(a)
                                   title="Security"
                                 >
                                   <Shield className="h-3.5 w-3.5" />
-                                </button>
-                                <button
-                                  onClick={() => handleAction(levelAssessment.assessmentId, 'students')}
-                                  className="p-1.5 rounded-md text-gray-400 hover:text-blue-600 hover:bg-blue-50 transition-colors"
-                                  title="Students"
-                                >
-                                  <Users className="h-3.5 w-3.5" />
                                 </button>
                                 <button
                                   onClick={() => handleAction(levelAssessment.assessmentId, 'results')}

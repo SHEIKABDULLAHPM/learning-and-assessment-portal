@@ -34,7 +34,7 @@ public class UploadAccessFilter extends OncePerRequestFilter {
             Pattern.CASE_INSENSITIVE);
 
     private static final Pattern COURSE_IMAGE_PATH = Pattern.compile(
-            "^/uploads/courses/course_(\\d+)_[^/]+\\.(png|jpe?g|gif|webp|svg)$",
+            "^/uploads/courses/course_(\\d+)_[^/]+\\.(png|jpe?g|gif|webp)$",
             Pattern.CASE_INSENSITIVE);
 
     public UploadAccessFilter() {
@@ -68,6 +68,19 @@ public class UploadAccessFilter extends OncePerRequestFilter {
         }
         String role = String.valueOf(roleObj);
         String uri = request.getRequestURI();
+
+        // Defense in depth: never serve a script-capable document type from the
+        // upload tree. SVG is an XML document that can carry <script>, so an
+        // SVG under /uploads/ would execute inline script in the app's origin
+        // (stored XSS). The upload endpoints already reject SVG; this guard
+        // also covers files that predate that rule or arrive by other means.
+        if (uri.toLowerCase().endsWith(".svg")) {
+            response.setStatus(HttpServletResponse.SC_NOT_FOUND);
+            response.setContentType("application/json");
+            response.setCharacterEncoding("UTF-8");
+            response.getWriter().write("{\"message\":\"Not found\"}");
+            return;
+        }
 
         // Course images are public to all authenticated users (students browse
         // courses, instructors manage them, admins oversee everything).

@@ -15,8 +15,6 @@ export default function PostTestCodeReviewModal({
   assessmentTitle = 'Assessment',
   resultId,
   percentage,
-  score,
-  maxScore,
   onSuccess,
 }) {
   const queryClient = useQueryClient();

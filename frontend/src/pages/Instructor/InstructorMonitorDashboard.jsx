@@ -1,12 +1,9 @@
 import {
-  createElement,
   useState,
   useCallback,
   useMemo,
-  useEffect,
 } from "react";
 import {
-  Shield,
   Users,
   AlertTriangle,
   Eye,
@@ -23,20 +20,20 @@ import {
   ShieldAlert,
   Search,
   Radio,
-  ChevronDown,
 } from "lucide-react";
 import toast from "react-hot-toast";
-import useMonitorData, {
+import useMonitorData from "./monitoring/useMonitorData";
+import {
   normalizeRiskValue,
-  normalizeCountValue,
-  normalizeSeverityLevel,
   prettifyViolationType,
   getCandidateStatus,
   getRiskBorderColor,
   getRiskTextColor,
-  StatusBadge,
-} from "./monitoring/useMonitorData";
-import { useLiveFrames, CompactStat } from "./monitoring/sharedComponents";
+  isBlockedRejoinSession,
+} from "./monitoring/monitorUtils";
+import CourseLevelFilter from "../../components/monitoring/CourseLevelFilter";
+import { CompactStat, StatusBadge } from "./monitoring/sharedComponents";
+import { useLiveFrames } from "./monitoring/useLiveFrames";
 import LoadingSpinner from "../../components/common/LoadingSpinner";
 import ConfirmDialog from "../../components/common/ConfirmDialog";
 import PageHeader from "../../components/common/PageHeader";
@@ -48,15 +45,12 @@ import Button from "../../components/ui/Button";
 
 export default function InstructorMonitorDashboard() {
   const {
-    selectedAssessmentId,
-    setSelectedAssessmentId,
-    assessments,
     proctoringPolicy,
     isAiProctored,
     mergedLiveSessions,
     loadingLive,
     realtimeAlerts,
-    setRealtimeAlerts,
+    clearRealtimeAlerts,
     totalActive,
     inProgress,
     highRisk,
@@ -71,7 +65,8 @@ export default function InstructorMonitorDashboard() {
     markInvalidMut,
     extendTimeMut,
     aiToggleMut,
-  } = useMonitorData("live");
+    courseLevelFilters,
+} = useMonitorData("live");
 
   const [warnModalSession, setWarnModalSession] = useState(null);
   const [warnMessage, setWarnMessage] = useState("");
@@ -89,8 +84,12 @@ export default function InstructorMonitorDashboard() {
   });
 
   // ── Filtered live sessions ──────────────────────────────────
+  // Blocked (terminated/rejected, awaiting override) and status-less WS ghosts
+  // never belong on the Live Streams tab — they live on Reattempt & Override
+  // and would otherwise render as dead "LIVE" panels.
   const filteredLiveSessions = useMemo(() => {
     return mergedLiveSessions.filter((s) => {
+      if (!s?.status || isBlockedRejoinSession(s)) return false;
       const risk = normalizeRiskValue(s.riskScore, 0);
       const statusOk = statusFilter === "all" || s.status === statusFilter;
       const riskOk =
@@ -159,101 +158,81 @@ export default function InstructorMonitorDashboard() {
         backTo="/instructor/monitoring"
         backLabel="Back to Live Monitoring"
         actions={
-          selectedAssessmentId && (
-            <button
-              onClick={handleRefresh}
-              disabled={refreshing}
-              className="inline-flex items-center gap-2 rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm font-semibold text-gray-700 shadow-sm hover:bg-gray-50 disabled:opacity-70 transition-colors"
-            >
-              <RefreshCw
-                className={`h-4 w-4 ${refreshing ? "animate-spin" : ""}`}
-              />
-              {refreshing ? "Refreshing..." : "Refresh"}
-            </button>
-          )
+          <button
+            onClick={handleRefresh}
+            disabled={refreshing}
+            className="inline-flex items-center gap-2 rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm font-semibold text-gray-700 shadow-sm hover:bg-gray-50 disabled:opacity-70 transition-colors"
+          >
+            <RefreshCw
+              className={`h-4 w-4 ${refreshing ? "animate-spin" : ""}`}
+            />
+            {refreshing ? "Refreshing..." : "Refresh"}
+          </button>
         }
       />
 
-      {/* ── Assessment selector ── */}
+      {/* ── Scope: Course + Level only. Live Monitoring no longer has a
+              per-assessment selector — the scope IS the selection, and every
+              stream, candidate and control below reads that scope. ── */}
       <div className="rounded-xl border border-gray-200 bg-white p-3 shadow-sm">
+        <CourseLevelFilter filters={courseLevelFilters} className="mb-3" />
+
         <div className="flex flex-wrap items-end gap-2.5">
-          <div className="relative min-w-64 flex-1">
-            <label className="mb-1 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-gray-500">
-              <Monitor className="h-3.5 w-3.5" />
-              Choose Assessment
-            </label>
-            <div className="relative">
-              <select
-                className="w-full appearance-none rounded-lg border border-gray-300 bg-white py-2 pl-3.5 pr-9 text-sm text-gray-800 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"
-                value={selectedAssessmentId}
-                onChange={(e) => {
-                  setSelectedAssessmentId(e.target.value);
-                  setRealtimeAlerts([]);
-                }}
-              >
-                <option value="">Select an assessment…</option>
-                {assessments.map((a) => (
-                  <option key={a.assessmentId} value={a.assessmentId}>
-                    {a.title}
-                  </option>
-                ))}
-              </select>
-              <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
-            </div>
+          {/* Tri-state: true = every paper in scope is AI, false = none is,
+              null = empty or mixed scope (must not be painted as "off"). */}
+          <div
+            className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold ring-1 ring-inset ${
+              proctoringPolicy?.aiProctoring === true
+                ? "bg-emerald-50 text-emerald-700 ring-emerald-200"
+                : proctoringPolicy?.aiProctoring === false
+                  ? "bg-gray-100 text-gray-600 ring-gray-200"
+                  : "bg-amber-50 text-amber-700 ring-amber-200"
+            }`}
+          >
+            <Radio
+              className={`h-3.5 w-3.5 ${
+                proctoringPolicy?.aiProctoring === true
+                  ? "text-emerald-500 animate-pulse"
+                  : proctoringPolicy?.aiProctoring === false
+                    ? "text-gray-400"
+                    : "text-amber-500"
+              }`}
+            />
+            {proctoringPolicy?.aiProctoring === true
+              ? "AI Proctoring Active"
+              : proctoringPolicy?.aiProctoring === false
+                ? "Standard Monitoring"
+                : "Mixed AI settings"}
           </div>
 
-          {selectedAssessmentId && (
-            <>
-              <div
-                className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold ring-1 ring-inset ${
-                  proctoringPolicy?.aiProctoring
-                    ? "bg-emerald-50 text-emerald-700 ring-emerald-200"
-                    : "bg-gray-100 text-gray-600 ring-gray-200"
-                }`}
-              >
-                <Radio
-                  className={`h-3.5 w-3.5 ${proctoringPolicy?.aiProctoring ? "text-emerald-500 animate-pulse" : "text-gray-400"}`}
-                />
-                {proctoringPolicy?.aiProctoring
-                  ? "AI Proctoring Active"
-                  : "Standard Monitoring"}
-              </div>
-
-              <div className="flex items-center gap-1.5 pb-0.5">
-                <Button
-                  variant="success"
-                  size="xs"
-                  onClick={() => aiToggleMut.mutate({ aiProctoring: true })}
-                  disabled={
-                    aiToggleMut.isPending || !!proctoringPolicy?.aiProctoring
-                  }
-                >
-                  <Play className="h-3 w-3" /> AI On
-                </Button>
-                <Button
-                  variant="secondary"
-                  size="xs"
-                  onClick={() => aiToggleMut.mutate({ aiProctoring: false })}
-                  disabled={
-                    aiToggleMut.isPending || !proctoringPolicy?.aiProctoring
-                  }
-                >
-                  <MonitorOff className="h-3 w-3" /> AI Off
-                </Button>
-              </div>
-            </>
-          )}
+          <div className="flex items-center gap-1.5 pb-0.5">
+            <Button
+              variant="success"
+              size="xs"
+              onClick={() => aiToggleMut.mutate({ aiProctoring: true })}
+              disabled={
+                aiToggleMut.isPending ||
+                proctoringPolicy?.aiProctoring === true
+              }
+            >
+              <Play className="h-3 w-3" /> AI On
+            </Button>
+            <Button
+              variant="secondary"
+              size="xs"
+              onClick={() => aiToggleMut.mutate({ aiProctoring: false })}
+              disabled={
+                aiToggleMut.isPending ||
+                proctoringPolicy?.aiProctoring === false
+              }
+            >
+              <MonitorOff className="h-3 w-3" /> AI Off
+            </Button>
+          </div>
         </div>
       </div>
 
-      {!selectedAssessmentId ? (
-        <EmptyState
-          icon={Shield}
-          title="Select an assessment to begin monitoring"
-          description="Choose an assessment from the dropdown above to view live student sessions, violations, and proctoring controls."
-        />
-      ) : (
-        <>
+      <>
           {/* ── Stats ── */}
           <div className="flex flex-wrap gap-2">
             <CompactStat
@@ -298,7 +277,7 @@ export default function InstructorMonitorDashboard() {
           {realtimeAlerts.length > 0 && (
             <AlertBanner
               alerts={realtimeAlerts}
-              onClear={() => setRealtimeAlerts([])}
+              onClear={() => clearRealtimeAlerts()}
             />
           )}
 
@@ -322,9 +301,8 @@ export default function InstructorMonitorDashboard() {
               >
                 <option value="all">All status</option>
                 <option value="IN_PROGRESS">In progress</option>
-                <option value="APPROVED">Approved</option>
+                <option value="APPROVED">Setup complete (not launched)</option>
                 <option value="RECONNECTED">Reconnected</option>
-                <option value="TERMINATED">Terminated</option>
               </select>
               {isAiProctored && (
                 <select
@@ -399,8 +377,7 @@ export default function InstructorMonitorDashboard() {
             terminating={terminateMut.isPending}
             onExtendTime={(session) => setExtendTimeDialog(session)}
           />
-        </>
-      )}
+      </>
 
       {/* ── Warn Modal ── */}
       {warnModalSession && (
@@ -565,6 +542,7 @@ export default function InstructorMonitorDashboard() {
                     return;
                   }
                   extendTimeMut.mutate({
+                    assessmentId: extendTimeDialog.assessmentId,
                     userId: extendTimeDialog.studentId,
                     minutes: extendTimeForm.minutes,
                     reason: extendTimeForm.reason,
@@ -655,12 +633,13 @@ function StudentMonitorPanel({
   onExtendTime,
 }) {
   const s = session;
-  const isActive = s.status === "IN_PROGRESS";
   const candidateStatus = getCandidateStatus(s);
 
-  const isAiProctored = proctoringPolicy?.aiProctoring !== false;
-  const showWebcam = proctoringPolicy?.webcamMonitoring !== false;
-  const showScreen = proctoringPolicy?.screenMonitoring !== false;
+  // Sessions from several papers are listed together now, so prefer the flags carried
+  // by the session's OWN assessment and fall back to the scope-level tri-state.
+  const isAiProctored = (s.aiProctoring ?? proctoringPolicy?.aiProctoring) !== false;
+  const showWebcam = (s.webcamMonitoring ?? proctoringPolicy?.webcamMonitoring) !== false;
+  const showScreen = (s.screenMonitoring ?? proctoringPolicy?.screenMonitoring) !== false;
 
   const riskScore = normalizeRiskValue(s.riskScore, 0);
   const riskBorderColor = getRiskBorderColor(riskScore);
@@ -902,7 +881,12 @@ function AlertBanner({ alerts, onClear }) {
               <p className="text-sm font-medium text-gray-900">
                 {alert.studentName || "Student"} — {alert.violationLabel}
               </p>
-              <p className="text-xs text-gray-500 truncate">{alert.details}</p>
+              <p
+                className="text-xs text-gray-500 break-words line-clamp-3"
+                title={String(alert.details || "")}
+              >
+                {alert.details}
+              </p>
             </div>
             <span className="text-[10px] text-gray-400 shrink-0">
               {alert.timestamp

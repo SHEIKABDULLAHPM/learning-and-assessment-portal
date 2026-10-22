@@ -5,7 +5,6 @@ import com.miniprojects.learnandassessportal.dto.LoginRequest;
 import com.miniprojects.learnandassessportal.dto.RoleLoginRequest;
 import com.miniprojects.learnandassessportal.dto.RegisterRequest;
 import com.miniprojects.learnandassessportal.dto.GoogleLoginRequest;
-import com.miniprojects.learnandassessportal.model.SystemSetting;
 import com.miniprojects.learnandassessportal.model.User;
 import com.miniprojects.learnandassessportal.repository.SystemSettingRepository;
 import com.miniprojects.learnandassessportal.repository.UserRepository;

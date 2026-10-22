@@ -65,7 +65,7 @@ public class BookingSlotGenerator {
 
         void recordGenerated(LocalDate slotDate) {
             totalGenerated++;
-            generatedByDate.merge(slotDate.toString(), 1, Integer::sum);
+            generatedByDate.merge(slotDate.toString(), 1, (a, b) -> a + b);
         }
 
         void recordSynced() {
@@ -365,11 +365,13 @@ public class BookingSlotGenerator {
             // actually covering that date — the earliest Open At wins. It is completely
             // independent of Slot Date's venue time window (dayStart/dayEnd below) and of
             // the assessment duration; it only decides when students may start booking.
+            // A schedule-less fallback of now is truncated to seconds so a generated slot
+            // is bookable in its very first second (see BookingSlotAdminService.createSlot).
             final LocalDateTime dateOpensAt = coveringSchedules.stream()
-                    .map(AllocationSchedule::getBookingOpensAt)
+                    .map(s -> s.getBookingOpensAt())
                     .filter(Objects::nonNull)
-                    .min(LocalDateTime::compareTo)
-                    .orElse(now);
+                    .min((a, b) -> a.compareTo(b))
+                    .orElse(now.withNano(0));
 
             if (!dateEligibleIds.isEmpty()) {
                 LocalTime slotStart = dayStart;

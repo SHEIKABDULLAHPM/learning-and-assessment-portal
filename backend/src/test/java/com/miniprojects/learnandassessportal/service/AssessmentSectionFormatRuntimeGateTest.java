@@ -44,8 +44,6 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyList;
-import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.atLeast;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -531,7 +529,6 @@ class AssessmentSectionFormatRuntimeGateTest {
         }
     }
 
-    @SuppressWarnings("unchecked")
     private ScoredSubmissions score(Assessment assessment, LinkedHashMap<Long, AssessmentSubmission> latest)
             throws Exception {
         Method m = AssessmentService.class.getDeclaredMethod("scoreLatestSubmissions",

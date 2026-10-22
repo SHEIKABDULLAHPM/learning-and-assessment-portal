@@ -22,11 +22,16 @@ import org.springframework.http.HttpStatus;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.text.Normalizer;
 import java.time.LocalDateTime;
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentMap;
+import java.util.concurrent.locks.ReentrantLock;
 
 @Service
 @RequiredArgsConstructor
@@ -95,6 +100,13 @@ public class QuizService {
                 throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Quiz not found or not published");
             }
             return sanitizeQuizForStudent(quiz);
+        }
+        // STU-023: level quizzes (module == null) never pass through the module-access
+        // gate above, so a raw quiz — questions and their correctOption included — was
+        // readable by ANY instructor. Bind staff readers to the owning level/course
+        // (ADMIN bypass) before returning the raw quiz.
+        if (quiz.getModule() == null) {
+            authorizationPolicyService.assertQuizOwner(quizId, userEmail);
         }
         return quiz;
     }
@@ -810,8 +822,65 @@ private Integer normalizeQuestionsPerAttempt(Integer requested, List<Question> q
      *
      * @return the in-progress (or newly created) attempt with its persisted subset
      */
+    /**
+     * Serialises quiz-attempt creation per (student, quiz).
+     *
+     * <p>Opening a quiz is a GET, so it is trivially triggered twice — a double
+     * click, two browser tabs, or a client retry. Two concurrent starts each
+     * find "no live attempt", each create one, and the student ends up with two
+     * live attempts carrying DIFFERENT frozen question sets. The student then
+     * answers one of them while the other is orphaned forever.
+     *
+     * <p>The lock is released in {@code afterCompletion}, i.e. after the
+     * transaction has committed, so the next waiter observes the committed
+     * attempt instead of racing it. When no transaction is active (unit tests)
+     * it is released inline.
+     */
+    private final ConcurrentMap<String, ReentrantLock> attemptStartLocks = new ConcurrentHashMap<>();
+
+    private ReentrantLock attemptStartLock(Integer studentId, Long quizId) {
+        return attemptStartLocks.computeIfAbsent(studentId + ":" + quizId, k -> new ReentrantLock());
+    }
+
+    private void releaseAttemptStartLock(String key, ReentrantLock lock) {
+        lock.unlock();
+        // Drop the map entry once the lock is free again so the map does not
+        // grow with every student/quiz pair ever seen.
+        if (!lock.isLocked() && !lock.hasQueuedThreads()) {
+            attemptStartLocks.remove(key, lock);
+        }
+    }
+
     @Transactional
     public QuizAttempt beginLevelQuizAttempt(Long quizId, Integer studentId, boolean forceNewAttempt) {
+        String lockKey = studentId + ":" + quizId;
+        ReentrantLock lock = attemptStartLock(studentId, quizId);
+        lock.lock();
+        boolean releaseInline = true;
+        try {
+            final String key = lockKey;
+            if (TransactionSynchronizationManager.isSynchronizationActive()) {
+                TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                    @Override
+                    public void afterCompletion(int status) {
+                        releaseAttemptStartLock(key, lock);
+                    }
+                });
+                releaseInline = false;
+            }
+            return beginLevelQuizAttemptLocked(quizId, studentId, forceNewAttempt);
+        } finally {
+            if (releaseInline) {
+                releaseAttemptStartLock(lockKey, lock);
+            }
+        }
+    }
+
+    /**
+     * The actual attempt creation, run while the per-(student, quiz) lock is
+     * held. Split out so the lock wrapper above can own the lock lifecycle.
+     */
+    private QuizAttempt beginLevelQuizAttemptLocked(Long quizId, Integer studentId, boolean forceNewAttempt) {
         Quiz quiz = findQuiz(quizId);
         if (!Boolean.TRUE.equals(quiz.getPublished())) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "This quiz is not currently published.");
@@ -868,10 +937,15 @@ private Integer normalizeQuestionsPerAttempt(Integer requested, List<Question> q
         attempt.setPercentage(0.0);
         attempt.setSubmittedAt(null);
         attempt.setAttemptDate(LocalDateTime.now());
-        LocalDateTime startedAt = LocalDateTime.now();
-        attempt.setStartedAt(startedAt);
-        Integer duration = quiz.getDurationMinutes();
-        attempt.setDeadlineAt(duration != null && duration > 0 ? startedAt.plusMinutes(duration) : null);
+        // STU-017: the countdown is NOT minted here. The timer starts at the explicit
+        // Start click (POST /student/levels/{levelId}/quiz/start), so time spent reading
+        // instructions never consumes exam time. An unstarted attempt (startedAt == null)
+        // carries no deadline, is never expired/closed by re-entry, and cannot be
+        // submitted (submitLevelQuizAttempt rejects it) — server-authoritative either way.
+        // The module path (beginModuleQuizAttempt) starts its timer immediately after
+        // creation, since its route IS the start action.
+        attempt.setStartedAt(null);
+        attempt.setDeadlineAt(null);
         QuizAttempt saved = quizAttemptRepository.save(attempt);
 
         // Random subset, freshly shuffled order on every attempt / reattempt
@@ -892,6 +966,31 @@ private Integer normalizeQuestionsPerAttempt(Integer requested, List<Question> q
     @Transactional
     public QuizAttempt beginLevelQuizAttempt(Long quizId, Integer studentId) {
         return beginLevelQuizAttempt(quizId, studentId, false);
+    }
+
+    /**
+     * Starts (or resumes) a level-quiz attempt and mints its server-authoritative
+     * countdown if it has not started yet.
+     *
+     * <p>Set-once: an already-started attempt keeps its original deadline, so a
+     * refresh can never extend the timer. Called by the level-quiz Start button
+     * (STU-017 — timer origin is the Start click, not the page GET).</p>
+     */
+    @Transactional
+    public QuizAttempt startLevelQuizAttempt(Long quizId, Integer studentId) {
+        return startAttemptTimer(beginLevelQuizAttempt(quizId, studentId, false));
+    }
+
+    /** Mints startedAt + deadlineAt on an unstarted attempt; no-op once started. */
+    private QuizAttempt startAttemptTimer(QuizAttempt attempt) {
+        if (attempt == null || attempt.getStartedAt() != null) {
+            return attempt;
+        }
+        LocalDateTime startedAt = LocalDateTime.now();
+        attempt.setStartedAt(startedAt);
+        Integer duration = attempt.getQuiz() != null ? attempt.getQuiz().getDurationMinutes() : null;
+        attempt.setDeadlineAt(duration != null && duration > 0 ? startedAt.plusMinutes(duration) : null);
+        return quizAttemptRepository.save(attempt);
     }
 
     /**
@@ -921,7 +1020,9 @@ private Integer normalizeQuestionsPerAttempt(Integer requested, List<Question> q
         if (quiz == null || !Boolean.TRUE.equals(quiz.getPublished())) {
             return null;
         }
-        return beginLevelQuizAttempt(quiz.getQuizId(), studentId, reattempt);
+        // The module route is literally GET /quizzes/start — its timer begins here
+        // (legacy contract preserved); the level path defers to an explicit Start click.
+        return startAttemptTimer(beginLevelQuizAttempt(quiz.getQuizId(), studentId, reattempt));
     }
 
     @Transactional
@@ -968,6 +1069,12 @@ private Integer normalizeQuestionsPerAttempt(Integer requested, List<Question> q
         if (attempt.getSubmittedAt() != null) {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
                 "This attempt has already been submitted");
+        }
+        if (attempt.getStartedAt() == null) {
+            // Unstarted (deferred) attempts cannot be submitted — otherwise a client
+            // could skip the Start click and submit with no deadline at all.
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                "This quiz attempt has not been started yet. Open the quiz and click Start Quiz.");
         }
 
         // Server-authoritative timer end: once the deadline passes, the attempt is
@@ -1039,8 +1146,19 @@ private Integer normalizeQuestionsPerAttempt(Integer requested, List<Question> q
         attempt.setScore(earnedScore);
         attempt.setTotalMarks(totalMarks);
         attempt.setPercentage(percentage);
+
+        // Atomic finalisation: the UPDATE only applies while the attempt is
+        // still unsubmitted. A concurrent second submit therefore gets 0 rows
+        // affected and is rejected with the same 409 the read-then-write check
+        // above would have produced — without the TOCTOU window that let two
+        // submits both score the attempt.
+        int finalised = quizAttemptRepository.finaliseIfPending(
+                attemptId, LocalDateTime.now(), earnedScore, totalMarks, percentage);
+        if (finalised == 0) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                "This attempt has already been submitted");
+        }
         attempt.setSubmittedAt(LocalDateTime.now());
-        quizAttemptRepository.save(attempt);
 
         QuizResultResponse response =
                 new QuizResultResponse(correctCount, totalQuestions, attemptedCount, percentage, passed, Collections.emptyList());

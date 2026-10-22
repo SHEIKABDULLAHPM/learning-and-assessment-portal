@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useEffectEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   X, Code2, HelpCircle, BookOpen, UserCheck, Send, Sparkles, AlertCircle
@@ -41,20 +41,24 @@ export default function CreateCodeReviewModal({ isOpen, onClose, onSuccess }) {
     enabled: isOpen,
   });
 
+  // Reset the form every time the modal opens. The state updates live in an effect
+  // event so the effect itself stays free of synchronous setState calls.
+  const resetForm = useEffectEvent(() => {
+    setFormData({
+      title: '',
+      language: 'java',
+      courseId: '',
+      instructorId: '',
+      reason: '',
+      codeSnippet: '',
+    });
+    setErrors({});
+  });
   useEffect(() => {
     if (isOpen) {
-      setFormData({
-        title: '',
-        language: 'java',
-        courseId: '',
-        instructorId: '',
-        reason: '',
-        codeSnippet: '',
-      });
-      setErrors({});
+      resetForm();
     }
   }, [isOpen]);
-
   // When a course is selected, auto-select its instructor if available
   const handleCourseChange = (courseIdVal) => {
     const selectedCourse = options?.courses?.find(

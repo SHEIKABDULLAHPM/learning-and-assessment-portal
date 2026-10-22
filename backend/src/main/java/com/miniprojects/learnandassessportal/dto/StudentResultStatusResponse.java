@@ -14,7 +14,9 @@ import java.util.List;
  * <p>Always returns 200 (even while a Manual Correction result is PENDING — the
  * heavyweight {@code getResult} 403s on unpublished results). Deliberately exposes
  * only top-level status/marks — never detailed answers, source code, or proctoring
- * details.
+ * events. The one proctoring field it carries is the retention disclosure
+ * ({@code evidenceNotice}), which states only that evidence was removed under the
+ * retention policy; no event, type, severity or screenshot is revealed.
  */
 @Data
 @Builder
@@ -53,7 +55,26 @@ public class StudentResultStatusResponse {
     private String instructorFeedback;
     private Integer attemptNumber;
     private Integer attemptLimit;
+    /**
+     * The status of the student's most recent attempt
+     * (CREATED | ELIGIBLE | STARTED | IN_PROGRESS | SUBMITTED | EVALUATING |
+     * COMPLETED | TERMINATED | INVALIDATED | ...).
+     *
+     * <p>Lets the result page tell the student WHY there is no result (for
+     * example "terminated by the instructor") instead of the generic
+     * "Result Not Found - you may not have completed this assessment yet",
+     * which was actively misleading after a proctoring termination.</p>
+     */
+    private String attemptStatus;
     private LocalDateTime completedAt;   // submission time
+    /**
+     * Retention disclosure - set only once the proctoring evidence for this student's
+     * session has actually been removed by the retention sweep (stripped payloads or a
+     * purged session). Null while the evidence is intact, so the page never claims an
+     * expiry that has not happened. The only proctoring field here: the event list,
+     * screenshots and per-event details stay out of this lightweight payload.
+     */
+    private String evidenceNotice;
     /**
      * Per-section marks/status for multi-section assessments, mirroring the breakdown the
      * instructor report shows. Empty for single-section assessments or a result whose

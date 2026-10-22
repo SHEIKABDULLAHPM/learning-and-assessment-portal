@@ -108,7 +108,9 @@ class ProctoringAllScopeTest {
                 .findByAssessment_Instructor_EmailOrderByStartedAtDesc(anyString());
         verify(violationRepository, times(1)).findAllByOrderByDetectedAtDesc();
         assertEquals(0, payload.get("candidateCount"));
-        assertEquals(0, payload.get("totalEvents"));
+        // totalEvents is now the durable per-severity sum (Long, matching
+        // ProctoringDetailsDto.totalEvents), not the raw logs.size().
+        assertEquals(0L, payload.get("totalEvents"));
     }
 
     @Test

@@ -102,7 +102,7 @@ public class ProctoringController {
     }
 
     @PostMapping("/sessions/{sessionId}/start-exam")
-    public ResponseEntity<StartApprovedSessionResponse> startApprovedSession(
+    public ResponseEntity<StartExamSessionResponse> startExamSession(
             @PathVariable String sessionId,
             @AuthenticationPrincipal UserDetails userDetails,
             HttpServletRequest httpRequest) {
@@ -110,7 +110,7 @@ public class ProctoringController {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
         }
         requireDesktop(httpRequest);
-        return ResponseEntity.ok(proctoringService.startApprovedSession(sessionId, userDetails.getUsername()));
+        return ResponseEntity.ok(proctoringService.startExamSession(sessionId, userDetails.getUsername()));
     }
 
     @PostMapping("/sessions/{sessionId}/heartbeat")
@@ -137,31 +137,16 @@ public class ProctoringController {
         return ResponseEntity.ok(proctoringService.endSessionByStudent(sessionId, userDetails.getUsername()));
     }
 
-    // ─── Faculty Approval ─────────────────────────────────────────
-
-    @GetMapping("/sessions/pending")
-    @PreAuthorize("hasAnyRole('INSTRUCTOR','ADMIN')")
-    public ResponseEntity<List<Map<String, Object>>> getPendingSessions(
-            @RequestParam(required = false) Long assessmentId,
-            @AuthenticationPrincipal UserDetails userDetails) {
-        String instructorEmail = userDetails == null ? null
-                : (userDetails.getAuthorities().stream()
-                        .anyMatch(a -> a.getAuthority().equals("ROLE_ADMIN")) ? null : userDetails.getUsername());
-        return ResponseEntity.ok(proctoringService.getPendingSessions(assessmentId, instructorEmail));
-    }
-
-    @PostMapping("/sessions/{sessionId}/approve")
-    public ResponseEntity<Map<String, Object>> approveSession(
-            @PathVariable String sessionId,
-            @AuthenticationPrincipal UserDetails userDetails) {
-        if (userDetails == null) {
-            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
-        }
-        return ResponseEntity.ok(proctoringService.approveSession(sessionId, userDetails.getUsername()));
-    }
+    // ─── Candidate rejection (live monitoring) ────────────────────
+    //
+    // There is no session-approval endpoint any more: a student's eligibility to
+    // launch is decided by the ASSESSMENT ATTENDANCE roll call under
+    // Live Monitoring -> Assessment Attendances, which is the single source of
+    // truth. This endpoint rejects a CANDIDATE already sitting in a live exam
+    // (misconduct) and blocks their rejoin until an instructor grants one.
 
     @PostMapping("/sessions/{sessionId}/reject")
-    public ResponseEntity<Map<String, Object>> rejectSession(
+    public ResponseEntity<Map<String, Object>> rejectCandidate(
             @PathVariable String sessionId,
             @RequestBody(required = false) Map<String, String> body,
             @AuthenticationPrincipal UserDetails userDetails) {
@@ -169,7 +154,7 @@ public class ProctoringController {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
         }
         String reason = body != null ? body.get("reason") : null;
-        return ResponseEntity.ok(proctoringService.rejectSession(sessionId, reason, userDetails.getUsername()));
+        return ResponseEntity.ok(proctoringService.rejectCandidate(sessionId, reason, userDetails.getUsername()));
     }
 
     // ─── Monitoring ───────────────────────────────────────────────
@@ -190,11 +175,13 @@ public class ProctoringController {
     @PreAuthorize("hasAnyRole('INSTRUCTOR','ADMIN')")
     public ResponseEntity<List<Map<String, Object>>> getMonitorSessions(
             @RequestParam(required = false) Long assessmentId,
+            @RequestParam(required = false) Integer courseId,
+            @RequestParam(required = false) Long levelId,
             @AuthenticationPrincipal UserDetails userDetails) {
         String instructorEmail = userDetails == null ? null
                 : (userDetails.getAuthorities().stream()
                         .anyMatch(a -> a.getAuthority().equals("ROLE_ADMIN")) ? null : userDetails.getUsername());
-        return ResponseEntity.ok(proctoringService.getMonitorSessions(assessmentId, instructorEmail));
+        return ResponseEntity.ok(proctoringService.getMonitorSessions(assessmentId, courseId, levelId, instructorEmail));
     }
 
     // ─── Frame Analysis ───────────────────────────────────────────
@@ -304,16 +291,19 @@ public class ProctoringController {
     @GetMapping("/assessments/{assessmentId}/summary")
     public ResponseEntity<Map<String, Object>> getAssessmentSummary(
             @PathVariable Long assessmentId,
+            @RequestParam(required = false, defaultValue = "false") boolean resumableOnly,
             @AuthenticationPrincipal UserDetails userDetails) {
         if (userDetails == null) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
         }
-        return ResponseEntity.ok(proctoringService.getAssessmentSummary(assessmentId, userDetails.getUsername()));
+        return ResponseEntity.ok(proctoringService.getAssessmentSummary(assessmentId, userDetails.getUsername(), resumableOnly));
     }
 
     @GetMapping("/assessments/all/logs")
     @PreAuthorize("hasAnyRole('INSTRUCTOR','ADMIN')")
     public ResponseEntity<List<ProctoringViolationDto>> getAllAssessmentLogs(
+            @RequestParam(required = false) Integer courseId,
+            @RequestParam(required = false) Long levelId,
             @AuthenticationPrincipal UserDetails userDetails) {
         if (userDetails == null) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
@@ -322,19 +312,24 @@ public class ProctoringController {
         // return a system-wide view. Instructors stay scoped to the assessments they own.
         String scopeEmail = userDetails.getAuthorities().stream()
                 .anyMatch(a -> a.getAuthority().equals("ROLE_ADMIN")) ? null : userDetails.getUsername();
-        return ResponseEntity.ok(proctoringService.getAllAssessmentLogs(scopeEmail, userDetails.getUsername()));
+        return ResponseEntity.ok(
+                proctoringService.getAllAssessmentLogs(scopeEmail, courseId, levelId, userDetails.getUsername()));
     }
 
     @GetMapping("/assessments/all/summary")
     @PreAuthorize("hasAnyRole('INSTRUCTOR','ADMIN')")
     public ResponseEntity<Map<String, Object>> getAllAssessmentSummary(
+            @RequestParam(required = false) Integer courseId,
+            @RequestParam(required = false) Long levelId,
+            @RequestParam(required = false, defaultValue = "false") boolean resumableOnly,
             @AuthenticationPrincipal UserDetails userDetails) {
         if (userDetails == null) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
         }
         String scopeEmail = userDetails.getAuthorities().stream()
                 .anyMatch(a -> a.getAuthority().equals("ROLE_ADMIN")) ? null : userDetails.getUsername();
-        return ResponseEntity.ok(proctoringService.getAllAssessmentSummary(scopeEmail, userDetails.getUsername()));
+        return ResponseEntity.ok(
+                proctoringService.getAllAssessmentSummary(scopeEmail, courseId, levelId, userDetails.getUsername(), resumableOnly));
     }
 
     // ─── Faculty Actions ──────────────────────────────────────────

@@ -27,6 +27,21 @@ Thumbs.db
 # Local frontend HTTPS certificates
 frontend/.certs/
 
+# Let's Encrypt / ACME account state — contains the account PRIVATE KEY.
+# Never commit: anyone with the key can impersonate the ACME account and mint
+# certificates for the registered domains. Rotate + purge history if exposed.
+infra/proxy/letsencrypt/conf/
+infra/proxy/letsencrypt/www/
+
+# Local Judge0 config — carries the AUTHN_TOKEN and service passwords.
+# judge0/judge0.conf stays tracked but MUST stay secret-free: the token and the
+# service passwords are injected from the host .env via docker-compose
+# `environment:` blocks. Keep this file's secrets out of git.
+!judge0/judge0.conf
+
+# Local database/upload backups (scripts/backup.sh) — never commit
+/backups/
+
 # Python caches
 **/__pycache__/
 *.pyc

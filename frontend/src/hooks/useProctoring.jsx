@@ -4,10 +4,9 @@ import {
   registerFace,
   analyzeFrame,
   analyzeAudio,
-  startApprovedSession,
+  startProctoringExam,
   endProctoringSession,
   getSessionStatus,
-  getMyActiveSession,
   heartbeat,
   updateMediaStatus,
 } from '../features/proctoring/proctoringService';
@@ -16,7 +15,6 @@ import {
   getMediaSessionSnapshot,
   releaseAllMediaStreams,
   requestWebcam,
-  subscribeToMediaSession,
 } from '../features/proctoring/mediaSessionManager';
 import { getProfile } from '../features/user/userService';
 import { assetUrl } from '../lib/assets';
@@ -288,7 +286,7 @@ export default function useProctoring({
       let data;
       try {
         data = ctx.getImageData(0, 0, w, h).data;
-      } catch (err) {
+      } catch {
         return { score: 0, dataUrl: null };
       }
       const x0 = Math.floor(w * 0.3);
@@ -443,7 +441,11 @@ export default function useProctoring({
     webcamRetryCountRef.current += 1;
     if (webcamRetryCountRef.current <= WEBCAM_RECONNECT_ATTEMPTS) {
       setTimeout(async () => {
-        const ok = await (initWebcamRef.current || initWebcam)();
+        // initWebcam is declared below this callback (they reference each other),
+        // so it must NOT appear in the deps array — reading it here would hit the
+        // temporal dead zone during render. The ref is assigned every render.
+        const init = initWebcamRef.current;
+        const ok = init ? await init() : false;
         if (ok) {
           webcamDownRef.current = false;
           webcamRetryCountRef.current = 0;
@@ -515,7 +517,7 @@ track.addEventListener('unmute', () => {
       setMediaErrors((p) => ({ ...p, webcam: { message: err.message || 'Camera error.', code: 'WEBCAM_ERROR' } }));
       return false;
     }
-  }, [ensureCaptureElements, attachWebcamTrackHandlers]);
+  }, [ensureCaptureElements, attachWebcamTrackHandlers, effectivePolicy.audioMonitoring]);
 
   initWebcamRef.current = initWebcam;
 
@@ -611,7 +613,11 @@ track.addEventListener('unmute', () => {
           return;
         }
         failCount++;
-        if (failCount >= 3) {
+        // STU-026b: warn once the failure streak is confirmed (3 missed 10s
+        // heartbeats), then at most once every ~5 min (30 ticks) while the
+        // outage lasts — the old `failCount >= 3` re-fired every tick and
+        // flooded the banner/toast for the whole disconnect.
+        if (failCount === 3 || failCount % 30 === 0) {
           onWarning?.({ event: 'WARNING', warningType: 'NETWORK_UNSTABLE', message: 'Network unstable.', timestamp: new Date().toISOString() });
         }
       }
@@ -680,7 +686,7 @@ track.addEventListener('unmute', () => {
     }, SCREEN_STREAM_INTERVAL_MS);
 
     if (aiProctoringEnabled && effectivePolicy.audioMonitoring) startAudioMonitor(sid, token);
-  }, [captureFrame, captureScreenFrame, emitViolation, handleScreenTrackEnded, startAudioMonitor, startHeartbeat, startWebcamWatchdog]);
+  }, [captureFrame, captureScreenFrame, emitViolation, handleScreenTrackEnded, startAudioMonitor, startHeartbeat, startWebcamWatchdog, aiProctoringEnabled, effectivePolicy.audioMonitoring, webcamMonitoringEnabled]);
 
   const stopAnalysisLoop = useCallback(() => {
     if (analysisIntervalRef.current) clearInterval(analysisIntervalRef.current);
@@ -792,7 +798,9 @@ track.addEventListener('unmute', () => {
         ...buildDeviceContext(),
       });
       setSession(data);
-      setStatus(data.status || 'PENDING_APPROVAL');
+      // The session is created in the "setup complete, ready to launch" state.
+      // There is no instructor approval step to wait for any more.
+      setStatus(data.status || 'APPROVED');
 
       // Persist the running session so a page refresh resumes the exam instead of
       // losing the in-flight proctoring session + timer (M15).
@@ -828,7 +836,7 @@ track.addEventListener('unmute', () => {
       setStatus(rawMessage.includes('ACTIVE_ASSESSMENT_SESSION_EXISTS') ? 'ALREADY_ACTIVE' : 'ERROR');
       return false;
     }
-  }, [assessmentId, studentId, aiProctoringEnabled, policy, initWebcam, initScreenShare, buildDeviceContext]);
+  }, [assessmentId, studentId, aiProctoringEnabled, policy, initWebcam, initScreenShare, buildDeviceContext, webcamMonitoringEnabled]);
 
   const captureAndVerifyIdentity = useCallback(async () => {
     const sid = session?.sessionId;
@@ -867,7 +875,7 @@ track.addEventListener('unmute', () => {
         setStatus('IDENTITY_CHECK_FAILED');
         return false;
       }
-      setStatus(session?.status || 'PENDING_APPROVAL');
+      setStatus(session?.status || 'APPROVED');
       return true;
     } catch (err) {
       setIdentityVerification({ verified: false, confidence: null, threshold: null, quality: null, errorCode: 'RETRY_FAILED', errorMessage: err?.message || 'Identity verification failed. Please retry.' });
@@ -894,7 +902,7 @@ track.addEventListener('unmute', () => {
     }
 
     if (!sessionToken) {
-      const data = await startApprovedSession(targetId);
+      const data = await startProctoringExam(targetId);
       setSession((prev) => ({ ...prev, ...data }));
       setSessionToken(data.sessionToken);
       setStatus(data.status || 'IN_PROGRESS');
@@ -905,13 +913,23 @@ track.addEventListener('unmute', () => {
       // overview before the full analysis loop starts.
       else if (data.sessionToken) startHeartbeat(targetId, data.sessionToken);
     } else {
+      // Resuming with a pre-minted token (navigated straight from setup with the
+      // sessionToken in route state): the hook's session state is still null here.
+      // Seed it so WS subscription, readiness, media-status reporting and the
+      // end-of-exam HTTP end call all key off a real sessionId.
+      setSession((prev) =>
+        prev?.sessionId
+          ? prev
+          : { sessionId: targetId, sessionToken, status: 'IN_PROGRESS' },
+      );
+      setStatus((prev) => (prev === 'IDLE' ? 'IN_PROGRESS' : prev));
       if (startAnalysis) startAnalysisLoop(targetId, sessionToken);
       // Keep the session alive during the pre-exam overview even when the
       // analysis loop is deferred (startAnalysis:false).
       else startHeartbeat(targetId, sessionToken);
     }
     return true;
-  }, [existingSessionId, session, sessionToken, startSession, aiProctoringEnabled, policy, webcamReady, screenReady, initWebcam, initScreenShare, handleScreenTrackEnded, startAnalysisLoop, startHeartbeat]);
+  }, [existingSessionId, session, sessionToken, startSession, aiProctoringEnabled, policy, screenReady, initWebcam, initScreenShare, handleScreenTrackEnded, startAnalysisLoop, startHeartbeat, webcamMonitoringEnabled]);
 
   const endSession = useCallback(async () => {
     stopAnalysisLoop();
@@ -929,20 +947,6 @@ track.addEventListener('unmute', () => {
     setIdentityVerification({ verified: null, confidence: null, threshold: null, quality: null, errorCode: null, errorMessage: null, profileSimilarity: null });
     setIdentityLive({ verified: null, confidence: null, lastCheckAt: null });
   }, [session, stopAnalysisLoop]);
-
-  useEffect(() => {
-    if (status !== 'PENDING_APPROVAL' || !sessionId) return;
-    const poll = setInterval(async () => {
-      try {
-        const data = await getSessionStatus(sessionId);
-        if (data.status !== 'PENDING_APPROVAL') {
-          setStatus(data.status);
-          onStatusChange?.(data);
-        }
-      } catch { /* ignore */ }
-    }, 5000);
-    return () => clearInterval(poll);
-  }, [status, sessionId, onStatusChange]);
 
   useEffect(() => {
     if (!existingSessionId || !enabled) return;
@@ -974,8 +978,8 @@ track.addEventListener('unmute', () => {
 
   return {
     session, sessionToken, status, streamHealth: aiProctoringEnabled
-      ? (webcamReady && screenReady && !!session?.sessionId ? 'HEALTHY' : 'OFFLINE')
-      : (!!session?.sessionId ? 'HEALTHY' : 'OFFLINE'),
+      ? (webcamReady && screenReady && session?.sessionId ? 'HEALTHY' : 'OFFLINE')
+      : (session?.sessionId ? 'HEALTHY' : 'OFFLINE'),
     webcamReady, screenReady, secureContext,
     monitoringReady: aiProctoringEnabled ? webcamReady && screenReady && !!session?.sessionId : !!session?.sessionId,
     mediaSupport: useMemo(() => ({

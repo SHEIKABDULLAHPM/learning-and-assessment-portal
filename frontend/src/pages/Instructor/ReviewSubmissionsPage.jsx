@@ -21,6 +21,22 @@ import CodeReviewThread from '../../components/codereview/CodeReviewThread';
 import StudentAssessmentDetailModal from '../../components/codereview/StudentAssessmentDetailModal';
 import toast from 'react-hot-toast';
 
+const formatDate = (dateString) => {
+  if (!dateString) return '';
+  try {
+    const d = new Date(dateString);
+    return d.toLocaleDateString(undefined, {
+      month: 'short',
+      day: 'numeric',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  } catch {
+    return '';
+  }
+};
+
 export default function ReviewSubmissionsPage() {
   const { user } = useAuth();
   const queryClient = useQueryClient();
@@ -74,6 +90,9 @@ export default function ReviewSubmissionsPage() {
       submitInstructorFeedback({ resultId, feedback }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['reviewable-submissions'] });
+        // The student's result page shows the instructor feedback; without
+        // this it kept the old copy until the student reloaded.
+        queryClient.invalidateQueries({ queryKey: ['result-status'] });
       toast.success('Feedback submitted successfully!');
     },
     onError: (err) => toast.error(err.response?.data?.message || 'Failed to submit feedback'),
@@ -107,21 +126,6 @@ export default function ReviewSubmissionsPage() {
     PENDING: { label: 'Pending', color: 'bg-gray-100 text-gray-600' },
     REVIEW_REQUESTED: { label: 'Review Requested', color: 'bg-amber-100 text-amber-700' },
     REVIEWED: { label: 'Reviewed', color: 'bg-green-100 text-green-700' },
-  };
-
-  const formatDate = (dateString) => {
-    if (!dateString) return '';
-    try {
-      const d = new Date(dateString);
-      return d.toLocaleDateString(undefined, {
-        month: 'short',
-        day: 'numeric',
-        hour: '2-digit',
-        minute: '2-digit',
-      });
-    } catch {
-      return dateString;
-    }
   };
 
   if (isCodeReviewsLoading && isAssessmentResultsLoading) {

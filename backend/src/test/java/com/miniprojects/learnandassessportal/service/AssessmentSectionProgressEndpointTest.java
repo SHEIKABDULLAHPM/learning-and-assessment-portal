@@ -9,7 +9,6 @@ import com.miniprojects.learnandassessportal.model.AssessmentResult;
 import com.miniprojects.learnandassessportal.model.AssessmentSection;
 import com.miniprojects.learnandassessportal.model.AssessmentSubmission;
 import com.miniprojects.learnandassessportal.model.Course;
-import com.miniprojects.learnandassessportal.model.CourseEnrollment;
 import com.miniprojects.learnandassessportal.model.User;
 import com.miniprojects.learnandassessportal.repository.AssessmentAttemptRepository;
 import com.miniprojects.learnandassessportal.repository.AssessmentQuestionRepository;
@@ -37,7 +36,6 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doReturn;
@@ -69,7 +67,6 @@ class AssessmentSectionProgressEndpointTest {
 
     private Assessment assessment;
     private AssessmentSection codingSection;
-    private AssessmentSection mcqSection;
     private AssessmentAttempt attempt;
     private List<AssessmentQuestion> bank;
 
@@ -83,8 +80,6 @@ class AssessmentSectionProgressEndpointTest {
                 .build();
         codingSection = AssessmentSection.builder().sectionId(1L).assessment(assessment)
                 .title("Coding").displayOrder(1).maxMarks(40.0d).build();
-        mcqSection = AssessmentSection.builder().sectionId(2L).assessment(assessment)
-                .title("MCQ").displayOrder(2).build();
 
         bank = new ArrayList<>();
         bank.add(AssessmentQuestion.builder().questionId(1L).assessment(assessment)

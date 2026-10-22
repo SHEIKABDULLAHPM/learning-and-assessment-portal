@@ -1,9 +1,9 @@
-import { useState, useEffect, useMemo, useRef } from 'react';
+import { useState, useEffect, useEffectEvent, useMemo, useRef } from 'react';
 import { useParams, Link, useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   Save, BookOpen,
-  ListOrdered, MessageSquareCode, CheckCircle2, ShieldCheck, Sparkles
+  ListOrdered, MessageSquareCode
 } from 'lucide-react';
 import {
   getAssessment, updateAssessmentSettings, ASSESSMENT_STATUS,
@@ -28,6 +28,106 @@ const numOf = (v) => (isBlank(v) ? null : Number(v));
 // per-section resolver was introduced to fix.
 const FORMAT_LABELS = { coding: 'Coding', mcq: 'MCQ', linux: 'Linux' };
 const formatLabel = (fmt) => FORMAT_LABELS[fmt] || 'Unspecified format';
+
+// Questions-per-attempt precedence: section config → assessment default (capped at
+// the bank) → the whole bank. Extracted so the scoring memo stays readable.
+function resolveEffectiveQPA(qpaConfig, assessmentQPA, bankSize) {
+  if (qpaConfig != null && qpaConfig > 0) return qpaConfig;
+  if (assessmentQPA != null && assessmentQPA > 0) return Math.min(assessmentQPA, bankSize);
+  return bankSize;
+}
+
+// Bank-derived marks per question: a uniform bank reports that value, a mixed bank
+// the rounded mean, an empty bank null (no basis for a number).
+function resolveBankMarksPerQuestion(bankSize, bankMarks) {
+  if (bankSize <= 0) return null;
+  if (bankMarks.every((m) => m === bankMarks[0])) return bankMarks[0];
+  const sum = bankMarks.reduce((a, b) => a + b, 0);
+  return Math.round(sum / bankSize);
+}
+
+// Assessment-level format: only meaningful when every section agrees (see the
+// mixed-format note at the call site). Returns null when nothing resolves.
+function resolveAssessmentKind(assessment, sectionFormats) {
+  const cat = (assessment?.category?.name || '').toLowerCase();
+  const typ = (assessment?.type?.name || '').toLowerCase();
+  const kindOf = (blob) => {
+    if (blob.includes('mcq') || blob.includes('objective') || blob.includes('multiple choice')) return 'mcq';
+    if (blob.includes('linux') || blob.includes('command line') || blob.includes('system administration')) return 'linux';
+    return 'coding';
+  };
+  const declared = `${cat} ${typ}`.trim();
+  // Only trust the assessment-level category when it actually names a format;
+  // an assessment with no category must fall through to its sections instead of
+  // silently defaulting to 'coding'.
+  if (declared && (declared.includes('mcq') || declared.includes('objective')
+    || declared.includes('multiple choice') || declared.includes('linux')
+    || declared.includes('command line') || declared.includes('system administration'))) {
+    return kindOf(declared);
+  }
+  if (sectionFormats.length === 1) return sectionFormats[0];
+  return null;
+}
+
+// Per-section scoring, mirroring the backend scorer exactly (see the call-site
+// comment for the rules). Pure: everything it reads arrives via parameters.
+function computeSectionScoring(section, draft, bank, resultSettings) {
+  const bankSize = bank.length;
+
+  // Questions per Attempt: section config takes precedence, else assessment default, else all questions in section
+  const effectiveQPA = resolveEffectiveQPA(
+    numOf(draft.questionsPerAttempt), numOf(resultSettings.questionCount), bankSize);
+
+  // Marks per Question: section config takes precedence, else derived from bank
+  const bankMarks = bank.map((q) => Number(q?.marks) || 0);
+  const bankMarksPerQuestion = resolveBankMarksPerQuestion(bankSize, bankMarks);
+  const sectionMarksPerQuestion = numOf(draft.marksPerQuestion);
+  const effectiveMarksPerQuestion = sectionMarksPerQuestion != null ? sectionMarksPerQuestion : bankMarksPerQuestion;
+
+  // Total Marks = Questions per Attempt × Marks per Question (AUTO-CALCULATED, no manual override)
+  const totalMarks = effectiveMarksPerQuestion != null && effectiveMarksPerQuestion > 0
+    ? effectiveMarksPerQuestion * effectiveQPA
+    : 0;
+
+  // Negative marking: section config takes precedence, else assessment default
+  const ownNeg = numOf(draft.negativeMarking);
+  const negPct = ownNeg != null
+    ? Math.max(0, Math.min(ownNeg, 100))
+    : (Number(resultSettings.negativeMarking) || 0);
+  const negativeMarkPerQuestion = effectiveMarksPerQuestion != null
+    ? Math.round((effectiveMarksPerQuestion * negPct) / 100 * 100) / 100
+    : 0;
+
+  // Passing %: section config takes precedence, else assessment default
+  const ownPass = numOf(draft.passMarks);
+  const passPct = ownPass != null
+    ? Math.max(0, Math.min(ownPass, 100))
+    : (Number(resultSettings.passPercentage) || 0);
+  const passingMarks = totalMarks > 0 ? Math.ceil((totalMarks * passPct) / 100) : 0;
+
+  return {
+    section,
+    draft,
+    questionCount: bankSize,
+    questionsPerAttempt: effectiveQPA,
+    marksPerQuestion: effectiveMarksPerQuestion,
+    totalMarks,
+    negativeMarkingPct: negPct,
+    negativeMarkPerQuestion,
+    passingMarks,
+    passPct,
+    passInherited: ownPass == null,
+    negInherited: ownNeg == null,
+  };
+}
+
+const ASSESSMENT_STATUS_PILL = { DRAFT: 'bg-gray-100 text-gray-600', SCHEDULED: 'bg-blue-100 text-blue-700' };
+const FORMAT_PILL_CLASS = {
+  mixed: 'bg-amber-100 text-amber-800',
+  mcq: 'bg-purple-100 text-purple-700',
+  linux: 'bg-emerald-100 text-emerald-700',
+  coding: 'bg-blue-100 text-blue-700',
+};
 
 // ── Shared layout metrics ───────────────────────────────────────────────────
 // Every field, read-only tile and card on this page is built from these five
@@ -124,26 +224,7 @@ export default function AssessmentSettingsPage() {
   // assessment-level marks fields must not be used to overwrite its sections.
   const isMixedFormat = sectionFormats.length > 1;
 
-  const assessmentKind = (() => {
-    const cat = (assessment?.category?.name || '').toLowerCase();
-    const typ = (assessment?.type?.name || '').toLowerCase();
-    const kindOf = (blob) => {
-      if (blob.includes('mcq') || blob.includes('objective') || blob.includes('multiple choice')) return 'mcq';
-      if (blob.includes('linux') || blob.includes('command line') || blob.includes('system administration')) return 'linux';
-      return 'coding';
-    };
-    const declared = `${cat} ${typ}`.trim();
-    // Only trust the assessment-level category when it actually names a format;
-    // an assessment with no category must fall through to its sections instead of
-    // silently defaulting to 'coding'.
-    if (declared && (declared.includes('mcq') || declared.includes('objective')
-      || declared.includes('multiple choice') || declared.includes('linux')
-      || declared.includes('command line') || declared.includes('system administration'))) {
-      return kindOf(declared);
-    }
-    if (sectionFormats.length === 1) return sectionFormats[0];
-    return null;
-  })();
+  const assessmentKind = resolveAssessmentKind(assessment, sectionFormats);
 
   // ── Per-section scoring ────────────────────────────────────────────────
   // A sectioned assessment has one question bank PER SECTION, so its counts,
@@ -211,65 +292,14 @@ export default function AssessmentSettingsPage() {
 
   // Derived per-section scoring. `blank` means "inherit the assessment value",
   // matching the backend where a null section field falls back to the
-  // assessment's own setting.
-  const sectionScoring = useMemo(() => sections.map((s) => {
-    const draft = sectionDrafts[s.sectionId] ?? {};
-    const bank = questionsBySection.banks[s.sectionId] ?? [];
-    const bankSize = bank.length;
-
-    // Questions per Attempt: section config takes precedence, else assessment default, else all questions in section
-    const qpaConfig = numOf(draft.questionsPerAttempt);
-    const assessmentQPA = numOf(resultSettings.questionCount);
-    const effectiveQPA = qpaConfig != null && qpaConfig > 0
-      ? qpaConfig
-      : (assessmentQPA != null && assessmentQPA > 0
-        ? Math.min(assessmentQPA, bankSize)
-        : bankSize);
-
-    // Marks per Question: section config takes precedence, else derived from bank
-    const bankMarks = bank.map((q) => Number(q?.marks) || 0);
-    const bankSum = bankMarks.reduce((a, b) => a + b, 0);
-    const uniform = bankSize > 0 && bankMarks.every((m) => m === bankMarks[0]);
-    const bankMarksPerQuestion = bankSize > 0 ? (uniform ? bankMarks[0] : Math.round(bankSum / bankSize)) : null;
-    const sectionMarksPerQuestion = numOf(draft.marksPerQuestion);
-    const effectiveMarksPerQuestion = sectionMarksPerQuestion != null ? sectionMarksPerQuestion : bankMarksPerQuestion;
-
-    // Total Marks = Questions per Attempt × Marks per Question (AUTO-CALCULATED, no manual override)
-    const totalMarks = effectiveMarksPerQuestion != null && effectiveMarksPerQuestion > 0
-      ? effectiveMarksPerQuestion * effectiveQPA
-      : 0;
-
-    // Negative marking: section config takes precedence, else assessment default
-    const ownNeg = numOf(draft.negativeMarking);
-    const negPct = ownNeg != null
-      ? Math.max(0, Math.min(ownNeg, 100))
-      : (Number(resultSettings.negativeMarking) || 0);
-    const negativeMarkPerQuestion = effectiveMarksPerQuestion != null
-      ? Math.round((effectiveMarksPerQuestion * negPct) / 100 * 100) / 100
-      : 0;
-
-    // Passing %: section config takes precedence, else assessment default
-    const ownPass = numOf(draft.passMarks);
-    const passPct = ownPass != null
-      ? Math.max(0, Math.min(ownPass, 100))
-      : (Number(resultSettings.passPercentage) || 0);
-    const passingMarks = totalMarks > 0 ? Math.ceil((totalMarks * passPct) / 100) : 0;
-
-    return {
-      section: s,
-      draft,
-      questionCount: bankSize,
-      questionsPerAttempt: effectiveQPA,
-      marksPerQuestion: effectiveMarksPerQuestion,
-      totalMarks,
-      negativeMarkingPct: negPct,
-      negativeMarkPerQuestion,
-      passingMarks,
-      passPct,
-      passInherited: ownPass == null,
-      negInherited: ownNeg == null,
-    };
-  }), [sections, sectionDrafts, questionsBySection, resultSettings.passPercentage, resultSettings.negativeMarking, resultSettings.questionCount]);
+  // assessment's own setting. The arithmetic lives in computeSectionScoring so
+  // this memo only assembles each section's inputs.
+  const sectionScoring = useMemo(() => sections.map((s) => computeSectionScoring(
+    s,
+    sectionDrafts[s.sectionId] ?? {},
+    questionsBySection.banks[s.sectionId] ?? [],
+    resultSettings,
+  )), [sections, sectionDrafts, questionsBySection, resultSettings]);
 
   // Overall = sum of sections
   const overallScoring = useMemo(() => sectionScoring.reduce((acc, cur) => ({
@@ -283,20 +313,25 @@ export default function AssessmentSettingsPage() {
   // independently. Clamped here purely so the defaults card reports a sane value.
   const passPercentage = Math.max(0, Math.min(Number(resultSettings.passPercentage) || 0, 100));
 
+  // Hydrate the result-settings form when the server copy arrives. Routed through
+  // an effect event so the effect itself stays free of synchronous setState calls.
+  const hydrateResultSettings = useEffectEvent((serverSettings) => {
+    setResultSettings({
+      // The API always returns the stored criterion, so no fallback guess is
+      // needed here — mirroring it would hide a genuine "unset" behind 50.
+      passPercentage: serverSettings.passMarks ?? '',
+      negativeMarking: serverSettings.negativeMarking ?? 0,
+      totalMarks: serverSettings.totalMarks ?? '',
+      marksPerQuestion: serverSettings.marksPerQuestion ?? '',
+      partialCredit: serverSettings.partialCredit ?? '',
+      questionCount: serverSettings.questionCount ?? '',
+      attemptLimit: serverSettings.attemptLimit ?? '',
+      resultVisibility: serverSettings.resultVisibility || 'IMMEDIATE',
+    });
+  });
   useEffect(() => {
     if (loadedResultSettings) {
-      setResultSettings({
-        // The API always returns the stored criterion, so no fallback guess is
-        // needed here — mirroring it would hide a genuine "unset" behind 50.
-        passPercentage: loadedResultSettings.passMarks ?? '',
-        negativeMarking: loadedResultSettings.negativeMarking ?? 0,
-        totalMarks: loadedResultSettings.totalMarks ?? '',
-        marksPerQuestion: loadedResultSettings.marksPerQuestion ?? '',
-        partialCredit: loadedResultSettings.partialCredit ?? '',
-        questionCount: loadedResultSettings.questionCount ?? '',
-        attemptLimit: loadedResultSettings.attemptLimit ?? '',
-        resultVisibility: loadedResultSettings.resultVisibility || 'IMMEDIATE',
-      });
+      hydrateResultSettings(loadedResultSettings);
     }
   }, [loadedResultSettings]);
 
@@ -456,6 +491,13 @@ export default function AssessmentSettingsPage() {
     return <LoadingSpinner message="Loading assessment settings..." className="h-64" />;
   }
 
+  let saveDefaultsLabel = 'Save defaults';
+  if (saveResultSettingsMutation.isPending) {
+    saveDefaultsLabel = 'Saving…';
+  } else if (resultSettingsLoading) {
+    saveDefaultsLabel = 'Loading…';
+  }
+
   return (
     <div className="pb-6">
       <PageHeader
@@ -464,11 +506,7 @@ export default function AssessmentSettingsPage() {
         backLabel="Back to Assessments"
         actions={
           assessment?.status && (
-            <span className={`px-2.5 py-1 text-xs font-semibold rounded-full ${
-              assessment.status === 'DRAFT' ? 'bg-gray-100 text-gray-600' :
-              assessment.status === 'SCHEDULED' ? 'bg-blue-100 text-blue-700' :
-              'bg-green-100 text-green-700'
-            }`}>
+            <span className={`px-2.5 py-1 text-xs font-semibold rounded-full ${ASSESSMENT_STATUS_PILL[assessment.status] ?? 'bg-green-100 text-green-700'}`}>
               {ASSESSMENT_STATUS[assessment.status]?.label || assessment.status}
             </span>
           )
@@ -523,13 +561,7 @@ export default function AssessmentSettingsPage() {
                   <h2 className="text-sm font-semibold text-gray-900">Scoring</h2>
                   <p className="text-xs text-gray-500 mt-0.5">Marking, pass criteria and negative marking</p>
                 </div>
-                <span className={`px-2.5 py-1 text-xs font-semibold rounded-full ${
-                  isMixedFormat ? 'bg-amber-100 text-amber-800' :
-                  assessmentKind === 'mcq' ? 'bg-purple-100 text-purple-700' :
-                  assessmentKind === 'linux' ? 'bg-emerald-100 text-emerald-700' :
-                  assessmentKind === 'coding' ? 'bg-blue-100 text-blue-700' :
-                  'bg-gray-100 text-gray-700'
-                }`}>
+                <span className={`px-2.5 py-1 text-xs font-semibold rounded-full ${FORMAT_PILL_CLASS[isMixedFormat ? 'mixed' : assessmentKind] ?? 'bg-gray-100 text-gray-700'}`}>
                   {isMixedFormat
                     ? `Mixed · ${sectionFormats.length} formats`
                     : formatLabel(assessmentKind)}
@@ -794,11 +826,7 @@ export default function AssessmentSettingsPage() {
                   disabled={saveResultSettingsMutation.isPending || resultSettingsLoading}
                   className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-gray-300 bg-white px-3.5 py-2 text-xs font-medium text-gray-700 hover:bg-gray-50 focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2 disabled:opacity-60"
                 >
-                  {saveResultSettingsMutation.isPending
-                    ? 'Saving…'
-                    : resultSettingsLoading
-                      ? 'Loading…'
-                      : 'Save defaults'}
+                  {saveDefaultsLabel}
                 </button>
               </div>
             </div>
@@ -1021,6 +1049,7 @@ export default function AssessmentSettingsPage() {
                     </p>
                   </div>
                   <label className="relative inline-flex items-center cursor-pointer shrink-0">
+                    <span className="sr-only">Enable Code Review Criteria</span>
                     <input
                       id="cr-criteria-enabled"
                       type="checkbox"
@@ -1028,7 +1057,7 @@ export default function AssessmentSettingsPage() {
                       onChange={(e) => setForm({ ...form, codeReviewCriteriaEnabled: e.target.checked })}
                       className="sr-only peer"
                     />
-                    <div className="w-10 h-5 bg-slate-300 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-indigo-600"></div>
+                    <div className="w-10 h-5 bg-slate-300 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-0.5 after:left-0.5 after:bg-white after:border-slate-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-indigo-600"></div>
                   </label>
                 </div>
 

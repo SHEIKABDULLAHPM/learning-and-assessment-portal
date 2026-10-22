@@ -34,7 +34,6 @@ public class CodeReviewService {
     private final AssessmentResultRepository assessmentResultRepository;
     private final AssessmentSubmissionRepository assessmentSubmissionRepository;
     private final StudentBookingRepository studentBookingRepository;
-    private final AssessmentAttemptRepository attemptRepository;
 
     @Transactional
     public CodeReviewResponse createReviewQuery(CreateCodeReviewRequest request, String studentEmail) {

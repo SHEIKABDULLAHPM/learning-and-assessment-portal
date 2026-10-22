@@ -46,7 +46,7 @@ export function parseISTDate(dateStr) {
   if (dateStr instanceof Date) return dateStr;
   if (!dateStr) return new Date(NaN);
   // Already has timezone info (Z, +XX:XX)
-  if (/[Zz]$/.test(dateStr) || /\+[\d:]+$/.test(dateStr) || /[\-+][\d]{4}$/.test(dateStr)) {
+  if (/[Zz]$/.test(dateStr) || /\+[\d:]+$/.test(dateStr) || /[-+][\d]{4}$/.test(dateStr)) {
     return new Date(dateStr);
   }
   // LocalDateTime without timezone — treat as IST (Asia/Kolkata = UTC+05:30)

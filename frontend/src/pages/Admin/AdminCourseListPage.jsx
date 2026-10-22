@@ -65,7 +65,7 @@ export default function AdminCourseListPage() {
 
   const createMutation = useMutation({
     mutationFn: (data) => createCourse(data),
-    onSuccess: (result) => {
+    onSuccess: () => {
       toast.success('Course created');
       queryClient.invalidateQueries({ queryKey: ['admin-courses'] });
     },
@@ -74,7 +74,7 @@ export default function AdminCourseListPage() {
 
   const updateMutation = useMutation({
     mutationFn: ({ courseId, data }) => updateCourse(courseId, data),
-    onSuccess: (result) => {
+    onSuccess: () => {
       toast.success('Course updated');
       queryClient.invalidateQueries({ queryKey: ['admin-courses'] });
     },
@@ -330,8 +330,11 @@ export default function AdminCourseListPage() {
 
 // ─── Course Form Modal ─────────────────────────────────────
 
-const ACCEPTED_IMAGE_TYPES = ['image/svg+xml', 'image/png', 'image/jpeg', 'image/gif', 'image/webp'];
-const ACCEPTED_EXTENSIONS = '.svg,.png,.jpg,.jpeg,.gif,.webp';
+// Raster image types only. SVG is deliberately excluded: it is a script-capable
+// document format, so an uploaded SVG served from the app's origin would be a
+// stored XSS vector. The backend rejects it too — this is just the first gate.
+const ACCEPTED_IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
+const ACCEPTED_EXTENSIONS = '.png,.jpg,.jpeg,.gif,.webp';
 const MAX_IMAGE_SIZE = 5 * 1024 * 1024; // 5 MB
 
 function CourseFormModal({ mode, course, onSave, onClose, loading }) {
@@ -350,10 +353,11 @@ function CourseFormModal({ mode, course, onSave, onClose, loading }) {
 
   const validateFile = useCallback((file) => {
     if (!ACCEPTED_IMAGE_TYPES.includes(file.type)) {
-      // Fallback: check extension for SVG (browsers may not set MIME correctly)
+      // Fall back to the extension: some browsers report an empty or generic
+      // MIME type for images picked from certain sources.
       const ext = file.name.split('.').pop().toLowerCase();
-      if (!['svg', 'png', 'jpg', 'jpeg', 'gif', 'webp'].includes(ext)) {
-        toast.error('Unsupported format. Use SVG, PNG, JPEG, GIF, or WebP.');
+      if (!['png', 'jpg', 'jpeg', 'gif', 'webp'].includes(ext)) {
+        toast.error('Unsupported format. Use PNG, JPEG, GIF, or WebP.');
         return false;
       }
     }
@@ -581,7 +585,7 @@ function CourseFormModal({ mode, course, onSave, onClose, loading }) {
 
 // ─── Assign Instructor Modal ───────────────────────────────
 
-function AssignInstructorModal({ courseId, courseName, currentInstructorId, instructors, onAssign, onClose, loading }) {
+function AssignInstructorModal({ courseName, currentInstructorId, instructors, onAssign, onClose, loading }) {
   const [selectedId, setSelectedId] = useState(currentInstructorId || '');
 
   return (

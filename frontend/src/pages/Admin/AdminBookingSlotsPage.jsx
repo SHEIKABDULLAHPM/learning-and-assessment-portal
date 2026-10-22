@@ -38,7 +38,8 @@ function fmtDateTime(iso) {
 // Groups one concern of the slot form. Booking Availability (Open At), the
 // Assessment Schedule (Slot Date/Start/Duration) and the Venue must read as
 // three distinct blocks so an admin can never conflate them.
-function FormSection({ icon: Icon, title, hint, accent = 'text-indigo-600 bg-indigo-50', children }) {
+function FormSection({ icon, title, hint, accent = 'text-indigo-600 bg-indigo-50', children }) {
+  const Icon = icon;
   return (
     <div className="rounded-xl border border-gray-200 overflow-hidden">
       <div className="px-4 py-3 bg-gray-50 border-b border-gray-200 flex items-start gap-2.5">
@@ -218,7 +219,10 @@ function EligibilityRowPicker({ value, onRemove, courses, onChange }) {
   });
 
   const levels = Array.isArray(levelsRaw) ? levelsRaw : [];
-  const allAssessments = Array.isArray(allAssessmentsRaw) ? allAssessmentsRaw : [];
+  const allAssessments = useMemo(
+    () => (Array.isArray(allAssessmentsRaw) ? allAssessmentsRaw : []),
+    [allAssessmentsRaw],
+  );
 
   const cascadeAssessments = useMemo(() => {
     if (!courseId || !val.levelId) return [];

@@ -18,6 +18,8 @@ import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import jakarta.annotation.PostConstruct;
 import java.security.MessageDigest;
@@ -81,7 +83,6 @@ public class ExecutionSchedulerService {
     private int stuckJobTimeoutSeconds;
 
     /** In-memory concurrency counter per pool (reset by the scheduled sweep). */
-    private final ConcurrentHashMap<ExecutionJob.ExecutionPool, Integer> runningCounters = new ConcurrentHashMap<>();
 
     public ExecutionSchedulerService(
             ExecutionJobRepository executionJobRepository,
@@ -176,12 +177,34 @@ public class ExecutionSchedulerService {
                 saved.getJobId(), pool, saved.getAssessmentKind(),
                 saved.getLanguageRuntime(), saved.getStatus());
 
-        // 7. Dispatch to pool executor if assigned
+        // 7. Dispatch to pool executor if assigned.
+        //    Dispatch happens AFTER the transaction commits: the worker writes
+        //    the job's status on its own connection, and an open transaction
+        //    here would let this transaction's stale ASSIGNED write land last
+        //    and undo the worker's terminal status (→ the job looked stuck and
+        //    was executed a second time by the recovery sweep).
         if (saved.getStatus() == ExecutionJob.JobStatus.ASSIGNED) {
-            dispatchToExecutor(saved);
+            dispatchAfterCommit(saved);
         }
 
         return saved;
+    }
+
+    /**
+     * Dispatches a job to its pool executor once the current transaction has
+     * committed. Falls back to dispatching inline when no transaction is active.
+     */
+    private void dispatchAfterCommit(ExecutionJob job) {
+        if (!TransactionSynchronizationManager.isSynchronizationActive()) {
+            dispatchToExecutor(job);
+            return;
+        }
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                dispatchToExecutor(job);
+            }
+        });
     }
 
     /**
@@ -293,7 +316,11 @@ public class ExecutionSchedulerService {
     public void markRunning(Long jobId, String workerId) {
         ExecutionJob job = executionJobRepository.findById(jobId).orElse(null);
         if (job == null || job.getStatus() == ExecutionJob.JobStatus.COMPLETED
-                || job.getStatus() == ExecutionJob.JobStatus.CANCELLED) {
+                || job.getStatus() == ExecutionJob.JobStatus.CANCELLED
+                || job.getStatus() == ExecutionJob.JobStatus.FAILED) {
+            // A terminal job is never resurrected. FAILED in particular is
+            // reached by the stuck-job recovery sweep; letting a late worker
+            // flip it back to RUNNING would re-run the student's code.
             return;
         }
         job.setStatus(ExecutionJob.JobStatus.RUNNING);
@@ -302,7 +329,6 @@ public class ExecutionSchedulerService {
             job.setWorkerId(workerId);
         }
         executionJobRepository.save(job);
-        incrementPoolCounter(job.getExecutionPool());
         emitStatusUpdate(job);
     }
 
@@ -337,7 +363,6 @@ public class ExecutionSchedulerService {
         job.setErrorCategory(classifyError(resultStatus));
 
         executionJobRepository.save(job);
-        decrementPoolCounter(job.getExecutionPool());
         emitStatusUpdate(job);
 
         // Persist result back to AssessmentSubmission (Section 6 bridge)
@@ -358,19 +383,27 @@ public class ExecutionSchedulerService {
         }
         job.setResultStatus(resultStatus);
         job.setErrorCategory(classifyError(resultStatus));
-        job.setCompletedAt(LocalDateTime.now());
 
-        // Infrastructure errors get a retry if allowed
-        if (job.canRetry()) {
+        // Retry eligibility must be evaluated on the error category and the
+        // retry budget, NOT on the job's current status. ExecutionJob.canRetry()
+        // additionally requires the status to already be FAILED/TIMEOUT, which is
+        // never true here (the job is RUNNING/ASSIGNED) — so the retry branch
+        // used to be unreachable and every infrastructure failure ended the job
+        // permanently.
+        boolean retryable = job.isInfrastructureError()
+                && job.getRetryCount() < job.getMaxRetries();
+
+        if (retryable) {
             job.setRetryCount(job.getRetryCount() + 1);
             job.setStatus(ExecutionJob.JobStatus.QUEUED); // Re-queue for retry
             job.setWorkerId(null);
             job.setStartedAt(null);
-            log.info("Retrying infrastructure job {} (attempt {}/{})",
+            job.setCompletedAt(null);
+            log.info("Re-queueing infrastructure job {} for retry (attempt {}/{})",
                     jobId, job.getRetryCount(), job.getMaxRetries());
         } else {
             job.setStatus(ExecutionJob.JobStatus.FAILED);
-            decrementPoolCounter(job.getExecutionPool());
+            job.setCompletedAt(LocalDateTime.now());
         }
 
         executionJobRepository.save(job);
@@ -403,7 +436,6 @@ public class ExecutionSchedulerService {
         job.setErrorCategory(ExecutionJob.ErrorCategory.INFRASTRUCTURE_ERROR);
         job.setCompletedAt(LocalDateTime.now());
         executionJobRepository.save(job);
-        decrementPoolCounter(job.getExecutionPool());
         emitStatusUpdate(job);
     }
 
@@ -657,23 +689,23 @@ public class ExecutionSchedulerService {
         };
     }
 
-    private void incrementPoolCounter(ExecutionJob.ExecutionPool pool) {
-        runningCounters.merge(pool, 1, (a, b) -> a + b);
-    }
-
-    private void decrementPoolCounter(ExecutionJob.ExecutionPool pool) {
-        runningCounters.merge(pool, -1, (a, b) -> Math.max(0, a + b));
-    }
-
     // ─── Scheduled Tasks ─────────────────────────────────────────
 
     /**
      * Processes queued jobs: assigns them to workers when pool capacity is available,
      * then dispatches to the appropriate pool executor for async execution.
      * Runs every 2 seconds to keep queue processing responsive.
+     *
+     * <p>Deliberately NOT {@code @Transactional}. Each job is claimed with an
+     * atomic {@code QUEUED -> ASSIGNED} update that commits on its own, and only
+     * the caller whose update affected a row dispatches it. Wrapping the whole
+     * loop in one transaction used to keep the {@code ASSIGNED} write open while
+     * the worker thread wrote the job's terminal status on a separate
+     * connection — whichever committed last won, so a finished job could be
+     * dragged back to {@code ASSIGNED} and then executed a second time by
+     * {@link #recoverStuckJobs()}.
      */
     @Scheduled(fixedDelayString = "${execution.scheduler.process-interval-ms:2000}")
-    @Transactional
     public void processQueuedJobs() {
         List<ExecutionJob> queued = executionJobRepository.findByStatusOrderByCreatedAtAsc(ExecutionJob.JobStatus.QUEUED);
         if (queued.isEmpty()) return;
@@ -683,15 +715,30 @@ public class ExecutionSchedulerService {
             long active = executionJobRepository.countActiveByPool(pool);
             int max = getMaxConcurrent(pool);
 
-            if (active < max) {
-                job.setStatus(ExecutionJob.JobStatus.ASSIGNED);
-                executionJobRepository.save(job);
-                log.debug("Assigned job {} to pool {} ({}/{})", job.getJobId(), pool, active + 1, max);
-                emitStatusUpdate(job);
-
-                // Dispatch to pool executor for async execution
-                dispatchToExecutor(job);
+            if (active >= max) {
+                continue;
             }
+
+            // Atomic claim — only the winner dispatches the job.
+            int claimed = executionJobRepository.transitionStatus(
+                    job.getJobId(),
+                    ExecutionJob.JobStatus.QUEUED,
+                    ExecutionJob.JobStatus.ASSIGNED);
+            if (claimed == 0) {
+                // Another tick (or a retry) already moved this job on.
+                continue;
+            }
+
+            ExecutionJob assigned = executionJobRepository.findById(job.getJobId()).orElse(null);
+            if (assigned == null) {
+                continue;
+            }
+            log.debug("Assigned job {} to pool {} ({}/{})", assigned.getJobId(), pool, active + 1, max);
+            emitStatusUpdate(assigned);
+
+            // The ASSIGNED write is already committed, so the worker can no
+            // longer be clobbered by this scheduler.
+            dispatchToExecutor(assigned);
         }
     }
 
@@ -720,21 +767,36 @@ public class ExecutionSchedulerService {
 
     /**
      * Retries infrastructure-failure jobs that have retries remaining.
+     *
+     * <p>{@link #markFailed(Long, ExecutionJob.ResultStatus, String)} already
+     * re-queues a retryable infrastructure failure, so in the steady state this
+     * sweep finds nothing. It is the repair path for jobs that ended up
+     * terminally FAILED while still holding retry budget — e.g. rows written
+     * before the retry branch was reachable, or jobs whose status was
+     * overwritten by an out-of-order worker write.
      */
     @Scheduled(fixedDelayString = "${execution.scheduler.retry-interval-ms:10000}")
     @Transactional
     public void retryInfrastructureFailures() {
         List<ExecutionJob> retryable = executionJobRepository
                 .findByStatusAndErrorCategoryAndRetryCountLessThan(
-                        ExecutionJob.JobStatus.QUEUED,
+                        ExecutionJob.JobStatus.FAILED,
                         ExecutionJob.ErrorCategory.INFRASTRUCTURE_ERROR,
                         2);
 
         for (ExecutionJob job : retryable) {
-            if (job.canRetry()) {
-                log.info("Re-queueing infrastructure job {} for retry (attempt {}/{})",
-                        job.getJobId(), job.getRetryCount() + 1, job.getMaxRetries());
+            if (!job.canRetry()) {
+                continue;
             }
+            job.setRetryCount(job.getRetryCount() + 1);
+            job.setStatus(ExecutionJob.JobStatus.QUEUED);
+            job.setWorkerId(null);
+            job.setStartedAt(null);
+            job.setCompletedAt(null);
+            executionJobRepository.save(job);
+            log.info("Re-queueing infrastructure job {} for retry (attempt {}/{})",
+                    job.getJobId(), job.getRetryCount(), job.getMaxRetries());
+            emitStatusUpdate(job);
         }
     }
 

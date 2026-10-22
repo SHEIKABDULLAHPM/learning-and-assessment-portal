@@ -3,7 +3,7 @@ package com.miniprojects.learnandassessportal.service;
 import com.miniprojects.learnandassessportal.model.*;
 import com.miniprojects.learnandassessportal.model.Module;
 import com.miniprojects.learnandassessportal.repository.*;
-import com.miniprojects.learnandassessportal.security.AuthorizationPolicyService;
+import com.miniprojects.learnandassessportal.util.AssessmentSlotTimeUtil;
 import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -26,6 +26,22 @@ public class LevelProgressionService {
 
     private static final Logger log = LoggerFactory.getLogger(LevelProgressionService.class);
 
+    /**
+     * Business default for the per-cycle assessment attempt cap when
+     * {@code course_levels.attempt_limit} is not configured. The product rule is
+     * "five attempts per cycle, then the level's learning + quiz restart" — a
+     * configured per-level value always overrides it.
+     */
+    public static final int DEFAULT_ATTEMPT_LIMIT = 5;
+
+    /** Attempt states that prove the student actually entered the exam (not a no-show). */
+    private static final Set<AssessmentAttempt.AttemptStatus> ATTENDED_ATTEMPT_STATUSES = Set.of(
+            AssessmentAttempt.AttemptStatus.STARTED,
+            AssessmentAttempt.AttemptStatus.IN_PROGRESS,
+            AssessmentAttempt.AttemptStatus.SUBMITTED,
+            AssessmentAttempt.AttemptStatus.EVALUATING,
+            AssessmentAttempt.AttemptStatus.COMPLETED);
+
     private final CourseLevelRepository courseLevelRepository;
     private final LevelProgressRepository levelProgressRepository;
     private final StudentLevelStatusHistoryRepository studentLevelStatusHistoryRepository;
@@ -39,6 +55,9 @@ public class LevelProgressionService {
     private final UserRepository userRepository;
     private final AssessmentRepository assessmentRepository;
     private final AssessmentResultRepository assessmentResultRepository;
+    private final AssessmentAttemptRepository assessmentAttemptRepository;
+    private final AssessmentAttendanceRepository assessmentAttendanceRepository;
+    private final BookingNoticeService bookingNoticeService;
 
     // ────────────────────────────────────────────────────────────────
     // Level CRUD
@@ -314,27 +333,25 @@ public class LevelProgressionService {
             return progress;
         }
 
-        // SERVER-AUTHORITATIVE: Verify the actual latest SCORED quiz attempt for this
-        // student + quiz instead of trusting the frontend-reported percentage.
+        // SERVER-AUTHORITATIVE: the percentage always comes from the latest SCORED
+        // quiz attempt for this student. The client-reported percentage is NEVER
+        // trusted — it is only echoed back by the controller for display compat.
         // (In-progress attempts have submittedAt NULL and percentage 0 — excluded.)
-        if (quizId != null) {
-            List<QuizAttempt> attempts = quizAttemptRepository
-                    .findByStudent_UserIdAndQuiz_QuizIdAndSubmittedAtIsNotNullOrderByAttemptDateDesc(studentId, quizId);
-            if (!attempts.isEmpty()) {
-                QuizAttempt latestAttempt = attempts.get(0);
-                Double actualPercentage = latestAttempt.getPercentage();
-                if (actualPercentage != null) {
-                    // Use the server-verified percentage
-                    reportedPercentage = actualPercentage;
-                }
-            }
+        Long effectiveQuizId = quizId != null ? quizId : resolvePublishedLevelQuizId(level);
+        if (effectiveQuizId == null) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "No quiz is configured for this level");
         }
-
-        if (reportedPercentage == null) {
+        List<QuizAttempt> attempts = quizAttemptRepository
+                .findByStudent_UserIdAndQuiz_QuizIdAndSubmittedAtIsNotNullOrderByAttemptDateDesc(studentId, effectiveQuizId);
+        if (attempts.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Take the quiz first");
+        }
+        Double actualPercentage = attempts.get(0).getPercentage();
+        if (actualPercentage == null) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Quiz percentage could not be determined");
         }
 
-        if (reportedPercentage >= passPercent) {
+        if (actualPercentage >= passPercent) {
             progress.setQuizStatus(LevelProgress.QuizStatus.PASSED);
             progress.setAssessmentStatus(LevelProgress.AssessmentStatus.ELIGIBLE);
         } else {
@@ -343,6 +360,27 @@ public class LevelProgressionService {
 
         progress.setUpdatedAt(LocalDateTime.now());
         return levelProgressRepository.save(progress);
+    }
+
+    /**
+     * Deterministic resolution of the level's published quiz, mirroring the
+     * student quiz endpoint: a level-linked published quiz with the highest id
+     * wins; otherwise the level's module published quiz (highest id). Returns
+     * null when the level has no published quiz.
+     */
+    private Long resolvePublishedLevelQuizId(CourseLevel level) {
+        List<Quiz> levelQuizzes = quizRepository.findByLevel_LevelId(level.getLevelId()).stream()
+                .filter(q -> Boolean.TRUE.equals(q.getPublished()))
+                .toList();
+        if (!levelQuizzes.isEmpty()) {
+            return levelQuizzes.stream().max(Comparator.comparing(Quiz::getQuizId)).map(Quiz::getQuizId).orElse(null);
+        }
+        return moduleRepository.findByLevel_LevelId(level.getLevelId()).stream()
+                .flatMap(m -> quizRepository.findByModule_ModuleId(m.getModuleId()).stream())
+                .filter(q -> Boolean.TRUE.equals(q.getPublished()))
+                .max(Comparator.comparing(Quiz::getQuizId))
+                .map(Quiz::getQuizId)
+                .orElse(null);
     }
 
     /**
@@ -391,7 +429,8 @@ public class LevelProgressionService {
         if (!areAllLevelLessonsCompleted(studentId, levelId)) {
             return false;
         }
-        // Check 1-day (24-hour) cooldown after failed assessment
+        // Cooldown after a failed/unattended assessment (admin-configured notice
+        // period on the IST clock — same source as the student panel display).
         if (isAssessmentCooldownActive(studentId, levelId)) {
             return false;
         }
@@ -399,60 +438,146 @@ public class LevelProgressionService {
     }
 
     /**
-     * Check if a student is in the 1-day (24 hours) booking cooldown period after failing an assessment,
-     * being absent, or not attending the test during their booked slot.
+     * The single authoritative booking-cooldown window for a level's assessment.
+     *
+     * <p>Both the booking gate ({@link #isAssessmentCooldownActive}) and the student
+     * panel payload ({@code StudentLevelController.getLevelAssessment}) read this one
+     * resolver, so the decision to block booking and the countdown the student sees can
+     * never come from two different computations.</p>
+     *
+     * @param active whether a cooldown currently blocks rebooking
+     * @param endsAt the instant booking reopens (IST)
+     * @param referenceTime the event the clock runs from (slot-window end / result write)
+     * @param reason {@code FAILED} or {@code NOT_ATTENDED}
+     */
+    public record CooldownWindow(boolean active, LocalDateTime endsAt, LocalDateTime referenceTime, String reason) {
+        public static CooldownWindow inactive() {
+            return new CooldownWindow(false, null, null, null);
+        }
+    }
+
+    /**
+     * Resolve the booking cooldown after a failed or unattended assessment.
+     *
+     * <p>Two independent triggers, both on the admin-configured notice period
+     * ({@code booking_slot_cleanup_hours}, default 24h) in Asia/Kolkata:</p>
+     * <ol>
+     *   <li><b>FAILED</b> — the latest result carries an explicit non-pass decision
+     *       (NOT_CLEARED / BLOCKED), or is a published auto-graded fail. A MANUAL result
+     *       still awaiting the instructor verdict (PENDING, unpublished) is NOT a failure
+     *       and never starts the clock. The clock runs from the attempt's slot-window end
+     *       (its deadline snapshot — the same instant the roster drops the seat), falling
+     *       back to when the result row was written.</li>
+     *   <li><b>NOT_ATTENDED</b> — the student's latest booking was swept to EXPIRED (the
+     *       slot ended without the booking closing out) AND they were never marked
+     *       PRESENT AND they never started an attempt on it, AND they have not passed.
+     *       A CANCELLED booking is a staff-initiated seat release, not a no-show; a
+     *       still-active booking is already blocked by the BOOKED status gate — neither
+     *       may start the clock. The clock runs from the slot's scheduled end.</li>
+     * </ol>
+     */
+    @Transactional(readOnly = true)
+    public CooldownWindow resolveAssessmentCooldown(Integer studentId, Long levelId) {
+        if (levelId == null || studentId == null) return CooldownWindow.inactive();
+        Assessment assessment = assessmentRepository.findFirstByLevel_LevelIdOrderByCreatedAtDescAssessmentIdDesc(levelId).orElse(null);
+        if (assessment == null) return CooldownWindow.inactive();
+
+        LocalDateTime now = AssessmentSlotTimeUtil.nowDateTime();
+        int cooldownHours = bookingNoticeService.noticeHours();
+        double passMarks = assessment.getPassMarks() != null ? assessment.getPassMarks() : 50.0;
+
+        Optional<AssessmentResult> latestResultOpt = assessmentResultRepository
+                .findTopByAssessment_AssessmentIdAndStudent_UserIdOrderByAttemptNumberDesc(assessment.getAssessmentId(), studentId);
+
+        // 1. FAILED — explicit non-pass, or a published auto-graded fail. An unpublished
+        //    PENDING (Manual Correction awaiting a verdict) is deliberately excluded.
+        if (latestResultOpt.isPresent()) {
+            AssessmentResult result = latestResultOpt.get();
+            AssessmentResult.FinalStatus finalStatus = result.getFinalStatus();
+            boolean isFailed = finalStatus == AssessmentResult.FinalStatus.NOT_CLEARED
+                    || finalStatus == AssessmentResult.FinalStatus.BLOCKED
+                    || (finalStatus == AssessmentResult.FinalStatus.PENDING
+                        && Boolean.TRUE.equals(result.getPublished())
+                        && result.getPercentage() < passMarks);
+
+            if (isFailed) {
+                LocalDateTime reference = result.getAttempt() != null && result.getAttempt().getDeadlineAt() != null
+                        ? result.getAttempt().getDeadlineAt()
+                        : result.getCompletedAt();
+                if (reference != null) {
+                    LocalDateTime end = bookingNoticeService.noticeEndsAt(reference, cooldownHours);
+                    if (end != null && now.isBefore(end)) {
+                        return new CooldownWindow(true, end, reference, "FAILED");
+                    }
+                }
+            }
+        }
+
+        // 2. NOT_ATTENDED — only a genuine no-show: an EXPIRED booking the student
+        //    neither attended (no PRESENT row, no started attempt) nor passed on.
+        var latestBookingOpt = studentBookingRepository
+                .findTopByStudent_UserIdAndAssessment_AssessmentIdOrderByBookedAtDesc(studentId, assessment.getAssessmentId());
+        if (latestBookingOpt.isPresent()
+                && latestBookingOpt.get().getStatus() == StudentBooking.BookingStatus.EXPIRED) {
+            StudentBooking booking = latestBookingOpt.get();
+            boolean hasPassed = latestResultOpt.isPresent()
+                    && (latestResultOpt.get().getFinalStatus() == AssessmentResult.FinalStatus.CLEARED
+                        || latestResultOpt.get().getPercentage() >= passMarks);
+
+            if (!hasPassed && !hasAttendedBooking(booking)) {
+                LocalDateTime reference = booking.getSlot() != null && booking.getSlot().getEndDateTime() != null
+                        ? booking.getSlot().getEndDateTime()
+                        : booking.getUpdatedAt();
+                if (reference != null) {
+                    LocalDateTime end = bookingNoticeService.noticeEndsAt(reference, cooldownHours);
+                    if (end != null && now.isBefore(end)) {
+                        return new CooldownWindow(true, end, reference, "NOT_ATTENDED");
+                    }
+                }
+            }
+        }
+
+        return CooldownWindow.inactive();
+    }
+
+    /**
+     * Whether the student actually attended the slot this booking reserved: a PRESENT
+     * attendance row (the instructor roll-call's authoritative mark) OR an attempt on
+     * this booking that got past CREATED (they entered the exam even if attendance was
+     * never marked, or was later flipped ABSENT).
+     */
+    private boolean hasAttendedBooking(StudentBooking booking) {
+        if (booking == null || booking.getBookingId() == null) return false;
+        if (assessmentAttendanceRepository.findByBooking_BookingId(booking.getBookingId())
+                .map(a -> a.getStatus() == AssessmentAttendance.Status.PRESENT)
+                .orElse(false)) {
+            return true;
+        }
+        return assessmentAttemptRepository.countByBooking_BookingIdAndStatusIn(
+                booking.getBookingId(), ATTENDED_ATTEMPT_STATUSES) > 0;
+    }
+
+    /**
+     * Check if a student is in the booking cooldown period after failing an assessment
+     * or missing their booked slot. Delegates to {@link #resolveAssessmentCooldown} —
+     * the one resolver shared with the student panel.
      */
     @Transactional(readOnly = true)
     public boolean isAssessmentCooldownActive(Integer studentId, Long levelId) {
-        if (levelId == null || studentId == null) return false;
-        Assessment assessment = assessmentRepository.findFirstByLevel_LevelIdOrderByCreatedAtDesc(levelId).orElse(null);
-        if (assessment == null) return false;
+        return resolveAssessmentCooldown(studentId, levelId).active();
+    }
 
-        LocalDateTime now = LocalDateTime.now();
-
-        // 1. Check if latest assessment result was failed
-        Optional<AssessmentResult> latestResultOpt = assessmentResultRepository
-                .findTopByAssessment_AssessmentIdAndStudent_UserIdOrderByAttemptNumberDesc(assessment.getAssessmentId(), studentId);
-        if (latestResultOpt.isPresent()) {
-            AssessmentResult result = latestResultOpt.get();
-            double passMarks = assessment.getPassMarks() != null ? assessment.getPassMarks() : 50.0;
-            boolean isFailed = result.getFinalStatus() == AssessmentResult.FinalStatus.NOT_CLEARED
-                    || result.getFinalStatus() == AssessmentResult.FinalStatus.BLOCKED
-                    || (result.getFinalStatus() != AssessmentResult.FinalStatus.CLEARED && result.getPercentage() < passMarks);
-
-            if (isFailed && result.getCompletedAt() != null) {
-                LocalDateTime cooldownEnd = result.getCompletedAt().plusHours(24);
-                if (now.isBefore(cooldownEnd)) {
-                    return true;
-                }
-            }
-        }
-
-        // 2. Check if student had a booking whose slot ended / expired / student was absent / not attended without passing
-        var latestBookingOpt = studentBookingRepository
-                .findTopByStudent_UserIdAndAssessment_AssessmentIdOrderByBookedAtDesc(studentId, assessment.getAssessmentId());
-        if (latestBookingOpt.isPresent()) {
-            StudentBooking booking = latestBookingOpt.get();
-            LocalDateTime slotEnd = booking.getSlot() != null ? booking.getSlot().getEndDateTime() : null;
-            LocalDateTime referenceTime = slotEnd != null ? slotEnd : booking.getUpdatedAt();
-
-            boolean isUnattendedOrExpired = booking.getStatus() == StudentBooking.BookingStatus.EXPIRED
-                    || booking.getStatus() == StudentBooking.BookingStatus.CANCELLED
-                    || (slotEnd != null && now.isAfter(slotEnd));
-
-            boolean hasPassed = latestResultOpt.isPresent()
-                    && (latestResultOpt.get().getFinalStatus() == AssessmentResult.FinalStatus.CLEARED
-                        || (latestResultOpt.get().getPercentage() >= (assessment.getPassMarks() != null ? assessment.getPassMarks() : 50.0)));
-
-            if (isUnattendedOrExpired && !hasPassed && referenceTime != null) {
-                LocalDateTime cooldownEnd = referenceTime.plusHours(24);
-                if (now.isBefore(cooldownEnd)) {
-                    return true;
-                }
-            }
-        }
-
-        return false;
+    /**
+     * The per-cycle attempt cap actually in force for a level: the configured
+     * {@code course_levels.attempt_limit} when set (and sane), else the business
+     * default of {@value #DEFAULT_ATTEMPT_LIMIT}. Booking, the fail-time reset, the
+     * no-show reset and the student payload all read this one value so the cap can
+     * never be enforced as one number and displayed as another.
+     */
+    public int effectiveAttemptLimit(CourseLevel level) {
+        if (level == null) return DEFAULT_ATTEMPT_LIMIT;
+        Integer configured = level.getAttemptLimit();
+        return (configured != null && configured >= 1) ? configured : DEFAULT_ATTEMPT_LIMIT;
     }
 
     /**
@@ -545,13 +670,14 @@ public class LevelProgressionService {
                 return progress;
             }
 
-            // Reattempt policy (V062): level.attemptLimit is the per-cycle cap. Counters
-            // are incremented at booking time (registerAssessmentAttempt), so at fail time
+            // Reattempt policy (V062): level.attemptLimit (or the business default of
+            // DEFAULT_ATTEMPT_LIMIT when unset) is the per-cycle cap. Counters are
+            // incremented at booking time (registerAssessmentAttempt), so at fail time
             // currentCycleAttemptCount already includes this failed attempt.
             int used = progress.getCurrentCycleAttemptCount() == null
                     ? 0 : progress.getCurrentCycleAttemptCount();
-            boolean exhausted = level.getAttemptLimit() != null && level.getAttemptLimit() >= 1
-                    && used >= level.getAttemptLimit();
+            int cycleLimit = effectiveAttemptLimit(level);
+            boolean exhausted = used >= cycleLimit;
 
             if (exhausted) {
                 // Per-cycle cap reached — reset the level's learning + quiz so the student
@@ -559,7 +685,7 @@ public class LevelProgressionService {
                 // results, submissions, proctoring and audit history are preserved.
                 progress = resetLevelForRedo(studentId, levelId,
                         "Per-cycle attempt cap reached (cycle " + progress.getCurrentAttemptCycle()
-                                + ", " + used + "/" + level.getAttemptLimit() + ")");
+                                + ", " + used + "/" + cycleLimit + ")");
                 log.info("Student {} reached per-cycle attempt cap for level {} — learning+quiz reset for cycle {}",
                         studentId, levelId, progress.getCurrentAttemptCycle());
             } else {
@@ -572,7 +698,7 @@ public class LevelProgressionService {
                 log.info("Student {} failed assessment for level {} — auto-eligible for reattempt (cycle {}, {}/{} used)",
                         studentId, levelId,
                         progress.getCurrentAttemptCycle() == null ? 1 : progress.getCurrentAttemptCycle(),
-                        used, level.getAttemptLimit() == null ? "unlimited" : level.getAttemptLimit());
+                        used, cycleLimit);
             }
         }
 
@@ -614,13 +740,16 @@ public class LevelProgressionService {
         if (progress == null) {
             return null;
         }
-        if (progress.getAssessmentStatus() != LevelProgress.AssessmentStatus.BOOKED) {
+        if (progress.getLevelStatus() == LevelProgress.LevelOverallStatus.COMPLETED
+                || progress.getProgressStatus() == LevelProgress.ProgressStatus.BLOCKED) {
             return progress;
         }
-        // Defensive: never reopen a level whose outcome is already settled.
-        if (progress.getLevelStatus() == LevelProgress.LevelOverallStatus.COMPLETED
-                || progress.getProgressStatus() == LevelProgress.ProgressStatus.CLEARED
-                || progress.getProgressStatus() == LevelProgress.ProgressStatus.BLOCKED) {
+
+        // A MANUAL-correction result awaiting its verdict owns the reset decision
+        // (evaluateLevelAssessment applies it when the verdict lands). Reconciling now
+        // would race a second, premature learning restart — never touch the level while
+        // one is in flight.
+        if (hasUnsettledVerdict(studentId, levelId)) {
             return progress;
         }
 
@@ -634,8 +763,37 @@ public class LevelProgressionService {
                         StudentBooking.BookingStatus.CHECKED_IN,
                         StudentBooking.BookingStatus.IN_PROGRESS))
                 .isEmpty();
+        if (hasAnyActiveBooking) {
+            return progress;
+        }
 
-        if (!hasAnyActiveBooking) {
+        int used = progress.getCurrentCycleAttemptCount() == null
+                ? 0 : progress.getCurrentCycleAttemptCount();
+        int cycleLimit = effectiveAttemptLimit(progress.getLevel());
+
+        if (used >= cycleLimit) {
+            // The cycle was exhausted without a graded fail-evaluation ever running —
+            // bookings swept to EXPIRED by a no-show, a staff-cancelled seat, or a
+            // TERMINATED attempt that never produced a result. Without this the student
+            // would sit bookable-looking-but-refused forever, because
+            // canBookAssessmentAttempt refuses once the cap is spent and nothing else
+            // fires resetLevelForRedo. Applies the same learning restart the graded-fail
+            // path uses — history is preserved, cycle++, counters reset. Runs from ANY
+            // non-settled status (a stranded student is normally ELIGIBLE, not BOOKED —
+            // the old BOOKED-only gate is what left them stuck).
+            progress = resetLevelForRedo(studentId, levelId,
+                    "Per-cycle attempt cap reached without a graded attempt (cycle "
+                            + (progress.getCurrentAttemptCycle() == null ? 1 : progress.getCurrentAttemptCycle())
+                            + ", " + used + "/" + cycleLimit + ")");
+            log.info("Student {} exhausted cycle {} for level {} without a graded attempt — learning+quiz reset on reconcile",
+                    studentId,
+                    progress.getCurrentAttemptCycle() == null ? 1 : progress.getCurrentAttemptCycle(),
+                    levelId);
+        } else if (progress.getAssessmentStatus() == LevelProgress.AssessmentStatus.BOOKED) {
+            // Only a stale BOOKED is ever downgraded to ELIGIBLE. A settled outcome —
+            // PASSED, FAILED, TERMINATED — is a decision about a completed attempt, and a
+            // level that is already COMPLETED or BLOCKED must not be reopened by a
+            // booking read (guarded above).
             progress.setAssessmentStatus(LevelProgress.AssessmentStatus.ELIGIBLE);
             progress.setUpdatedAt(LocalDateTime.now());
             progress = levelProgressRepository.save(progress);
@@ -643,6 +801,73 @@ public class LevelProgressionService {
                     studentId, levelId);
         }
         return progress;
+    }
+
+    /**
+     * True when the student has a result still awaiting its MANUAL-correction verdict
+     * on any assessment of this level. Used to keep the exhausted-cycle reset from
+     * racing the verdict path, which owns resetLevelForRedo when a verdict lands.
+     */
+    private boolean hasUnsettledVerdict(Integer studentId, Long levelId) {
+        if (levelId == null) {
+            return false;
+        }
+        return assessmentResultRepository.existsByAssessment_Level_LevelIdAndStudent_UserIdAndFinalStatus(
+                levelId, studentId, AssessmentResult.FinalStatus.PENDING);
+    }
+
+    /**
+     * Self-heal for a student stranded at the per-cycle cap: the cycle is spent but no
+     * graded fail ever ran (no-shows, staff cancels, TERMINATED attempts without a
+     * result), so nothing would ever call resetLevelForRedo and
+     * {@link #canBookAssessmentAttempt} refuses every booking forever.
+     *
+     * <p>Called by the booking gate when the cap check refuses. Applies the same
+     * learning restart the graded-fail path uses (history preserved, cycle++, counters
+     * reset) and reports whether a reset happened, so the caller can answer with the
+     * truthful "complete the learning and quiz" message instead of the dead-end
+     * "reattempts reopen after the cycle resets". Never touches a settled level, an
+     * active booking, or a level whose MANUAL verdict is still pending.</p>
+     *
+     * @return true when a reset was applied (the student must now redo learning+quiz)
+     */
+    @Transactional
+    public boolean reopenExhaustedCycleIfStuck(Integer studentId, Long levelId) {
+        if (levelId == null) {
+            return false;
+        }
+        LevelProgress progress = levelProgressRepository
+                .findByLevel_LevelIdAndStudent_UserId(levelId, studentId).orElse(null);
+        if (progress == null) {
+            return false;
+        }
+        if (progress.getLevelStatus() == LevelProgress.LevelOverallStatus.COMPLETED
+                || progress.getProgressStatus() == LevelProgress.ProgressStatus.CLEARED
+                || progress.getProgressStatus() == LevelProgress.ProgressStatus.BLOCKED) {
+            return false;
+        }
+        int used = progress.getCurrentCycleAttemptCount() == null
+                ? 0 : progress.getCurrentCycleAttemptCount();
+        if (used < effectiveAttemptLimit(progress.getLevel())) {
+            return false;
+        }
+        boolean hasActiveBooking = !studentBookingRepository
+                .findActiveBookingsForLevel(studentId, levelId, List.of(
+                        StudentBooking.BookingStatus.BOOKED,
+                        StudentBooking.BookingStatus.CONFIRMED,
+                        StudentBooking.BookingStatus.CHECKED_IN,
+                        StudentBooking.BookingStatus.IN_PROGRESS))
+                .isEmpty();
+        if (hasActiveBooking || hasUnsettledVerdict(studentId, levelId)) {
+            return false;
+        }
+        resetLevelForRedo(studentId, levelId,
+                "Per-cycle attempt cap reached without a graded attempt — reopened at booking gate (cycle "
+                        + (progress.getCurrentAttemptCycle() == null ? 1 : progress.getCurrentAttemptCycle())
+                        + ", " + used + "/" + effectiveAttemptLimit(progress.getLevel()) + ")");
+        log.info("Student {} exhausted cycle {} for level {} — learning+quiz reset at booking gate",
+                studentId, levelId, progress.getCurrentAttemptCycle());
+        return true;
     }
 
     // ────────────────────────────────────────────────────────────────
@@ -684,11 +909,54 @@ public class LevelProgressionService {
     }
 
     /**
+     * Undo one registered attempt seat (V062 counters) when a staff cancel/remove
+     * disposes of the booking that consumed it BEFORE the exam produced any work.
+     *
+     * <p>Mirror of {@link #registerAssessmentAttempt}: decrements
+     * {@code currentCycleAttemptCount} and {@code totalAttemptCount} (clamped at 0).
+     * The refund is scoped to the attempt's own cycle — if the level has since reset
+     * into a newer cycle, that reset already zeroed the counters and the old cycle's
+     * seat must not be subtracted from the new one, so nothing is touched. A missing
+     * progress row and level-less assessments are likewise no-ops (nothing was ever
+     * registered). Never touches learning/quiz/results/history — this is a pure
+     * counter correction for a pristine, never-started placeholder attempt.</p>
+     *
+     * @param attemptCycle the cycle stamped on the attempt being refunded
+     * @return true when a counter was actually decremented
+     */
+    @Transactional
+    public boolean refundAssessmentAttempt(Integer studentId, Long levelId, Integer attemptCycle) {
+        if (levelId == null) {
+            return false;
+        }
+        LevelProgress progress = levelProgressRepository
+                .findByLevel_LevelIdAndStudent_UserId(levelId, studentId).orElse(null);
+        if (progress == null) {
+            return false;
+        }
+        int currentCycle = progress.getCurrentAttemptCycle() == null ? 1 : progress.getCurrentAttemptCycle();
+        if (attemptCycle == null || attemptCycle != currentCycle) {
+            return false;
+        }
+        int cycleUsed = progress.getCurrentCycleAttemptCount() == null ? 0 : progress.getCurrentCycleAttemptCount();
+        int totalUsed = progress.getTotalAttemptCount() == null ? 0 : progress.getTotalAttemptCount();
+        if (cycleUsed <= 0) {
+            return false;
+        }
+        progress.setCurrentCycleAttemptCount(cycleUsed - 1);
+        progress.setTotalAttemptCount(Math.max(0, totalUsed - 1));
+        progress.setUpdatedAt(LocalDateTime.now());
+        levelProgressRepository.save(progress);
+        return true;
+    }
+
+    /**
      * Per-cycle booking gate used as a backstop at booking time: the student may
-     * book another attempt in the CURRENT cycle only while the per-cycle cap
-     * ({@code course_levels.attemptLimit}) is not reached. A NULL / unlimited cap,
-     * a missing progress row, and level-less assessments always allow booking
-     * (legacy no-cap paths).
+     * book another attempt in the CURRENT cycle only while the per-cycle cap is not
+     * reached. The cap is {@link #effectiveAttemptLimit} — the configured
+     * {@code course_levels.attemptLimit} when set, else the business default of
+     * {@value #DEFAULT_ATTEMPT_LIMIT}. A missing progress row and level-less
+     * assessments always allow booking (no counters exist for them).
      */
     @Transactional(readOnly = true)
     public boolean canBookAssessmentAttempt(Integer studentId, Long levelId) {
@@ -700,12 +968,8 @@ public class LevelProgressionService {
         if (progress == null) {
             return true;
         }
-        CourseLevel level = progress.getLevel();
-        if (level.getAttemptLimit() == null || level.getAttemptLimit() < 1) {
-            return true;
-        }
         int cycleUsed = progress.getCurrentCycleAttemptCount() == null ? 0 : progress.getCurrentCycleAttemptCount();
-        return cycleUsed < level.getAttemptLimit();
+        return cycleUsed < effectiveAttemptLimit(progress.getLevel());
     }
 
     /**

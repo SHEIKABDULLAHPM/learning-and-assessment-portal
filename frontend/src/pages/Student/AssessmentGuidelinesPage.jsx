@@ -45,7 +45,7 @@ export default function AssessmentGuidelinesPage() {
   const navigate = useNavigate();
   const [accepted, setAccepted] = useState(false);
 
-  const { data: assessment, isLoading } = useQuery({
+  const { data: assessment, isLoading, isError, refetch } = useQuery({
     queryKey: ['assessment', assessmentId],
     queryFn: () => getAssessment(assessmentId),
     enabled: !!assessmentId,
@@ -61,6 +61,24 @@ export default function AssessmentGuidelinesPage() {
 
   if (isLoading) {
     return <LoadingSpinner message="Loading assessment details..." className="h-dvh" />;
+  }
+
+  // A failed fetch must not render empty guidelines (it previously fell through
+  // as if the assessment simply had none).
+  if (isError || !assessment) {
+    return (
+      <div className="min-h-dvh flex flex-col items-center justify-center gap-3 p-6 text-center">
+        <p className="text-sm font-semibold text-gray-800">Unable to load these exam guidelines</p>
+        <p className="text-xs text-gray-500">Something went wrong while fetching the assessment details.</p>
+        <button
+          type="button"
+          onClick={() => refetch()}
+          className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold shadow-sm transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40"
+        >
+          Try again
+        </button>
+      </div>
+    );
   }
 
   const guidelines = buildAssessmentGuidelines(assessment, policy);

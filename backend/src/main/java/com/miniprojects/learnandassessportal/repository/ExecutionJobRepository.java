@@ -5,6 +5,7 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 import java.util.List;
@@ -55,6 +56,27 @@ public interface ExecutionJobRepository extends JpaRepository<ExecutionJob, Long
     @Query("SELECT COUNT(j) FROM ExecutionJob j WHERE j.executionPool = :pool " +
            "AND j.status IN ('QUEUED', 'ASSIGNED', 'RUNNING')")
     long countActiveByPool(@Param("pool") ExecutionJob.ExecutionPool pool);
+
+    /**
+     * Atomically transitions a job's status, but ONLY from the expected status.
+     *
+     * <p>Returns the number of rows actually updated: {@code 1} means this caller
+     * performed the transition and therefore owns the job from here on;
+     * {@code 0} means the job had already moved on (another scheduler tick
+     * claimed it, or a worker already finished it) and the caller must not act.
+     *
+     * <p>This is what makes "claim a queued job" safe. A read-then-write
+     * ({@code findByStatus} → {@code setStatus} → {@code save}) races with the
+     * worker's own status write on a different connection: whichever commits
+     * last wins, so a job that already completed can be dragged back to
+     * ASSIGNED and then re-run by the stuck-job recovery sweep.
+     */
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Transactional
+    @Query("UPDATE ExecutionJob j SET j.status = :newStatus WHERE j.jobId = :jobId AND j.status = :expectedStatus")
+    int transitionStatus(@Param("jobId") Long jobId,
+                         @Param("expectedStatus") ExecutionJob.JobStatus expectedStatus,
+                         @Param("newStatus") ExecutionJob.JobStatus newStatus);
 
     /** Get queue depth for a pool. */
     @Query("SELECT COUNT(j) FROM ExecutionJob j WHERE j.executionPool = :pool " +

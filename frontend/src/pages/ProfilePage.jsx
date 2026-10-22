@@ -235,7 +235,9 @@ export default function ProfilePage() {
 
   // ── Shared components ──────────────────────────────────────────
 
-  const StatCard = ({ label, value, icon:Icon, color = 'from-blue-500 to-blue-600', progress }) => (
+  const StatCard = ({ label, value, icon, color = 'from-blue-500 to-blue-600', progress }) => {
+    const Icon = icon;
+    return (
     <div className="bg-white rounded-xl border border-gray-200 p-5 hover:shadow-lg hover:-translate-y-0.5 transition-all duration-200">
       <div className="flex items-start justify-between mb-3">
         <div className={`h-10 w-10 rounded-lg bg-gradient-to-br ${color} flex items-center justify-center shadow-sm`}>
@@ -253,7 +255,8 @@ export default function ProfilePage() {
         </div>
       )}
     </div>
-  );
+    );
+  };
 
   const InfoRow = ({ label, value, icon:Icon }) => (
     <div className="flex items-center gap-3 py-2.5 border-b border-gray-50 last:border-0">

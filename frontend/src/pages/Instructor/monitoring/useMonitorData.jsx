@@ -2,216 +2,110 @@ import { useState, useCallback, useMemo, useEffect, useRef } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import toast from "react-hot-toast";
 import {
-  getPendingSessions,
   getMonitorSessions,
-  approveSession,
-  rejectSession,
+  rejectCandidate,
   warnStudent,
   terminateSession,
   flagSession,
   markSessionInvalid,
   overrideSession,
-  getAssessmentLogs,
-  getAssessmentSummary,
+  getAllAssessmentLogs,
+  getAllAssessmentSummary,
 } from "../../../features/proctoring/proctoringService";
 import {
   getMyAssessments,
-  getAssessmentProctoringPolicy,
-  updateAssessmentProctoringPolicy,
+  getScopeProctoringPolicy,
+  updateScopeProctoringPolicy,
   grantTimeExtension,
 } from "../../../features/assessment/assessmentService";
 import useWebSocket from "../../../hooks/useWebSocket";
+import useCourseLevelFilters from "./useCourseLevelFilters";
+import {
+  normalizeRiskValue,
+  normalizeCountValue,
+  isBlockedRejoinSession,
+  normalizeSessionPatch,
+  normalizeSeverityLevel,
+  prettifyViolationType,
+} from "./monitorUtils";
 
 // ── Constants ──────────────────────────────────────────────
-const REJOIN_BLOCK_REASONS = new Set([
-  "TAB_SWITCH_DETECTED",
-  "WINDOW_BLUR_DETECTED",
-  "FULLSCREEN_EXIT_DETECTED",
-  "MULTI_TAB_DETECTED",
-  "UNLOAD_ATTEMPT_DETECTED",
-  "BROWSER_CLOSED",
-  "MANUAL_EXIT",
-  "INACTIVITY_TIMEOUT",
-  "SESSION_LEFT",
-  "SCREEN_SHARE_ENDED",
-  "SCREEN_TRACK_ENDED",
-  "AI_VIOLATION_DETECTED",
-  "AUDIO_VIOLATION_DETECTED",
-  "CLIENT_VIOLATION_REPORTED",
-]);
-
 const ACTIVE_MONITOR_STATUSES = new Set([
-  "PENDING_APPROVAL",
   "APPROVED",
   "IN_PROGRESS",
   "RECONNECTED",
 ]);
 
-// ── Shared helpers ─────────────────────────────────────────
-export function normalizeRiskValue(value, fallback = 0) {
-  const parsed = Number(value);
-  if (Number.isFinite(parsed)) return parsed;
-  return fallback;
-}
-
-export function normalizeCountValue(value, fallback = 0) {
-  const parsed = Number(value);
-  if (Number.isFinite(parsed)) return parsed;
-  return fallback;
-}
-
-export function isBlockedRejoinSession(session) {
-  if (!session) return false;
-  if (String(session.status || "").toUpperCase() === "BLOCKED") return true;
-  if (
-    String(session.status || "").toUpperCase() === "RECONNECTED" &&
-    session.rejoinAllowed
-  )
-    return true;
-  const reason = String(
-    session?.terminationReason || session?.rejectionReason || session?.reason,
-  );
-  return REJOIN_BLOCK_REASONS.has(reason);
-}
-
-export function normalizeSessionPatch(patch = {}, previous = {}) {
-  const { webcamReady: _webcamReady, screenReady: _screenReady, ...patchRest } =
-    patch || {};
-  return {
-    ...previous,
-    ...patchRest,
-    sessionId: patchRest.sessionId || previous.sessionId,
-    riskScore: normalizeRiskValue(
-      patchRest.riskScore,
-      normalizeRiskValue(previous.riskScore, 0),
-    ),
-  };
-}
-
-export function normalizeSeverityLevel(severity) {
-  const raw = String(severity || "").toUpperCase();
-  if (raw === "CRITICAL" || raw === "HIGH") return "HIGH";
-  if (raw === "MEDIUM") return "MEDIUM";
-  return "LOW";
-}
-
-export function prettifyViolationType(type) {
-  if (!type) return "Unknown";
-  return String(type)
-    .replace(/[_-]+/g, " ")
-    .toLowerCase()
-    .replace(/^\w/, (c) => c.toUpperCase());
-}
-
-export function formatEventDetails(details) {
-  if (!details) return "—";
-  try {
-    const parsed = JSON.parse(details);
-    if (parsed?.message) return parsed.message;
-  } catch {
-    // details may be plain text
-  }
-  return details;
-}
-
-export function getRiskBorderColor(score) {
-  if (score > 70) return "border-red-400 ring-2 ring-red-100";
-  if (score > 40) return "border-yellow-400 ring-1 ring-yellow-100";
-  return "border-gray-200";
-}
-
-export function getRiskTextColor(score) {
-  if (score > 70) return "text-red-600";
-  if (score > 40) return "text-yellow-600";
-  return "text-green-600";
-}
-
-export function getCandidateStatus(session) {
-  const risk = Number(session?.riskScore || 0);
-  if (session?.flagged || risk > 70 || session?.latestViolationType)
-    return "SUSPICIOUS";
-  if (
-    session?.status === "IN_PROGRESS" ||
-    session?.status === "APPROVED" ||
-    session?.status === "RECONNECTED"
-  )
-    return "ACTIVE";
-  return session?.status || "UNKNOWN";
-}
-
-export function StatusBadge({ status }) {
-  const colors = {
-    PENDING: "bg-yellow-100 text-yellow-700",
-    PENDING_APPROVAL: "bg-yellow-100 text-yellow-700",
-    APPROVED: "bg-green-100 text-green-700",
-    IN_PROGRESS: "bg-blue-100 text-blue-700",
-    COMPLETED: "bg-gray-100 text-gray-600",
-    ENDED: "bg-gray-100 text-gray-600",
-    REJECTED: "bg-red-100 text-red-700",
-    TERMINATED: "bg-red-100 text-red-700",
-    BLOCKED: "bg-red-100 text-red-700",
-    INVALIDATED: "bg-gray-800 text-white",
-    RECONNECTED: "bg-blue-100 text-blue-700",
-  };
-  return (
-    <span
-      className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-semibold ${colors[status] || "bg-gray-100 text-gray-600"}`}
-    >
-      {status || "UNKNOWN"}
-    </span>
-  );
-}
+/**
+ * Live Monitoring has no per-assessment selector any more, but the broker still only
+ * publishes per-assessment topics, so the client subscribes to the topics of the scope
+ * it is showing. That has to be bounded: an instructor with hundreds of papers would
+ * otherwise open one STOMP connection with hundreds of SUBSCRIBE frames, each of which
+ * costs the server an ownership lookup. Sessions already carrying traffic are subscribed
+ * first, then the rest of the scope, capped here. Everything beyond the cap still arrives
+ * through the 2.5s/6s polling below — realtime is an optimisation, not the only path.
+ */
+const MAX_WS_TOPIC_ASSESSMENTS = 20;
 
 // ── Hook ───────────────────────────────────────────────────
 export default function useMonitorData(initialTab = "live") {
   const queryClient = useQueryClient();
-  const [selectedAssessmentId, setSelectedAssessmentId] = useState("");
   const [tab, setTab] = useState(initialTab);
   const [liveSessionPatches, setLiveSessionPatches] = useState({});
-  const [realtimeAlerts, setRealtimeAlerts] = useState([]);
+  const [realtimeAlertPool, setRealtimeAlertPool] = useState([]);
   const [refreshing, setRefreshing] = useState(false);
 
-  // ── Queries ──────────────────────────────────────────────
-  const { data: assessments = [] } = useQuery({
-    queryKey: ["my-assessments"],
-    queryFn: getMyAssessments,
-  });
+  // Course/level scope shared by every monitoring subsection: it narrows the assessment
+  // list, and therefore everything selected from it. Ids are numeric and sent to the
+  // backend, which matches them against each assessment's own course/level FKs. There is
+  // no per-assessment selector any more — the scope IS the selection.
+  const courseLevelFilters = useCourseLevelFilters();
+  const { courseId, levelId } = courseLevelFilters;
+  const scopeKey = `${courseId ?? ""}:${levelId ?? ""}`;
 
-  const { data: pendingSessions = [], isLoading: loadingPending } = useQuery({
-    queryKey: ["pending-sessions", selectedAssessmentId],
-    queryFn: () => getPendingSessions(selectedAssessmentId || null),
-    refetchInterval: 6000,
+  // Push callbacks are stable, so they read the live scope through a ref rather than
+  // being rebuilt (and re-subscribed) whenever a filter changes.
+  const scopeKeyRef = useRef(scopeKey);
+  scopeKeyRef.current = scopeKey;
+
+  // ── Queries (all keyed by scope) ─────────────────────────
+  const { data: assessments = [] } = useQuery({
+    queryKey: ["my-assessments", courseId, levelId],
+    queryFn: () => getMyAssessments(courseId, levelId),
+    refetchOnWindowFocus: false,
   });
 
   const { data: liveSessions = [], isLoading: loadingLive } = useQuery({
-    queryKey: ["monitor-sessions", selectedAssessmentId],
-    queryFn: () => getMonitorSessions(selectedAssessmentId || null),
+    queryKey: ["monitor-sessions", courseId, levelId],
+    queryFn: () => getMonitorSessions(null, courseId, levelId),
     refetchInterval: 2500,
   });
 
   const { data: assessmentLogs, isLoading: loadingLogs } = useQuery({
-    queryKey: ["assessment-logs", selectedAssessmentId],
-    queryFn: () => getAssessmentLogs(selectedAssessmentId),
-    enabled: !!selectedAssessmentId,
+    queryKey: ["assessment-logs", courseId, levelId],
+    queryFn: () => getAllAssessmentLogs(courseId, levelId),
+    // The summary polls every 5s; keep the rows on a slower cadence so the
+    // durable-total banner and the table cannot drift apart for long.
+    refetchInterval: 10000,
   });
 
   const { data: proctoringPolicy } = useQuery({
-    queryKey: ["assessment-proctoring-policy", selectedAssessmentId],
-    queryFn: () => getAssessmentProctoringPolicy(selectedAssessmentId),
-    enabled: !!selectedAssessmentId,
+    queryKey: ["monitoring-scope-policy", courseId, levelId],
+    queryFn: () => getScopeProctoringPolicy(courseId, levelId),
     refetchInterval: 4000,
   });
 
   const { data: assessmentSummary } = useQuery({
-    queryKey: ["assessment-summary", selectedAssessmentId],
-    queryFn: () => getAssessmentSummary(selectedAssessmentId),
-    enabled: !!selectedAssessmentId,
+    // The Reattempt tab lists ONLY actionable Resume rows, so it fetches the
+    // backend-filtered variant (candidates pre-narrowed to resumeEligible).
+    // Every other tab keeps the full-scope summary — aggregates must never
+    // shrink just because one page hides ineligible cards.
+    queryKey: ["assessment-summary", courseId, levelId, tab === "blocked" ? "resumable" : "all"],
+    queryFn: () => getAllAssessmentSummary(courseId, levelId, tab === "blocked"),
     refetchInterval: 5000,
   });
 
   const isAiProctored = proctoringPolicy?.aiProctoring !== false;
-  const isAiProctoredRef = useRef(isAiProctored);
-  isAiProctoredRef.current = isAiProctored;
 
   // ── WebSocket merge helpers ──────────────────────────────
   const mergeLiveSessionPatch = useCallback((patch) => {
@@ -224,11 +118,26 @@ export default function useMonitorData(initialTab = "live") {
     });
   }, []);
 
+  // Alerts are tagged with the scope that produced them and filtered at render, so
+  // changing Course/Level hides the old scope's alerts without a setState-in-effect.
   const pushRealtimeAlerts = useCallback((next) => {
-    setRealtimeAlerts((prev) => {
-      const known = new Set(prev.map((a) => a.id));
-      return [...next.filter((a) => !known.has(a.id)), ...prev].slice(0, 50);
+    const key = scopeKeyRef.current;
+    setRealtimeAlertPool((prev) => {
+      const inScope = prev.filter((a) => a.scopeKey === key);
+      const known = new Set(inScope.map((a) => a.id));
+      const tagged = next.map((a) => ({ ...a, scopeKey: key }));
+      return [...tagged.filter((a) => !known.has(a.id)), ...inScope].slice(0, 50);
     });
+  }, []);
+
+  const realtimeAlerts = useMemo(
+    () => realtimeAlertPool.filter((a) => a.scopeKey === scopeKey),
+    [realtimeAlertPool, scopeKey],
+  );
+
+  const clearRealtimeAlerts = useCallback(() => {
+    const key = scopeKeyRef.current;
+    setRealtimeAlertPool((prev) => prev.filter((a) => a.scopeKey !== key));
   }, []);
 
   // ── Merged live sessions ─────────────────────────────────
@@ -236,7 +145,7 @@ export default function useMonitorData(initialTab = "live") {
     const mergedMap = {};
     liveSessions.forEach((session) => {
       if (!session?.sessionId) return;
-      mergedMap[session.sessionId] = normalizeSessionPatch(session, {});
+      mergedMap[session.sessionId] = normalizeSessionPatch(session, {}, { stripReadiness: false });
     });
     Object.entries(liveSessionPatches).forEach(([sessionId, patch]) => {
       const existing = mergedMap[sessionId] || {};
@@ -267,23 +176,24 @@ export default function useMonitorData(initialTab = "live") {
   }, [liveSessions]);
 
   // ── Blocked candidates ───────────────────────────────────
+  // `blocked` is computed server-side by isRejoinBlockedTermination — the exact
+  // predicate that gates POST /sessions/{id}/override — so trust it instead of
+  // re-deriving blocked-ness from status/reason locally. Local re-derivation
+  // diverged in both directions: null-reason TERMINATED sessions (blocked) were
+  // hidden, while COMPLETED/INVALIDATED/ENDED rows with non-blocking reasons
+  // and already-resumed (INSTRUCTOR_REJOIN_ALLOWED) rows were shown although
+  // every Resume click on them can only 400.
   const blockedCandidates = useMemo(() => {
     const candidates = Array.isArray(assessmentSummary?.candidates)
       ? assessmentSummary.candidates
       : [];
-    return candidates.filter((candidate) => {
-      const status = String(candidate?.status || "").toUpperCase();
-      const reason = String(candidate?.rejectionReason || "").toUpperCase();
-      const explicitBlocked = Boolean(candidate?.blocked);
-      const blockedByStatus =
-        status === "TERMINATED" && reason && reason !== "REATTEMPT_ALLOWED";
-      const completedForReview =
-        (status === "COMPLETED" ||
-          status === "INVALIDATED" ||
-          status === "ENDED") &&
-        reason !== "REATTEMPT_ALLOWED";
-      return explicitBlocked || blockedByStatus || completedForReview;
-    });
+    // Backend pre-filters to resumeEligible on the Reattempt tab; this second
+    // gate keeps ineligible cards hidden even if the data arrived unfiltered.
+    // `!== false` (not `=== true`) so a missing field degrades to the old
+    // blocked-only behavior instead of an empty page.
+    return candidates.filter(
+      (candidate) => candidate?.blocked === true && candidate?.resumeEligible !== false,
+    );
   }, [assessmentSummary]);
 
   // ── WebSocket handlers ───────────────────────────────────
@@ -403,39 +313,55 @@ export default function useMonitorData(initialTab = "live") {
     [mergeLiveSessionPatch],
   );
 
+  // Topics of the assessments actually carrying traffic in this scope come first, then
+  // the rest of the scope, capped. Derived as a joined string so a 2.5s poll that merely
+  // reorders the same ids does not rebuild (and re-run the diff over) the subscription
+  // list — only a real membership change does.
+  const wsScopeKey = useMemo(() => {
+    const seen = new Set();
+    const ids = [];
+    const push = (id) => {
+      if (id == null || id === "") return;
+      const key = String(id);
+      if (seen.has(key)) return;
+      seen.add(key);
+      ids.push(key);
+    };
+    mergedLiveSessions.forEach((s) => push(s.assessmentId));
+    assessments.forEach((a) => push(a.assessmentId));
+    return ids.slice(0, MAX_WS_TOPIC_ASSESSMENTS).join(",");
+  }, [mergedLiveSessions, assessments]);
+
   const wsSubscriptions = useMemo(() => {
-    if (!selectedAssessmentId) return [];
-    return [
-      {
-        destination: `/topic/proctoring/assessment/${selectedAssessmentId}/pending`,
-        callback: () =>
-          queryClient.invalidateQueries({
-            queryKey: ["pending-sessions", selectedAssessmentId],
-          }),
-      },
-      {
-        destination: `/topic/proctoring/assessment/${selectedAssessmentId}/live`,
+    if (!wsScopeKey) return [];
+    const subs = [];
+    wsScopeKey.split(",").forEach((id) => {
+      subs.push({
+        destination: `/topic/proctoring/assessment/${id}/live`,
         callback: handleLiveStreamEvent,
-      },
-      {
-        destination: `/topic/proctoring/assessment/${selectedAssessmentId}/alerts`,
+      });
+      subs.push({
+        destination: `/topic/proctoring/assessment/${id}/alerts`,
         callback: handleAlert,
-      },
-    ];
-  }, [selectedAssessmentId, queryClient, handleAlert, handleLiveStreamEvent]);
+      });
+    });
+    return subs;
+  }, [wsScopeKey, handleAlert, handleLiveStreamEvent]);
 
   useWebSocket({
-    enabled: !!selectedAssessmentId,
+    enabled: wsSubscriptions.length > 0,
     subscriptions: wsSubscriptions,
   });
 
   // ── Invalidate helper ────────────────────────────────────
+  // monitoring-results (Students Report table) rides along so result-affecting
+  // actions (override, cancel/remove booking, verdicts) never leave it stale.
   const invalidateAll = useCallback(() => {
-    queryClient.invalidateQueries({ queryKey: ["pending-sessions"] });
     queryClient.invalidateQueries({ queryKey: ["monitor-sessions"] });
     queryClient.invalidateQueries({ queryKey: ["assessment-summary"] });
     queryClient.invalidateQueries({ queryKey: ["assessment-logs"] });
-    queryClient.invalidateQueries({ queryKey: ["assessment-proctoring-policy"] });
+    queryClient.invalidateQueries({ queryKey: ["monitoring-scope-policy"] });
+    queryClient.invalidateQueries({ queryKey: ["monitoring-results"] });
   }, [queryClient]);
 
   const handleRefresh = useCallback(async () => {
@@ -443,11 +369,11 @@ export default function useMonitorData(initialTab = "live") {
     setRefreshing(true);
     try {
       await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ["pending-sessions"], refetchType: "all" }),
         queryClient.invalidateQueries({ queryKey: ["monitor-sessions"], refetchType: "all" }),
         queryClient.invalidateQueries({ queryKey: ["assessment-summary"], refetchType: "all" }),
         queryClient.invalidateQueries({ queryKey: ["assessment-logs"], refetchType: "all" }),
-        queryClient.invalidateQueries({ queryKey: ["assessment-proctoring-policy"], refetchType: "all" }),
+        queryClient.invalidateQueries({ queryKey: ["monitoring-scope-policy"], refetchType: "all" }),
+        queryClient.invalidateQueries({ queryKey: ["monitoring-results"], refetchType: "all" }),
       ]);
     } finally {
       setTimeout(() => setRefreshing(false), 400);
@@ -455,15 +381,9 @@ export default function useMonitorData(initialTab = "live") {
   }, [queryClient, refreshing]);
 
   // ── Mutations ────────────────────────────────────────────
-  const approveMut = useMutation({
-    mutationFn: approveSession,
-    onSuccess: () => { toast.success("Session approved"); invalidateAll(); },
-    onError: (e) => toast.error(e.response?.data?.message || "Approval failed"),
-  });
-
   const rejectMut = useMutation({
-    mutationFn: ({ sessionId, reason }) => rejectSession(sessionId, reason),
-    onSuccess: () => { toast.success("Session rejected"); invalidateAll(); },
+    mutationFn: ({ sessionId, reason }) => rejectCandidate(sessionId, reason),
+    onSuccess: () => { toast.success("Candidate rejected"); invalidateAll(); },
     onError: (e) => toast.error(e.response?.data?.message || "Rejection failed"),
   });
 
@@ -498,14 +418,21 @@ export default function useMonitorData(initialTab = "live") {
   const markInvalidMut = useMutation({
     mutationFn: markSessionInvalid,
     onSuccess: (result) => {
-      if (result?.sessionId) {
-        mergeLiveSessionPatch({
-          sessionId: result.sessionId,
-          status: "INVALIDATED",
-          timestamp: new Date().toISOString(),
-        });
+      // Two-person approval: the first call only records PENDING_APPROVAL and the
+      // session stays live until a second instructor confirms — do not paint it
+      // INVALIDATED locally in that case.
+      if (result?.status === "PENDING_APPROVAL") {
+        toast.success(result?.message || "Second approver required — invalidation pending");
+      } else {
+        if (result?.sessionId) {
+          mergeLiveSessionPatch({
+            sessionId: result.sessionId,
+            status: "INVALIDATED",
+            timestamp: new Date().toISOString(),
+          });
+        }
+        toast.success("Session marked as invalid");
       }
-      toast.success("Session marked as invalid");
       invalidateAll();
     },
     onError: (e) => toast.error(e.response?.data?.message || "Failed to mark invalid"),
@@ -521,20 +448,30 @@ export default function useMonitorData(initialTab = "live") {
     onError: (e) => toast.error(e.response?.data?.message || "Override action failed"),
   });
 
+  // One toggle applies to every unlocked assessment in the current Course/Level scope —
+  // there is no single-assessment AI switch left to drive.
   const aiToggleMut = useMutation({
     mutationFn: ({ aiProctoring }) =>
-      updateAssessmentProctoringPolicy(selectedAssessmentId, { aiProctoring }),
+      updateScopeProctoringPolicy(courseId, levelId, { aiProctoring }),
     onSuccess: (_, vars) => {
-      toast.success(vars.aiProctoring ? "AI monitoring activated" : "AI monitoring disabled");
-      queryClient.invalidateQueries({ queryKey: ["assessment-proctoring-policy", selectedAssessmentId] });
+      toast.success(
+        vars.aiProctoring
+          ? "AI monitoring activated for the scope"
+          : "AI monitoring disabled for the scope",
+      );
+      queryClient.invalidateQueries({
+        queryKey: ["monitoring-scope-policy", courseId, levelId],
+      });
       invalidateAll();
     },
     onError: (e) => toast.error(e.response?.data?.message || "Failed to update AI monitoring setting"),
   });
 
+  // The extension target is the SESSION's own assessment (sessions from several papers
+  // are listed together now), so the caller passes it in with the student.
   const extendTimeMut = useMutation({
-    mutationFn: ({ userId, minutes, reason }) =>
-      grantTimeExtension(selectedAssessmentId, {
+    mutationFn: ({ assessmentId, userId, minutes, reason }) =>
+      grantTimeExtension(assessmentId, {
         userId,
         extensionMinutes: minutes,
         reason: reason || "Instructor extension during monitoring",
@@ -555,10 +492,11 @@ export default function useMonitorData(initialTab = "live") {
   );
 
   return {
-    // Assessment
-    selectedAssessmentId,
-    setSelectedAssessmentId,
+    // Scope (Course/Level). There is deliberately no per-assessment selection any more —
+    // the scope is the selection, and every query above is already keyed by it.
     assessments,
+    courseLevelFilters,
+    scope: { courseId, levelId },
     proctoringPolicy,
     isAiProctored,
     assessmentSummary,
@@ -568,8 +506,6 @@ export default function useMonitorData(initialTab = "live") {
     setTab,
 
     // Data
-    pendingSessions,
-    loadingPending,
     liveSessions,
     loadingLive,
     mergedLiveSessions,
@@ -579,7 +515,7 @@ export default function useMonitorData(initialTab = "live") {
 
     // Realtime
     realtimeAlerts,
-    setRealtimeAlerts,
+    clearRealtimeAlerts,
     liveSessionPatches,
     mergeLiveSessionPatch,
 
@@ -595,7 +531,6 @@ export default function useMonitorData(initialTab = "live") {
     handleRefresh,
 
     // Mutations
-    approveMut,
     rejectMut,
     warnMut,
     terminateMut,

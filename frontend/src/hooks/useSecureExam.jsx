@@ -56,6 +56,11 @@ const SECURITY_EVENT_CONFIG = {
   'drag-drop': { category: 'violation', severity: 'HIGH', riskDelta: 22, pattern: 'external-content-drop' },
   'recording-tool': { category: 'violation', severity: 'HIGH', riskDelta: 20, pattern: 'capture-device' },
   'unload-attempt': { category: 'violation', severity: 'MEDIUM', riskDelta: 12, pattern: 'exit-attempt' },
+  // Quiet reading between questions is expected — the backend's heartbeat
+  // inactivity sweep is authoritative for genuine inactivity violations, so the
+  // client-side detector reports it as a warning without adding risk (it
+  // previously fell into the generic fallback: violation/MEDIUM/+8 every time).
+  'inactivity-timeout': { category: 'warning', severity: 'MEDIUM', riskDelta: 0, pattern: 'inactivity' },
 };
 
 const normalizeBackendViolationType = (type, category) => {
@@ -372,8 +377,20 @@ export default function useSecureExam({
     if (!enabled) return;
 
     if (!tabLockIdRef.current) {
+      // Same-tab reloads (F5) must keep the same tab identity — sessionStorage is
+      // per-tab and survives reloads, while a genuinely new tab starts empty.
+      // Without this, every refresh minted a new tabId, the previous lock still
+      // looked fresh, and the reload was flagged as a second tab (+28 HIGH).
+      try {
+        tabLockIdRef.current = sessionStorage.getItem(`${tabLockStorageKey}:tabid`);
+      } catch { /* storage unavailable */ }
+    }
+    if (!tabLockIdRef.current) {
       tabLockIdRef.current = globalThis.crypto?.randomUUID?.()
         || `tab-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      try {
+        sessionStorage.setItem(`${tabLockStorageKey}:tabid`, tabLockIdRef.current);
+      } catch { /* storage unavailable */ }
     }
     const tabId = tabLockIdRef.current;
 

@@ -4,6 +4,7 @@ import jakarta.persistence.*;
 import lombok.*;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import com.fasterxml.jackson.annotation.JsonInclude;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -111,6 +112,30 @@ public class AssessmentQuestion {
     @OneToMany(mappedBy = "question", cascade = CascadeType.ALL, orphanRemoval = true)
     @Builder.Default
     private List<AssessmentTestCase> testCases = new ArrayList<>();
+
+    /**
+     * The caller-student's own saved answer for this question, populated ONLY on the
+     * student-facing question payload (my-questions) from their current attempt's
+     * latest submission (saveMcqAnswer / saveScriptAnswer / submitCode). Lets a
+     * resume on ANOTHER device restore answers that were already persisted
+     * server-side (STU-018) instead of showing an empty paper. Not a persisted
+     * column (JPA Transient), never populated on instructor/admin payloads, and
+     * always scoped to the authenticated student's own attempt rows — the endpoint
+     * enforces the slot window and course access for the caller.
+     */
+    @jakarta.persistence.Transient
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private String studentAnswer;
+
+    /**
+     * The bucket the saved answer belongs to: {@code "mcq"} / {@code "script"}
+     * (restored into the MCQ/script answer maps) or a Judge0 language id such as
+     * {@code java} / {@code python3} for a code draft. Null whenever
+     * {@link #studentAnswer} is null.
+     */
+    @jakarta.persistence.Transient
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private String studentAnswerLanguage;
 
     public enum Difficulty {
         EASY, MEDIUM, HARD

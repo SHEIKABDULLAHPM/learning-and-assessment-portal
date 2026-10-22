@@ -49,7 +49,7 @@ public class AiCapacityService {
     private long idleTimeoutMinutes;
 
     private static final String ACTIVE_SESSION_STATUSES =
-            "'PENDING_APPROVAL','APPROVED','IN_PROGRESS','RECONNECTED'";
+            "'APPROVED','IN_PROGRESS','RECONNECTED'";
 
     /**
      * Acquires (or refreshes, for an idempotent resume) the AI capacity lease for

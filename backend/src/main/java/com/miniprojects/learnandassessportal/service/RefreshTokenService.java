@@ -5,7 +5,6 @@ import com.miniprojects.learnandassessportal.model.RefreshToken;
 import com.miniprojects.learnandassessportal.model.User;
 import com.miniprojects.learnandassessportal.repository.RefreshTokenRepository;
 import com.miniprojects.learnandassessportal.utils.JwtUtils;
-import com.miniprojects.learnandassessportal.service.AuditLogService;
 import com.miniprojects.learnandassessportal.security.ActiveSessionRegistry;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;

@@ -399,7 +399,7 @@ class AssessmentQuestionUploadServiceTest {
         // Each row kept its OWN resolved answer text (Option 1/2/3 of its own
         // options), i.e. the three rows were not collapsed together.
         assertEquals(List.of("2", "5", "8"),
-                saved.stream().map(AssessmentQuestion::getCorrectAnswer).toList());
+                saved.stream().map(q -> q.getCorrectAnswer()).toList());
     }
 
     @Test

@@ -2,6 +2,7 @@ import { useState, useEffect, useRef, useCallback } from 'react';
 import Editor from '@monaco-editor/react';
 import { Play, RotateCcw, Settings, ShieldAlert, ChevronDown } from 'lucide-react';
 import { cn } from '../../lib/utils';
+import { useAuth } from '../../hooks/useAuth';
 
 export default function PracticeEditor({
   problem,
@@ -12,6 +13,11 @@ export default function PracticeEditor({
   onRun,
   isRunning,
 }) {
+  const { user } = useAuth();
+  // Storage keys are scoped per student: on a shared machine (lab PCs) two
+  // students would otherwise see and overwrite each other's draft.
+  const storageScope = user?.userId ?? 'anonymous';
+
   const [fontSize, setFontSize] = useState(14);
   const [showSettings, setShowSettings] = useState(false);
   const [pasteWarning, setPasteWarning] = useState(null);
@@ -30,10 +36,10 @@ export default function PracticeEditor({
     let saved = null;
     try {
       // 1. Try language-specific saved code first
-      saved = localStorage.getItem(`practice_code_${problem.problemId}_${language}`);
+      saved = localStorage.getItem(`practice_code_${storageScope}_${problem.problemId}_${language}`);
       // 2. If not found and language is java, check legacy key to preserve existing work
       if ((saved === null || saved === undefined) && language === 'java') {
-        saved = localStorage.getItem(`practice_code_${problem.problemId}`);
+        saved = localStorage.getItem(`practice_code_${storageScope}_${problem.problemId}`);
       }
     } catch {
       // Ignore localStorage access errors
@@ -45,7 +51,7 @@ export default function PracticeEditor({
       const initial = getStarterCode(problem);
       setCode(initial);
     }
-  }, [problem, language, getStarterCode, setCode]);
+  }, [problem, language, storageScope, getStarterCode, setCode]);
 
   const triggerPasteWarning = useCallback((message = 'Pasting is disabled in Manual Coding Mode. Please write your code manually.') => {
     setPasteWarning(message);
@@ -75,7 +81,7 @@ export default function PracticeEditor({
           triggerPasteWarning();
         },
       });
-    } catch (e) {
+    } catch {
       // Ignore if action registry doesn't permit overwrite
     }
   };
@@ -84,9 +90,9 @@ export default function PracticeEditor({
     if (!problem) return;
     const initial = getStarterCode(problem);
     try {
-      localStorage.removeItem(`practice_code_${problem.problemId}_${language}`);
+      localStorage.removeItem(`practice_code_${storageScope}_${problem.problemId}_${language}`);
       if (language === 'java') {
-        localStorage.removeItem(`practice_code_${problem.problemId}`);
+        localStorage.removeItem(`practice_code_${storageScope}_${problem.problemId}`);
       }
     } catch {
       // Ignore localStorage access errors
@@ -100,9 +106,9 @@ export default function PracticeEditor({
     // 1. Save current language draft before switching to prevent loss of work
     if (problem?.problemId && code !== undefined && code !== null) {
       try {
-        localStorage.setItem(`practice_code_${problem.problemId}_${language}`, code);
+        localStorage.setItem(`practice_code_${storageScope}_${problem.problemId}_${language}`, code);
         if (language === 'java') {
-          localStorage.setItem(`practice_code_${problem.problemId}`, code);
+          localStorage.setItem(`practice_code_${storageScope}_${problem.problemId}`, code);
         }
       } catch {
         // Ignore localStorage error
@@ -118,9 +124,9 @@ export default function PracticeEditor({
     if (problem?.problemId) {
       let saved = null;
       try {
-        saved = localStorage.getItem(`practice_code_${problem.problemId}_${newLang}`);
+        saved = localStorage.getItem(`practice_code_${storageScope}_${problem.problemId}_${newLang}`);
         if ((saved === null || saved === undefined) && newLang === 'java') {
-          saved = localStorage.getItem(`practice_code_${problem.problemId}`);
+          saved = localStorage.getItem(`practice_code_${storageScope}_${problem.problemId}`);
         }
       } catch {
         // Ignore
@@ -335,9 +341,9 @@ export default function PracticeEditor({
             setCode(newCode);
             if (problem?.problemId) {
               try {
-                localStorage.setItem(`practice_code_${problem.problemId}_${language}`, newCode);
+                localStorage.setItem(`practice_code_${storageScope}_${problem.problemId}_${language}`, newCode);
                 if (language === 'java') {
-                  localStorage.setItem(`practice_code_${problem.problemId}`, newCode);
+                  localStorage.setItem(`practice_code_${storageScope}_${problem.problemId}`, newCode);
                 }
               } catch {
                 // Ignore localStorage errors

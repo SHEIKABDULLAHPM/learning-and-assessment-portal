@@ -1,12 +1,13 @@
-import { useParams, Link } from 'react-router-dom';
-import { useState } from 'react';
+import { useParams, Link, useLocation } from 'react-router-dom';
+import { useEffect, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { AlertTriangle, ArrowLeft, BookOpen, CalendarClock, CheckCircle2, Clock, Code2, Gavel, Globe, ImageIcon, Loader2, MessageSquare, Monitor, MonitorSmartphone, RefreshCw, ShieldAlert, ShieldCheck, Star, Target, Timer, User, XCircle } from 'lucide-react';
+import { Activity, AlertTriangle, ArrowLeft, BookOpen, CalendarClock, CheckCircle2, Clock, Code2, Gavel, ImageIcon, Loader2, MessageSquare, MonitorSmartphone, RefreshCw, ShieldAlert, ShieldCheck, Star, Target, Timer, User, XCircle } from 'lucide-react';
 import { getAssessmentReport, submitResultVerdict } from '../../features/assessment/assessmentService';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
 import PageHeader from '../../components/common/PageHeader';
 import SectionBreakdown from '../../components/assessment/SectionBreakdown';
-import EvidenceImages, { parseScreenshotData } from '../../components/proctoring/EvidenceImages';
+import EvidenceImages from '../../components/proctoring/EvidenceImages';
+import { parseScreenshotData } from '../../components/proctoring/screenshotUtils';
 import { cn } from '../../lib/utils';
 
 const VIOLATION_TYPE_MAP = {
@@ -133,8 +134,117 @@ function FinalStatusBadge({ status }) {
   );
 }
 
+const SESSION_STATUS_META = {
+  IN_PROGRESS: { label: 'In Progress', className: 'bg-emerald-100 text-emerald-700 border-emerald-200' },
+  RECONNECTED: { label: 'Reconnected', className: 'bg-emerald-100 text-emerald-700 border-emerald-200' },
+  APPROVED: { label: 'Setup complete', className: 'bg-blue-100 text-blue-700 border-blue-200' },
+  COMPLETED: { label: 'Completed', className: 'bg-slate-100 text-slate-600 border-slate-200' },
+  ENDED: { label: 'Ended', className: 'bg-slate-100 text-slate-600 border-slate-200' },
+  TERMINATED: { label: 'Terminated', className: 'bg-red-100 text-red-600 border-red-200' },
+  REJECTED: { label: 'Rejected', className: 'bg-red-100 text-red-600 border-red-200' },
+  INVALIDATED: { label: 'Invalidated', className: 'bg-slate-900 text-white border-slate-900' },
+};
+
+function SessionStatusBadge({ status }) {
+  const meta = SESSION_STATUS_META[status] || { label: status || 'Unknown', className: 'bg-slate-100 text-slate-600 border-slate-200' };
+  return (
+    <span className={cn('inline-flex px-2.5 py-1 rounded-full text-xs font-semibold border', meta.className)}>
+      {meta.label}
+    </span>
+  );
+}
+
+// ─── Shared section chrome ──────────────────────────────────────────────
+// Every report section renders through SectionCard so spacing, alignment,
+// typography and responsive behavior are identical across the page:
+// numbered eyebrow + icon title row, then a padded body.
+function SectionCard({ id, index, title, subtitle, icon: Icon, action, children, bodyClassName }) {
+  return (
+    <section id={id} className="bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden scroll-mt-36">
+      <div className="px-6 py-4 border-b border-gray-100 flex items-center justify-between gap-3">
+        <div className="flex items-center gap-3 min-w-0">
+          <span className="inline-flex items-center justify-center h-8 w-8 rounded-lg bg-indigo-50 text-indigo-600 shrink-0">
+            {Icon && <Icon className="h-4 w-4" />}
+          </span>
+          <div className="min-w-0">
+            <p className="text-[11px] font-bold uppercase tracking-widest text-indigo-400">
+              {index}
+            </p>
+            <h2 className="text-sm font-semibold text-gray-900 truncate">{title}</h2>
+            {subtitle && <p className="text-xs text-gray-400 truncate">{subtitle}</p>}
+          </div>
+        </div>
+        {action}
+      </div>
+      <div className={cn('p-6', bodyClassName)}>{children}</div>
+    </section>
+  );
+}
+
+// One labeled value inside a definition grid. Labels are uppercase micro-copy,
+// values are semibold — the same row everywhere on this page.
+function Field({ label, children, className }) {
+  return (
+    <div className={cn('min-w-0', className)}>
+      <dt className="text-[11px] font-semibold uppercase tracking-wide text-gray-400">{label}</dt>
+      <dd className="mt-1 text-sm font-medium text-gray-900 break-words">{children}</dd>
+    </div>
+  );
+}
+
+// Big-number summary tile for the Results section.
+function Stat({ value, label, valueClassName }) {
+  return (
+    <div className="bg-slate-50 rounded-xl border border-gray-100 p-4 text-center">
+      <p className={cn('text-2xl font-black text-gray-900', valueClassName)}>{value}</p>
+      <p className="text-xs text-gray-500 mt-1">{label}</p>
+    </div>
+  );
+}
+
+// Tracks which report section the reader is looking at so the sticky section
+// nav can highlight it. No scroll listeners: one IntersectionObserver per
+// rendered section list, driven only by the section ids + report readiness.
+function useActiveSection(itemIds, ready) {
+  const [activeId, setActiveId] = useState(null);
+  const key = itemIds.join('|');
+  useEffect(() => {
+    if (!ready) return undefined;
+    const ids = key.split('|').filter(Boolean);
+    if (ids.length === 0) return undefined;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        entries.forEach((entry) => {
+          if (entry.isIntersecting) setActiveId(entry.target.id);
+        });
+      },
+      { rootMargin: '-25% 0px -65% 0px', threshold: 0 },
+    );
+    ids.forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) observer.observe(el);
+    });
+    return () => observer.disconnect();
+  }, [key, ready]);
+  const list = key.split('|').filter(Boolean);
+  return list.includes(activeId) ? activeId : list[0] || null;
+}
+
+function scrollToSection(id, onDone) {
+  const el = document.getElementById(id);
+  if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  if (onDone) onDone(id);
+}
+
 export default function AssessmentReportPage() {
   const { assessmentId, userId } = useParams();
+  // The same component serves /instructor/... and /admin/... report URLs — the
+  // back-crumb must stay inside the tree the caller actually owns, otherwise an
+  // admin is bounced into an INSTRUCTOR-gated page.
+  const isAdminView = useLocation().pathname.startsWith('/admin/');
+  const resultsPath = isAdminView
+    ? `/admin/assessments/${assessmentId}/results`
+    : `/instructor/assessments/${assessmentId}/results`;
 
   const { data: report, isLoading, isError, error, refetch: refetchReport } = useQuery({
     queryKey: ['assessment-report', assessmentId, userId],
@@ -145,6 +255,9 @@ export default function AssessmentReportPage() {
   const queryClient = useQueryClient();
   const [verdictDecision, setVerdictDecision] = useState(null);
   const [verdictReason, setVerdictReason] = useState('');
+  // Manual override for the scroll-spy highlight when the user jumps via the
+  // section menu (cleared implicitly once the observer reports a new section).
+  const [navActiveId, setNavActiveId] = useState(null);
 
   const verdictMutation = useMutation({
     mutationFn: (payload) => submitResultVerdict(assessmentId, report.result.resultId, payload),
@@ -153,8 +266,37 @@ export default function AssessmentReportPage() {
       setVerdictReason('');
       queryClient.invalidateQueries({ queryKey: ['assessment-report', assessmentId, userId] });
       queryClient.invalidateQueries({ queryKey: ['assessment-results'] });
+      // The student's result page polls nothing: without this the student sat
+      // on "Result Awaited" indefinitely after the verdict was issued.
+      queryClient.invalidateQueries({ queryKey: ['result-status'] });
+      queryClient.invalidateQueries({ queryKey: ['monitoring-results'] });
+      queryClient.invalidateQueries({ queryKey: ['assessment-results'] });
     },
   });
+
+  // Section menu mirrors the render conditions below exactly: only sections that
+  // actually render get an entry, so the menu can never point at nothing. This
+  // runs before the loading/error guards (hooks cannot sit after early returns),
+  // so every access here is optional-chained for the not-yet-loaded report.
+  const navResult = report?.result;
+  const navProctoring = report?.proctoring;
+  const navShowCodeReview =
+    !!navResult && (!!navResult.studentComment || !!navResult.instructorFeedback || navResult.reviewStatus !== 'PENDING');
+  const navItems = [
+    { id: 'student-info', label: 'Student Information' },
+    { id: 'assessment-details', label: 'Assessment Details' },
+    ...(navResult ? [{ id: 'results-performance', label: 'Results & Performance' }] : []),
+    ...(navResult ? [{ id: 'final-status', label: 'Final Status' }] : []),
+    ...(navProctoring ? [{ id: 'proctoring-violations', label: 'Proctoring Violations' }] : []),
+    ...(navProctoring ? [{ id: 'session-status', label: 'Session Status' }] : []),
+    ...(report?.questions?.length > 0 ? [{ id: 'questions-submissions', label: 'Questions & Submissions' }] : []),
+    ...(navShowCodeReview ? [{ id: 'code-review', label: 'Code Review' }] : []),
+  ];
+  const observedActiveId = useActiveSection(
+    navItems.map((item) => item.id),
+    !isLoading && !isError && !!report,
+  );
+  const activeSectionId = navActiveId || observedActiveId || navItems[0]?.id;
 
   if (isLoading) {
     return <LoadingSpinner message="Loading student report..." className="h-64" />;
@@ -177,7 +319,7 @@ export default function AssessmentReportPage() {
         ? 'This assessment belongs to another instructor. Only its owner or an administrator can open a student report.'
         : status === 404
           ? 'This report does not exist. It may have been removed, or the student never submitted an attempt.'
-          : 'Could not load this student report.');
+          : 'Could not load this student result report.');
     return (
       <div className="max-w-3xl mx-auto text-center py-20">
         <AlertTriangle className="h-10 w-10 text-red-400 mx-auto mb-4" />
@@ -194,7 +336,7 @@ export default function AssessmentReportPage() {
             </button>
           )}
           <Link
-            to={`/instructor/assessments/${assessmentId}/results`}
+            to={resultsPath}
             className="inline-flex items-center gap-1.5 text-indigo-600 hover:text-indigo-800 font-medium"
           >
             <ArrowLeft className="h-4 w-4" /> Back to Results
@@ -225,143 +367,184 @@ export default function AssessmentReportPage() {
   }
   const violations = proctoring?.events || [];
   const withEvidence = violations.filter(hasEvidence).length;
+  // Durable facts that survive the evidence-retention sweep (V075): the severity
+  // breakdown and totalEvents are maintained counters, never re-derived from the rows
+  // below, so they stay correct after screenshots/details/rows have been removed.
+  const severityEntries = Object.entries(proctoring?.violationsBySeverity || {})
+    .filter(([, count]) => Number(count) > 0);
+  const eventsTotal = proctoring?.totalEvents;
+  const evidenceNotice = proctoring?.evidenceNotice || null;
+  const terminationReason = proctoring?.terminationReason || null;
+  const thresholdReached = proctoring?.thresholdReached === true;
+  // The route carries the identity being viewed; the payload carries the identity
+  // that was actually loaded. Surface a mismatch instead of silently rendering
+  // one student's page under another student's URL.
+  const identityMismatch =
+    (report.assessmentId != null && String(report.assessmentId) !== String(assessmentId)) ||
+    (report.studentId != null && String(report.studentId) !== String(userId));
 
   return (
     <div className="space-y-6">
       <PageHeader
         title="Student Assessment Report"
-        backTo={`/instructor/assessments/${assessmentId}/results`}
+        backTo={resultsPath}
         backLabel="Back to Results"
         subtitle={report.assessmentTitle}
       />
 
-      {/* Assessment + Student summary */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <div className="bg-white rounded-xl border border-gray-200 p-5">
-          <h2 className="text-sm font-semibold text-gray-700 mb-4 flex items-center gap-2">
-            <BookOpen className="h-4 w-4 text-indigo-500" /> Assessment
-          </h2>
-          <dl className="grid grid-cols-2 gap-3 text-sm">
-            <div>
-              <dt className="text-xs text-gray-400">Course</dt>
-              <dd className="font-medium text-gray-900">{report.courseTitle || '—'}</dd>
-            </div>
-            <div>
-              <dt className="text-xs text-gray-400">Status</dt>
-              <dd className="font-medium text-gray-900">{report.assessmentStatus || '—'}</dd>
-            </div>
-            <div>
-              <dt className="text-xs text-gray-400">Duration</dt>
-              <dd className="font-medium text-gray-900 flex items-center gap-1">
-                <Timer className="h-3.5 w-3.5 text-gray-400" /> {report.durationMinutes ?? '—'} min
-              </dd>
-            </div>
-            <div>
-              <dt className="text-xs text-gray-400">Venue</dt>
-              <dd className="font-medium text-gray-900">{report.venue || '—'}</dd>
-            </div>
-            <div>
-              <dt className="text-xs text-gray-400">Pass Marks</dt>
-              <dd className="font-medium text-gray-900">{report.passMarks ?? '—'}%</dd>
-            </div>
-          </dl>
-        </div>
+      {identityMismatch && (
+        <p className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-xl px-4 py-3 flex items-start gap-2">
+          <ShieldAlert className="h-4 w-4 mt-0.5 shrink-0" />
+          <span>
+            Record mismatch: this URL asks for assessment <strong>{assessmentId}</strong> / student{' '}
+            <strong>{userId}</strong>, but the loaded report belongs to assessment{' '}
+            <strong>{report.assessmentId}</strong> / student <strong>{report.studentId}</strong>.
+            The values below are the loaded record.
+          </span>
+        </p>
+      )}
 
-        <div className="bg-white rounded-xl border border-gray-200 p-6">
-          <h2 className="text-sm font-semibold text-gray-700 mb-4 flex items-center gap-2">
-            <User className="h-4 w-4 text-indigo-500" /> Student
-          </h2>
-          <div className="flex items-center gap-3 mb-4">
-            <div className="h-12 w-12 rounded-full bg-indigo-100 flex items-center justify-center shrink-0">
-              <span className="text-lg font-bold text-indigo-600">
-                {(report.studentName || 'S').charAt(0).toUpperCase()}
-              </span>
-            </div>
-            <div>
-              <p className="font-semibold text-gray-900">{report.studentName || '—'}</p>
-              <p className="text-sm text-gray-500">{report.studentEmail || '—'}</p>
-            </div>
-          </div>
-          <dl className="grid grid-cols-2 gap-3 text-sm">
-            <div>
-              <dt className="text-xs text-gray-400">Roll No.</dt>
-              <dd className="font-medium text-gray-900">{report.rollNumber || '—'}</dd>
-            </div>
-            <div>
-              <dt className="text-xs text-gray-400">Department</dt>
-              <dd className="font-medium text-gray-900">{report.department || '—'}</dd>
-            </div>
-            <div>
-              <dt className="text-xs text-gray-400">Program</dt>
-              <dd className="font-medium text-gray-900">{report.program || '—'}</dd>
-            </div>
-            <div>
-              <dt className="text-xs text-gray-400">Year / Semester</dt>
-              <dd className="font-medium text-gray-900">
-                {[report.year, report.semester].filter(Boolean).join(' / ') || '—'}
-              </dd>
-            </div>
-          </dl>
-        </div>
-      </div>
+      <div className="lg:grid lg:grid-cols-[240px_minmax(0,1fr)] lg:items-start lg:gap-6">
+        {/* Sticky section menu: horizontal pills on mobile, pinned sidebar on desktop */}
+        <nav
+          aria-label="Report sections"
+          className="sticky top-16 z-10 mb-4 lg:mb-0 lg:top-24 rounded-2xl border border-gray-200 bg-white/95 shadow-sm backdrop-blur"
+        >
+          <ul className="flex gap-1.5 overflow-x-auto p-2 lg:flex-col lg:overflow-visible">
+            {navItems.map((item, idx) => {
+              const active = item.id === activeSectionId;
+              return (
+                <li key={item.id} className="shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => scrollToSection(item.id, setNavActiveId)}
+                    aria-current={active ? 'true' : undefined}
+                    className={cn(
+                      'flex items-center gap-2 rounded-xl px-3 py-2 text-xs font-semibold transition-colors whitespace-nowrap w-full text-left',
+                      active
+                        ? 'bg-indigo-600 text-white shadow-sm'
+                        : 'text-gray-600 hover:bg-gray-100',
+                    )}
+                  >
+                    <span className={cn(
+                      'inline-flex items-center justify-center h-5 w-5 rounded-md text-[10px] font-bold shrink-0',
+                      active ? 'bg-white/20 text-white' : 'bg-gray-100 text-gray-500',
+                    )}>
+                      {idx + 1}
+                    </span>
+                    {item.label}
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </nav>
 
-      {/* Timeline: assessment window + submission (all in IST) */}
-      <div className="bg-white rounded-xl border border-gray-200 p-5">
-        <h2 className="text-sm font-semibold text-gray-700 mb-4 flex items-center gap-2">
-          <CalendarClock className="h-4 w-4 text-indigo-500" /> Timeline
-        </h2>
-        <dl className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-sm">
-          <div>
-            <dt className="text-xs text-gray-400">Assessment Start (IST)</dt>
-            <dd className="font-medium text-gray-900 flex items-center gap-1">
-              <CalendarClock className="h-3.5 w-3.5 text-gray-400" /> {formatWallClock(report.slotStartAt)}
-            </dd>
-          </div>
-          <div>
-            <dt className="text-xs text-gray-400">Assessment End (IST)</dt>
-            <dd className="font-medium text-gray-900 flex items-center gap-1">
-              <Timer className="h-3.5 w-3.5 text-gray-400" /> {formatWallClock(report.slotEndAt)}
-            </dd>
-          </div>
-          <div>
-            <dt className="text-xs text-gray-400">Submitted At (IST)</dt>
-            <dd className="font-medium text-gray-900 flex items-center gap-1">
-              <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" /> {formatDateTime(report.submittedAt)}
-            </dd>
-          </div>
+        <div className="space-y-6 min-w-0">
+
+      {/* 01 · Student Information */}
+      <SectionCard
+        id="student-info"
+        id="student-info"
+        index="01 · Student Information"
+        title={`${report.studentName || 'Student'}`}
+        subtitle={report.studentEmail || undefined}
+        icon={User}
+        action={
+          <span className="inline-flex items-center gap-2 shrink-0">
+            <span className="inline-flex h-10 w-10 items-center justify-center rounded-full bg-indigo-100 text-base font-bold text-indigo-600">
+              {(report.studentName || 'S').charAt(0).toUpperCase()}
+            </span>
+          </span>
+        }
+      >
+        <dl className="grid grid-cols-2 gap-x-6 gap-y-4 sm:grid-cols-3">
+          <Field label="Student ID">{report.studentId ?? '—'}</Field>
+          <Field label="Roll No.">{report.rollNumber || '—'}</Field>
+          <Field label="Department">{report.department || '—'}</Field>
+          <Field label="Program">{report.program || '—'}</Field>
+          <Field label="Year / Semester">
+            {[report.year, report.semester].filter(Boolean).join(' / ') || '—'}
+          </Field>
+          <Field label="Email">{report.studentEmail || '—'}</Field>
         </dl>
-      </div>
+      </SectionCard>
 
-      {/* Result summary */}
+      {/* 02 · Assessment Details */}
+      <SectionCard
+        id="assessment-details"
+        index="02 · Assessment Details"
+        title={report.assessmentTitle || 'Assessment'}
+        subtitle={report.courseTitle || undefined}
+        icon={BookOpen}
+      >
+        <dl className="grid grid-cols-2 gap-x-6 gap-y-4 sm:grid-cols-3">
+          <Field label="Course">{report.courseTitle || '—'}</Field>
+          <Field label="Status">{report.assessmentStatus || '—'}</Field>
+          <Field label="Duration">
+            <span className="inline-flex items-center gap-1.5">
+              <Timer className="h-3.5 w-3.5 text-gray-400" /> {report.durationMinutes ?? '—'} min
+            </span>
+          </Field>
+          <Field label="Venue">{report.venue || '—'}</Field>
+          <Field label="Pass Marks">{report.passMarks ?? '—'}%</Field>
+          <Field label="Attempt Limit">{report.attemptLimit ?? 'Unlimited'}</Field>
+          <Field label="Slot Start (IST)">
+            <span className="inline-flex items-center gap-1.5">
+              <CalendarClock className="h-3.5 w-3.5 text-gray-400" /> {formatWallClock(report.slotStartAt)}
+            </span>
+          </Field>
+          <Field label="Slot End (IST)">
+            <span className="inline-flex items-center gap-1.5">
+              <Timer className="h-3.5 w-3.5 text-gray-400" /> {formatWallClock(report.slotEndAt)}
+            </span>
+          </Field>
+          <Field label="Submitted At (IST)">
+            <span className="inline-flex items-center gap-1.5">
+              <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" /> {formatDateTime(report.submittedAt)}
+            </span>
+          </Field>
+        </dl>
+      </SectionCard>
+
+      {/* 03 · Results & Performance */}
       {result && (
-        <div className="bg-white rounded-xl border border-gray-200 p-6">
-          <h2 className="text-sm font-semibold text-gray-700 mb-4 flex items-center gap-2">
-            <Target className="h-4 w-4 text-emerald-500" /> Result
-          </h2>
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-            <div className="bg-slate-50 rounded-lg p-4 text-center">
-              <p className="text-2xl font-black text-gray-900">{result.percentage?.toFixed(1)}%</p>
-              <p className="text-xs text-gray-500 mt-1">Percentage</p>
-            </div>
-            <div className="bg-slate-50 rounded-lg p-4 text-center">
-              <p className="text-2xl font-black text-gray-900">{result.totalScore}/{result.maxScore}</p>
-              <p className="text-xs text-gray-500 mt-1">Score</p>
-            </div>
-            <div className="bg-slate-50 rounded-lg p-4 text-center">
-              <p className={cn('text-2xl font-black', result.passed ? 'text-emerald-600' : 'text-red-500')}>
-                {result.passed ? 'PASS' : 'FAIL'}
-              </p>
-              <p className="text-xs text-gray-500 mt-1">Pass marks {result.passMarks ?? 100}%</p>
-            </div>
-            <div className="bg-slate-50 rounded-lg p-4 text-center">
-              <p className="text-2xl font-black text-gray-900">
-                {result.attemptNumber}/{result.attemptLimit ?? '∞'}
-              </p>
-              <p className="text-xs text-gray-500 mt-1">Attempt</p>
-            </div>
+        <SectionCard
+          id="results-performance"
+          index="03 · Results & Performance"
+          title="Result"
+          subtitle={`Attempt ${result.attemptNumber ?? '—'} of ${result.attemptLimit ?? '∞'} · ${result.resultVisibility === 'MANUAL' ? 'Manual correction' : 'Automatic correction'}`}
+          icon={Target}
+          action={<FinalStatusBadge status={result.finalStatus || 'PENDING'} />}
+        >
+          <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
+            <Stat value={`${result.percentage?.toFixed(1) ?? '—'}%`} label="Percentage" />
+            <Stat value={`${result.totalScore ?? '—'}/${result.maxScore ?? '—'}`} label="Score" />
+            <Stat
+              value={result.passed ? 'PASS' : 'FAIL'}
+              label={`Pass marks ${result.passMarks ?? 100}%`}
+              valueClassName={result.passed ? 'text-emerald-600' : 'text-red-500'}
+            />
+            <Stat
+              value={`${result.attemptNumber ?? '—'}/${result.attemptLimit ?? '∞'}`}
+              label="Attempt"
+            />
           </div>
+          <dl className="grid grid-cols-2 gap-x-6 gap-y-4 sm:grid-cols-4 mt-6">
+            <Field label="Duration">{formatDuration(result.durationSeconds)}</Field>
+            <Field label="Submitted">
+              {result.submittedAt ? formatDateTime(result.submittedAt) : formatDateTime(report.submittedAt)}
+            </Field>
+            <Field label="Review">
+              {result.reviewStatus === 'REVIEWED' ? 'Reviewed'
+                : result.reviewStatus === 'REVIEW_REQUESTED' ? 'Review requested'
+                : result.reviewStatus === 'PENDING' || result.reviewStatus == null ? 'Not requested'
+                : result.reviewStatus}
+            </Field>
+            <Field label="Published">{result.published ? 'Yes' : 'No'}</Field>
+          </dl>
           {result.executionSummary && (
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 mt-4">
+            <div className="grid grid-cols-2 gap-4 sm:grid-cols-4 mt-4">
               <div className="flex items-center gap-2 text-sm text-gray-600">
                 <Star className="h-4 w-4 text-yellow-500" />
                 Fully passed: <strong className="text-gray-900">{result.executionSummary.fullyPassed}</strong>
@@ -382,7 +565,7 @@ export default function AssessmentReportPage() {
               </div>
             </div>
           )}
-        </div>
+        </SectionCard>
       )}
 
       {/* Section-wise result. A multi-section assessment is graded per section, and each
@@ -392,14 +575,14 @@ export default function AssessmentReportPage() {
 
       {/* Final status + Manual Correction verdict */}
       {result && (
-        <div className="bg-white rounded-xl border border-gray-200 p-6">
-          <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
-            <h2 className="text-sm font-semibold text-gray-700 flex items-center gap-2">
-              <Gavel className="h-4 w-4 text-indigo-500" /> Final Status
-            </h2>
-            <FinalStatusBadge status={result.finalStatus || 'PENDING'} />
-          </div>
-
+        <SectionCard
+          id="final-status"
+          index="04 · Final Status"
+          title="Correction Decision"
+          subtitle={result.resultVisibility === 'MANUAL' ? 'Manual correction' : 'Automatic correction'}
+          icon={Gavel}
+          action={<FinalStatusBadge status={result.finalStatus || 'PENDING'} />}
+        >
           {result.resultVisibility === 'MANUAL' && (!result.finalStatus || result.finalStatus === 'PENDING') ? (
             <>
               <p className="text-sm text-gray-500 mb-4">
@@ -463,78 +646,160 @@ export default function AssessmentReportPage() {
               Automatic correction: the student receives the result immediately and no instructor verdict is required.
             </p>
           )}
-        </div>
+        </SectionCard>
       )}
 
-      {/* Proctoring + Violations */}
+      {/* 05 · Proctoring Violations */}
       {proctoring && (
-        <div className="bg-white rounded-xl border border-gray-200 overflow-hidden">
+        <SectionCard
+          id="proctoring-violations"
+          index="05 · Proctoring Violations"
+          title="Violations & Evidence"
+          subtitle={eventsTotal != null ? `${eventsTotal} recorded event${eventsTotal === 1 ? '' : 's'} (durable count)` : undefined}
+          icon={MonitorSmartphone}
+          action={
+            withEvidence > 0 ? (
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-indigo-50 text-indigo-600 border border-indigo-100 shrink-0">
+                <ImageIcon className="h-3.5 w-3.5" /> {withEvidence} violation{withEvidence > 1 ? 's' : ''} with evidence
+              </span>
+            ) : undefined
+          }
+          bodyClassName="p-0"
+        >
           <div className="px-6 pt-6 pb-4 border-b border-gray-100">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <h2 className="text-sm font-semibold text-gray-700 flex items-center gap-2">
-                <MonitorSmartphone className="h-4 w-4 text-indigo-500" /> Proctoring Details
-              </h2>
-              {withEvidence > 0 && (
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-indigo-50 text-indigo-600 border border-indigo-100">
-                  <ImageIcon className="h-3.5 w-3.5" /> {withEvidence} violation{withEvidence > 1 ? 's' : ''} with evidence
+            <dl className="grid grid-cols-2 gap-x-6 gap-y-4 sm:grid-cols-4">
+              <Field label="IP Address">
+                <span className="font-mono">{proctoring.ipAddress || '—'}</span>
+              </Field>
+              <Field label="Device">{proctoring.device || proctoring.devicePlatform || '—'}</Field>
+              <Field label="Browser / OS">
+                {[proctoring.browser, proctoring.os].filter(Boolean).join(' · ') || '—'}
+              </Field>
+              <Field label="Exam Duration">{formatDuration(proctoring.durationSeconds)}</Field>
+              <Field label="Violations">
+                <span className={cn(proctoring.totalViolations > 0 ? 'text-red-600' : 'text-emerald-600')}>
+                  {proctoring.totalViolations ?? 0}
                 </span>
+              </Field>
+              <Field label="Warnings">{proctoring.totalWarnings ?? 0}</Field>
+              <Field label="Tab Switches">{proctoring.tabSwitchCount ?? 0}</Field>
+              <Field label="Fullscreen Exits">{proctoring.fullscreenExitCount ?? 0}</Field>
+            </dl>
+            {eventsTotal != null && eventsTotal !== (proctoring.totalViolations ?? 0) && (
+              <p className="text-[11px] text-gray-400 mt-3">
+                {eventsTotal} events incl. {proctoring.totalWarnings ?? 0} warning
+                {(proctoring.totalWarnings ?? 0) === 1 ? '' : 's'}
+              </p>
+            )}
+          </div>
+
+          {(evidenceNotice || terminationReason || thresholdReached || severityEntries.length > 0) && (
+            <div className="px-6 py-4 border-b border-gray-100 bg-slate-50/50 space-y-3">
+              {evidenceNotice && (
+                <p className="text-xs text-amber-700 bg-amber-50 border border-amber-100 rounded-lg px-3 py-2 flex items-start gap-2">
+                  <Clock className="h-3.5 w-3.5 mt-0.5 shrink-0" />
+                  <span>
+                    {evidenceNotice}
+                    {proctoring.evidencePurgedAt
+                      ? ` (removed on ${formatDateTime(String(proctoring.evidencePurgedAt))})`
+                      : ''}
+                  </span>
+                </p>
+              )}
+
+              {(terminationReason || thresholdReached) && (
+                <p className="text-xs text-red-700 bg-red-50 border border-red-100 rounded-lg px-3 py-2 flex items-start gap-2">
+                  <ShieldAlert className="h-3.5 w-3.5 mt-0.5 shrink-0" />
+                  <span>
+                    {terminationReason ? `Session ended by policy: ${terminationReason}` : 'Violation threshold reached.'}
+                    {proctoring.terminatedAt
+                      ? ` on ${formatDateTime(String(proctoring.terminatedAt))}`
+                      : ''}
+                    {thresholdReached ? ' (termination threshold reached)' : ''}
+                  </span>
+                </p>
+              )}
+
+              {severityEntries.length > 0 && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-[11px] font-semibold uppercase tracking-wide text-gray-400">
+                    Events by severity
+                  </span>
+                  {severityEntries.map(([severity, count]) => (
+                    <span
+                      key={severity}
+                      className={cn(
+                        'inline-flex items-center rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wide ring-1 ring-inset',
+                        severity === 'CRITICAL' || severity === 'HIGH'
+                          ? 'bg-red-100 text-red-700 ring-red-200'
+                          : severity === 'MEDIUM'
+                            ? 'bg-amber-100 text-amber-700 ring-amber-200'
+                            : 'bg-blue-100 text-blue-700 ring-blue-200',
+                      )}
+                    >
+                      {severity} · {count}
+                    </span>
+                  ))}
+                  {eventsTotal != null && (
+                    <span className="text-[11px] text-gray-500">Total {eventsTotal} events</span>
+                  )}
+                </div>
               )}
             </div>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 mt-4">
-              <div className="flex items-center gap-2 text-sm">
-                <Globe className="h-4 w-4 text-gray-400" />
-                <div>
-                  <p className="text-xs text-gray-400">IP Address</p>
-                  <p className="font-medium text-gray-900 font-mono">{proctoring.ipAddress || '—'}</p>
-                </div>
-              </div>
-              <div className="flex items-center gap-2 text-sm">
-                <Monitor className="h-4 w-4 text-gray-400" />
-                <div>
-                  <p className="text-xs text-gray-400">Device</p>
-                  <p className="font-medium text-gray-900">{proctoring.device || proctoring.devicePlatform || '—'}</p>
-                </div>
-              </div>
-              <div className="flex items-center gap-2 text-sm">
-                <Timer className="h-4 w-4 text-gray-400" />
-                <div>
-                  <p className="text-xs text-gray-400">Duration</p>
-                  <p className="font-medium text-gray-900">{formatDuration(proctoring.durationSeconds)}</p>
-                </div>
-              </div>
-              <div className="flex items-center gap-2 text-sm">
-                {proctoring.totalViolations > 0 ? (
-                  <ShieldAlert className="h-4 w-4 text-red-500" />
-                ) : (
-                  <ShieldCheck className="h-4 w-4 text-emerald-500" />
-                )}
-                <div>
-                  <p className="text-xs text-gray-400">Violations</p>
-                  <p className={cn('font-medium', proctoring.totalViolations > 0 ? 'text-red-600' : 'text-emerald-600')}>
-                    {proctoring.totalViolations ?? 0}
-                  </p>
-                </div>
-              </div>
-            </div>
-          </div>
+          )}
 
           {violations.length > 0 ? (
             <ViolationsSection violations={violations} />
+          ) : evidenceNotice && (eventsTotal ?? 0) > 0 ? (
+            <p className="text-sm text-gray-500 flex items-start gap-2 px-6 py-6">
+              <Clock className="h-4 w-4 mt-0.5 shrink-0 text-amber-500" />
+              <span>
+                {evidenceNotice} This session's{' '}
+                <span className="font-semibold text-gray-700">{eventsTotal}</span> events are still counted above
+                and in every report - only the screenshots and per-event details were removed.
+              </span>
+            </p>
           ) : (
             <p className="text-sm text-gray-500 flex items-center gap-2 px-6 py-6">
               <ShieldCheck className="h-4 w-4 text-emerald-500" /> No violations recorded for this session.
             </p>
           )}
-        </div>
+        </SectionCard>
       )}
 
-      {/* Question details with submissions + expected outputs */}
+      {/* 06 · Session Status */}
+      {proctoring && (
+        <SectionCard
+          id="session-status"
+          index="06 · Session Status"
+          title="Proctoring Session"
+          subtitle={proctoring.sessionId ? `Session ${proctoring.sessionId}` : undefined}
+          icon={Activity}
+          action={<SessionStatusBadge status={proctoring.status} />}
+        >
+          <dl className="grid grid-cols-2 gap-x-6 gap-y-4 sm:grid-cols-3">
+            <Field label="Status">
+              <SessionStatusBadge status={proctoring.status} />
+            </Field>
+            <Field label="Started At (IST)">{formatDateTime(proctoring.startedAt)}</Field>
+            <Field label="Ended At (IST)">{formatDateTime(proctoring.endedAt)}</Field>
+            <Field label="Duration">{formatDuration(proctoring.durationSeconds)}</Field>
+            <Field label="Screen">{proctoring.screenResolution || '—'}</Field>
+            <Field label="Timezone">{proctoring.timezone || '—'}</Field>
+          </dl>
+        </SectionCard>
+      )}
+
+      {/* 07 · Questions & Submissions */}
       {report.questions?.length > 0 && (
-        <div className="space-y-4">
-          <h2 className="text-lg font-semibold text-gray-900 flex items-center gap-2">
-            <Code2 className="h-5 w-5 text-indigo-500" />
-            Question Details
-          </h2>
+        <SectionCard
+          id="questions-submissions"
+          index="07 · Questions & Submissions"
+          title="Question Details"
+          subtitle={`${report.questions.length} question${report.questions.length === 1 ? '' : 's'} · submitted code with expected outputs`}
+          icon={Code2}
+          bodyClassName="space-y-4"
+        >
           {questionSections.map((section) => (
             <div key={section.key} className="space-y-4">
               {questionSections.length > 1 && (
@@ -629,7 +894,7 @@ export default function AssessmentReportPage() {
                         <p className="mt-2 text-xs text-gray-600 bg-gray-50 rounded-lg px-3 py-2 font-mono whitespace-pre-wrap">
                           <strong>Output:</strong> {q.output}
                         </p>
-          )}
+                      )}
         </div>
       )}
 
@@ -672,52 +937,54 @@ export default function AssessmentReportPage() {
               ))}
             </div>
           ))}
-        </div>
+        </SectionCard>
       )}
 
-      {/* Code review — the student's request and the instructor's reply. Read from the
+      {/* 08 · Code review — the student's request and the instructor's reply. Read from the
           result row rather than the booking, so it stays visible after the booking
           window is cleaned up. Rendered ONCE at report level: it used to sit inside the
           per-question loop, so a report with N questions repeated it N times inside the
           question cards. */}
       {result && (result.studentComment || result.instructorFeedback || result.reviewStatus !== 'PENDING') && (
-        <div className="bg-white rounded-xl border border-gray-200 overflow-hidden">
-          <div className="px-6 py-4 border-b border-gray-100 flex items-center justify-between gap-3">
-            <h3 className="text-sm font-semibold text-gray-900 flex items-center gap-2">
-              <MessageSquare className="h-4 w-4 text-gray-400" />
-              Code Review
-            </h3>
-            <span className="text-xs font-medium px-2 py-0.5 rounded-full bg-gray-100 text-gray-600">
+        <SectionCard
+          id="code-review"
+          index="08 · Code Review"
+          title="Code Review"
+          icon={MessageSquare}
+          action={
+            <span className="text-xs font-medium px-2 py-0.5 rounded-full bg-gray-100 text-gray-600 shrink-0">
               {result.reviewStatus === 'REVIEWED' ? 'Reviewed'
                 : result.reviewStatus === 'REVIEW_REQUESTED' ? 'Requested'
                 : 'Not requested'}
             </span>
-          </div>
-          <div className="p-6 space-y-4">
-            {result.studentComment && (
-              <div>
-                <p className="text-xs font-semibold uppercase tracking-wide text-indigo-400 mb-1.5">Student comment</p>
-                <p className="text-sm text-gray-700 bg-indigo-50 border border-indigo-100 rounded-lg p-3 whitespace-pre-wrap">
-                  {result.studentComment}
-                </p>
-              </div>
-            )}
-            {result.instructorFeedback && (
-              <div>
-                <p className="text-xs font-semibold uppercase tracking-wide text-emerald-600 mb-1.5">Instructor feedback</p>
-                <p className="text-sm text-gray-700 bg-emerald-50 border border-emerald-100 rounded-lg p-3 whitespace-pre-wrap">
-                  {result.instructorFeedback}
-                </p>
-              </div>
-            )}
-            {result.reviewStatus === 'REVIEW_REQUESTED' && !result.instructorFeedback && (
-              <p className="text-sm text-gray-500">
-                The student requested a code review and is waiting for a response.
+          }
+          bodyClassName="space-y-4"
+        >
+          {result.studentComment && (
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-wide text-indigo-400 mb-1.5">Student comment</p>
+              <p className="text-sm text-gray-700 bg-indigo-50 border border-indigo-100 rounded-lg p-3 whitespace-pre-wrap">
+                {result.studentComment}
               </p>
-            )}
-          </div>
-        </div>
+            </div>
+          )}
+          {result.instructorFeedback && (
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-wide text-emerald-600 mb-1.5">Instructor feedback</p>
+              <p className="text-sm text-gray-700 bg-emerald-50 border border-emerald-100 rounded-lg p-3 whitespace-pre-wrap">
+                {result.instructorFeedback}
+              </p>
+            </div>
+          )}
+          {result.reviewStatus === 'REVIEW_REQUESTED' && !result.instructorFeedback && (
+            <p className="text-sm text-gray-500">
+              The student requested a code review and is waiting for a response.
+            </p>
+          )}
+        </SectionCard>
       )}
+        </div>
+      </div>
     </div>
   );
 }
@@ -734,15 +1001,20 @@ function ViolationsSection({ violations }) {
           </h3>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
             {violations.filter((v) => hasEvidence(v)).map((v) => (
-              <div key={v.frameId + v.timestamp} className="bg-white rounded-lg border border-gray-200 p-3">
+              <div key={v.violationId || v.id || `${v.violationType}-${v.timestamp}`} className="bg-white rounded-lg border border-gray-200 p-3">
                 <div className="flex items-center justify-between gap-2 mb-2">
-                  <span className="text-xs font-medium text-gray-700 truncate">{violationLabel(v.violationType)}</span>
+                  <span
+                    className="text-xs font-medium text-gray-700 truncate"
+                    title={violationLabel(v.violationType)}
+                  >
+                    {violationLabel(v.violationType)}
+                  </span>
                   <SeverityBadge severity={v.severity} />
                 </div>
                 <p className="text-[11px] text-gray-400 mb-2">{formatDateTime(v.timestamp)}</p>
                 <EvidenceImages screenshotData={v.screenshotData} />
               </div>
-))}
+            ))}
           </div>
         </div>
       )}
@@ -765,10 +1037,11 @@ function ViolationsSection({ violations }) {
             </tr>
           </thead>
           <tbody className="divide-y divide-gray-100">
-            {violations.map((ev, idx) => {
+            {violations.map((ev) => {
               const hasEv = hasEvidence(ev);
+              const rowKey = ev.violationId || ev.id || `${ev.violationType}-${ev.timestamp}`;
               return (
-                <tr key={idx} className="hover:bg-slate-50/60 transition-colors align-top">
+                <tr key={rowKey} className="hover:bg-slate-50/60 transition-colors align-top">
                   <td className="px-4 py-3 text-gray-600 whitespace-nowrap">{formatDateTime(ev.timestamp)}</td>
                   <td className="px-4 py-3">
                     <span className="inline-flex items-center gap-1.5 text-gray-800 font-medium">
@@ -788,7 +1061,14 @@ function ViolationsSection({ violations }) {
                   </td>
                   <td className="px-4 py-3 text-gray-600">{ev.details || '—'}</td>
                   <td className="px-4 py-3">
-                    {hasEv ? (
+                    {ev.evidenceStrippedAt ? (
+                      <span
+                        className="text-[11px] text-amber-600"
+                        title="Evidence expired and removed according to retention policy."
+                      >
+                        Removed per retention
+                      </span>
+                    ) : hasEv ? (
                       <EvidenceImages screenshotData={ev.screenshotData} layout="row" />
                     ) : (
                       <span className="text-xs text-gray-300">—</span>

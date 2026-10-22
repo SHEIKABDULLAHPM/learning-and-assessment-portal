@@ -11,9 +11,11 @@ export default function AssessmentTopHeader() {
     queryFn: getProfile,
   });
 
-  const studentName = profile?.fullName || authUser?.fullName || 'VENGATAJALAM K';
+  // STU-026a: never leak a previous profile's identity as a fallback — neutral
+  // label/initial while profile + auth user are both unavailable.
+  const studentName = profile?.fullName || authUser?.fullName || 'Student';
   const avatarUrl = profile?.avatarUrl ? assetUrl(profile.avatarUrl) : null;
-  const initial = studentName ? studentName.charAt(0).toUpperCase() : 'V';
+  const initial = studentName ? studentName.charAt(0).toUpperCase() : 'S';
 
   return (
     <header className="h-16 w-full border-b border-gray-100 bg-white px-6 sm:px-8 flex items-center justify-between shrink-0 shadow-xs z-30">

@@ -4,6 +4,7 @@ import {
   Eye,
   Users,
   ShieldAlert,
+  ShieldCheck,
   History,
   FileText,
   ArrowRight,
@@ -23,9 +24,17 @@ const features = [
     icon: Users,
     title: 'Assessment Attendances',
     description:
-      'Approve or reject candidate attendance requests and review webcam/equipment readiness.',
+      'The single place to mark students Present or Absent. Students are Absent by default and can only launch once marked Present. Proctoring setup verification is now integrated into attendance roll-call.',
     path: '/instructor/monitoring/attendances',
     accent: 'bg-blue-50 text-blue-600',
+  },
+  {
+    icon: Users,
+    title: 'Slot Booked Students',
+    description:
+      'View all students who have booked assessments across your courses and levels. Filter by course and level to narrow the view. Includes Cancel and Remove operations for active bookings.',
+    path: '/instructor/monitoring/slot-booked-students',
+    accent: 'bg-teal-50 text-teal-600',
   },
   {
     icon: ShieldAlert,
@@ -58,7 +67,7 @@ export default function LiveMonitoringHub() {
     <div className="space-y-5">
       <PageHeader
         title="Live Monitoring"
-        subtitle="Proctoring workspace for your assessments — live streams, attendance, overrides, violation logs, and student reports."
+        subtitle="Proctoring workspace for your assessments — live streams, attendance roll call, overrides, violation logs, and student reports."
         variant="hero"
         eyebrow="Instructor"
         icon={Monitor}

@@ -55,6 +55,7 @@ public class AssessmentController {
 
     private final LevelProgressionService levelProgressionService;
     private final BookingEngine bookingEngine;
+    private final com.miniprojects.learnandassessportal.security.AuthorizationPolicyService authorizationPolicyService;
 
     // ─── Assessment Category & Type (Instructor-accessible reads) ───
 
@@ -143,11 +144,14 @@ public class AssessmentController {
 
     @GetMapping("/mine")
     public ResponseEntity<List<Assessment>> getMyAssessments(
+            @RequestParam(required = false) Integer courseId,
+            @RequestParam(required = false) Long levelId,
             @AuthenticationPrincipal UserDetails userDetails) {
         if (userDetails == null) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
         }
-        return ResponseEntity.ok(assessmentService.getAssessmentsByInstructor(userDetails.getUsername()));
+        return ResponseEntity.ok(assessmentService.getAssessmentsByInstructor(
+                userDetails.getUsername(), courseId, levelId));
     }
 
     @GetMapping("/{assessmentId}")
@@ -570,9 +574,26 @@ public class AssessmentController {
             return ResponseEntity.ok(Map.of("status", "NO_JOB", "jobId", null));
         }
 
+        // STU-022 (sibling of the execution-jobs fix): bind the resolved job to the
+        // path assessment and owner-gate staff readers, so a jobId/attemptId from
+        // another instructor's assessment can never be read here either.
+        Long jobAssessmentId = job.getAssessment() != null
+                ? job.getAssessment().getAssessmentId()
+                : (job.getAttempt() != null && job.getAttempt().getAssessment() != null
+                        ? job.getAttempt().getAssessment().getAssessmentId()
+                        : null);
+        if (jobAssessmentId == null || !assessmentId.equals(jobAssessmentId)) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND,
+                    "No execution job found for this assessment");
+        }
+
         // Security: students can only see their own jobs
-        if (user.getRole() == User.Role.STUDENT && !job.getStudent().getUserId().equals(user.getUserId())) {
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Cannot view another student's execution jobs");
+        if (user.getRole() == User.Role.STUDENT) {
+            if (job.getStudent() == null || !job.getStudent().getUserId().equals(user.getUserId())) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Cannot view another student's execution jobs");
+            }
+        } else {
+            authorizationPolicyService.assertAssessmentOwner(assessmentId, user.getEmail());
         }
 
         java.util.LinkedHashMap<String, Object> result = new java.util.LinkedHashMap<>();
@@ -607,11 +628,29 @@ public class AssessmentController {
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "User not found"));
         if (attemptId != null) {
             List<ExecutionJob> jobs = executionJobRepository.findByAttempt_AttemptIdOrderByCreatedAtDesc(attemptId);
+            // STU-022: the path assessmentId must actually own these jobs — an
+            // attemptId alone must never let a caller read another assessment's
+            // execution history (attempt jobs previously bypassed the path id).
+            for (ExecutionJob job : jobs) {
+                Long jobAssessmentId = job.getAssessment() != null
+                        ? job.getAssessment().getAssessmentId()
+                        : (job.getAttempt() != null && job.getAttempt().getAssessment() != null
+                                ? job.getAttempt().getAssessment().getAssessmentId()
+                                : null);
+                if (jobAssessmentId == null || !assessmentId.equals(jobAssessmentId)) {
+                    throw new ResponseStatusException(HttpStatus.NOT_FOUND,
+                            "No execution jobs found for this assessment and attempt");
+                }
+            }
             // Students can only see their own execution jobs
             if (user.getRole() == User.Role.STUDENT) {
                 jobs = jobs.stream()
                         .filter(j -> j.getStudent() != null && j.getStudent().getUserId().equals(user.getUserId()))
                         .toList();
+            } else {
+                // Staff: owner-gated so one instructor can never read another
+                // instructor's attempt jobs (ADMIN bypasses ownership).
+                authorizationPolicyService.assertAssessmentOwner(assessmentId, user.getEmail());
             }
             return ResponseEntity.ok(jobs);
         }
@@ -907,6 +946,19 @@ public class AssessmentController {
     }
 
     /**
+     * The student's OWN attempt history for an assessment — every try, its
+     * status, and the score recorded for it.
+     */
+    @GetMapping("/{assessmentId}/attempts")
+    public ResponseEntity<StudentAttemptHistoryResponse> getStudentAttemptHistory(
+            @PathVariable Long assessmentId,
+            @RequestParam(required = false) Integer userId,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        Integer resolvedUserId = resolveStudentId(userDetails, userId);
+        return ResponseEntity.ok(assessmentService.getStudentAttemptHistory(assessmentId, resolvedUserId));
+    }
+
+    /**
      * One-shot instructor verdict on a Manual Correction result
      * (CLEARED / NOT_CLEARED / BLOCKED). Owner-gated; INSTRUCTOR/ADMIN only.
      */
@@ -935,15 +987,88 @@ public class AssessmentController {
         return ResponseEntity.ok(assessmentService.getAssessmentResultSummaries(assessmentId, userDetails.getUsername()));
     }
 
-    /** Read-only booked-students view for an assessment (instructor/admin, owner-gated). */
-    @GetMapping("/{assessmentId}/students")
-    public ResponseEntity<Map<String, Object>> getBookedStudents(
-            @PathVariable Long assessmentId,
+    /** Read-only slot-booked students view for monitoring (instructor/admin, owner-gated).
+     *  Supports course-wise and level-wise filtering via query parameters.
+     */
+    @GetMapping("/monitoring/slot-booked-students")
+    public ResponseEntity<Map<String, Object>> getMonitoringSlotBookedStudents(
+            @RequestParam(required = false) Long assessmentId,
+            @RequestParam(required = false) Long courseId,
+            @RequestParam(required = false) Long levelId,
             @AuthenticationPrincipal UserDetails userDetails) {
         if (userDetails == null) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
         }
-        return ResponseEntity.ok(assessmentService.getBookedStudents(assessmentId, userDetails.getUsername()));
+        return ResponseEntity.ok(assessmentService.getBookedStudents(assessmentId, userDetails.getUsername(), courseId, levelId));
+    }
+
+    /**
+     * Course → level filter options for the monitoring views. Scoped with the same rule
+     * that scopes the rows they filter, so an instructor is only offered courses/levels
+     * holding assessments they own. Options are numeric ids — the UI must send an id
+     * back, never a user-visible label.
+     */
+    @GetMapping("/monitoring/booking-filters")
+    public ResponseEntity<Map<String, Object>> getBookingFilters(
+            @AuthenticationPrincipal UserDetails userDetails) {
+        if (userDetails == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        }
+        return ResponseEntity.ok(assessmentService.getBookingFilterOptions(userDetails.getUsername()));
+    }
+
+    /**
+     * Result rows for every assessment inside a course/level scope (instructor/admin).
+     * The endpoint behind "Students Report" once the per-assessment selector was
+     * removed: the rows are the very ones {@code GET /{assessmentId}/results} returns,
+     * so a scoped table and an assessment's own screen can never disagree.
+     */
+    @GetMapping("/monitoring/results")
+    public ResponseEntity<List<com.miniprojects.learnandassessportal.dto.AssessmentResultListItem>>
+            getMonitoringResults(
+            @RequestParam(required = false) Integer courseId,
+            @RequestParam(required = false) Long levelId,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        if (userDetails == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        }
+        return ResponseEntity.ok(assessmentService.getScopedResultSummaries(
+                userDetails.getUsername(), courseId, levelId));
+    }
+
+    /**
+     * Aggregate proctoring policy for a course/level scope — the tri-state AI toggle and
+     * the webcam/screen feed state the monitoring header renders once the per-assessment
+     * selector is gone. Read-only: no default policy row is written by the GET.
+     */
+    @GetMapping("/monitoring/proctoring-policy/scope")
+    public ResponseEntity<Map<String, Object>> getScopeProctoringPolicy(
+            @RequestParam(required = false) Integer courseId,
+            @RequestParam(required = false) Long levelId,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        if (userDetails == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        }
+        return ResponseEntity.ok(
+                assessmentService.getScopeProctoringPolicy(userDetails.getUsername(), courseId, levelId));
+    }
+
+    /**
+     * Applies one policy request to every assessment inside a course/level scope. Each
+     * assessment is ownership-checked and mutability-checked on its own, so a scope
+     * write is exactly as safe as the per-assessment PUT it replaces.
+     */
+    @PutMapping("/monitoring/proctoring-policy/scope")
+    public ResponseEntity<Map<String, Object>> updateScopeProctoringPolicy(
+            @RequestParam(required = false) Integer courseId,
+            @RequestParam(required = false) Long levelId,
+            @RequestBody ProctoringPolicyRequest request,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        if (userDetails == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        }
+        return ResponseEntity.ok(assessmentService.updateScopeProctoringPolicy(
+                userDetails.getUsername(), courseId, levelId, request));
     }
 
     /**
@@ -977,6 +1102,100 @@ public class AssessmentController {
         }
         return ResponseEntity.ok(bookingEngine.removeBookingByStaff(
                 assessmentId, bookingId, userDetails.getUsername()));
+    }
+
+    /**
+     * Instructor/admin places a booking on a student's behalf (owner-gated).
+     *
+     * <p>Delegates to the student's own booking path, so enrollment, level prerequisites,
+     * attempt limits, duplicate/overlap rules, slot eligibility and capacity are enforced
+     * identically — staff create a booking, they do not bypass the rules that make one
+     * legitimate.</p>
+     */
+    @PostMapping("/{assessmentId}/bookings")
+    public ResponseEntity<Map<String, Object>> createBookingForStudent(
+            @PathVariable Long assessmentId,
+            @RequestBody StaffBookingRequest request,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        if (userDetails == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        }
+        if (request == null || request.getSlotId() == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "slotId is required");
+        }
+        return ResponseEntity.ok(bookingEngine.createBookingForStudentByStaff(
+                assessmentId, resolveTargetStudentId(request), request.getSlotId(), userDetails.getUsername()));
+    }
+
+    /**
+     * Instructor/admin moves an existing booking onto another slot (owner-gated).
+     *
+     * <p>Reschedule rather than cancel-and-recreate: the booking keeps its id and its
+     * attempt, and both slots' seat counters are recomputed so the released seat is real.</p>
+     */
+    @PutMapping("/{assessmentId}/bookings/{bookingId}")
+    public ResponseEntity<Map<String, Object>> rescheduleStudentBooking(
+            @PathVariable Long assessmentId,
+            @PathVariable Long bookingId,
+            @RequestBody StaffRescheduleBookingRequest request,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        if (userDetails == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        }
+        if (request == null || request.getSlotId() == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "slotId is required");
+        }
+        return ResponseEntity.ok(bookingEngine.rescheduleBookingByStaff(
+                assessmentId, bookingId, request.getSlotId(), userDetails.getUsername()));
+    }
+
+    /**
+     * The slots this student could be booked into for this assessment (owner-gated).
+     *
+     * <p>The student's own availability query, run on their behalf: enrollment, level
+     * eligibility, slot eligibility, remaining capacity and overlap are all evaluated for
+     * that student, so staff are never offered a window the student could not take.</p>
+     */
+    @GetMapping("/{assessmentId}/bookings/available-slots")
+    public ResponseEntity<List<BookingSlotResponse>> availableSlotsForBooking(
+            @PathVariable Long assessmentId,
+            @RequestParam(required = false) Integer studentId,
+            @RequestParam(required = false) String studentEmail,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        if (userDetails == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        }
+        return ResponseEntity.ok(bookingEngine.findAvailableSlotsForStaff(
+                assessmentId, resolveStudentTarget(studentId, studentEmail), userDetails.getUsername()));
+    }
+
+    /**
+     * Resolves the booking target from an id or an email (what an instructor has to hand).
+     *
+     * <p>An email is the natural input when placing a booking for a student who does not yet
+     * hold one — they are not on any roster to pick from. The account must exist and must be
+     * a STUDENT, so a mistyped instructor address can never become a booked seat.</p>
+     */
+    private Integer resolveTargetStudentId(StaffBookingRequest request) {
+        return resolveStudentTarget(request.getStudentId(), request.getStudentEmail());
+    }
+
+    private Integer resolveStudentTarget(Integer studentId, String studentEmail) {
+        if (studentId != null) {
+            return studentId;
+        }
+        String email = studentEmail != null ? studentEmail.trim() : "";
+        if (email.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "studentId or studentEmail is required");
+        }
+        User target = userRepository.findByEmail(email)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Student not found"));
+        if (target.getRole() != User.Role.STUDENT) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Bookings can only be managed for a student account");
+        }
+        return target.getUserId();
     }
 
     /**
@@ -1044,7 +1263,7 @@ public class AssessmentController {
 
     @PostMapping("/review/feedback")
     public ResponseEntity<AssessmentResult> submitFeedback(
-            @RequestBody InstructorFeedbackRequest request,
+            @jakarta.validation.Valid @RequestBody InstructorFeedbackRequest request,
             @AuthenticationPrincipal UserDetails userDetails) {
         if (userDetails == null) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");

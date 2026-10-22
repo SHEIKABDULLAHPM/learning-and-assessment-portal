@@ -8,13 +8,16 @@ import com.miniprojects.learnandassessportal.security.AuthorizationPolicyService
 import com.miniprojects.learnandassessportal.util.AssessmentSlotTimeUtil;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.PessimisticLockingFailureException;
 import org.springframework.http.HttpStatus;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -65,8 +68,41 @@ public class BookingEngine {
     private final UserRepository userRepository;
     private final AuthorizationPolicyService authorizationPolicyService;
 
-    /** System settings (reads the admin-configured expired-slot cleanup period). */
-    private final SystemSettingRepository systemSettingRepository;
+    /**
+     * Reads the Admin-configured expired-slot retention
+     * (system_settings.booking_slot_cleanup_hours) — the one place that setting is
+     * interpreted, so the retention sweep and the student's notice window can never
+     * drift apart.
+     */
+    private final BookingNoticeService bookingNoticeService;
+
+    /**
+     * Resolves the Spring-managed {@code TransactionTemplate} so a post-commit
+     * follow-up can run in a genuinely NEW transaction. This is required, not an
+     * optimization: {@code afterCommit()} callbacks still run while the just-committed
+     * transaction is marked active on the thread, so a plain {@code @Transactional}
+     * call made there PARTICIPATES in that finished transaction — it never flushes
+     * and never commits, and the write is dropped on session close (observed live:
+     * the reconcile logged success while {@code level_progress} stayed {@code BOOKED},
+     * leaving a cancelled student unable to re-book).
+     */
+    private final ObjectProvider<TransactionTemplate> transactionTemplateProvider;
+
+    /**
+     * Writes the staff booking-management audit events (BOOKING_CREATED /
+     * BOOKING_CANCELLED / BOOKING_REMOVED / BOOKING_RESCHEDULED) with explicit
+     * before/after state pairs. Its own REQUIRES_NEW transaction, so an audit
+     * failure can never roll a completed booking write back.
+     */
+    private final AuditLogService auditLogService;
+
+    /**
+     * Work checks for the cancel/remove pristine-placeholder decision: an attempt
+     * that already carries a submission or a result sat (or was graded) and must
+     * never be deleted or refunded.
+     */
+    private final AssessmentSubmissionRepository submissionRepository;
+    private final AssessmentResultRepository resultRepository;
 
     private static final DateTimeFormatter TIME_FORMAT = DateTimeFormatter.ofPattern("hh:mm a");
 
@@ -111,11 +147,16 @@ public class BookingEngine {
         List<BookingSlot> bookableSlots = slotRepository
             .findBookableSlotsForAssessment(assessmentId, courseId, levelId, now);
 
+        // Filter by duration compatibility (slot duration must be >= assessment duration)
+        List<BookingSlot> compatibleSlots = bookableSlots.stream()
+                .filter(slot -> slot.getDurationMinutes() >= assessmentDuration)
+                .collect(Collectors.toList());
+
         // Group by time window (already unique due to BookingSlot design)
         // But we need to aggregate capacity across eligible venues
         List<BookingSlotResponse> availableSlots = new ArrayList<>();
 
-        for (BookingSlot slot : bookableSlots) {
+        for (BookingSlot slot : compatibleSlots) {
             boolean isOverlapping = studentBookingRepository.existsOverlappingBooking(
                     studentId, slot.getStartDateTime(), slot.getEndDateTime());
             boolean isFull = slot.getRemainingCapacity() <= 0;
@@ -215,19 +256,46 @@ public class BookingEngine {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Assessment must be associated with a course");
         }
 
-        // ── Step 2: Validate student eligibility ──
-        validateStudentEligibility(studentId, assessment);
-
-        // ── Step 3: Check no existing active booking for this assessment ──
+        // ── Step 2: Check no existing active booking for this assessment ──
+        // Runs BEFORE the eligibility/attempt gates: booking flips the student's level
+        // status to BOOKED, so a re-book evaluated eligibility first and wrongly reported
+        // 403 "Complete the required prerequisites first" instead of the truthful 409.
         if (studentBookingRepository.existsByStudent_UserIdAndAssessment_AssessmentIdAndStatusIn(
                 studentId, assessmentId, ACTIVE_BOOKING_STATUSES)) {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
                     "You already have an active booking for this assessment");
         }
 
+        // ── Step 2b: No new booking while an exam for this assessment is under way ──
+        // Guards the mid-exam expiry race: the hourly sweep must never mark a booking
+        // EXPIRED while its attempt is still in flight (see expireActiveBookings), and
+        // even if it somehow did, the active-booking check above would then pass — this
+        // backstop refuses a second seat until the in-flight attempt reaches a terminal
+        // state, so one student can never sit two concurrent attempts.
+        if (attemptRepository.existsByAssessment_AssessmentIdAndStudent_UserIdAndStatusIn(
+                assessmentId, studentId, IN_FLIGHT_ATTEMPT_STATUSES)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "You have an exam in progress for this assessment");
+        }
+
+        // ── Step 3: Validate student eligibility ──
+        validateStudentEligibility(studentId, assessment);
+
         // ── Step 4: Check attempt limit ──
+        // Counted EXACTLY the way the finish gate counts (AssessmentService.attemptsUsedForLimit):
+        // finished attempts (COMPLETED) plus unattended EXPIRED no-show bookings. The old shape
+        // counted EVERY attempt row here while the finish gate used this narrower rule, so the two
+        // gates drifted: a staff cancel/move that disposed of a never-started placeholder attempt
+        // still had its seat counted here forever and the student was refused with
+        // "Attempt limit reached" even though the finish gate would have counted zero.
+        // Keep this computation identical to attemptsUsedForLimit or the gates diverge again.
         Integer attemptLimit = assessment.getAttemptLimit();
-        long attemptsUsed = attemptRepository.countByAssessment_AssessmentIdAndStudent_UserId(assessmentId, studentId);
+        long attemptsUsed = this.attemptRepository
+                .countByAssessment_AssessmentIdAndStudent_UserIdAndStatus(
+                        assessmentId, studentId, AssessmentAttempt.AttemptStatus.COMPLETED)
+                + this.studentBookingRepository
+                .countByStudent_UserIdAndAssessment_AssessmentIdAndStatus(
+                        studentId, assessmentId, StudentBooking.BookingStatus.EXPIRED);
         if (attemptLimit != null && attemptLimit >= 1 && attemptsUsed >= attemptLimit) {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
                     "Attempt limit reached. You have used all " + attemptLimit + " allowed attempt(s).");
@@ -241,12 +309,24 @@ public class BookingEngine {
         // assessment.attemptLimit total cap above). Once the current cycle is spent,
         // the student must wait for resetLevelForRedo (learning+quiz reset) to reopen
         // the assessment within the same course level.
+        //
+        // The cap can also be spent WITHOUT any graded fail ever running — bookings
+        // swept to EXPIRED by a no-show, a staff-cancelled seat, or a TERMINATED
+        // attempt that never produced a result. In that case nothing else would ever
+        // fire resetLevelForRedo and the student would be refused forever. When the
+        // gate refuses we self-heal the stranded cycle in an ISOLATED transaction
+        // (REQUIRES_NEW, so the 409 thrown below cannot roll the reset back) and
+        // answer with the truthful "redo learning and quiz" message instead of the
+        // dead-end "reattempts reopen after the cycle resets".
         boolean cycleOk = levelProgressionService.canBookAssessmentAttempt(
                 studentId,
                 assessment.getLevel() != null ? assessment.getLevel().getLevelId() : null);
         if (!cycleOk) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT,
-                    "Per-cycle attempt limit reached for this level. Reattempts reopen after the cycle resets.");
+            Long levelIdForReopen = assessment.getLevel() != null ? assessment.getLevel().getLevelId() : null;
+            boolean reopened = reopenExhaustedCycleIsolated(studentId, levelIdForReopen);
+            throw new ResponseStatusException(HttpStatus.CONFLICT, reopened
+                    ? "Your attempt cycle has been reset for this level. Complete the level's lessons and quiz to unlock a new attempt."
+                    : "Per-cycle attempt limit reached for this level. Reattempts reopen after the cycle resets.");
         }
         BookingSlot slot;
         try {
@@ -306,37 +386,8 @@ public class BookingEngine {
         }
 
         // ── Step 11: Find eligible venue allocations with real capacity ──
-        // Deadlock-safe serialization per allocation lane:
-        // The per-slot pessimistic lock (Step 5) serializes bookings for ONE slot, but slots
-        // that share the same allocation (e.g. all 60-min lanes on Venue 1 / allocation 2) run
-        // their FOR UPDATE lane-counts concurrently over the SAME student_bookings index range
-        // → cross-lane gap/next-key-lock deadlocks (CannotAcquireLockException → 500). Fix:
-        // acquire a pessimistic lock on the venue_allocation ROW before the lane count, so all
-        // lanes of an allocation serialize on that single row; the count+insert region is then
-        // atomic per allocation and no two lanes scan/insert that index range concurrently.
-        // Lock order within a transaction stays: slot row (Step 5) → allocation row (here).
-        List<BookingSlotAllocation> slotAllocations = slotAllocationRepository
-                .findBySlot_SlotIdOrderByPriorityAsc(slotId);
-
-        VenueAllocation chosenAllocation = null;
-        for (BookingSlotAllocation slotAllocation : slotAllocations) {
-            VenueAllocation allocation = slotAllocation.getAllocation();
-            if (allocation.getEnabled()) {
-                VenueAllocation lockedAllocation;
-                try {
-                    lockedAllocation = allocationRepository.findByIdForUpdate(allocation.getAllocationId())
-                            .orElse(null);
-                } catch (PessimisticLockingFailureException ex) {
-                    throw new ResponseStatusException(HttpStatus.CONFLICT,
-                            "This slot is temporarily busy. Please try again.");
-                }
-                if (lockedAllocation != null
-                        && hasVenueCapacity(lockedAllocation, slot, studentId)) {
-                    chosenAllocation = lockedAllocation;
-                    break;
-                }
-            }
-        }
+        // See chooseAllocationForSlot for the lock order and why it is per-allocation.
+        VenueAllocation chosenAllocation = chooseAllocationForSlot(slot, studentId);
 
         if (chosenAllocation == null) {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
@@ -392,8 +443,20 @@ public class BookingEngine {
             try {
                 levelProgressionService.bookAssessment(studentId, assessment.getLevel().getLevelId());
             } catch (Exception ex) {
-                log.debug("LevelProgress already in terminal state for student {} level {}: {}",
-                        studentId, assessment.getLevel().getLevelId(), ex.getMessage());
+                // STU-029: this catch used to swallow everything at DEBUG, so a booking
+                // committed BOOKED with no matching level_progress write was invisible.
+                // A business refusal (level not eligible) is expected and non-fatal —
+                // the reconcile path heals it. Anything else is a real failure that
+                // strands the student at BOOKED, so log it loudly with context.
+                if (ex instanceof ResponseStatusException) {
+                    log.info("Level progression left as-is for student {} level {} after booking assessment {} ({}): {}",
+                            studentId, assessment.getLevel().getLevelId(), assessmentId,
+                            ex.getClass().getSimpleName(), ex.getMessage());
+                } else {
+                    log.warn("Booking row created but bookAssessment failed for student {} level {} assessment {} "
+                                    + "- level_progress may be stranded at BOOKED and needs reconcile: {}",
+                            studentId, assessment.getLevel().getLevelId(), assessmentId, ex.toString(), ex);
+                }
             }
         }
 
@@ -450,10 +513,25 @@ public class BookingEngine {
         // Track slots whose active-seat count must be recomputed so expired bookings do
         // not permanently consume capacity (counter-drift protection).
         Set<BookingSlot> slotsToRecompute = new HashSet<>();
+        List<StudentBooking> expiredNow = new ArrayList<>();
 
         for (StudentBooking booking : allExpired) {
+            // Never expire a booking whose attempt is still in flight (a time extension
+            // or a slow finish can run past the slot end). Expiring mid-exam would free
+            // the seat, reconcile the level back to ELIGIBLE and let the student book a
+            // SECOND attempt while attempt #1 is still running (resolveCurrentAttempt
+            // would then prefer the newer row and orphan the in-flight work).
+            Integer studentId = booking.getStudent() != null ? booking.getStudent().getUserId() : null;
+            Long assessmentId = booking.getAssessment() != null ? booking.getAssessment().getAssessmentId() : null;
+            if (studentId != null && assessmentId != null && attemptRepository
+                    .existsByAssessment_AssessmentIdAndStudent_UserIdAndStatusIn(
+                            assessmentId, studentId, IN_FLIGHT_ATTEMPT_STATUSES)) {
+                log.info("Skipped expiry of booking {}: exam attempt still in flight", booking.getBookingId());
+                continue;
+            }
             booking.setStatus(StudentBooking.BookingStatus.EXPIRED);
             booking.setUpdatedAt(now);
+            expiredNow.add(booking);
             // Roll back level status so student can re-book
             if (booking.getLevel() != null) {
                 try {
@@ -473,7 +551,9 @@ public class BookingEngine {
             }
         }
 
-        studentBookingRepository.saveAll(allExpired);
+        if (!expiredNow.isEmpty()) {
+            studentBookingRepository.saveAll(expiredNow);
+        }
 
         // Recompute each affected slot's booked_count from the remaining ACTIVE bookings,
         // clamped to a non-negative value. This is safer than blindly decrementing per booking
@@ -493,7 +573,7 @@ public class BookingEngine {
         }
 
         log.info("Expired {} student bookings, recomputed seats for {} slot(s)",
-                allExpired.size(), slotsToRecompute.size());
+                expiredNow.size(), slotsToRecompute.size());
     }
 
     // ─── Instructor / Admin booking cancellation ───────────────────────
@@ -504,6 +584,73 @@ public class BookingEngine {
             AssessmentAttempt.AttemptStatus.IN_PROGRESS,
             AssessmentAttempt.AttemptStatus.SUBMITTED,
             AssessmentAttempt.AttemptStatus.EVALUATING);
+
+    /** Null-safe audit actor role, mirroring {@code AssessmentService.actorRoleFor}. */
+    private String actorRoleFor(String email) {
+        return this.userRepository.findByEmail(email).map(u -> u.getRole().name()).orElse(null);
+    }
+
+    /** Every attempt row bound to this booking (usually one; the start-time lazy claim can add one). */
+    private List<AssessmentAttempt> seatAttempts(StudentBooking booking) {
+        if (booking.getBookingId() == null) {
+            return List.of();
+        }
+        return this.attemptRepository.findByBooking_BookingId(booking.getBookingId());
+    }
+
+    /**
+     * True for a placeholder attempt that has never sat: a pre-start state
+     * (CREATED/ELIGIBLE), no recorded work, no result, and not the parent of any
+     * reattempt chain. Only such an attempt may be deleted (staff remove) or
+     * refunded (staff cancel/remove) — anything else is exam history and is
+     * preserved byte-for-byte.
+     */
+    private boolean isPristinePlaceholder(AssessmentAttempt attempt) {
+        if (attempt == null || attempt.getAttemptId() == null) {
+            return false;
+        }
+        AssessmentAttempt.AttemptStatus status = attempt.getStatus();
+        if (status != AssessmentAttempt.AttemptStatus.CREATED
+                && status != AssessmentAttempt.AttemptStatus.ELIGIBLE) {
+            return false;
+        }
+        if (this.submissionRepository.existsByAttempt_AttemptId(attempt.getAttemptId())) {
+            return false;
+        }
+        if (this.resultRepository.existsByAttempt_AttemptId(attempt.getAttemptId())) {
+            return false;
+        }
+        return !this.attemptRepository.existsByParentAttempt_AttemptId(attempt.getAttemptId());
+    }
+
+    /**
+     * Refunds the per-cycle seat (V062 counters, mirror of
+     * {@code LevelProgressionService.registerAssessmentAttempt}) for a booking whose
+     * attempts are ALL still pristine placeholders — the seat was consumed at book
+     * time but no exam ever sat, so without this the student's cycle would stay spent
+     * on a seat that no longer exists. One attempt carrying any history (started,
+     * terminated, submitted, graded, or a parent of a reattempt chain) means the seat
+     * produced a real exam, and nothing is refunded. Returns true when a refund was
+     * applied (at most one per booking; the cycle-match guard inside the service makes
+     * a repeat call a no-op anyway).
+     */
+    private boolean refundSeatForBooking(StudentBooking booking) {
+        Long levelId = booking.getLevel() != null ? booking.getLevel().getLevelId() : null;
+        if (levelId == null || booking.getStudent() == null) {
+            return false;
+        }
+        List<AssessmentAttempt> linked = this.seatAttempts(booking);
+        if (linked.isEmpty()) {
+            return false;
+        }
+        for (AssessmentAttempt attempt : linked) {
+            if (!this.isPristinePlaceholder(attempt)) {
+                return false;
+            }
+        }
+        return this.levelProgressionService.refundAssessmentAttempt(
+                booking.getStudent().getUserId(), levelId, linked.get(0).getAttemptCycle());
+    }
 
     /**
      * Instructor/admin cancellation of one student's booking.
@@ -530,11 +677,31 @@ public class BookingEngine {
                     "This student is currently sitting the exam; the booking cannot be cancelled");
         }
 
+        // Snapshot BEFORE the write for the audit trail: status, seat, and the linked
+        // attempt (the record whose fate the refund decision below depends on).
+        Map<String, Object> beforeState = new LinkedHashMap<>();
+        beforeState.put("bookingId", booking.getBookingId());
+        beforeState.put("assessmentId", assessmentId);
+        beforeState.put("studentId", studentId);
+        beforeState.put("slotId", booking.getSlot() != null ? booking.getSlot().getSlotId() : null);
+        beforeState.put("status", booking.getStatus() != null ? booking.getStatus().name() : null);
+
+        List<AssessmentAttempt> linkedAttempts = this.seatAttempts(booking);
+        List<Long> linkedAttemptIds = linkedAttempts.stream()
+                .map(AssessmentAttempt::getAttemptId).filter(Objects::nonNull).toList();
+        beforeState.put("attemptIds", linkedAttemptIds);
+
         LocalDateTime now = AssessmentSlotTimeUtil.nowDateTime();
         BookingSlot slot = booking.getSlot();
         booking.setStatus(StudentBooking.BookingStatus.CANCELLED);
         booking.setUpdatedAt(now);
         this.studentBookingRepository.save(booking);
+
+        // Refund the per-cycle seat ONLY when the linked attempt is still a pristine
+        // placeholder (never started, no work, no result). A cancelled booking whose
+        // attempt already sat keeps its counters and its rows untouched — the soft
+        // cancel preserves exam history; only an unrealized seat is given back.
+        boolean cycleRefunded = this.refundSeatForBooking(booking);
 
         // Same level roll-back the expiry path performs, so a cancelled slot becomes
         // re-bookable for the student instead of leaving them blocked on BOOKED.
@@ -542,24 +709,33 @@ public class BookingEngine {
         // It runs AFTER commit, in its own transaction: the reconcile is genuinely
         // best-effort, and calling it inside this transaction would let any failure
         // mark it rollback-only, turning a successful cancellation into a 500.
-        Long levelId = booking.getLevel() != null ? booking.getLevel().getLevelId() : null;
-        if (levelId != null) {
-            this.afterCommit(() -> {
-                try {
-                    this.levelProgressionService.reconcileBookedAssessmentStatus(studentId, levelId);
-                } catch (Exception ex) {
-                    log.debug("Could not reconcile level progress after cancellation for student {} level {}: {}",
-                            studentId, levelId, ex.getMessage());
-                }
-            });
-        }
+        this.reconcileLevelAfterCommit("cancellation", studentId,
+                booking.getLevel() != null ? booking.getLevel().getLevelId() : null);
         this.recomputeSlotSeat(slot);
+
+        Map<String, Object> afterState = new LinkedHashMap<>();
+        afterState.put("bookingId", booking.getBookingId());
+        afterState.put("assessmentId", assessmentId);
+        afterState.put("studentId", studentId);
+        afterState.put("slotId", slot != null ? slot.getSlotId() : null);
+        afterState.put("status", booking.getStatus().name());
+        afterState.put("attemptIds", linkedAttemptIds);
+        afterState.put("cycleRefunded", cycleRefunded);
+        this.auditLogService.logEvent(
+                staffEmail, this.actorRoleFor(staffEmail),
+                "STUDENT_BOOKING", String.valueOf(bookingId), "BOOKING_CANCELLED",
+                beforeState, afterState, null, null,
+                "Instructor/admin cancelled a student booking (soft: row kept as CANCELLED)");
 
         Map<String, Object> response = new LinkedHashMap<>();
         response.put("bookingId", booking.getBookingId());
         response.put("status", booking.getStatus());
         response.put("action", "CANCELLED");
         response.put("studentId", studentId);
+        response.put("attemptIds", linkedAttemptIds);
+        response.put("cycleRefunded", cycleRefunded);
+        response.put("message", "Booking cancelled"
+                + (cycleRefunded ? "; the attempt seat was returned to the student" : ""));
         return response;
     }
 
@@ -582,39 +758,538 @@ public class BookingEngine {
     }
 
     /**
+     * Runs the level roll-back after the booking write has committed, in its OWN
+     * transaction.
+     *
+     * <p>The isolation is deliberate on both axes. Post-commit: a failure inside the
+     * cancellation transaction would mark it rollback-only and turn a successful
+     * cancellation into a 500. {@code REQUIRES_NEW}: the callback executes while the
+     * finished transaction is still flagged active on the thread, so a bare
+     * {@code @Transactional} call would join it and its {@code save} would never be
+     * flushed — the reconcile would appear to succeed while the database kept
+     * {@code BOOKED}, permanently blocking a re-book (see
+     * {@code TransactionTemplate} use in {@code AssessmentService} for the same
+     * reason on the finish path).
+     *
+     * <p>Best-effort: any failure is logged and swallowed, leaving the stale
+     * {@code BOOKED} in place for the next reconcile caller rather than failing the
+     * caller's own write.
+     */
+    private void reconcileLevelAfterCommit(String action, Integer studentId, Long levelId) {
+        if (levelId == null) {
+            return;
+        }
+        this.afterCommit(() -> {
+            try {
+                TransactionTemplate isolated = new TransactionTemplate(
+                        this.transactionTemplateProvider.getObject().getTransactionManager());
+                isolated.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+                isolated.executeWithoutResult(status ->
+                        this.levelProgressionService.reconcileBookedAssessmentStatus(studentId, levelId));
+            } catch (Exception ex) {
+                log.warn("Could not reconcile level progress after {} for student {} level {}: {}",
+                        action, studentId, levelId, ex.toString());
+            }
+        });
+    }
+
+    /**
+     * Applies the stranded-cycle self-heal in its OWN transaction so it survives the
+     * 409 this booking call is about to throw.
+     *
+     * <p>{@code REQUIRES_NEW} is the whole point: the reset runs while the booking
+     * transaction is still open, and the {@code ResponseStatusException} thrown
+     * immediately after marks that outer transaction rollback-only — a bare
+     * {@code @Transactional} reset would be discarded with it, leaving the student
+     * still stranded. Best-effort: any failure is logged and swallowed, falling back
+     * to the original dead-end message rather than failing the booking call.
+     *
+     * @return true when a reset was actually applied
+     */
+    private boolean reopenExhaustedCycleIsolated(Integer studentId, Long levelId) {
+        if (levelId == null) {
+            return false;
+        }
+        try {
+            TransactionTemplate isolated = new TransactionTemplate(
+                    this.transactionTemplateProvider.getObject().getTransactionManager());
+            isolated.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+            Boolean reopened = isolated.execute(status ->
+                    this.levelProgressionService.reopenExhaustedCycleIfStuck(studentId, levelId));
+            return Boolean.TRUE.equals(reopened);
+        } catch (Exception ex) {
+            log.warn("Could not self-heal exhausted cycle for student {} level {}: {}",
+                    studentId, levelId, ex.toString());
+            return false;
+        }
+    }
+
+    /**
      * Instructor/admin removal of one student's booking.
      *
      * <p>Hard-deletes the transient booking row so it stops occupying the slot, but ONLY
-     * while no assessment history exists for that student. Once an attempt exists the
-     * booking is part of the audit trail of a real exam, so the caller must cancel instead —
-     * this is what keeps {@code assessment_attempts}/{@code assessment_results} intact.
+     * while it is still active AND every attempt bound to this booking is a pristine
+     * placeholder (never started, no work, no result). A seat that was booked and then
+     * never sat is a creation artifact: the rows are deleted together with the booking
+     * and the per-cycle seat is refunded, so nothing from the removed booking lingers
+     * as permanent damage (the old count-based refusal made Remove unreachable in
+     * practice, because booking always creates an attempt row). Once an attempt carries
+     * any real history the booking is part of the audit trail of a real exam, so the
+     * caller must cancel instead — that keeps attempt/result/submission history intact.
+     * </p>
      */
     @Transactional
     public Map<String, Object> removeBookingByStaff(Long assessmentId, Long bookingId, String staffEmail) {
         this.authorizationPolicyService.assertAssessmentOwner(assessmentId, staffEmail);
         StudentBooking booking = this.requireBookingForAssessment(assessmentId, bookingId);
 
-        Integer studentId = booking.getStudent().getUserId();
-        long attempts = this.attemptRepository
-                .countByAssessment_AssessmentIdAndStudent_UserId(assessmentId, studentId);
-        if (attempts > 0) {
+        if (!ACTIVE_BOOKING_STATUSES.contains(booking.getStatus())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
-                    "This booking has assessment history (" + attempts + " attempt"
-                            + (attempts == 1 ? "" : "s") + "); cancel it instead of removing it");
+                    "Only an active booking can be removed (current status: " + booking.getStatus() + ")");
         }
 
+        Integer studentId = booking.getStudent().getUserId();
+        if (this.attemptRepository
+                .existsByAssessment_AssessmentIdAndStudent_UserIdAndStatusIn(
+                        assessmentId, studentId, IN_FLIGHT_ATTEMPT_STATUSES)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "This student is currently sitting the exam; the booking cannot be removed");
+        }
+
+        List<AssessmentAttempt> linkedAttempts = this.seatAttempts(booking);
+        List<AssessmentAttempt> pristine = linkedAttempts.stream()
+                .filter(this::isPristinePlaceholder).toList();
+        boolean hasHistory = pristine.size() != linkedAttempts.size();
+        if (hasHistory) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "This booking has assessment history (" + linkedAttempts.size() + " attempt"
+                            + (linkedAttempts.size() == 1 ? "" : "s") + "); cancel it instead of removing it");
+        }
+
+        Map<String, Object> beforeState = new LinkedHashMap<>();
+        beforeState.put("bookingId", booking.getBookingId());
+        beforeState.put("assessmentId", assessmentId);
+        beforeState.put("studentId", studentId);
+        beforeState.put("slotId", booking.getSlot() != null ? booking.getSlot().getSlotId() : null);
+        beforeState.put("status", booking.getStatus() != null ? booking.getStatus().name() : null);
+        beforeState.put("attemptIds", pristine.stream()
+                .map(AssessmentAttempt::getAttemptId).filter(Objects::nonNull).toList());
+
         BookingSlot slot = booking.getSlot();
-        LocalDateTime now = AssessmentSlotTimeUtil.nowDateTime();
+        Long levelId = booking.getLevel() != null ? booking.getLevel().getLevelId() : null;
+
+        // Return the per-cycle seat the removed booking had consumed — computed BEFORE
+        // the attempt rows are deleted (refundSeatForBooking reads the booking's live
+        // attempts, which would find nothing after the delete below). The hasHistory
+        // gate above already guaranteed every linked attempt is a placeholder, so this
+        // refunds exactly once.
+        boolean cycleRefunded = this.refundSeatForBooking(booking);
+
+        // Delete the placeholder attempt rows BEFORE the booking: they are children of
+        // this seat and, being pristine, carry no submissions/results/children of their
+        // own (isPristinePlaceholder checked exactly that), so no history can go with them.
+        for (AssessmentAttempt attempt : pristine) {
+            this.attemptRepository.delete(attempt);
+        }
+        if (!pristine.isEmpty()) {
+            this.attemptRepository.flush();
+        }
         this.studentBookingRepository.delete(booking);
         this.studentBookingRepository.flush();
 
+        this.reconcileLevelAfterCommit("removal", studentId, levelId);
         this.recomputeSlotSeat(slot);
+
+        List<Long> deletedAttemptIds = pristine.stream()
+                .map(AssessmentAttempt::getAttemptId).filter(Objects::nonNull).toList();
+        Map<String, Object> afterState = new LinkedHashMap<>();
+        afterState.put("bookingId", bookingId);
+        afterState.put("assessmentId", assessmentId);
+        afterState.put("studentId", studentId);
+        afterState.put("slotId", slot != null ? slot.getSlotId() : null);
+        afterState.put("status", "REMOVED");
+        afterState.put("deletedAttemptIds", deletedAttemptIds);
+        afterState.put("cycleRefunded", cycleRefunded);
+        this.auditLogService.logEvent(
+                staffEmail, this.actorRoleFor(staffEmail),
+                "STUDENT_BOOKING", String.valueOf(bookingId), "BOOKING_REMOVED",
+                beforeState, afterState, null, null,
+                "Instructor/admin hard-removed an active booking with only never-started placeholder attempts");
 
         Map<String, Object> response = new LinkedHashMap<>();
         response.put("bookingId", bookingId);
         response.put("action", "REMOVED");
         response.put("studentId", studentId);
+        response.put("deletedAttemptIds", deletedAttemptIds);
+        response.put("cycleRefunded", cycleRefunded);
+        response.put("message", "Booking removed"
+                + (cycleRefunded ? "; the attempt seat was returned to the student" : ""));
         return response;
+    }
+
+    /**
+     * Picks the venue allocation this student sits in for {@code slot}, or {@code null}
+     * when every lane of every eligible allocation is full.
+     *
+     * <p>Shared by the student's own booking and by the instructor's staff-side create and
+     * reschedule, so a seat handed out by either path obeys exactly the same per-lane
+     * capacity rules — there is no staff back door around a full venue.</p>
+     *
+     * <p>Deadlock-safe serialization per allocation lane: the caller already holds the slot
+     * row lock (Step 5, or the reschedule's own lock), but slots sharing an allocation (e.g.
+     * all 60-min lanes on Venue 1 / allocation 2) run their FOR UPDATE lane-counts
+     * concurrently over the SAME student_bookings index range → cross-lane gap/next-key-lock
+     * deadlocks (CannotAcquireLockException → 500). Acquiring a pessimistic lock on the
+     * venue_allocation ROW before the lane count serializes all lanes of an allocation on
+     * that single row, so the count+insert region is atomic per allocation and no two lanes
+     * scan/insert that index range concurrently. Lock order within a transaction stays:
+     * slot row → allocation row.</p>
+     */
+    private VenueAllocation chooseAllocationForSlot(BookingSlot slot, Integer studentId) {
+        List<BookingSlotAllocation> slotAllocations = slotAllocationRepository
+                .findBySlot_SlotIdOrderByPriorityAsc(slot.getSlotId());
+
+        for (BookingSlotAllocation slotAllocation : slotAllocations) {
+            VenueAllocation allocation = slotAllocation.getAllocation();
+            if (allocation.getEnabled()) {
+                VenueAllocation lockedAllocation;
+                try {
+                    lockedAllocation = allocationRepository.findByIdForUpdate(allocation.getAllocationId())
+                            .orElse(null);
+                } catch (PessimisticLockingFailureException ex) {
+                    throw new ResponseStatusException(HttpStatus.CONFLICT,
+                            "This slot is temporarily busy. Please try again.");
+                }
+                if (lockedAllocation != null
+                        && hasVenueCapacity(lockedAllocation, slot, studentId)) {
+                    return lockedAllocation;
+                }
+            }
+        }
+        return null;
+    }
+
+    // ─── Staff-side booking management ─────────────────────────────────────────
+
+    /**
+     * Instructor/admin: places a booking on a student's behalf (owner-gated).
+     *
+     * <p>Deliberately calls the very same {@link #bookSlot} the student's own booking button
+     * uses, rather than building a second creation path: enrollment, level prerequisites,
+     * the per-cycle attempt gate, the assessment attempt limit, the duplicate-active-booking
+     * rule, slot eligibility, the time window, slot capacity, cross-assessment overlap and
+     * venue-lane capacity are all re-validated here exactly once, with the same messages.
+     * Staff convenience removes a click, never a rule.</p>
+     *
+     * <p>The booking, its {@code assessment_attempts} row and its level progression side
+     * effects are therefore identical to a self-service booking — an attempt booked by the
+     * instructor is indistinguishable downstream.</p>
+     */
+    @Transactional
+    public Map<String, Object> createBookingForStudentByStaff(Long assessmentId, Integer studentId,
+                                                              Long slotId, String staffEmail) {
+        this.authorizationPolicyService.assertAssessmentOwner(assessmentId, staffEmail);
+        if (studentId == null || slotId == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "studentId and slotId are required");
+        }
+        User student = this.userRepository.findById(studentId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Student not found"));
+        if (student.getRole() != User.Role.STUDENT) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Bookings can only be created for a student account");
+        }
+
+        StudentBookingResponse created = bookSlot(studentId, slotId, assessmentId);
+
+        List<Long> attemptIds = this.attemptRepository
+                .findByBooking_BookingId(created.getBookingId()).stream()
+                .map(AssessmentAttempt::getAttemptId).filter(Objects::nonNull).toList();
+        Map<String, Object> afterState = new LinkedHashMap<>();
+        afterState.put("bookingId", created.getBookingId());
+        afterState.put("assessmentId", assessmentId);
+        afterState.put("studentId", studentId);
+        afterState.put("slotId", created.getSlotId());
+        afterState.put("status", created.getStatus());
+        afterState.put("attemptIds", attemptIds);
+        this.auditLogService.logEvent(
+                staffEmail, this.actorRoleFor(staffEmail),
+                "STUDENT_BOOKING", String.valueOf(created.getBookingId()), "BOOKING_CREATED",
+                null, afterState, null, null,
+                "Instructor/admin created a booking on a student's behalf (same gates as self-service booking)");
+
+        Map<String, Object> response = new LinkedHashMap<>();
+        response.put("action", "CREATED");
+        response.put("bookingId", created.getBookingId());
+        response.put("slotId", created.getSlotId());
+        response.put("status", created.getStatus());
+        response.put("venueName", created.getVenueName());
+        response.put("studentId", studentId);
+        response.put("slotStartDateTime", created.getSlotStartDateTime());
+        response.put("slotEndDateTime", created.getSlotEndDateTime());
+        response.put("attemptIds", attemptIds);
+        response.put("message", "Booking created for the student");
+        return response;
+    }
+
+    /**
+     * Instructor/admin: moves an existing booking onto another slot (owner-gated).
+     *
+     * <p>Reschedule, not cancel-and-recreate: the row keeps its identity and — critically —
+     * its {@code assessment_attempts} row, so an attempt is never duplicated and the audit
+     * trail still shows one seat changing time rather than a booking vanishing and a second
+     * appearing. Both slots' seat counters are recomputed from the remaining active
+     * bookings, so the released seat is genuinely freed.</p>
+     *
+     * <p>The target slot is held under the same pessimistic lock the student booking path
+     * uses and passes the same gates: ACTIVE status, open/close window, non-past end,
+     * duration ≥ assessment duration, remaining capacity, hierarchical slot eligibility for
+     * this assessment, per-student overlap (excluding the booking being moved — the one
+     * seat allowed to overlap its own target), and a venue lane with room.</p>
+     *
+     * <p>Moving an EXPIRED booking is allowed and re-arms it as BOOKED: the sweep that
+     * expired it already released the seat and rolled the student's level status back, so
+     * the same reconcile (after commit) pushes it forward again. No new attempt is created
+     * — the student's attempt was counted when the original booking was placed.</p>
+     */
+    @Transactional
+    public Map<String, Object> rescheduleBookingByStaff(Long assessmentId, Long bookingId,
+                                                        Long newSlotId, String staffEmail) {
+        this.authorizationPolicyService.assertAssessmentOwner(assessmentId, staffEmail);
+        if (newSlotId == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "slotId is required");
+        }
+        StudentBooking booking = requireBookingForAssessment(assessmentId, bookingId);
+
+        StudentBooking.BookingStatus status = booking.getStatus();
+        if (status == StudentBooking.BookingStatus.CANCELLED
+                || status == StudentBooking.BookingStatus.COMPLETED) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "This booking is already " + status.name().toLowerCase()
+                            + " and cannot be moved; book a new slot instead");
+        }
+        if (status == StudentBooking.BookingStatus.IN_PROGRESS
+                || status == StudentBooking.BookingStatus.CHECKED_IN) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "The student is currently sitting this exam; the booking cannot be moved");
+        }
+
+        Integer studentId = booking.getStudent() != null ? booking.getStudent().getUserId() : null;
+        if (studentId == null) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "This booking has no student attached and cannot be moved");
+        }
+        // Same in-flight gate the cancel path uses: a booking whose attempt is under way
+        // must not be moved out from under the student mid-exam (the booking-status checks
+        // above cover most cases, but an attempt can be in flight while the booking row
+        // still reads BOOKED — e.g. the CHECKED_IN flip was rolled back by a reconnect path).
+        if (this.attemptRepository
+                .existsByAssessment_AssessmentIdAndStudent_UserIdAndStatusIn(
+                        assessmentId, studentId, IN_FLIGHT_ATTEMPT_STATUSES)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "This student is currently sitting the exam; the booking cannot be moved");
+        }
+
+        List<AssessmentAttempt> linkedAttempts = this.seatAttempts(booking);
+
+        // Snapshot BEFORE any write for the audit trail: seat, booking status and the
+        // per-attempt windows the shift below is about to rewrite.
+        Map<String, Object> beforeState = new LinkedHashMap<>();
+        beforeState.put("bookingId", booking.getBookingId());
+        beforeState.put("assessmentId", assessmentId);
+        beforeState.put("studentId", studentId);
+        beforeState.put("slotId", booking.getSlot() != null ? booking.getSlot().getSlotId() : null);
+        beforeState.put("status", booking.getStatus() != null ? booking.getStatus().name() : null);
+        beforeState.put("slotStartDateTime", booking.getSlot() != null ? booking.getSlot().getStartDateTime() : null);
+        beforeState.put("slotEndDateTime", booking.getSlot() != null ? booking.getSlot().getEndDateTime() : null);
+        List<Map<String, Object>> attemptWindowsBefore = new ArrayList<>();
+        for (AssessmentAttempt attempt : linkedAttempts) {
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("attemptId", attempt.getAttemptId());
+            row.put("status", attempt.getStatus() != null ? attempt.getStatus().name() : null);
+            row.put("slotStartAt", attempt.getSlotStartAt());
+            row.put("deadlineAt", attempt.getDeadlineAt());
+            row.put("effectiveDeadlineAt", attempt.getEffectiveDeadlineAt());
+            attemptWindowsBefore.add(row);
+        }
+        beforeState.put("attemptWindows", attemptWindowsBefore);
+
+        BookingSlot currentSlot = booking.getSlot();
+        if (currentSlot != null && newSlotId.equals(currentSlot.getSlotId())) {
+            Map<String, Object> unchanged = new LinkedHashMap<>();
+            unchanged.put("action", "RESCHEDULED");
+            unchanged.put("changed", false);
+            unchanged.put("bookingId", booking.getBookingId());
+            unchanged.put("slotId", newSlotId);
+            unchanged.put("oldSlotId", newSlotId);
+            unchanged.put("status", status.name());
+            unchanged.put("studentId", studentId);
+            unchanged.put("venueName", booking.getAllocatedVenueName());
+            unchanged.put("message", "Booking is already on that slot");
+            return unchanged;
+        }
+
+        Assessment assessment = booking.getAssessment();
+        if (assessment == null || assessment.getCourse() == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Assessment must be associated with a course");
+        }
+
+        LocalDateTime now = AssessmentSlotTimeUtil.nowDateTime();
+        BookingSlot target;
+        try {
+            // Single lock-aware load of the target — same rationale as Step 5: the capacity
+            // counter read below must be the committed value, not a stale snapshot.
+            target = this.slotRepository.findByIdForUpdate(newSlotId)
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
+                            "Booking slot not found"));
+        } catch (PessimisticLockingFailureException ex) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "This slot is temporarily busy. Please try again.");
+        }
+
+        int assessmentDuration = assessment.getDurationMinutes() != null ? assessment.getDurationMinutes() : 60;
+        validateSlotForBooking(target, assessmentDuration, now);
+
+        List<BookingSlotEligibility> authorizingEligibilities = this.slotEligibilityRepository
+                .findAuthorizingEligibilities(
+                        newSlotId,
+                        assessmentId,
+                        assessment.getCourse().getCourseId(),
+                        assessment.getLevel() != null ? assessment.getLevel().getLevelId() : null);
+        if (authorizingEligibilities.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "This slot is not eligible for the selected assessment");
+        }
+
+        if (this.studentBookingRepository.existsOverlappingBookingExcluding(
+                studentId, target.getStartDateTime(), target.getEndDateTime(), booking.getBookingId())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "The student has an existing booking that overlaps with this time slot");
+        }
+
+        VenueAllocation chosenAllocation = chooseAllocationForSlot(target, studentId);
+        if (chosenAllocation == null) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "No venue with available capacity for this time slot");
+        }
+
+        booking.setSlot(target);
+        booking.setStatus(StudentBooking.BookingStatus.BOOKED);
+        booking.setAllocatedVenueName(chosenAllocation.getVenue() != null
+                ? chosenAllocation.getVenue().getName() : null);
+        booking.setAllocatedAllocationId(chosenAllocation.getAllocationId());
+        booking.setUpdatedAt(now);
+        this.studentBookingRepository.save(booking);
+
+        // Move the pre-start attempt's window with the booking (V066 snapshots): the
+        // attempt row carries its own slotStartAt/deadlineAt/effectiveDeadlineAt, and
+        // start/submit read THOSE — not the booking row. Without this a move to a later
+        // slot left the deadline at the old slot's end, so the student was refused with
+        // "Submission is closed" the moment they started. Only CREATED/ELIGIBLE (never
+        // started) attempts are rewritten; anything that already sat keeps its historic
+        // window. Any granted extension is preserved as a delta (effective - deadline),
+        // so a +10 min grant stays exactly +10 min on the new window; the immutable
+        // time_extensions audit rows keep their original reference time by design.
+        boolean attemptWindowUpdated = false;
+        List<AssessmentAttempt> shiftedAttempts = new ArrayList<>();
+        for (AssessmentAttempt attempt : linkedAttempts) {
+            if (attempt.getStatus() != AssessmentAttempt.AttemptStatus.CREATED
+                    && attempt.getStatus() != AssessmentAttempt.AttemptStatus.ELIGIBLE) {
+                continue;
+            }
+            LocalDateTime oldDeadline = attempt.getDeadlineAt();
+            LocalDateTime oldEffective = attempt.getEffectiveDeadlineAt();
+            LocalDateTime newDeadline = target.getEndDateTime();
+            attempt.setSlotStartAt(target.getStartDateTime());
+            attempt.setDeadlineAt(newDeadline);
+            if (oldDeadline != null && oldEffective != null) {
+                java.time.Duration extension = java.time.Duration.between(oldDeadline, oldEffective);
+                if (extension.isNegative()) {
+                    extension = java.time.Duration.ZERO;
+                }
+                attempt.setEffectiveDeadlineAt(newDeadline.plus(extension));
+            } else {
+                attempt.setEffectiveDeadlineAt(newDeadline);
+            }
+            shiftedAttempts.add(attempt);
+            attemptWindowUpdated = true;
+        }
+        if (!shiftedAttempts.isEmpty()) {
+            this.attemptRepository.saveAll(shiftedAttempts);
+        }
+
+        // Recompute BOTH windows from the remaining active bookings: the source seat must be
+        // genuinely released and the target seat genuinely taken, with no drift if either
+        // counter had already drifted.
+        recomputeSlotSeat(currentSlot);
+        recomputeSlotSeat(target);
+
+        // Re-apply the student's level status after the move — direction depends on where the
+        // booking came from (an EXPIRED booking was rolled back to ELIGIBLE by the sweep, a
+        // BOOKED one stays BOOKED). Best-effort and post-commit, exactly like cancellation, so
+        // a progression hiccup cannot roll back a completed reschedule.
+        this.reconcileLevelAfterCommit("reschedule", studentId,
+                booking.getLevel() != null ? booking.getLevel().getLevelId() : null);
+
+        List<Long> shiftedAttemptIds = shiftedAttempts.stream()
+                .map(AssessmentAttempt::getAttemptId).filter(Objects::nonNull).toList();
+        Map<String, Object> afterState = new LinkedHashMap<>();
+        afterState.put("bookingId", booking.getBookingId());
+        afterState.put("assessmentId", assessmentId);
+        afterState.put("studentId", studentId);
+        afterState.put("slotId", target.getSlotId());
+        afterState.put("oldSlotId", currentSlot != null ? currentSlot.getSlotId() : null);
+        afterState.put("status", booking.getStatus().name());
+        afterState.put("slotStartDateTime", target.getStartDateTime());
+        afterState.put("slotEndDateTime", target.getEndDateTime());
+        afterState.put("attemptWindowUpdated", attemptWindowUpdated);
+        afterState.put("shiftedAttemptIds", shiftedAttemptIds);
+        this.auditLogService.logEvent(
+                staffEmail, this.actorRoleFor(staffEmail),
+                "STUDENT_BOOKING", String.valueOf(bookingId), "BOOKING_RESCHEDULED",
+                beforeState, afterState, null, null,
+                "Instructor/admin moved a booking to another slot (rescheduled, not cancelled and re-created)");
+
+        Map<String, Object> response = new LinkedHashMap<>();
+        response.put("action", "RESCHEDULED");
+        response.put("changed", true);
+        response.put("bookingId", booking.getBookingId());
+        response.put("slotId", target.getSlotId());
+        response.put("oldSlotId", currentSlot != null ? currentSlot.getSlotId() : null);
+        response.put("status", booking.getStatus().name());
+        response.put("studentId", studentId);
+        response.put("venueName", booking.getAllocatedVenueName());
+        response.put("slotStartDateTime", target.getStartDateTime());
+        response.put("slotEndDateTime", target.getEndDateTime());
+        response.put("attemptWindowUpdated", attemptWindowUpdated);
+        response.put("shiftedAttemptIds", shiftedAttemptIds);
+        response.put("message", attemptWindowUpdated
+                ? "Booking moved to the new slot; the attempt window was updated to match"
+                : "Booking moved to the new slot");
+        return response;
+    }
+
+    /**
+     * Instructor/admin: the slots this student could be booked into for this assessment
+     * (owner-gated).
+     *
+     * <p>The same availability query the student's own picker runs — enrollment, level
+     * eligibility, hierarchical slot eligibility, remaining capacity and overlap are all
+     * evaluated for that student — so an instructor is never offered a slot the student
+     * themselves could not take. Venue selection stays internal, as it does for the
+     * student: staff pick a time window, not a seat.</p>
+     */
+    @Transactional(readOnly = true)
+    public List<BookingSlotResponse> findAvailableSlotsForStaff(Long assessmentId, Integer studentId,
+                                                                String staffEmail) {
+        this.authorizationPolicyService.assertAssessmentOwner(assessmentId, staffEmail);
+        if (studentId == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "studentId is required");
+        }
+        if (!this.userRepository.existsById(studentId)) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Student not found");
+        }
+        return findAvailableSlots(studentId, assessmentId);
     }
 
     private StudentBooking requireBookingForAssessment(Long assessmentId, Long bookingId) {
@@ -668,9 +1343,10 @@ public class BookingEngine {
     public void cleanupExpiredSlots() {
         LocalDateTime now = AssessmentSlotTimeUtil.nowDateTime();
 
-        Integer cleanupHours = systemSettingRepository.findById(1)
-                .map(SystemSetting::getBookingSlotCleanupHours)
-                .orElse(24);
+        // retentionHours() is the configured value with the default applied only when the
+        // settings row is missing. 0/negative reach here untouched and switch the sweep off
+        // entirely — deleting rows is opt-out, showing a notice is not.
+        Integer cleanupHours = bookingNoticeService.retentionHours();
         if (cleanupHours == null || cleanupHours <= 0) {
             return;
         }
@@ -749,6 +1425,12 @@ public class BookingEngine {
             slot.setStatus(BookingSlot.SlotStatus.EXPIRED);
             slotRepository.save(slot);
             throw new ResponseStatusException(HttpStatus.CONFLICT, "This booking slot has expired");
+        }
+        // Slot duration must be >= assessment duration
+        if (slot.getDurationMinutes() < assessmentDuration) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "This booking slot duration (" + slot.getDurationMinutes()
+                    + " min) is shorter than the required assessment duration (" + assessmentDuration + " min)");
         }
         // Check remaining capacity
         if (slot.getRemainingCapacity() <= 0) {
@@ -877,6 +1559,11 @@ public class BookingEngine {
         AssessmentAttempt attempt = AssessmentAttempt.builder()
                 .assessment(assessment)
                 .student(student)
+                // Provenance: this attempt exists because of THIS booking (V045 booking_id).
+                // Without it the column stays NULL for every row and the retention sweep's
+                // detach step has nothing to detach, forcing readers into the booked_at
+                // proximity guess in AssessmentService.findBookingForAttempt.
+                .booking(booking)
                 .parentAttempt(previous)
                 .attemptNumber((int) used + 1)
                 .attemptCycle(attemptCycle)

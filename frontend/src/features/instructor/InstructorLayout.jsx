@@ -1,4 +1,4 @@
-import { useNavigate, useLocation } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import {
   LayoutDashboard, BookOpen, Code2, Monitor, MessageSquareText, ShieldCheck,
 } from 'lucide-react';

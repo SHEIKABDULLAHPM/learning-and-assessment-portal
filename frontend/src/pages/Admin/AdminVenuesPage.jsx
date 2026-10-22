@@ -133,7 +133,7 @@ function VenueCard({ venue, allocations, courses, onEdit, onDelete, onSelectAllo
 }
 
 // ─── Allocation Card ─────────────────────────────────────────
-function AllocationCard({ allocation, courses, onEdit }) {
+function AllocationCard({ allocation, onEdit }) {
   return (
     <div className="bg-white rounded-xl border border-gray-200 p-4">
       <div className="flex items-center justify-between">
@@ -220,7 +220,7 @@ export default function AdminVenuesPage() {
     mutationFn: (data) => editingAlloc?.allocationId
       ? updateAllocation(editingAlloc.allocationId, data)
       : createAllocation(data),
-    onSuccess: (_result, variables) => {
+    onSuccess: () => {
       toast.success(editingAlloc?.allocationId ? 'Allocation updated' : 'Allocation created');
       setAllocModal(false); setEditingAlloc(null); setAllocForm({});
       // If editing an existing allocation, also invalidate its modal data
@@ -359,7 +359,10 @@ export default function AdminVenuesPage() {
     queryKey: ['admin-allocations'],
     queryFn: () => getAllocations(),
   });
-  const allAllocations = Array.isArray(allAllocationsData) ? allAllocationsData : [];
+  const allAllocations = useMemo(
+    () => (Array.isArray(allAllocationsData) ? allAllocationsData : []),
+    [allAllocationsData],
+  );
 
   const allocsByVenue = useMemo(() => {
     const safeVenues = Array.isArray(venues) ? venues : [];
@@ -387,11 +390,6 @@ export default function AdminVenuesPage() {
   const openCreateAllocation = (venueId) => {
     setEditingAlloc({ isNew: true, venueId });
     setAllocForm({ name: '', capacity: 50, priority: 0, enabled: true, venueId });
-    setAllocModal(true);
-  };
-  const openEditAllocation = (a) => {
-    setEditingAlloc(a);
-    setAllocForm({ name: a.name, capacity: a.capacity, priority: a.priority, enabled: a.enabled, venueId: a.venue?.venueId });
     setAllocModal(true);
   };
 

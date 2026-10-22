@@ -52,7 +52,14 @@ public class CourseController {
 
     /**
      * Detect image extension from magic bytes.
-     * Supports SVG (XML header), PNG, JPEG, GIF, and WebP.
+     * Supports PNG, JPEG, GIF, and WebP.
+     *
+     * <p>SVG is deliberately NOT accepted: an SVG is a script-capable document
+     * type, so an uploaded one served from {@code /uploads/courses/} would
+     * execute inline script in the application's origin (stored XSS). The bytes
+     * are written to disk verbatim, so no sanitisation happens downstream
+     * either. Use a raster image instead — the same rule already applies to
+     * avatar uploads in {@code ProfileController}.
      */
     private String detectCourseImageExtension(byte[] magic) {
         if (magic.length >= 3 && (magic[0] & 0xff) == 0xFF && (magic[1] & 0xff) == 0xD8 && (magic[2] & 0xff) == 0xFF) {
@@ -70,13 +77,7 @@ public class CourseController {
                 && magic[8] == 'W' && magic[9] == 'E' && magic[10] == 'B' && magic[11] == 'P') {
             return ".webp";
         }
-        // SVG detection: XML preamble with <svg element
-        if (magic.length >= 6) {
-            String header = new String(magic, 0, Math.min(magic.length, 256));
-            if (header.contains("<svg") || header.contains("<?xml")) {
-                return ".svg";
-            }
-        }
+        // SVG detection is intentionally absent — see detectCourseImageExtension.
         return null;
     }
 
@@ -111,7 +112,7 @@ public class CourseController {
         String extension = detectCourseImageExtension(magic);
         if (extension == null) {
             return ResponseEntity.badRequest()
-                    .body(Map.of("message", "Unsupported image type. Allowed: SVG, PNG, JPEG, GIF, WebP."));
+                    .body(Map.of("message", "Unsupported image type. Allowed: PNG, JPEG, GIF, WebP."));
         }
 
         try {

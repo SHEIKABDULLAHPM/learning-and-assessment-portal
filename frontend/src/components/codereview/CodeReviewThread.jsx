@@ -13,7 +13,6 @@ import toast from 'react-hot-toast';
 export default function CodeReviewThread({
   review,
   currentUserRole = 'STUDENT',
-  currentUserId,
   onStatusChange,
   onNewMessage,
   onOpenStudentDetails,
@@ -24,7 +23,6 @@ export default function CodeReviewThread({
   const [replyText, setReplyText] = useState('');
   const [showCodeInput, setShowCodeInput] = useState(false);
   const [replyCode, setReplyCode] = useState('');
-  const [activeTab, setActiveTab] = useState('CODE'); // 'CODE' | 'SUBMISSIONS'
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });

@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Plus, ChevronRight, BookOpen,
   HelpCircle, ClipboardCheck, Layers, Settings, Upload,
-  FileText, Shield, ExternalLink, GraduationCap, Users, Settings2,
+  FileText, Shield, ExternalLink, GraduationCap, Settings2,
   Globe, EyeOff, Trash2,
 } from 'lucide-react';
 import api from '../../lib/axios';
@@ -116,17 +116,21 @@ export default function CourseManagerPage() {
     enabled: activeTab === 'assessment' && !!effectiveLevelId,
   });
 
+  // Hoisted so the memos below can depend on the stable array identity instead of
+  // an optional chain (which the React Compiler cannot preserve as a dep).
+  const courseModules = course?.modules;
+
   // Filter modules by selected level
   const levelModules = useMemo(() => {
-    if (!effectiveLevelId || !course?.modules) return [];
-    return course.modules.filter((m) => m.level?.levelId === Number(effectiveLevelId));
-  }, [course?.modules, effectiveLevelId]);
+    if (!effectiveLevelId || !courseModules) return [];
+    return courseModules.filter((m) => m.level?.levelId === Number(effectiveLevelId));
+  }, [courseModules, effectiveLevelId]);
 
   // Modules not linked to any level
   const unlinkedModules = useMemo(() => {
-    if (!course?.modules) return [];
-    return course.modules.filter((m) => !m.level || !sortedLevels.some((l) => l.levelId === m.level?.levelId));
-  }, [course?.modules, sortedLevels]);
+    if (!courseModules) return [];
+    return courseModules.filter((m) => !m.level || !sortedLevels.some((l) => l.levelId === m.level?.levelId));
+  }, [courseModules, sortedLevels]);
 
   // Total stats
   const totalModules = course?.modules?.length || 0;
@@ -545,7 +549,7 @@ function QuizTab({ courseId, levelId, selectedLevel, onOpenQuizManager, onChange
       await queryClient.invalidateQueries({ queryKey: ['instructor-level-quiz', courseId, levelId] });
       invalidateAll();
       setDeletingQuiz(null);
-    } catch (err) {
+    } catch {
       toast.error('Failed to delete overall quiz.');
     }
   };
@@ -737,7 +741,7 @@ function QuizTab({ courseId, levelId, selectedLevel, onOpenQuizManager, onChange
 
 // ─── Assessment Tab ────────────────────────────────────────────────────────
 
-function AssessmentTab({ courseId, levelId, assessment, isLoading, selectedLevel }) {
+function AssessmentTab({ assessment, isLoading, selectedLevel }) {
   const assessmentId = assessment?.assessmentId;
 
   if (isLoading) {
@@ -821,7 +825,9 @@ const formatDetailOf = (a) => distinctSectionFormats(a)
               { to: `/instructor/assessments/${assessmentId}/questions`, label: 'Questions', sub: 'Add, edit, import', icon: Upload, tile: 'bg-emerald-50 group-hover:bg-emerald-100', text: 'text-emerald-600', hover: 'hover:border-emerald-200', titleHover: 'group-hover:text-emerald-600' },
               { to: `/instructor/assessments/${assessmentId}/settings`, label: 'Settings', sub: 'Schedule, scoring', icon: Settings, tile: 'bg-indigo-50 group-hover:bg-indigo-100', text: 'text-indigo-600', hover: 'hover:border-indigo-200', titleHover: 'group-hover:text-indigo-600' },
               { to: `/instructor/assessments/${assessmentId}/security`, label: 'Security', sub: 'Proctoring controls', icon: Shield, tile: 'bg-violet-50 group-hover:bg-violet-100', text: 'text-violet-600', hover: 'hover:border-violet-200', titleHover: 'group-hover:text-violet-600' },
-              { to: `/instructor/assessments/${assessmentId}/students`, label: 'Students', sub: 'Bookings, slots', icon: Users, tile: 'bg-blue-50 group-hover:bg-blue-100', text: 'text-blue-600', hover: 'hover:border-blue-200', titleHover: 'group-hover:text-blue-600' },
+              /* No roll-call tile here. Marking present is a cross-cohort action, so it lives
+                 once under Live Monitoring → Assessment Attendances, which shows every course
+                 at once. A per-assessment copy here meant two entrances to one record. */
               { to: `/instructor/assessments/${assessmentId}/results`, label: 'Results', sub: 'Scores, reports', icon: FileText, tile: 'bg-amber-50 group-hover:bg-amber-100', text: 'text-amber-600', hover: 'hover:border-amber-200', titleHover: 'group-hover:text-amber-600' },
               { to: `/instructor/assessments/${assessmentId}/configure`, label: 'Configure', sub: 'Type & compilers', icon: Settings2, tile: 'bg-gray-100 group-hover:bg-gray-200', text: 'text-gray-600', hover: 'hover:border-gray-300', titleHover: 'group-hover:text-gray-800' },
             ].map((item) => {

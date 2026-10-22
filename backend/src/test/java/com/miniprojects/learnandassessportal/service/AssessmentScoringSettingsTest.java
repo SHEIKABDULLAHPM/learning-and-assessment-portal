@@ -164,7 +164,7 @@ class AssessmentScoringSettingsTest {
 
     @Test
     void questionCountIsCappedAtTheQuestionBank() {
-        Assessment assessment = given(assessmentWith("MCQ", 3, 2));
+        given(assessmentWith("MCQ", 3, 2));
 
         AssessmentResultSettingsRequest request = request();
         request.setQuestionCount(10); // more than the 3-question bank
@@ -179,7 +179,7 @@ class AssessmentScoringSettingsTest {
 
     @Test
     void aConfiguredTotalIsSpreadOverTheQuestionsOfOneAttempt() {
-        Assessment assessment = given(assessmentWith("Programming", 4, 1));
+        given(assessmentWith("Programming", 4, 1));
 
         AssessmentResultSettingsRequest request = request();
         request.setTotalMarks(40);
@@ -210,7 +210,7 @@ class AssessmentScoringSettingsTest {
 
     @Test
     void passingMarksAreDerivedFromTheConfiguredPercentage() {
-        Assessment assessment = given(assessmentWith("MCQ", 5, 4)); // total 20
+        given(assessmentWith("MCQ", 5, 4)); // total 20
 
         AssessmentResultSettingsRequest request = request();
         request.setPassMarks(60);
@@ -226,7 +226,7 @@ class AssessmentScoringSettingsTest {
 
     @Test
     void aPassingPercentageIsNotSilentlyUpgradedToAPerfectScore() {
-        Assessment assessment = given(assessmentWith("MCQ", 10, 1)); // total 10
+        given(assessmentWith("MCQ", 10, 1)); // total 10
 
         AssessmentResultSettingsResponse response =
                 assessmentService.getResultSettings(ASSESSMENT_ID);
@@ -242,7 +242,7 @@ class AssessmentScoringSettingsTest {
 
     @Test
     void negativeMarkingIsStoredAsAPercentageOfTheQuestionMarks() {
-        Assessment assessment = given(assessmentWith("MCQ", 2, 10)); // total 20
+        given(assessmentWith("MCQ", 2, 10)); // total 20
 
         AssessmentResultSettingsRequest request = request();
         request.setNegativeMarking(25.0);
@@ -318,7 +318,7 @@ class AssessmentScoringSettingsTest {
     @Test
     void theReportedPassingThresholdIsOneTheStudentCanActuallyReach() {
         // 79 questions x 1 mark = 79 total, at a 60% criterion.
-        Assessment assessment = given(assessmentWith("MCQ", 79, 1));
+        given(assessmentWith("MCQ", 79, 1));
 
         AssessmentResultSettingsRequest request = request();
         request.setPassMarks(60);
@@ -336,7 +336,7 @@ class AssessmentScoringSettingsTest {
 
     @Test
     void anUnspecifiedCriterionDefaultsToFiftyPercentRatherThanAPerfectScore() {
-        Assessment assessment = given(assessmentWith("MCQ", 10, 10)); // total 100
+        given(assessmentWith("MCQ", 10, 10)); // total 100
 
         AssessmentResultSettingsResponse response =
                 assessmentService.getResultSettings(ASSESSMENT_ID);

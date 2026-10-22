@@ -32,6 +32,14 @@ public interface AssessmentRepository extends JpaRepository<Assessment, Long> {
     @EntityGraph(attributePaths = {"level", "level.course"})
     java.util.Optional<Assessment> findFirstByLevel_LevelIdOrderByCreatedAtDesc(Long levelId);
 
+    /**
+     * Deterministic latest-assessment lookup: {@code created_at} is NULL for legacy
+     * rows (and NULLs sort arbitrarily), so the id tiebreak keeps multi-assessment
+     * levels from picking a different paper on every call.
+     */
+    @EntityGraph(attributePaths = {"level", "level.course"})
+    java.util.Optional<Assessment> findFirstByLevel_LevelIdOrderByCreatedAtDescAssessmentIdDesc(Long levelId);
+
     List<Assessment> findByCategory_CategoryId(Long categoryId);
 
     List<Assessment> findByType_TypeId(Long typeId);

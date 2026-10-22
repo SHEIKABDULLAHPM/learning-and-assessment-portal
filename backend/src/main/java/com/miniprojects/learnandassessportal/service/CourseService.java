@@ -146,6 +146,13 @@ public class CourseService {
         proctoringViolationRepository.deleteBySession_Assessment_Course_CourseId(courseId);
         proctoringSessionRepository.deleteByAssessment_Course_CourseId(courseId);
         assessmentSubmissionRepository.deleteByAssessment_Course_CourseId(courseId);
+        // assessment_results.attempt_id and assessment_attempts.result_id point at each
+        // other (both NO ACTION), so neither side can be deleted while the other
+        // still references it. Clear BOTH pointers first, then delete. (V083 makes
+        // the database do this as ON DELETE SET NULL; the code keeps the cascade
+        // working on a database where that migration has not been applied yet.)
+        assessmentResultRepository.clearAttemptPointerByCourseId(courseId);
+        assessmentAttemptRepository.clearResultBackPointerByCourseId(courseId);
         assessmentResultRepository.deleteByAssessment_Course_CourseId(courseId);
         // Attempts reference the assessments (NO ACTION FK) and are pointed back to by
         // results/submissions/time_extensions/execution_jobs (all cleared above), so the

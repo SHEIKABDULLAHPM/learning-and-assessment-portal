@@ -1,6 +1,6 @@
 import { useState, useRef, useCallback, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { useForm, useWatch } from 'react-hook-form';
+import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { courseSchema } from '../../features/instructor/schemas';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -11,8 +11,11 @@ import Input from '../../components/ui/Input';
 import PageHeader from '../../components/common/PageHeader';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
 
-const ACCEPTED_IMAGE_TYPES = ['image/svg+xml', 'image/png', 'image/jpeg', 'image/gif', 'image/webp'];
-const ACCEPTED_EXTENSIONS = '.svg,.png,.jpg,.jpeg,.gif,.webp';
+// Raster image types only. SVG is excluded because it is a script-capable
+// document format and would be a stored XSS vector when served from the app's
+// origin. The backend rejects SVG uploads for the same reason.
+const ACCEPTED_IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
+const ACCEPTED_EXTENSIONS = '.png,.jpg,.jpeg,.gif,.webp';
 const MAX_IMAGE_SIZE = 5 * 1024 * 1024;
 
 export default function EditCoursePage() {
@@ -41,7 +44,6 @@ export default function EditCoursePage() {
     register,
     handleSubmit,
     setValue,
-    control,
     formState: { errors, isSubmitting },
   } = useForm({
     resolver: zodResolver(courseSchema),
@@ -58,13 +60,14 @@ export default function EditCoursePage() {
     }
   }, [courseData, setValue]);
 
-  if (loadingCourse) return <LoadingSpinner message="Loading course..." className="h-64" />;
-
+  // NOTE: no early return may sit above this point — every hook below must run
+  // unconditionally on every render. The loading gate lives just before the
+  // final return instead.
   const validateFile = useCallback((file) => {
     if (!ACCEPTED_IMAGE_TYPES.includes(file.type)) {
       const ext = file.name.split('.').pop().toLowerCase();
-      if (!['svg', 'png', 'jpg', 'jpeg', 'gif', 'webp'].includes(ext)) {
-        toast.error('Unsupported format. Use SVG, PNG, JPEG, GIF, or WebP.');
+      if (!['png', 'jpg', 'jpeg', 'gif', 'webp'].includes(ext)) {
+        toast.error('Unsupported format. Use PNG, JPEG, GIF, or WebP.');
         return false;
       }
     }
@@ -136,6 +139,8 @@ export default function EditCoursePage() {
     }
   };
 
+  if (loadingCourse) return <LoadingSpinner message="Loading course..." className="h-64" />;
+
   return (
     <div className="max-w-3xl mx-auto">
       <PageHeader
@@ -150,7 +155,7 @@ export default function EditCoursePage() {
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-1.5">Course Image</label>
             <p className="text-xs text-gray-400 mb-3">
-              Upload a thumbnail for this course. Supported: SVG, PNG, JPEG, GIF, WebP (max 5 MB).
+              Upload a thumbnail for this course. Supported: PNG, JPEG, GIF, WebP (max 5 MB).
             </p>
 
             {localPreview ? (
@@ -210,7 +215,7 @@ export default function EditCoursePage() {
                     Click to upload or drag & drop
                   </p>
                   <p className="text-xs text-gray-400 mt-0.5">
-                    SVG, PNG, JPEG, GIF, or WebP · Max 5 MB
+                    PNG, JPEG, GIF, or WebP · Max 5 MB
                   </p>
                 </div>
               </div>

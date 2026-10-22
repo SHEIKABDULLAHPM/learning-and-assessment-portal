@@ -1,5 +1,9 @@
 import api from "../../lib/axios";
 
+/** True for an id that can safely be sent as a query parameter (never a QueryFunctionContext). */
+const isFilterId = (value) =>
+  typeof value === "number" || (typeof value === "string" && value.trim() !== "");
+
 // ─── Session Lifecycle ────────────────────────────────────────
 
 export const startProctoringSession = async (assessmentId, media = {}) => {
@@ -36,7 +40,7 @@ export const startProctoringSession = async (assessmentId, media = {}) => {
   return response.data;
 };
 
-export const startApprovedSession = async (sessionId) => {
+export const startProctoringExam = async (sessionId) => {
   const response = await api.post(
     `/proctoring/sessions/${sessionId}/start-exam`,
   );
@@ -137,29 +141,25 @@ export const updateMediaStatus = async (sessionId, payload, sessionToken) => {
 
 // ─── Faculty / Instructor ─────────────────────────────────────
 
-export const getPendingSessions = async (assessmentId) => {
-  const response = await api.get("/proctoring/sessions/pending", {
-    params: { assessmentId },
-  });
-  return response.data;
-};
-
-export const approveSession = async (sessionId) => {
-  const response = await api.post(`/proctoring/sessions/${sessionId}/approve`);
-  return response.data;
-};
-
-export const rejectSession = async (sessionId, reason) => {
+/**
+ * Rejects a candidate who is already sitting in a live exam (misconduct).
+ *
+ * This is NOT an approval step: a student's eligibility to launch is decided by
+ * the attendance roll call under Live Monitoring -> Assessment Attendances.
+ */
+export const rejectCandidate = async (sessionId, reason) => {
   const response = await api.post(`/proctoring/sessions/${sessionId}/reject`, {
     reason,
   });
   return response.data;
 };
 
-export const getMonitorSessions = async (assessmentId) => {
-  const response = await api.get("/proctoring/sessions/monitor", {
-    params: { assessmentId },
-  });
+export const getMonitorSessions = async (assessmentId, courseId, levelId) => {
+  const params = {};
+  if (isFilterId(assessmentId)) params.assessmentId = assessmentId;
+  if (isFilterId(courseId)) params.courseId = courseId;
+  if (isFilterId(levelId)) params.levelId = levelId;
+  const response = await api.get("/proctoring/sessions/monitor", { params });
   return response.data;
 };
 
@@ -240,20 +240,29 @@ export const getAssessmentLogs = async (assessmentId) => {
   return response.data;
 };
 
-export const getAllAssessmentLogs = async () => {
-  const response = await api.get('/proctoring/assessments/all/logs');
+export const getAllAssessmentLogs = async (courseId, levelId) => {
+  const params = {};
+  if (isFilterId(courseId)) params.courseId = courseId;
+  if (isFilterId(levelId)) params.levelId = levelId;
+  const response = await api.get('/proctoring/assessments/all/logs', { params });
   return response.data;
 };
 
-export const getAssessmentSummary = async (assessmentId) => {
+export const getAssessmentSummary = async (assessmentId, resumableOnly = false) => {
+  const params = resumableOnly ? { resumableOnly: true } : {};
   const response = await api.get(
     `/proctoring/assessments/${assessmentId}/summary`,
+    { params },
   );
   return response.data;
 };
 
-export const getAllAssessmentSummary = async () => {
-  const response = await api.get('/proctoring/assessments/all/summary');
+export const getAllAssessmentSummary = async (courseId, levelId, resumableOnly = false) => {
+  const params = {};
+  if (isFilterId(courseId)) params.courseId = courseId;
+  if (isFilterId(levelId)) params.levelId = levelId;
+  if (resumableOnly) params.resumableOnly = true;
+  const response = await api.get('/proctoring/assessments/all/summary', { params });
   return response.data;
 };
 

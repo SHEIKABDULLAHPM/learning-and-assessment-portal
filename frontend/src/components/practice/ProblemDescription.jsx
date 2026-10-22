@@ -1,5 +1,5 @@
 import { ExternalLink, Tag, AlertTriangle, Code, FileText, CheckCircle2 } from 'lucide-react';
-import { DIFFICULTY_CONFIG, PLATFORM_CONFIG } from '../../features/coding/practice';
+import { DIFFICULTY_CONFIG } from '../../features/coding/practice';
 import { cn } from '../../lib/utils';
 
 export default function ProblemDescription({ problem }) {
@@ -15,7 +15,6 @@ export default function ProblemDescription({ problem }) {
   }
 
   const diffConfig = DIFFICULTY_CONFIG[problem.difficulty] || DIFFICULTY_CONFIG.EASY;
-  const platConfig = PLATFORM_CONFIG[problem.platform] || PLATFORM_CONFIG.CUSTOM;
 
   let examples = [];
   try {
@@ -44,10 +43,6 @@ export default function ProblemDescription({ problem }) {
   } catch {
     constraints = [];
   }
-
-  const signature = problem.methodName
-    ? `public ${problem.returnType || 'void'} ${problem.methodName}(${problem.parameterDef || ''})`
-    : null;
 
   return (
     <div className="h-full overflow-y-auto bg-white text-gray-700">

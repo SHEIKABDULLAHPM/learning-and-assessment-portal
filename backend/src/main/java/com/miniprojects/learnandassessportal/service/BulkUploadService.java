@@ -124,7 +124,7 @@ public class BulkUploadService {
                     if (rawType == null || rawType.isBlank()) {
                         throw new IllegalArgumentException(
                                 "LessonType is required (one of " + java.util.Arrays.stream(Lesson.ContentType.values())
-                                        .map(Enum::name).collect(java.util.stream.Collectors.joining(", ")) + ")");
+                                        .map(e -> e.name()).collect(java.util.stream.Collectors.joining(", ")) + ")");
                     }
                     String typeStr = rawType.trim().toUpperCase();
                     Lesson.ContentType type;

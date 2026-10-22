@@ -68,7 +68,7 @@ export default function AdminLevelQuizPage() {
       toast.success('Overall quiz deleted.');
       invalidateAll();
       setDeletingQuiz(null);
-    } catch (err) {
+    } catch {
       toast.error('Failed to delete overall quiz.');
     }
   };

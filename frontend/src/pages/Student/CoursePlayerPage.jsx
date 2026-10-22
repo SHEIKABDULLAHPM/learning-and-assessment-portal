@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
+import { useState, useEffect, useEffectEvent, useMemo, useCallback, useRef } from 'react';
 import { useParams, useOutletContext } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { BookOpen, Menu, ChevronLeft, ChevronRight, FileText, PanelLeft } from 'lucide-react';
@@ -111,7 +111,14 @@ export default function CoursePlayerPage() {
     course?.modules?.[0]?.levelId ||
     null;
 
-  // Fetch assessment & booking status for the level
+  // Fetch assessment & booking status for the level.
+  //
+  // The notice window (past-slot panel → re-open Slot Booking) is computed by the
+  // backend from the slot end + the Admin-configured notice hours, so this page never
+  // derives an expiry itself — it just re-reads. While a notice is running the query
+  // refetches on a schedule derived from the backend's OWN remaining-seconds count
+  // (coarse until the last minute, then quick), so the panel clears and booking
+  // re-opens without a page refresh. No notice ⇒ no polling.
   const { data: assessmentData } = useQuery({
     queryKey: ['level-assessment', targetLevelId],
     queryFn: async () => {
@@ -120,14 +127,29 @@ export default function CoursePlayerPage() {
       return res.data;
     },
     enabled: !!targetLevelId,
+    refetchInterval: (query) => {
+      const data = query.state.data;
+      if (!data?.isBookingCooldownActive) return false;
+      const remaining = Number(
+        data.noticeRemainingSeconds ?? data.cooldownRemainingSeconds ?? 0
+      );
+      return remaining > 0 && remaining <= 60 ? 5000 : 30000;
+    },
+    refetchIntervalInBackground: false,
   });
 
   const isBookingCooldownActive = Boolean(assessmentData?.isBookingCooldownActive);
 
+  // assessmentData is the authoritative, server-reconciled read for THIS level, so it
+  // wins whenever it has loaded. The course-levels payload is only a fallback before
+  // that — an assessmentStatus of BOOKED still cached there used to keep this true
+  // after the notice ended, pinning the past-slot panel open and the Book button shut
+  // until a hard refresh.
   const isAssessmentBooked =
-    (assessmentData?.assessmentStatus === 'BOOKED' ||
-    Boolean(assessmentData?.bookingStartDateTime) ||
-    courseLevelsData?.levels?.some((l) => l.assessmentStatus === 'BOOKED')) &&
+    (assessmentData
+      ? assessmentData.assessmentStatus === 'BOOKED' ||
+        Boolean(assessmentData.bookingStartDateTime)
+      : courseLevelsData?.levels?.some((l) => l.assessmentStatus === 'BOOKED')) &&
     !isBookingCooldownActive;
 
   const showPastSlot =
@@ -142,8 +164,6 @@ export default function CoursePlayerPage() {
   const [showSlotDetailsPanel, setShowSlotDetailsPanel] = useState(false);
   const [isBookingModalOpen, setIsBookingModalOpen] = useState(false);
   const [currentTimestamp, setCurrentTimestamp] = useState(() => Date.now());
-  const [isFullScreenDismissed, setIsFullScreenDismissed] = useState(false);
-  const hasInitializedSidebarRef = useRef(false);
 
   // Continuously poll time every second to detect when slot test assessment time arrives
   useEffect(() => {
@@ -153,12 +173,13 @@ export default function CoursePlayerPage() {
     return () => clearInterval(timer);
   }, []);
 
+  const bookingStartDateTime = assessmentData?.bookingStartDateTime;
   const slotStartTimestamp = useMemo(() => {
-    if (!isAssessmentBooked || !assessmentData?.bookingStartDateTime) return null;
-    const normalized = assessmentData.bookingStartDateTime.replace(' ', 'T');
+    if (!isAssessmentBooked || !bookingStartDateTime) return null;
+    const normalized = bookingStartDateTime.replace(' ', 'T');
     const d = new Date(normalized);
     return isNaN(d.getTime()) ? null : d.getTime();
-  }, [isAssessmentBooked, assessmentData?.bookingStartDateTime]);
+  }, [isAssessmentBooked, bookingStartDateTime]);
 
   const isSlotTimeReached = Boolean(
     isAssessmentBooked &&
@@ -166,25 +187,23 @@ export default function CoursePlayerPage() {
     currentTimestamp >= slotStartTimestamp
   );
 
-  // Automatically manage sidebar and slot details panel based on active booking or 1-day cooldown past slot
+  // Automatically manage sidebar and slot details panel based on active booking or 1-day cooldown past slot.
+  // Routed through an effect event so the effect itself stays free of
+  // synchronous setState calls.
+  const syncSlotPanels = useEffectEvent((showPanel) => {
+    if (showPanel) {
+      setSidebarOpen(false);
+      setShowSlotDetailsPanel(true);
+    } else {
+      // Cooldown completed / not booked -> remove slot details panel
+      setShowSlotDetailsPanel(false);
+    }
+  });
   useEffect(() => {
     if (assessmentData !== undefined || courseLevelsData !== undefined) {
-      if (shouldShowSlotPanel) {
-        setSidebarOpen(false);
-        setShowSlotDetailsPanel(true);
-      } else {
-        // Cooldown completed / not booked -> remove slot details panel
-        setShowSlotDetailsPanel(false);
-      }
+      syncSlotPanels(shouldShowSlotPanel);
     }
   }, [assessmentData, courseLevelsData, shouldShowSlotPanel]);
-
-  /** Check if all lessons in a module are completed */
-  const areAllLessonsComplete = useCallback((module) => {
-    const lessons = module.lessons || [];
-    if (lessons.length === 0) return true;
-    return lessons.every((l) => completedLessons.has(l.lessonId));
-  }, [completedLessons]);
 
   /** All learning modules in an enrolled course are freely accessible and unlocked */
   const isModuleUnlocked = useCallback(() => true, []);
@@ -340,11 +359,6 @@ export default function CoursePlayerPage() {
       <StudentSlotAttendanceFullScreen
         assessmentData={assessmentData}
         course={course}
-        levelId={targetLevelId}
-        onAbsentRecorded={() => {
-          queryClient.invalidateQueries({ queryKey: ['level-assessment', targetLevelId] });
-          queryClient.invalidateQueries({ queryKey: ['course-levels', courseId] });
-        }}
       />
     );
   }

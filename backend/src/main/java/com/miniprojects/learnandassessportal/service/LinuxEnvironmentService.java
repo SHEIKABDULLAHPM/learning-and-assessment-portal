@@ -387,13 +387,6 @@ public class LinuxEnvironmentService {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Exam slot has ended. Submission is closed.");
         }
     }
-    private String determineAssessmentKind(Assessment assessment) {
-        // Was a third private copy of the category/type substring rules. It is now the
-        // shared resolver, so the container route and the section DTO the instructor UI
-        // reads can never disagree about a section's format.
-        return QuestionFormatResolver.fromAssessment(assessment);
-    }
-
     /**
      * The container is a per-(assessment, student) resource, so the gate is "does this
      * assessment contain a Linux section at all" — the assessment itself being Linux, or
@@ -814,6 +807,13 @@ public class LinuxEnvironmentService {
         final Object lock = new Object();
         final AtomicBoolean alive = new AtomicBoolean(true);
 
+        // Lifetime-bound to the shell process: these readers must stay open while the
+        // terminal session lives (reader threads drain them continuously) and are closed
+        // together with the process in closeQuietly(Session), which every teardown path
+        // calls (stopEnvironment, command timeout/IO-error backstops, stale sweep).
+        // try-with-resources here would kill the live terminal, so the resource-ownership
+        // warning is suppressed narrowly for this constructor only.
+        @SuppressWarnings("resource")
         ShellSession(Process process) {
             this.process = process;
             InputStream in = process.getInputStream();

@@ -109,7 +109,7 @@ class AssessmentSectionQuestionDrawTest {
     }
 
     private List<Long> ids(List<AssessmentQuestion> drawn) {
-        return drawn.stream().map(AssessmentQuestion::getQuestionId).toList();
+        return drawn.stream().map(q -> q.getQuestionId()).toList();
     }
 
     private long countIn(List<AssessmentQuestion> drawn, AssessmentSection section) {
@@ -195,7 +195,7 @@ class AssessmentSectionQuestionDrawTest {
         parse.setAccessible(true);
         @SuppressWarnings("unchecked")
         List<Long> ids = (List<Long>) parse.invoke(service, json);
-        assertEquals(drawn.stream().map(AssessmentQuestion::getQuestionId).collect(Collectors.toList()), ids);
+        assertEquals(drawn.stream().map(q -> q.getQuestionId()).collect(Collectors.toList()), ids);
     }
 
     /** A legacy flat-id frozen set (every pre-section attempt) must still be readable. */
@@ -228,7 +228,7 @@ class AssessmentSectionQuestionDrawTest {
         List<AssessmentQuestion> served = (List<AssessmentQuestion>) replay.invoke(service, assessment, attempt, false);
 
         assertEquals(List.of(11L, 12L, 13L),
-                served.stream().map(AssessmentQuestion::getQuestionId).collect(Collectors.toList()));
+                served.stream().map(q -> q.getQuestionId()).collect(Collectors.toList()));
         assertEquals(3, served.size(), "exactly the frozen questions are served, never a fresh draw");
     }
 
@@ -298,11 +298,11 @@ class AssessmentSectionQuestionDrawTest {
                 "a section with randomization off must be identical for every student even when the assessment randomizes");
         assertEquals(List.of(1L, 2L, 3L), first.stream()
                         .filter(q -> codingSection.getSectionId().equals(q.getSection().getSectionId()))
-                        .map(AssessmentQuestion::getQuestionId).collect(Collectors.toList()),
+                        .map(q -> q.getQuestionId()).collect(Collectors.toList()),
                 "the section must deterministically take its first-N in bank order");
         assertEquals(List.of(11L, 12L, 13L, 14L, 15L), first.stream()
                         .filter(q -> mcqSection.getSectionId().equals(q.getSection().getSectionId()))
-                        .map(AssessmentQuestion::getQuestionId).collect(Collectors.toList()),
+                        .map(q -> q.getQuestionId()).collect(Collectors.toList()),
                 "the MCQ section must deterministically take its first-N in bank order");
     }
 
@@ -322,15 +322,15 @@ class AssessmentSectionQuestionDrawTest {
 
         assertNotEquals(
                 first.stream().filter(q -> codingSection.getSectionId().equals(q.getSection().getSectionId()))
-                        .map(AssessmentQuestion::getQuestionId).collect(Collectors.toList()),
+                        .map(q -> q.getQuestionId()).collect(Collectors.toList()),
                 second.stream().filter(q -> codingSection.getSectionId().equals(q.getSection().getSectionId()))
-                        .map(AssessmentQuestion::getQuestionId).collect(Collectors.toList()),
+                        .map(q -> q.getQuestionId()).collect(Collectors.toList()),
                 "a section that opts into randomization must still vary per student");
         assertEquals(
                 first.stream().filter(q -> mcqSection.getSectionId().equals(q.getSection().getSectionId()))
-                        .map(AssessmentQuestion::getQuestionId).collect(Collectors.toList()),
+                        .map(q -> q.getQuestionId()).collect(Collectors.toList()),
                 second.stream().filter(q -> mcqSection.getSectionId().equals(q.getSection().getSectionId()))
-                        .map(AssessmentQuestion::getQuestionId).collect(Collectors.toList()),
+                        .map(q -> q.getQuestionId()).collect(Collectors.toList()),
                 "the section that kept randomization off must stay identical across students");
     }
 }

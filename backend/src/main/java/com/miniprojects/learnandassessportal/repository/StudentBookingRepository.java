@@ -33,6 +33,19 @@ import java.util.Optional;
  */
 public interface StudentBookingRepository extends JpaRepository<StudentBooking, Long> {
 
+    /**
+     * Loads a booking under an exclusive row lock.
+     *
+     * <p>Used to serialise default-attendance materialisation for one seat. The attendance
+     * row's unique key is {@code booking_id}, so it is the booking row that every competing
+     * caller must queue on: holding it exclusively guarantees that only one transaction at
+     * a time can be inside the create-if-absent branch for a given seat. Same pattern as
+     * {@code BookingSlotRepository.findByIdForUpdate}.</p>
+     */
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT b FROM StudentBooking b WHERE b.bookingId = :bookingId")
+    Optional<StudentBooking> findByIdForUpdate(@Param("bookingId") Long bookingId);
+
     /** Active bookings for a student on a specific assessment. */
     List<StudentBooking> findByStudent_UserIdAndAssessment_AssessmentIdAndStatusIn(
             Integer userId, Long assessmentId, Collection<StudentBooking.BookingStatus> statuses);
@@ -106,6 +119,67 @@ public interface StudentBookingRepository extends JpaRepository<StudentBooking, 
             @Param("statuses") Collection<StudentBooking.BookingStatus> statuses);
 
     /**
+     * Every ACTIVE booking on one assessment, oldest booking first — i.e. the order seats
+     * were taken, which is the order an instructor works through a roll-call.
+     *
+     * <p>Used by the attendance roll-call so the sheet is built from the BOOKINGS rather
+     * than from the attendance table: a student who has just booked but has not yet opened
+     * the student waiting screen still appears on the roll-call (as ABSENT), instead of
+     * being invisible until they happen to trigger their own row's creation.</p>
+     */
+    @Query("SELECT sb FROM StudentBooking sb " +
+           "WHERE sb.assessment.assessmentId = :assessmentId " +
+           "AND sb.status IN :statuses " +
+           "ORDER BY sb.bookedAt ASC")
+    List<StudentBooking> findActiveBookingsForAssessment(
+            @Param("assessmentId") Long assessmentId,
+            @Param("statuses") Collection<StudentBooking.BookingStatus> statuses);
+
+    /**
+     * Every ACTIVE booking across a set of assessments — the cross-course roll-call query.
+     *
+     * <p>The caller supplies the assessment ids it is allowed to see, so ownership filtering
+     * happens BEFORE the query rather than after: another instructor's bookings are never
+     * loaded into memory, and there is no post-filter step that could accidentally widen the
+     * result set.</p>
+     */
+    @Query("SELECT sb FROM StudentBooking sb " +
+           "WHERE sb.assessment.assessmentId IN :assessmentIds " +
+           "AND sb.status IN :statuses")
+    List<StudentBooking> findActiveBookingsForAssessments(
+            @Param("assessmentIds") Collection<Long> assessmentIds,
+            @Param("statuses") Collection<StudentBooking.BookingStatus> statuses);
+
+    /**
+     * Every booking row the instructor's Slot Booked Students roster is allowed to show
+     * for a set of assessments: the still-active ones, PLUS any row whose slot ended
+     * inside the notice window.
+     *
+     * <p>The second branch is what keeps an unattended seat visible. A student who booked
+     * and never showed has their booking flipped to EXPIRED by the sweep, and a completed
+     * attempt is COMPLETED — both are excluded by the active-status query, which is why
+     * the booked-students view showed an empty roster for a genuinely booked seat.</p>
+     *
+     * <p>{@code noticeCutoff} is {@code istNow - noticeHours} (Asia/Kolkata), so the SQL
+     * window is exactly the student-side notice window computed by
+     * {@code BookingNoticeService}; the caller re-applies the same rule in Java through
+     * {@code AssessmentService.isBookingWithinNoticeWindow}. Passing a cutoff far in the
+     * past is safe — the row set only ever shrinks.</p>
+     *
+     * <p>Ownership filtering still happens BEFORE this query (the caller passes only
+     * assessments it may see), so another instructor's bookings are never loaded.</p>
+     */
+    @Query("SELECT sb FROM StudentBooking sb " +
+           "LEFT JOIN sb.slot bs " +
+           "WHERE sb.assessment.assessmentId IN :assessmentIds " +
+           "AND (sb.status IN :activeStatuses " +
+           "     OR (bs IS NOT NULL AND bs.endDateTime IS NOT NULL AND bs.endDateTime > :noticeCutoff))")
+    List<StudentBooking> findBookingsVisibleForAssessments(
+            @Param("assessmentIds") Collection<Long> assessmentIds,
+            @Param("activeStatuses") Collection<StudentBooking.BookingStatus> activeStatuses,
+            @Param("noticeCutoff") java.time.LocalDateTime noticeCutoff);
+
+    /**
      * Expire bookings whose booking slot has ended.
      *
      * <p>Covers every ACTIVE lifecycle status (BOOKED, CONFIRMED, CHECKED_IN,
@@ -131,6 +205,22 @@ public interface StudentBookingRepository extends JpaRepository<StudentBooking, 
     @Query("DELETE FROM StudentBooking sb WHERE sb.slot.slotId = :slotId")
     void deleteBySlot_SlotId(@Param("slotId") Long slotId);
 
+    /**
+     * Scalar facts about every booking on a slot: status, student id, level id.
+     *
+     * <p>ID/scalar projection only — the admin delete path needs the 409 decision and the
+     * affected (student, level) pairs, then bulk-deletes the subtree. Hydrating
+     * {@link com.miniprojects.learnandassessportal.model.StudentBooking} here would leave
+     * managed instances pointing at a slot that the bulk delete orphans, and the next
+     * auto-flush would fail with {@code TransientObjectException}.
+     *
+     * <p>A {@code null} level id is a level-less booking: there is no progress row to
+     * reconcile for it.
+     */
+    @Query("SELECT sb.status, sb.student.userId, sb.level.levelId "
+            + "FROM StudentBooking sb WHERE sb.slot.slotId = :slotId")
+    List<Object[]> findSlotBookingFacts(@Param("slotId") Long slotId);
+
     /** Count active bookings that reference any of the given allocation IDs. */
     @Query("SELECT COUNT(sb) FROM StudentBooking sb " +
            "WHERE sb.allocatedAllocationId IN :allocationIds " +
@@ -145,6 +235,11 @@ public interface StudentBookingRepository extends JpaRepository<StudentBooking, 
     /** Find bookings for a specific slot. */
     List<StudentBooking> findBySlot_SlotIdAndStatusIn(Long slotId, Collection<StudentBooking.BookingStatus> statuses);
 
+    /** Find EVERY booking a slot holds, whatever its status — used by the admin
+     *  slot delete so the 409 is decided by real rows (not a possibly-stale
+     *  counter) and so each affected student can be reconciled afterwards. */
+    List<StudentBooking> findBySlot_SlotId(Long slotId);
+
     /** Check if a slot overlaps with any of the student's active bookings. */
     @Query("SELECT COUNT(sb) > 0 FROM StudentBooking sb " +
            "JOIN sb.slot bs " +
@@ -156,6 +251,27 @@ public interface StudentBookingRepository extends JpaRepository<StudentBooking, 
             @Param("studentId") Integer studentId,
             @Param("newStart") java.time.LocalDateTime newStart,
             @Param("newEnd") java.time.LocalDateTime newEnd);
+
+    /**
+     * Same overlap test, ignoring one booking — the one being rescheduled.
+     *
+     * <p>Without the exclusion a move is judged against the seat it is leaving, so sliding a
+     * student from 09:00–10:00 onto 09:30–10:30 would be refused as "overlapping" even
+     * though after the move they hold exactly one seat. The seat being moved is the only
+     * booking allowed to overlap its own target.</p>
+     */
+    @Query("SELECT COUNT(sb) > 0 FROM StudentBooking sb " +
+           "JOIN sb.slot bs " +
+           "WHERE sb.student.userId = :studentId " +
+           "AND sb.bookingId <> :excludeBookingId " +
+           "AND sb.status IN ('BOOKED', 'CONFIRMED', 'CHECKED_IN', 'IN_PROGRESS') " +
+           "AND bs.startDateTime < :newEnd " +
+           "AND bs.endDateTime > :newStart")
+    boolean existsOverlappingBookingExcluding(
+            @Param("studentId") Integer studentId,
+            @Param("newStart") java.time.LocalDateTime newStart,
+            @Param("newEnd") java.time.LocalDateTime newEnd,
+            @Param("excludeBookingId") Long excludeBookingId);
 
     /** Find bookings that overlap a time window and are allocated to a specific venue name. */
     @Query("SELECT sb FROM StudentBooking sb " +

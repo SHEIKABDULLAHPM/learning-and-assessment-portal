@@ -17,6 +17,12 @@ public interface UserRepository extends JpaRepository<User, Integer> {
     java.util.List<User> findByRole(User.Role role);
 
     /**
+     * Users holding any of the given roles — lets a caller filter in the database
+     * instead of loading every user and filtering in Java.
+     */
+    java.util.List<User> findByRoleIn(java.util.List<User.Role> roles);
+
+    /**
      * Paginated STUDENT search for the Admin Student Management API. Searches are
      * case-insensitive over name/email; filtering is done server-side (never fetch
      * the full user list into React).

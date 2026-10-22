@@ -47,7 +47,6 @@ import static org.mockito.Mockito.when;
 class AssessmentSectionQuestionFormatTest {
 
     private static final Long ASSESSMENT_ID = 6098L;
-    private static final String OWNER = "owner@example.com";
 
     @Mock private AssessmentSectionRepository sectionRepository;
     @Mock private AssessmentQuestionRepository questionRepository;

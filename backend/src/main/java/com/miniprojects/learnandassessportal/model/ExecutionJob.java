@@ -41,27 +41,27 @@ public class ExecutionJob {
 
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "assessment_id", nullable = false)
-    @JsonIgnoreProperties({"questions", "proctoringPolicy", "instructor", "course"})
+    @JsonIgnoreProperties({"questions", "proctoringPolicy", "instructor", "course", "hibernateLazyInitializer", "handler"})
     private Assessment assessment;
 
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "attempt_id")
-    @JsonIgnoreProperties({"assessment", "student", "slot", "parentAttempt", "result", "questionSetJson"})
+    @JsonIgnoreProperties({"assessment", "student", "slot", "parentAttempt", "result", "questionSetJson", "hibernateLazyInitializer", "handler"})
     private AssessmentAttempt attempt;
 
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "submission_id")
-    @JsonIgnoreProperties({"assessment", "question", "student", "attempt"})
+    @JsonIgnoreProperties({"assessment", "question", "student", "attempt", "hibernateLazyInitializer", "handler"})
     private AssessmentSubmission submission;
 
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "question_id")
-    @JsonIgnoreProperties({"assessment", "testCases", "correctAnswer", "verificationScript"})
+    @JsonIgnoreProperties({"assessment", "testCases", "correctAnswer", "verificationScript", "hibernateLazyInitializer", "handler"})
     private AssessmentQuestion question;
 
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "student_id", nullable = false)
-    @JsonIgnoreProperties({"passwordHash", "accountStatus", "createdAt"})
+    @JsonIgnoreProperties({"passwordHash", "accountStatus", "createdAt", "hibernateLazyInitializer", "handler"})
     private User student;
 
     /** Assessment category/type kind: PROGRAMMING, LINUX, WEB, ML, NETWORKING */

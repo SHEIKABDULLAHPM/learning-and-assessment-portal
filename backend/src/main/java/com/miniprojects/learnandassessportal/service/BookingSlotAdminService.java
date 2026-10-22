@@ -5,9 +5,14 @@ import com.miniprojects.learnandassessportal.repository.*;
 import com.miniprojects.learnandassessportal.util.AssessmentSlotTimeUtil;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.time.LocalDateTime;
@@ -41,6 +46,16 @@ public class BookingSlotAdminService {
     private final CourseRepository courseRepository;
     private final CourseLevelRepository levelRepository;
     private final AssessmentRepository assessmentRepository;
+    private final LevelProgressionService levelProgressionService;
+    private final ObjectProvider<TransactionTemplate> transactionTemplateProvider;
+
+    /** Statuses that mean the seat is still held by a student — the same set
+     *  BookingEngine treats as blocking for cancel/remove/move. */
+    private static final Set<StudentBooking.BookingStatus> ACTIVE_BOOKING_STATUSES = EnumSet.of(
+            StudentBooking.BookingStatus.BOOKED,
+            StudentBooking.BookingStatus.CONFIRMED,
+            StudentBooking.BookingStatus.CHECKED_IN,
+            StudentBooking.BookingStatus.IN_PROGRESS);
 
     /**
      * List all booking slots with optional filtering.
@@ -50,24 +65,35 @@ public class BookingSlotAdminService {
     public List<Map<String, Object>> listAllSlots(Long assessmentId, Integer courseId, String status) {
         List<BookingSlot> slots;
 
+        // The status filter is resolved FIRST and applied in the database where
+        // possible. Loading every slot and filtering in Java put the whole
+        // booking_slots table on the request thread for a filtered listing.
+        BookingSlot.SlotStatus requestedStatus = null;
+        if (status != null && !status.isEmpty()) {
+            try {
+                requestedStatus = BookingSlot.SlotStatus.valueOf(status);
+            } catch (IllegalArgumentException ignored) {
+                // Invalid status -> return everything (unchanged behaviour)
+                requestedStatus = null;
+            }
+        }
+        final BookingSlot.SlotStatus targetStatus = requestedStatus;
+
         if (assessmentId != null) {
             slots = slotRepository.findByAssessmentId(assessmentId);
         } else if (courseId != null) {
             slots = slotRepository.findByCourseId(courseId);
+        } else if (targetStatus != null) {
+            slots = slotRepository.findByStatus(targetStatus);
         } else {
             slots = slotRepository.findAll();
         }
 
-        // Filter by status if provided
-        if (status != null && !status.isEmpty()) {
-            try {
-                BookingSlot.SlotStatus targetStatus = BookingSlot.SlotStatus.valueOf(status);
-                slots = slots.stream()
-                        .filter(s -> s.getStatus() == targetStatus)
-                        .collect(Collectors.toList());
-            } catch (IllegalArgumentException ignored) {
-                // Invalid status, return all
-            }
+        // Only needed when the query could not already apply the filter.
+        if (targetStatus != null && (assessmentId != null || courseId != null)) {
+            slots = slots.stream()
+                    .filter(s -> s.getStatus() == targetStatus)
+                    .collect(Collectors.toList());
         }
 
         return slots.stream().map(this::enrichSlotData).collect(Collectors.toList());
@@ -117,7 +143,12 @@ public class BookingSlotAdminService {
 
         // Booking Availability (Open At). Blank = open immediately (now), never null —
         // booking_slots.opens_at is NOT NULL and a null here would 500 on insert.
-        LocalDateTime effectiveOpensAt = opensAt != null ? opensAt : now;
+        // Truncated to seconds: the availability read (`opensAt <= now`) and the booking
+        // gate (`opensAt.isAfter(now)`) compare against a fresh now, so storing nanos
+        // would leave the slot "not yet open" for the rest of its creation second —
+        // an admin-create followed by an immediate student view/book would spuriously
+        // report no slots. Second precision is the finest Open At granularity that matters.
+        LocalDateTime effectiveOpensAt = opensAt != null ? opensAt : now.withNano(0);
         validateBookingWindow(effectiveOpensAt, closesAt, startDateTime, endDateTime);
 
         // Venue side: the slot must sit inside the selected allocations' operating
@@ -216,9 +247,11 @@ public class BookingSlotAdminService {
         // Update opens_at if provided. Blank/null means "open immediately" — map it to
         // now instead of null (booking_slots.opens_at is NOT NULL; writing null here
         // used to 500 on insert). The Slot Date itself is never touched by this field.
+        // Truncated to seconds (see createSlot): nanos would keep the slot "not yet
+        // open" until its creation second rolls over.
         if (request.containsKey("opensAt")) {
             LocalDateTime newOpensAt = getOptionalDateTime(request, "opensAt");
-            slot.setOpensAt(newOpensAt != null ? newOpensAt : now);
+            slot.setOpensAt(newOpensAt != null ? newOpensAt : now.withNano(0));
         }
 
         // Update closes_at if provided
@@ -315,34 +348,137 @@ public class BookingSlotAdminService {
      * the slot). This lets the auto-cleanup sweep and an admin delete an expired
      * slot without having to manually cancel/expire each booking first. A
      * non-expired slot with active bookings is still protected.
+     *
+     * <p>The guard reads the REAL booking rows rather than the slot's
+     * {@code bookedCount}: a stale counter could otherwise let the delete reach a
+     * slot still holding bookings, and the NO ACTION FK would then surface as a
+     * raw 500.
+     *
+     * <p>Everything is read through scalar projections and deleted with bulk JPQL —
+     * the same discipline {@code BookingEngine.cleanupExpiredSlots} documents. A
+     * managed {@code BookingSlot}/{@code StudentBooking} left in the persistence
+     * context while a {@code @Modifying} delete orphans its row makes the final
+     * flush throw {@code TransientObjectException} ("persistent instance references
+     * an unsaved transient instance of BookingSlot"), which is what a plain
+     * {@code findById + remove()} mix produced here.
+     *
+     * <p>Deleting the seat must also roll the student's level back to ELIGIBLE, so
+     * every affected (student, level) pair is reconciled AFTER this transaction
+     * commits — otherwise a cancelled/expired seat leaves {@code assessment_status}
+     * = BOOKED and the student stays locked out of re-booking. Post-commit matters:
+     * reconciling inside the method could flip BOOKED to ELIGIBLE while the delete
+     * itself rolls back, handing the student a seat that still exists.
      */
     @Transactional
     public void deleteSlot(Long slotId) {
-        BookingSlot slot = slotRepository.findById(slotId)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Booking slot not found"));
+        List<Object[]> slotFacts = slotRepository.findSlotFacts(slotId);
+        if (slotFacts.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Booking slot not found");
+        }
+        BookingSlot.SlotStatus status = (BookingSlot.SlotStatus) slotFacts.get(0)[0];
+        LocalDateTime endDateTime = (LocalDateTime) slotFacts.get(0)[1];
 
-        boolean expired = slot.getStatus() == BookingSlot.SlotStatus.EXPIRED
-                || (slot.getEndDateTime() != null
-                    && slot.getEndDateTime().isBefore(AssessmentSlotTimeUtil.nowDateTime()));
+        boolean expired = status == BookingSlot.SlotStatus.EXPIRED
+                || (endDateTime != null && endDateTime.isBefore(AssessmentSlotTimeUtil.nowDateTime()));
+
+        // Every seat this slot holds, active or not — the 409 must be decided by
+        // rows, not by the possibly-stale bookedCount column.
+        List<Object[]> bookingFacts = studentBookingRepository.findSlotBookingFacts(slotId);
+        boolean hasActiveBooking = bookingFacts.stream()
+                .anyMatch(f -> f[0] instanceof StudentBooking.BookingStatus st
+                        && ACTIVE_BOOKING_STATUSES.contains(st));
 
         // A non-expired slot with active bookings must not be deleted.
-        if (!expired && slot.getBookedCount() > 0) {
+        if (!expired && hasActiveBooking) {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
                     "Cannot delete a booking slot with active bookings. Cancel or expire the bookings first.");
         }
 
-        // EXPIRED slot → its bookings are stale; remove them before the slot
+        // Capture the progression pairs BEFORE the rows go, so the stale BOOKED
+        // can be cleared for exactly the students whose seat is disappearing.
+        Map<Integer, Long> affectedProgress = new LinkedHashMap<>();
+        for (Object[] fact : bookingFacts) {
+            if (fact[1] instanceof Integer studentId) {
+                affectedProgress.put(studentId, fact[2] instanceof Long levelId ? levelId : null);
+            }
+        }
+
+        // Slot (or its stale bookings) are going away; remove children first
         // (child table FKs to booking_slots are NO ACTION).
-        if (expired) {
+        if (!bookingFacts.isEmpty()) {
             studentBookingRepository.deleteBySlot_SlotId(slotId);
         }
 
-        // Delete related eligibilities and allocations
-        eligibilityRepository.deleteBySlot_SlotId(slotId);
-        allocationRepository.deleteBySlot_SlotId(slotId);
+        // Delete related eligibilities and allocations, then the slot itself — all bulk.
+        eligibilityRepository.deleteBySlotIdBulk(slotId);
+        allocationRepository.deleteBySlotIdBulk(slotId);
+        slotRepository.deleteSlotByIdBulk(slotId);
+        log.info("Admin deleted booking slot {} ({} booking rows removed)",
+                slotId, bookingFacts.size());
 
-        slotRepository.delete(slot);
-        log.info("Admin deleted booking slot {}", slotId);
+        reconcileAffectedProgressAfterCommit(affectedProgress);
+    }
+
+    /**
+     * Clear a stale BOOKED assessment status for every student whose seat was just
+     * deleted — but only once the delete has actually committed.
+     *
+     * <p>Post-commit is the whole point: a reconciliation started while the delete
+     * transaction is still open runs in its own transaction, so it commits even when
+     * the delete then rolls back (a transient {@code BookingSlot} flush, a lost race).
+     * That would flip {@code BOOKED → ELIGIBLE} for a seat that still exists and let
+     * the student double-book it. Registered as an {@code afterCommit} callback, the
+     * seats are provably gone before progression is touched. When no synchronization
+     * is active (a caller outside a transaction, or a unit test), it runs immediately.
+     */
+    private void reconcileAffectedProgressAfterCommit(Map<Integer, Long> affectedProgress) {
+        if (affectedProgress.isEmpty()) {
+            return;
+        }
+        if (!TransactionSynchronizationManager.isSynchronizationActive()) {
+            runReconcileInIsolatedTransaction(affectedProgress);
+            return;
+        }
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                runReconcileInIsolatedTransaction(affectedProgress);
+            }
+        });
+    }
+
+    /**
+     * Runs the reconciliation in its OWN transaction, after the delete has committed.
+     *
+     * <p>{@code REQUIRES_NEW}: the callback executes while the finished transaction is
+     * still flagged active on the thread, so a bare {@code @Transactional} call would
+     * join it and its save would never be flushed. Best-effort: any failure is logged
+     * and swallowed, leaving the stale {@code BOOKED} for the next reconcile caller
+     * rather than failing the admin's successful delete — same contract as
+     * {@code BookingEngine.reconcileLevelAfterCommit}.
+     */
+    private void runReconcileInIsolatedTransaction(Map<Integer, Long> affectedProgress) {
+        try {
+            TransactionTemplate isolated = new TransactionTemplate(
+                    this.transactionTemplateProvider.getObject().getTransactionManager());
+            isolated.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+            isolated.executeWithoutResult(status -> {
+                for (Map.Entry<Integer, Long> entry : affectedProgress.entrySet()) {
+                    if (entry.getValue() == null) {
+                        continue;
+                    }
+                    try {
+                        this.levelProgressionService
+                                .reconcileBookedAssessmentStatus(entry.getKey(), entry.getValue());
+                    } catch (Exception ex) {
+                        log.warn("Slot-delete progression reconcile failed for student {} level {}: {}",
+                                entry.getKey(), entry.getValue(), ex.getMessage());
+                    }
+                }
+            });
+        } catch (Exception ex) {
+            log.warn("Slot-delete progression reconcile could not run: {}", ex.getMessage());
+        }
     }
 
     /**

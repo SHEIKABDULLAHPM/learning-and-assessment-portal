@@ -417,7 +417,9 @@ export default function AssessmentResultsPage() {
                                   'inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold border',
                                   s.passed === true
                                     ? 'text-emerald-700 bg-emerald-50 border-emerald-100'
-                                    : 'text-red-600 bg-red-50 border-red-100'
+                                    : s.passed === false
+                                      ? 'text-red-600 bg-red-50 border-red-100'
+                                      : 'text-gray-600 bg-gray-50 border-gray-200'
                                 )}
                                 title={`${s.sectionTitle}: ${s.obtainedMarks}/${s.maxMarks} marks`}
                               >
@@ -573,9 +575,11 @@ export default function AssessmentResultsPage() {
                                   'inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold border',
                                   sec.passed === true
                                     ? 'text-emerald-700 bg-emerald-50 border-emerald-100'
-                                    : 'text-red-600 bg-red-50 border-red-100'
+                                    : sec.passed === false
+                                      ? 'text-red-600 bg-red-50 border-red-100'
+                                      : 'text-gray-600 bg-gray-50 border-gray-200'
                                 )}>
-                                  {sec.passed === true ? 'PASS' : 'FAIL'}
+                                  {sec.passed === true ? 'PASS' : sec.passed === false ? 'FAIL' : '—'}
                                 </span>
                               </td>
                               <td className="px-4 py-2.5">
@@ -700,9 +704,11 @@ export default function AssessmentResultsPage() {
                         <div className="flex-1 h-2 bg-gray-200 rounded-full max-w-25">
                           <div
                             className={`h-2 rounded-full ${
-                              r.percentage >= 90 ? 'bg-green-500' :
-                              r.percentage >= 70 ? 'bg-blue-500' :
-                              r.percentage >= 50 ? 'bg-yellow-500' : 'bg-red-500'
+                              // Bands follow the assessment's own pass mark, not
+                              // hardcoded 90/70/50 — a paper with passMarks 40
+                              // was painting a 45 % attempt red.
+                              r.passed === true ? 'bg-green-500' :
+                              r.passed === false ? 'bg-red-500' : 'bg-gray-400'
                             }`}
                             style={{ width: `${Math.min(r.percentage || 0, 100)}%` }}
                           />

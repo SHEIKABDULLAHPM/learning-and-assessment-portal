@@ -24,8 +24,10 @@ import com.miniprojects.learnandassessportal.repository.QuizRepository;
 import com.miniprojects.learnandassessportal.repository.StudentBookingRepository;
 import com.miniprojects.learnandassessportal.repository.LevelProgressRepository;
 import com.miniprojects.learnandassessportal.repository.UserRepository;
+import com.miniprojects.learnandassessportal.service.BookingNoticeService;
 import com.miniprojects.learnandassessportal.service.LevelProgressionService;
 import com.miniprojects.learnandassessportal.service.QuizService;
+import com.miniprojects.learnandassessportal.util.AssessmentSlotTimeUtil;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -34,7 +36,6 @@ import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 
-import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.*;
 import java.util.stream.Collectors;
@@ -49,6 +50,8 @@ import java.util.stream.Collectors;
 public class StudentLevelController {
 
     private final LevelProgressionService levelProgressionService;
+    /** Configured post-slot notice window (Admin setting, Asia/Kolkata). */
+    private final BookingNoticeService bookingNoticeService;
     private final CourseLevelRepository courseLevelRepository;
     private final CourseEnrollmentRepository courseEnrollmentRepository;
     private final CourseRepository courseRepository;
@@ -154,7 +157,7 @@ public class StudentLevelController {
                             && p.getLevelStatus() != LevelProgress.LevelOverallStatus.LOCKED)
                     .findFirst();
 
-            String enrollmentStatus = enrollment.getCompleted() ? "COMPLETED" : "IN_PROGRESS";
+            String enrollmentStatus = Boolean.TRUE.equals(enrollment.getCompleted()) ? "COMPLETED" : "IN_PROGRESS";
 
             List<CourseWithLevelsResponse.LevelSummary> levelSummaries = progressList.stream()
                     .map(this::toLevelSummary)
@@ -222,25 +225,8 @@ public class StudentLevelController {
         }
 
         CourseLevel level = progress.getLevel();
-        // Find the module linked to this level
-        com.miniprojects.learnandassessportal.model.Module linkedModule = moduleRepository.findByCourse_CourseIdOrderByModuleOrderAsc(level.getCourse().getCourseId())
-                .stream()
-                .filter(m -> m.getLevel() != null && m.getLevel().getLevelId().equals(levelId))
-                .findFirst().orElse(null);
-
-        // Find quiz: first by level, then by module (only published quizzes for students).
-        // Deterministic when multiple are published: the most recently created one
-        // (highest quizId) wins, so every student sees the same quiz for a level.
-        List<Quiz> quizzes = quizRepository.findByLevel_LevelId(levelId).stream()
-                .filter(q -> Boolean.TRUE.equals(q.getPublished()))
-                .sorted(Comparator.comparing(Quiz::getQuizId).reversed())
-                .toList();
-        if (quizzes.isEmpty() && linkedModule != null) {
-            quizzes = quizRepository.findByModule_ModuleId(linkedModule.getModuleId()).stream()
-                    .filter(q -> Boolean.TRUE.equals(q.getPublished()))
-                    .sorted(Comparator.comparing(Quiz::getQuizId).reversed())
-                    .toList();
-        }
+        com.miniprojects.learnandassessportal.model.Module linkedModule = findLinkedModuleForLevel(level);
+        List<Quiz> quizzes = findPublishedQuizzesForLevel(levelId, linkedModule);
 
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("levelId", levelId);
@@ -307,6 +293,71 @@ public class StudentLevelController {
         }
 
         return ResponseEntity.ok(result);
+    }
+
+    /**
+     * POST /api/student/levels/{levelId}/quiz/start
+     *
+     * Starts (or resumes) the level-quiz attempt and mints the server-authoritative
+     * countdown from THIS click (STU-017: the timer must never start at page GET, so
+     * reading instructions doesn't consume exam time). Idempotent + set-once: after a
+     * refresh mid-attempt this returns the original startedAt/deadlineAt, so the timer
+     * can never be extended by re-opening the start screen.
+     */
+    @PostMapping("/levels/{levelId}/quiz/start")
+    public ResponseEntity<Map<String, Object>> startLevelQuiz(
+            @PathVariable Long levelId,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        User student = resolveStudent(userDetails);
+        levelProgressionService.assertLevelContentAccessible(student.getUserId(), levelId);
+        LevelProgress progress = levelProgressionService.getStudentLevelProgress(student.getUserId(), levelId);
+        if (progress.getLearningStatus() != LevelProgress.LearningStatus.COMPLETED) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                "Complete the required learning content to unlock the quiz.");
+        }
+        CourseLevel level = progress.getLevel();
+        com.miniprojects.learnandassessportal.model.Module linkedModule = findLinkedModuleForLevel(level);
+        List<Quiz> quizzes = findPublishedQuizzesForLevel(levelId, linkedModule);
+        if (quizzes.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "No quiz is configured for this level.");
+        }
+        QuizAttempt attempt = quizService.startLevelQuizAttempt(quizzes.get(0).getQuizId(), student.getUserId());
+
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("attemptId", attempt.getAttemptId());
+        body.put("startedAt", attempt.getStartedAt());
+        body.put("deadlineAt", attempt.getDeadlineAt());
+        body.put("durationMinutes", attempt.getQuiz().getDurationMinutes());
+        body.put("submitted", attempt.getSubmittedAt() != null);
+        return ResponseEntity.ok(body);
+    }
+
+    /** The module linked to a level (if any) — shared by GET /quiz and POST /quiz/start. */
+    private com.miniprojects.learnandassessportal.model.Module findLinkedModuleForLevel(CourseLevel level) {
+        return moduleRepository.findByCourse_CourseIdOrderByModuleOrderAsc(level.getCourse().getCourseId())
+                .stream()
+                .filter(m -> m.getLevel() != null && m.getLevel().getLevelId().equals(level.getLevelId()))
+                .findFirst().orElse(null);
+    }
+
+    /**
+     * Published quizzes for a level: first by level, then by module. Deterministic when
+     * multiple are published: the most recently created one (highest quizId) wins, so
+     * every student sees the same quiz for a level.
+     */
+    private List<Quiz> findPublishedQuizzesForLevel(Long levelId,
+            com.miniprojects.learnandassessportal.model.Module linkedModule) {
+        List<Quiz> quizzes = quizRepository.findByLevel_LevelId(levelId).stream()
+                .filter(q -> Boolean.TRUE.equals(q.getPublished()))
+                .sorted(Comparator.comparing((Quiz q) -> q.getQuizId()).reversed())
+                .toList();
+        if (quizzes.isEmpty() && linkedModule != null) {
+            quizzes = quizRepository.findByModule_ModuleId(linkedModule.getModuleId()).stream()
+                    .filter(q -> Boolean.TRUE.equals(q.getPublished()))
+                    .sorted(Comparator.comparing((Quiz q) -> q.getQuizId()).reversed())
+                    .toList();
+        }
+        return quizzes;
     }
 
     /**
@@ -464,8 +515,9 @@ public class StudentLevelController {
         result.put("quizPassed", quizPassed);
         result.put("quizStatus", progress.getQuizStatus().name());
 
-        // Find assessment for this level
-        Assessment assessment = assessmentRepository.findFirstByLevel_LevelIdOrderByCreatedAtDesc(levelId).orElse(null);
+        // Find assessment for this level (deterministic when several papers share
+        // the level: newest created wins, highest id breaks created_at ties).
+        Assessment assessment = assessmentRepository.findFirstByLevel_LevelIdOrderByCreatedAtDescAssessmentIdDesc(levelId).orElse(null);
         if (assessment != null) {
             result.put("assessmentId", assessment.getAssessmentId());
             result.put("title", assessment.getTitle());
@@ -476,9 +528,11 @@ public class StudentLevelController {
             // Attempt info — per-cycle model (V062): course_levels.attempt_limit is
             // the per-cycle cap (NOT a total); the counters are persisted on
             // level_progress and incremented at booking time by registerAssessmentAttempt.
+            // The displayed limit is the EFFECTIVE cap (configured value, else the
+            // business default of 5) — the same number the booking gate enforces.
             long attemptsUsed = assessmentAttemptRepository
                     .countByAssessment_AssessmentIdAndStudent_UserId(assessment.getAssessmentId(), student.getUserId());
-            Integer cycleLimit = progress.getLevel().getAttemptLimit();
+            int cycleLimit = levelProgressionService.effectiveAttemptLimit(progress.getLevel());
             int cycleUsed = progress.getCurrentCycleAttemptCount() == null ? 0 : progress.getCurrentCycleAttemptCount();
             result.put("attemptsUsed", attemptsUsed);
             result.put("attemptLimit", cycleLimit);
@@ -486,78 +540,46 @@ public class StudentLevelController {
             result.put("attemptCycle", progress.getCurrentAttemptCycle() == null ? 1 : progress.getCurrentAttemptCycle());
             result.put("cycleAttemptsUsed", cycleUsed);
             result.put("totalAttemptsUsed", progress.getTotalAttemptCount() == null ? 0 : progress.getTotalAttemptCount());
-            if (cycleLimit != null) {
-                result.put("attemptsRemaining", Math.max(0L, (long) cycleLimit - cycleUsed));
-            }
+            result.put("attemptsRemaining", Math.max(0L, (long) cycleLimit - cycleUsed));
 
-            // 1. Check if student failed the previous attempt on this assessment
+            // ── Booking cooldown ─────────────────────────────────────────────────
+            // Backend is the SOLE source of expiry, resolved by the ONE shared
+            // LevelProgressionService resolver (the same call the booking gate makes),
+            // so the block and the countdown the student sees can never disagree. The
+            // browser never computes a deadline; it only re-reads this payload (see the
+            // level query's refetch interval) so the panel clears and Slot Booking
+            // re-opens without a page refresh.
+            LevelProgressionService.CooldownWindow cooldown =
+                    levelProgressionService.resolveAssessmentCooldown(student.getUserId(), levelId);
+            boolean isCooldownActive = cooldown.active();
+            LocalDateTime cooldownEnd = cooldown.endsAt();
+            String cooldownReason = cooldown.reason();
+            final LocalDateTime istNow = AssessmentSlotTimeUtil.nowDateTime();
+
+            // Find the latest result/booking for the past-booking detail block below.
             Optional<AssessmentResult> latestResultOpt = assessmentResultRepository
                     .findTopByAssessment_AssessmentIdAndStudent_UserIdOrderByAttemptNumberDesc(
                             assessment.getAssessmentId(), student.getUserId());
-
-            boolean isCooldownActive = false;
-            LocalDateTime cooldownEnd = null;
-            LocalDateTime referenceTime = null;
-            String cooldownReason = null;
-
-            if (latestResultOpt.isPresent()) {
-                AssessmentResult latestResult = latestResultOpt.get();
-                double passMarks = assessment.getPassMarks() != null ? assessment.getPassMarks() : 50.0;
-                boolean isFailed = latestResult.getFinalStatus() == AssessmentResult.FinalStatus.NOT_CLEARED
-                        || latestResult.getFinalStatus() == AssessmentResult.FinalStatus.BLOCKED
-                        || (latestResult.getFinalStatus() != AssessmentResult.FinalStatus.CLEARED && latestResult.getPercentage() < passMarks);
-
-                if (isFailed && latestResult.getCompletedAt() != null) {
-                    LocalDateTime failedAt = latestResult.getCompletedAt();
-                    LocalDateTime end = failedAt.plusHours(24);
-                    LocalDateTime now = LocalDateTime.now();
-
-                    if (now.isBefore(end)) {
-                        isCooldownActive = true;
-                        cooldownEnd = end;
-                        referenceTime = failedAt;
-                        cooldownReason = "FAILED";
-                    }
-                }
-            }
-
-            // 2. Check if student had a booking where they were absent, did not attend, or slot expired
             var pastBookingOpt = studentBookingRepository
                     .findTopByStudent_UserIdAndAssessment_AssessmentIdOrderByBookedAtDesc(
                             student.getUserId(), assessment.getAssessmentId());
 
-            if (!isCooldownActive && pastBookingOpt.isPresent()) {
-                var pastBooking = pastBookingOpt.get();
-                LocalDateTime slotEnd = pastBooking.getSlot() != null ? pastBooking.getSlot().getEndDateTime() : null;
-                LocalDateTime ref = slotEnd != null ? slotEnd : pastBooking.getUpdatedAt();
-                LocalDateTime now = LocalDateTime.now();
-
-                boolean isUnattendedOrExpired = pastBooking.getStatus() == com.miniprojects.learnandassessportal.model.StudentBooking.BookingStatus.EXPIRED
-                        || pastBooking.getStatus() == com.miniprojects.learnandassessportal.model.StudentBooking.BookingStatus.CANCELLED
-                        || (slotEnd != null && now.isAfter(slotEnd));
-
-                boolean hasPassed = latestResultOpt.isPresent()
-                        && (latestResultOpt.get().getFinalStatus() == AssessmentResult.FinalStatus.CLEARED
-                            || (latestResultOpt.get().getPercentage() >= (assessment.getPassMarks() != null ? assessment.getPassMarks() : 50.0)));
-
-                if (isUnattendedOrExpired && !hasPassed && ref != null) {
-                    LocalDateTime end = ref.plusHours(24);
-                    if (now.isBefore(end)) {
-                        isCooldownActive = true;
-                        cooldownEnd = end;
-                        referenceTime = ref;
-                        cooldownReason = "NOT_ATTENDED";
-                    }
-                }
-            }
+            // Always-present, backend-authored copy: the configured length plus the
+            // expiry instants, so the panel never has to guess "1 day" or compute one.
+            result.putAll(bookingNoticeService.noticeCopy(bookingNoticeService.noticeHours()));
 
             if (isCooldownActive && cooldownEnd != null) {
-                isEligible = false; // Disable booking button during 1-day cooldown
+                isEligible = false; // Disable booking while the notice window runs
                 result.put("isBookingCooldownActive", true);
                 result.put("cooldownEndsAt", cooldownEnd.toString());
-                result.put("cooldownReferenceTime", referenceTime != null ? referenceTime.toString() : null);
+                result.put("cooldownReferenceTime", cooldown.referenceTime() != null ? cooldown.referenceTime().toString() : null);
                 result.put("cooldownReason", cooldownReason);
-                result.put("cooldownRemainingSeconds", Duration.between(LocalDateTime.now(), cooldownEnd).getSeconds());
+                result.put("cooldownRemainingSeconds", bookingNoticeService.remainingSeconds(istNow, cooldownEnd));
+                // Same instants under the notice keys the panel reads, so the copy and the
+                // countdown can never come from two different clocks.
+                result.put("noticeEndsAt", cooldownEnd.toString());
+                result.put("noticeRemainingSeconds", bookingNoticeService.remainingSeconds(istNow, cooldownEnd));
+                result.put("noticeActive", true);
 
                 if (pastBookingOpt.isPresent()) {
                     var pastBooking = pastBookingOpt.get();
@@ -584,6 +606,9 @@ public class StudentLevelController {
             } else {
                 result.put("isBookingCooldownActive", false);
                 result.put("cooldownExpired", true);
+                result.put("noticeActive", false);
+                result.put("noticeEndsAt", null);
+                result.put("noticeRemainingSeconds", 0L);
             }
 
             // Include existing ACTIVE booking info if assessment is currently BOOKED
@@ -614,40 +639,18 @@ public class StudentLevelController {
         return ResponseEntity.ok(result);
     }
 
-    /**
-     * POST /api/student/levels/{levelId}/mark-absent
-     * Mark student absent for their booked slot on this level, triggering the 1-day cooldown.
+    /*
+     * Removed: POST /api/student/levels/{levelId}/mark-absent (self-service "release my seat").
+     *
+     * <p>The student launch screen offered "I'm not attending — release my seat", which expired
+     * the student's own active bookings and started a 1-day cooldown. Attendance is server-owned:
+     * the owning instructor marks PRESENT/ABSENT via PUT /api/assessments/{id}/attendance, and
+     * launching additionally requires a PRESENT attendance row on the attempt's booking plus an
+     * open booking window. A student-triggered release was therefore never a grant — but it was
+     * still a destructive self-service action on a booked seat (releasing after being marked
+     * PRESENT, or repeatedly, to churn availability), so the capability is removed at the source
+     * rather than only hidden in the UI. No other caller existed.</p>
      */
-    @PostMapping("/levels/{levelId}/mark-absent")
-    public ResponseEntity<Map<String, Object>> markAbsent(
-            @PathVariable Long levelId,
-            @AuthenticationPrincipal UserDetails userDetails) {
-        User student = resolveStudent(userDetails);
-        levelProgressionService.assertLevelContentAccessible(student.getUserId(), levelId);
-
-        var activeBookings = studentBookingRepository.findActiveBookingsForLevel(
-                student.getUserId(), levelId,
-                List.of(
-                        com.miniprojects.learnandassessportal.model.StudentBooking.BookingStatus.BOOKED,
-                        com.miniprojects.learnandassessportal.model.StudentBooking.BookingStatus.CONFIRMED,
-                        com.miniprojects.learnandassessportal.model.StudentBooking.BookingStatus.CHECKED_IN,
-                        com.miniprojects.learnandassessportal.model.StudentBooking.BookingStatus.IN_PROGRESS));
-
-        LocalDateTime now = LocalDateTime.now();
-        for (var booking : activeBookings) {
-            booking.setStatus(com.miniprojects.learnandassessportal.model.StudentBooking.BookingStatus.EXPIRED);
-            booking.setUpdatedAt(now);
-            studentBookingRepository.save(booking);
-        }
-
-        levelProgressionService.reconcileBookedAssessmentStatus(student.getUserId(), levelId);
-
-        Map<String, Object> resp = new LinkedHashMap<>();
-        resp.put("success", true);
-        resp.put("message", "Attendance marked as Absent. 1-day notice active.");
-        resp.put("cooldownEndsAt", now.plusHours(24).toString());
-        return ResponseEntity.ok(resp);
-    }
 
     // ─── Helpers ─────────────────────────────────────────────────────
 

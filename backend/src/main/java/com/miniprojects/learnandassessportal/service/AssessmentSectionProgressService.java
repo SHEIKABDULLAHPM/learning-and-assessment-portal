@@ -1,6 +1,5 @@
 package com.miniprojects.learnandassessportal.service;
 
-import com.miniprojects.learnandassessportal.model.Assessment;
 import com.miniprojects.learnandassessportal.model.AssessmentAttempt;
 import com.miniprojects.learnandassessportal.model.AssessmentQuestion;
 import com.miniprojects.learnandassessportal.model.AssessmentSection;
@@ -19,7 +18,6 @@ import org.springframework.web.server.ResponseStatusException;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.List;
-import java.util.Optional;
 
 /**
  * Enforces the per-section time limit introduced in V070.
@@ -114,7 +112,7 @@ public class AssessmentSectionProgressService {
             return false;
         }
         return progressRepository.findByAttempt_AttemptIdAndSection_SectionId(attemptId, sectionId)
-                .map(AssessmentSectionProgress::getTimeLimitExpired)
+                .map(p -> p.getTimeLimitExpired())
                 .orElse(false);
     }
 
@@ -162,7 +160,7 @@ public class AssessmentSectionProgressService {
         return attemptRepository
                 .findTopByAssessment_AssessmentIdAndStudent_UserIdOrderByAttemptNumberDesc(assessmentId, studentId)
                 .filter(this::isActiveAttempt)
-                .map(AssessmentAttempt::getAttemptId)
+                .map(a -> a.getAttemptId())
                 .orElse(null);
     }
 
@@ -353,7 +351,9 @@ public class AssessmentSectionProgressService {
         int spent = p.getTimeSpentSeconds() == null ? 0 : p.getTimeSpentSeconds();
         // Integer, not int: a section that inherits the assessment duration has NO
         // remaining of its own, and that is null ("no per-section budget"), not 0.
-        Integer remaining = limited ? Math.max(0, limit * 60 - spent) : null;
+        // The redundant limit != null repeats the limited guard explicitly so the
+        // null-analysis sees the unboxing below is safe (limited already implies it).
+        Integer remaining = limited && limit != null ? Math.max(0, limit * 60 - spent) : null;
         return SectionTimeState.builder()
                 .sectionId(section.getSectionId())
                 .sectionTitle(section.getTitle())
@@ -396,7 +396,7 @@ public class AssessmentSectionProgressService {
                     .displayOrder(section.getDisplayOrder())
                     .timeLimitMinutes(limited ? limit : null)
                     .timeSpentSeconds(0)
-                    .remainingSeconds(limited ? limit * 60 : null)
+                    .remainingSeconds(limited && limit != null ? limit * 60 : null)
                     .timeLimitExpired(false)
                     .completed(false)
                     .running(false)

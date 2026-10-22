@@ -79,7 +79,7 @@ const NORMALIZED = {
   NOT_STARTED: "NOT_STARTED",
 };
 
-export function normalizeLinuxStatus(status) {
+function normalizeLinuxStatus(status) {
   return NORMALIZED[String(status || "").toUpperCase()] || "NOT_STARTED";
 }
 
@@ -138,6 +138,12 @@ export function LinuxProgressSummary({ progress, evaluating }) {
         <span className="inline-flex items-center gap-1 font-semibold text-red-500">
           <XCircle className="h-3.5 w-3.5" /> Failed {progress.failed}
         </span>
+        <span className="text-gray-300 select-none">•</span>
+        <span className="font-medium text-gray-500">
+          Marks{" "}
+          <span className="font-bold text-gray-900">{marks}</span>
+          <span className="text-gray-400"> / {progress.maxMarks}</span>
+        </span>
       </div>
       <div className="flex-1 min-w-[80px] flex items-center gap-2">
         <div className="h-1.5 flex-1 bg-gray-100 rounded-full overflow-hidden">
@@ -167,7 +173,9 @@ export function LinuxProgressSummary({ progress, evaluating }) {
 
 /**
  * Per-question header strip shown above the Linux task spec: question number,
- * current status badge once evaluated.
+ * marks awarded, current status badge, and obtained marks once evaluated. When
+ * the latest progress payload carries per-check details, an expandable list of
+ * the auto-grader's requirements (with pass/fail icons) renders beneath it.
  */
 export function LinuxQuestionStatusBar({ index, marks, status, obtainedMarks, checks, summary }) {
   const key = normalizeLinuxStatus(status);
@@ -177,7 +185,15 @@ export function LinuxQuestionStatusBar({ index, marks, status, obtainedMarks, ch
     <div className="shrink-0 bg-white border-b border-gray-200">
       <div className="px-3 py-2 flex items-center gap-2.5">
         <span className="text-xs font-bold text-gray-900">Q{index + 1}</span>
+        <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-indigo-600 bg-indigo-50 border border-indigo-100 rounded-md px-1.5 py-0.5">
+          <Award className="h-3 w-3" /> {marks} {marks === 1 ? "mark" : "marks"}
+        </span>
         <div className="flex-1" />
+        {evaluated && (
+          <span className="text-[11px] font-medium text-gray-400">
+            {Number(obtainedMarks || 0)} / {marks} marks
+          </span>
+        )}
         <LinuxStatusBadge status={status} />
       </div>
       {hasDetails && (

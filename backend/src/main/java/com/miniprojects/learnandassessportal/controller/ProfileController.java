@@ -366,7 +366,7 @@ public class ProfileController {
 
         List<CourseEnrollment> enrollments = enrollmentRepository.findByStudent_UserId(user.getUserId());
         long enrolled = enrollments.size();
-        long completed = enrollments.stream().filter(ce -> ce.getCompleted()).count();
+        long completed = enrollments.stream().filter(ce -> Boolean.TRUE.equals(ce.getCompleted())).count();
         double progress = enrolled > 0 ? (completed * 100.0 / enrolled) : 0;
 
         List<QuizAttempt> quizAttempts = quizAttemptRepository.findByStudent_UserIdOrderByAttemptDateDesc(user.getUserId());

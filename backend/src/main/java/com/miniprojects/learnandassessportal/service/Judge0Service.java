@@ -47,8 +47,42 @@ public class Judge0Service {
     @Value("${judge0.api-url:http://localhost:2358}")
     private String apiBaseUrl;
 
+    /**
+     * Shared secret presented to Judge0 on every request as {@code X-Auth-Token}.
+     * Judge0 rejects any request without it, so this is the only thing standing
+     * between the docker network and unauthenticated code execution.
+     */
+    @Value("${judge0.auth-token:}")
+    private String authToken;
+
     @Value("${judge0.rate-limit-per-minute:10}")
     private int rateLimitPerMinute;
+
+    /**
+     * Adds the {@code X-Auth-Token} header to a Judge0 request when a token is
+     * configured. A blank token is a misconfiguration (Judge0 is deployed with
+     * authentication enabled) and is reported loudly rather than silently
+     * producing 401s on every call.
+     */
+    private HttpRequest.Builder withAuth(HttpRequest.Builder builder) {
+        if (authToken != null && !authToken.isBlank()) {
+            builder.header("X-Auth-Token", authToken.trim());
+        }
+        return builder;
+    }
+
+    /**
+     * Warns once at startup when no Judge0 token is configured. Judge0 is
+     * deployed with {@code AUTHN_TOKEN} set, so a blank token means every
+     * execution request will be rejected with HTTP 401.
+     */
+    @jakarta.annotation.PostConstruct
+    void warnIfAuthTokenMissing() {
+        if (authToken == null || authToken.isBlank()) {
+            log.warn("judge0.auth-token is not configured — Judge0 requests will be "
+                    + "rejected with HTTP 401. Set JUDGE0_AUTH_TOKEN in the environment.");
+        }
+    }
 
     /** Sliding-window per-user execution tracking to bound resource burn / DoS. */
     private final Map<String, Deque<Long>> recentExecutions = new ConcurrentHashMap<>();
@@ -126,12 +160,12 @@ public class Judge0Service {
 
             String submitUrl = apiBaseUrl + "/submissions?base64_encoded=true";
             String jsonBody = objectMapper.writeValueAsString(body);
-            HttpRequest submitReq = HttpRequest.newBuilder()
+            HttpRequest submitReq = withAuth(HttpRequest.newBuilder()
                     .uri(URI.create(submitUrl))
                     .timeout(Duration.ofSeconds(45))
                     .header("Content-Type", "application/json")
                     .header("Accept", "application/json")
-                    .POST(HttpRequest.BodyPublishers.ofString(jsonBody))
+                    .POST(HttpRequest.BodyPublishers.ofString(jsonBody)))
                     .build();
             HttpResponse<String> submitResponse = httpClient.send(submitReq, HttpResponse.BodyHandlers.ofString());
             if (submitResponse.statusCode() < 200 || submitResponse.statusCode() >= 300) {
@@ -155,11 +189,11 @@ public class Judge0Service {
             long deadline = System.currentTimeMillis() + 45000L;
             Map<String, Object> result = null;
             while (System.currentTimeMillis() < deadline) {
-                HttpRequest resultReq = HttpRequest.newBuilder()
+                HttpRequest resultReq = withAuth(HttpRequest.newBuilder()
                         .uri(URI.create(apiBaseUrl + "/submissions/" + token + "?base64_encoded=true"))
                         .timeout(Duration.ofSeconds(20))
                         .header("Accept", "application/json")
-                        .GET()
+                        .GET())
                         .build();
                 HttpResponse<String> resultResponse = httpClient.send(resultReq, HttpResponse.BodyHandlers.ofString());
                 if (resultResponse.statusCode() >= 200 && resultResponse.statusCode() < 300) {
@@ -268,12 +302,12 @@ public class Judge0Service {
             // some versions, so we submit first and poll the result endpoint.
             String submitUrl = apiBaseUrl + "/submissions?base64_encoded=true&wait=true";
             String jsonBody = objectMapper.writeValueAsString(body);
-            HttpRequest submitReq = HttpRequest.newBuilder()
+            HttpRequest submitReq = withAuth(HttpRequest.newBuilder()
                     .uri(URI.create(submitUrl))
                     .timeout(Duration.ofSeconds(45))
                     .header("Content-Type", "application/json")
                     .header("Accept", "application/json")
-                    .POST(HttpRequest.BodyPublishers.ofString(jsonBody))
+                    .POST(HttpRequest.BodyPublishers.ofString(jsonBody)))
                     .build();
             HttpResponse<String> submitResponse = httpClient.send(submitReq, HttpResponse.BodyHandlers.ofString());
             if (submitResponse.statusCode() < 200 || submitResponse.statusCode() >= 300) {
@@ -292,11 +326,11 @@ public class Judge0Service {
                 if (token != null && !token.isBlank()) {
                     long deadline = System.currentTimeMillis() + 45000L;
                     while (System.currentTimeMillis() < deadline) {
-                        HttpRequest resultReq = HttpRequest.newBuilder()
+                        HttpRequest resultReq = withAuth(HttpRequest.newBuilder()
                                 .uri(URI.create(apiBaseUrl + "/submissions/" + token + "?base64_encoded=true"))
                                 .timeout(Duration.ofSeconds(20))
                                 .header("Accept", "application/json")
-                                .GET()
+                                .GET())
                                 .build();
                         HttpResponse<String> resultResponse = httpClient.send(resultReq, HttpResponse.BodyHandlers.ofString());
                         if (resultResponse.statusCode() >= 200 && resultResponse.statusCode() < 300) {
@@ -415,10 +449,10 @@ public class Judge0Service {
     public Map<String, Object> checkCredits() {
         Map<String, Object> status = new HashMap<>();
         try {
-            HttpRequest hsReq = HttpRequest.newBuilder()
+            HttpRequest hsReq = withAuth(HttpRequest.newBuilder()
                     .uri(URI.create(apiBaseUrl + "/about"))
                     .timeout(Duration.ofSeconds(15))
-                    .GET()
+                    .GET())
                     .build();
             HttpResponse<String> httpResp = httpClient.send(hsReq, HttpResponse.BodyHandlers.ofString());
             Map<String, Object> about = httpResp.statusCode() == 200

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { CheckCircle2, RotateCcw, Save } from "lucide-react";
 import { cn } from "../../lib/utils";
 
@@ -24,8 +24,14 @@ export default function ScriptAnswerPanel({
   const dirtyRef = useRef(false);
   const changeTimerRef = useRef(null);
 
+  // Mirror the saved answer into the draft when a new question arrives, unless the
+  // student has unsent edits. The state update lives in an effect event so the
+  // syncing effect itself stays free of synchronous setState calls.
+  const syncDraft = useEffectEvent((nextValue) => {
+    if (!dirtyRef.current) setDraft(nextValue || "");
+  });
   useEffect(() => {
-    if (!dirtyRef.current) setDraft(value || "");
+    syncDraft(value, question?.questionId);
     return () => {
       if (changeTimerRef.current) clearTimeout(changeTimerRef.current);
     };

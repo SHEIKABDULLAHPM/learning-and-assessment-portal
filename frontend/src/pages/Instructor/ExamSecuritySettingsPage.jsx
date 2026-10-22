@@ -1,4 +1,4 @@
-﻿import { useEffect, useMemo, useRef, useState } from 'react';
+﻿import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -161,7 +161,8 @@ function ToggleField({ label, hint, checked, onChange, disabled }) {
   );
 }
 
-function ToggleCard({ icon: Icon, label, hint, checked, onChange, disabled, accent }) {
+function ToggleCard({ icon, label, hint, checked, onChange, disabled, accent }) {
+  const Icon = icon;
   const accentColor = accent || (checked ? 'emerald' : 'gray');
   const colorMap = {
     emerald: { bg: 'bg-emerald-50', icon: 'text-emerald-600', border: 'border-emerald-200', badge: 'bg-emerald-100 text-emerald-700' },
@@ -226,7 +227,8 @@ function NumericField({ label, hint, value, min, onChange, disabled, icon: Icon 
   );
 }
 
-function SectionCard({ icon: Icon, color, label, desc, children, defaultOpen }) {
+function SectionCard({ icon, color, label, desc, children, defaultOpen }) {
+  const Icon = icon;
   const [open, setOpen] = useState(defaultOpen !== false);
   const colorClasses = {
     emerald: { bg: 'bg-emerald-50', icon: 'text-emerald-600', border: 'border-emerald-200' },
@@ -262,7 +264,7 @@ export default function ExamSecuritySettingsPage() {
   const { assessmentId } = useParams();
   const queryClient = useQueryClient();
   const [form, setForm] = useState(defaultPolicy);
-  const [activeTab, setActiveTab] = useState('ai');
+  const [, setActiveTab] = useState('ai');
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
   const [lastSyncAt, setLastSyncAt] = useState(null);
   const [showResetConfirm, setShowResetConfirm] = useState(false);
@@ -287,16 +289,21 @@ export default function ExamSecuritySettingsPage() {
 
   const ensureEditable = () => { if (isEditable) return true; toast.error(lockMessage); return false; };
 
+  // Hydrate the policy form from the server copy. Routed through an effect event
+  // so the effect itself stays free of synchronous setState calls.
+  const hydrateForm = useEffectEvent((serverPolicy, key) => {
+    hydratedFromServerRef.current = true;
+    syncKeyRef.current = key;
+    setForm(serverPolicy);
+    setHasUnsavedChanges(false);
+    setLastSyncAt(new Date());
+  });
   useEffect(() => {
     if (!policy) return;
     const normalized = normalizePolicyPayload(policy);
     const key = JSON.stringify(normalized);
     if (syncKeyRef.current !== key) {
-      hydratedFromServerRef.current = true;
-      syncKeyRef.current = key;
-      setForm(normalized);
-      setHasUnsavedChanges(false);
-      setLastSyncAt(new Date());
+      hydrateForm(normalized, key);
     }
   }, [policy]);
 
@@ -360,13 +367,18 @@ export default function ExamSecuritySettingsPage() {
     }
   };
 
+  // Flip the dirty flag from the autosave watcher. Routed through an effect event
+  // so the effect itself stays free of synchronous setState calls.
+  const markDirtyState = useEffectEvent((dirty) => {
+    setHasUnsavedChanges(dirty);
+  });
   useEffect(() => {
-    if (!assessmentId || saveMutation.isPending || !isEditable) { setHasUnsavedChanges(false); return; }
+    if (!assessmentId || saveMutation.isPending || !isEditable) { markDirtyState(false); return; }
     const normalized = normalizePolicyPayload(form);
     const nextKey = JSON.stringify(normalized);
     if (hydratedFromServerRef.current) { hydratedFromServerRef.current = false; return; }
-    if (nextKey === syncKeyRef.current) { setHasUnsavedChanges(false); return; }
-    setHasUnsavedChanges(true);
+    if (nextKey === syncKeyRef.current) { markDirtyState(false); return; }
+    markDirtyState(true);
     const timer = window.setTimeout(() => saveMutation.mutate(normalized), 700);
     return () => window.clearTimeout(timer);
   }, [assessmentId, form, isEditable, saveMutation]);

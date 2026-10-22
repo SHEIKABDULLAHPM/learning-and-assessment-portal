@@ -91,6 +91,27 @@ public class AssessmentAttempt {
     private LocalDateTime bookedAt;
 
     /**
+     * The {@code student_bookings} row that produced this attempt.
+     *
+     * <p>Backed by the nullable {@code booking_id} column added in V045, which replaced the
+     * legacy {@code slot_id} (dropped in V047). It records provenance — which seat this
+     * attempt was created from — and is the direct route for any booking-scoped lookup,
+     * instead of inferring the booking by {@code booked_at} proximity.</p>
+     *
+     * <p>It is a POINTER, not the source of truth: {@code student_bookings} rows are
+     * transient by design (the V065 retention sweep deletes expired slots together with
+     * their bookings, and assessment/course deletion cascades remove them). When a booking
+     * goes, the retention sweep clears this pointer via
+     * {@code AssessmentAttemptRepository.detachFromSlots}, so a NULL here is a normal
+     * historical state, not corruption. The permanent record of the window is
+     * {@link #slotStartAt} + {@link #deadlineAt}, which are snapshots on the attempt
+     * itself; readers must never require this field to be non-null.</p>
+     */
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "booking_id")
+    private StudentBooking booking;
+
+    /**
      * Immutable snapshot of the booking slot's START for this attempt.
      *
      * <p>{@code student_bookings} rows are transient by design: the booking-slot

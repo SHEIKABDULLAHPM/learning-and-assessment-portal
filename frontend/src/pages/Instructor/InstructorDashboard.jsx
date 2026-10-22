@@ -10,7 +10,7 @@ import PageHeader from '../../components/common/PageHeader';
 import api from '../../lib/axios';
 
 export default function InstructorDashboard() {
-  const { data: courses, isLoading: loadingCourses } = useQuery({
+  const { data: courses } = useQuery({
     queryKey: ['instructor-courses'],
     queryFn: () => api.get('/courses/mine').then(r => r.data),
   });

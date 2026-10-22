@@ -246,6 +246,14 @@ public class AuthController {
         if (token == null || !jwtUtils.validateToken(token)) {
             return ResponseEntity.status(401).body(Map.of("message", "Not authenticated"));
         }
+        // STU-025: /auth/me is permitAll and reads the cookie itself, so the JWT filter's
+        // epoch check never guards it — re-check here or a session replaced by a newer
+        // login keeps reading its profile until the 15-min token expires.
+        Integer sessionUserId = jwtUtils.getUserIdFromToken(token);
+        Long sessionEpoch = jwtUtils.getSessionEpochFromToken(token);
+        if (!activeSessionRegistry.isValid(sessionUserId == null ? null : sessionUserId.longValue(), sessionEpoch)) {
+            return ResponseEntity.status(401).body(Map.of("message", "Session expired"));
+        }
         String email = jwtUtils.getEmailFromToken(token);
         String role = jwtUtils.getRoleFromToken(token);
         Integer userId = jwtUtils.getUserIdFromToken(token);

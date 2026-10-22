@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react';
+import { useState } from 'react';
 import { Link, useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'react-hot-toast';
@@ -389,6 +389,8 @@ function CourseLevels({ studentId, studentName, courseId, onBack }) {
       setOverrideTarget(null);
       queryClient.invalidateQueries({ queryKey: ['admin-student-levels', studentId, courseId] });
       queryClient.invalidateQueries({ queryKey: ['admin-student-courses', studentId] });
+      // The list's status filter / badges were left stale by the override.
+      queryClient.invalidateQueries({ queryKey: ['admin-students'] });
     },
     onError: (err) => toast.error(err.response?.data?.message || 'Failed to update level status'),
   });

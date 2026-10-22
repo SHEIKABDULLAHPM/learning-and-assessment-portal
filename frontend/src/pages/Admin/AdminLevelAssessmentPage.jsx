@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useEffectEvent } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'react-hot-toast';
@@ -380,10 +380,15 @@ function CreateAssessmentModal({ courseId, levelId, level, onClose, onCreated })
     getEnabledAssessmentCategories().then((data) => setCategories(Array.isArray(data) ? data : [])).catch(() => setCategories([]));
   }, []);
 
+  // When the category is cleared, reset the type list through an effect event so
+  // the effect itself stays free of synchronous setState calls.
+  const resetTypes = useEffectEvent(() => {
+    setTypes([]);
+    setForm((f) => ({ ...f, typeId: '' }));
+  });
   useEffect(() => {
     if (!form.categoryId) {
-      setTypes([]);
-      setForm((f) => ({ ...f, typeId: '' }));
+      resetTypes();
       return;
     }
     getEnabledAssessmentTypesByCategory(form.categoryId)

@@ -12,7 +12,6 @@ export default function ProblemSidebar({
   activeProblem,
   setActiveProblem,
   sidebarOpen,
-  setSidebarOpen,
   progress = {}, // Map of problemId -> { solved: boolean, attemptCount: number, bestExecutionTime: number }
   onRequestExit,
 }) {
@@ -295,7 +294,6 @@ export default function ProblemSidebar({
             const isSolved = probProgress?.solved === true;
             const attempts = probProgress?.attemptCount || 0;
             const diffConfig = DIFFICULTY_CONFIG[problem.difficulty] || DIFFICULTY_CONFIG.EASY;
-            const platConfig = PLATFORM_CONFIG[problem.platform] || PLATFORM_CONFIG.CUSTOM;
 
             return (
               <div

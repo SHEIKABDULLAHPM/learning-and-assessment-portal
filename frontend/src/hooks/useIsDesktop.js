@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useEffectEvent, useCallback } from "react";
 
 /**
  * Returns a stable boolean indicating whether the current device is a desktop/laptop.
@@ -23,13 +23,18 @@ export function useIsDesktop() {
     return !mobileLike;
   }, []);
 
-  const [isDesktop, setIsDesktop] = useState(detect);
+  const [isDesktop] = useState(detect);
   const [ready, setReady] = useState(false);
 
-  useEffect(() => {
-    setIsDesktop(detect());
+  // `ready` flips once, after mount, so the gate can withhold first paint until the
+  // client-only check has run. Set through an effect event: effects must not call
+  // setState synchronously, but may call an effect event that does.
+  const markReady = useEffectEvent(() => {
     setReady(true);
-  }, [detect]);
+  });
+  useEffect(() => {
+    markReady();
+  }, []);
 
   return { isDesktop, ready };
 }

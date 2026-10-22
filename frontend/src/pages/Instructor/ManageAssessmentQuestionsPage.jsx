@@ -19,7 +19,7 @@ import ConfirmDialog from '../../components/common/ConfirmDialog';
 import PageHeader from '../../components/common/PageHeader';
 import Button from '../../components/ui/Button';
 import toast from 'react-hot-toast';
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useEffectEvent, useMemo } from 'react';
 
 const FORMAT_META = {
   coding: { label: 'Coding', icon: CodeXml, chip: 'bg-indigo-50 text-indigo-700 border-indigo-200' },
@@ -78,10 +78,15 @@ export default function ManageAssessmentQuestionsPage() {
   const [sheetDraft, setSheetDraft] = useState('');
   const [sheetIsDefault, setSheetIsDefault] = useState(true);
 
+  // Mirror the server marked-sheet into the editable draft. Routed through an
+  // effect event so the effect itself stays free of synchronous setState calls.
+  const hydrateSheetDraft = useEffectEvent((serverSheet) => {
+    setSheetDraft(serverSheet.script || '');
+    setSheetIsDefault(!!serverSheet.isDefault);
+  });
   useEffect(() => {
     if (markedSheet) {
-      setSheetDraft(markedSheet.script || '');
-      setSheetIsDefault(!!markedSheet.isDefault);
+      hydrateSheetDraft(markedSheet);
     }
   }, [markedSheet]);
 

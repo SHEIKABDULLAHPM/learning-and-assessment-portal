@@ -69,7 +69,9 @@ export default function BookedSlotSidePanel({
               {isCooldown ? 'Previous Slot Details' : 'Slot Booking Confirmed'}
             </h3>
             <p className="text-[10px] text-slate-500">
-              {isCooldown ? 'Displayed for 1 day after attempt' : 'Your scheduled assessment'}
+              {isCooldown
+                ? (assessmentData?.noticeSubtitle || 'Displayed for 1 day after attempt')
+                : 'Your scheduled assessment'}
             </p>
           </div>
         </div>
@@ -81,9 +83,12 @@ export default function BookedSlotSidePanel({
           <div className="p-3 rounded-xl bg-amber-50/90 border border-amber-200/90 flex items-start gap-2.5">
             <Clock className="h-4 w-4 text-amber-600 shrink-0 mt-0.5" />
             <div>
-              <p className="text-xs font-bold text-amber-900">1-Day Notice Period</p>
+              <p className="text-xs font-bold text-amber-900">
+                {assessmentData?.noticeTitle || '1-Day Notice Period'}
+              </p>
               <p className="text-[11px] text-amber-700 mt-0.5 leading-relaxed">
-                Past slot details are shown for 24 hours. After 1 day, this panel will be cleared and the Slot Booking option will be re-enabled.
+                {assessmentData?.noticeMessage ||
+                  'Past slot details are shown for 24 hours. After 1 day, this panel will be cleared and the Slot Booking option will be re-enabled.'}
               </p>
             </div>
           </div>

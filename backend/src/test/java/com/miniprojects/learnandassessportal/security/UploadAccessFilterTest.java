@@ -72,6 +72,31 @@ class UploadAccessFilterTest {
     }
 
     @Test
+    void anSvgUploadIsNeverServed() throws Exception {
+        // SVG is a script-capable document type. Serving one from /uploads/ would
+        // execute inline script in the app's origin (stored XSS), so it is
+        // refused outright — even for an instructor or admin.
+        authenticateAs(role("ROLE_INSTRUCTOR"), "instructor@example.com");
+        HttpServletRequest request = get("/uploads/courses/course_1_abc123.svg", 2, "INSTRUCTOR");
+
+        filter.doFilter(request, response, chain);
+
+        verify(chain, never()).doFilter(request, response);
+        verify(response).setStatus(404);
+    }
+
+    @Test
+    void anSvgAvatarIsNeverServed() throws Exception {
+        authenticateAs(role("ROLE_STUDENT"), "student@example.com");
+        HttpServletRequest request = get("/uploads/avatars/avatar_7_abc123.svg", 7, "STUDENT");
+
+        filter.doFilter(request, response, chain);
+
+        verify(chain, never()).doFilter(request, response);
+        verify(response).setStatus(404);
+    }
+
+    @Test
     void studentCannotReadNonAvatarUpload() throws Exception {
         authenticateAs(role("ROLE_STUDENT"), "student@example.com");
         HttpServletRequest request = get("/uploads/misc/notes.txt", 7, "STUDENT");

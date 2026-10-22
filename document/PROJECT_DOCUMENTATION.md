@@ -215,14 +215,14 @@ flowchart LR
 ### 4.1.5 Proctoring UX
 
 - Pre-exam setup page for webcam and screen-share readiness
-- Face registration before session approval
+- Face registration before auto-approval (integrated into attendance roll-call)
 - Auto-resume of existing active proctoring sessions
 - Faculty warning messages displayed to candidates in real time
 - Session status transitions reflected instantly (pending, approved, rejected, terminated)
 
 ### 4.1.6 Faculty Monitoring Dashboard
 
-- Pending session approval queue
+- Attendance auto-approval (integrated into roll-call, no separate approval queue)
 - Live monitoring dashboard for active sessions
 - Polling of latest webcam/screen frames
 - Real-time alerts feed (AI and client-reported violations)

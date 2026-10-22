@@ -23,7 +23,8 @@ const STATUS_META = {
   ERROR: { icon: XCircle, label: 'Execution error', cls: 'text-red-600', bg: 'bg-red-50 border-red-200', iconCls: 'text-red-500' },
 };
 
-function ComplexityBadge({ icon: Icon, label, value }) {
+function ComplexityBadge({ icon, label, value }) {
+  const Icon = icon;
   if (value == null) return null;
   return (
     <div className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-100 border border-gray-200">

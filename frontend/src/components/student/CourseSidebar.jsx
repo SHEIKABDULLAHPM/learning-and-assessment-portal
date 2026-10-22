@@ -35,15 +35,13 @@ export default function CourseSidebar({
   courseLevelsData,
   assessmentData,
   backPath = '/student/courses',
-  backLabel = 'All Courses',
   isAssessmentBooked: isBookedProp,
   onOpenBookingModal,
-  onToggleSlotPanel,
 }) {
   const navigate = useNavigate();
   const [isBookingModalOpen, setIsBookingModalOpen] = useState(false);
   const courseTitle = course?.title || 'Course Content';
-  const modules = course?.modules || course?.levels || [];
+  const modules = useMemo(() => course?.modules || course?.levels || [], [course]);
   
   // Flatten current valid lessons from modules to accurately match completed IDs
   const allCurrentLessons = useMemo(() => {
@@ -93,21 +91,23 @@ export default function CourseSidebar({
   const isServerEligible = targetLevel?.assessmentStatus === 'ELIGIBLE' || assessmentData?.eligible === true || targetLevel?.nextAction === 'BOOK_ASSESSMENT';
   const assessmentEligible = isServerEligible || (learningDone && (!hasLevelQuiz || quizPassed));
 
-  const assessPath = backPath?.includes('my-courses')
-    ? `/student/my-courses/${course?.courseId}/levels/${targetLevelId}/assessment`
-    : `/student/courses/${course?.courseId}/levels/${targetLevelId}/assessment`;
-
   const quizPath = backPath?.includes('my-courses')
     ? `/student/my-courses/${course?.courseId}/levels/${targetLevelId}/quiz`
     : `/student/courses/${course?.courseId}/levels/${targetLevelId}/quiz`;
 
   const isBookingCooldownActive = Boolean(assessmentData?.isBookingCooldownActive);
 
+  // Same precedence as CoursePlayerPage: the server-reconciled level payload is
+  // authoritative; course/module payloads are only a fallback while it is absent, so a
+  // stale 'BOOKED' cached there cannot hold the Book button shut after the notice ends.
   const isAssessmentBooked =
     ((isBookedProp !== undefined
       ? isBookedProp
-      : courseLevelsData?.levels?.some((l) => l.assessmentStatus === 'BOOKED') ||
-        modules.some((m) => m.assessmentStatus === 'BOOKED')) && !isBookingCooldownActive);
+      : assessmentData
+        ? assessmentData.assessmentStatus === 'BOOKED' ||
+          Boolean(assessmentData.bookingStartDateTime)
+        : courseLevelsData?.levels?.some((l) => l.assessmentStatus === 'BOOKED') ||
+          modules.some((m) => m.assessmentStatus === 'BOOKED'))) && !isBookingCooldownActive;
 
   return (
     <aside

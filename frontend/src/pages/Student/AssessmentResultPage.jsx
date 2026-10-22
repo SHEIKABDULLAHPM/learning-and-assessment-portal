@@ -1,17 +1,19 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useEffectEvent, useMemo, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
-  Trophy, CheckCircle2, XCircle, Hourglass, HelpCircle,
-  MessageSquare, ArrowRight, Sparkles, Send, MessageSquareCode,
+  Trophy, CheckCircle2, XCircle, Hourglass, HelpCircle, ShieldAlert,
+  MessageSquare, ArrowRight, Sparkles, Send, MessageSquareCode, Clock,
   Code2, Check, Layers, ChevronRight
 } from 'lucide-react';
 import { useAuth } from '../../hooks/useAuth';
-import { getStudentResultStatus } from '../../features/assessment/assessmentService';
+import { getStudentResultStatus, getStudentAttemptHistory } from '../../features/assessment/assessmentService';
 import { createCodeReview } from '../../features/codereview/codeReviewService';
 import { releaseAllMediaStreams } from '../../features/proctoring/mediaSessionManager';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
 import CodeSnippetViewer from '../../components/codereview/CodeSnippetViewer';
+import SectionBreakdown from '../../components/assessment/SectionBreakdown';
+import PostTestCodeReviewModal from '../../components/student/PostTestCodeReviewModal';
 import portalLogo from '../../assets/portal-logo.png';
 import toast from 'react-hot-toast';
 import { cn } from '../../lib/utils';
@@ -31,15 +33,27 @@ export default function AssessmentResultPage() {
   const [selectedQuestionId, setSelectedQuestionId] = useState(null);
   const [studentQueryText, setStudentQueryText] = useState('');
   const [submittedQuestions, setSubmittedQuestions] = useState(new Set());
+  const [isReviewModalOpen, setIsReviewModalOpen] = useState(false);
+  const [promptShown, setPromptShown] = useState(false);
 
-  const { data: status, isLoading } = useQuery({
+  const { data: status, isLoading, isError, refetch } = useQuery({
     queryKey: ['result-status', assessmentId, user?.userId],
     queryFn: () => getStudentResultStatus(assessmentId, user?.userId),
     enabled: !!assessmentId && !!user?.userId,
     retry: false,
   });
 
-  const attendedQuestions = status?.attendedQuestions || [];
+  // The student's own attempt history — every try, not just the latest result.
+  const { data: attemptHistory } = useQuery({
+    queryKey: ['assessment-attempts', assessmentId, user?.userId],
+    queryFn: () => getStudentAttemptHistory(assessmentId, user?.userId),
+    enabled: !!assessmentId && !!user?.userId,
+    retry: false,
+  });
+
+  // Memoized: a bare `|| []` would allocate a new array every render, making
+  // the effect below re-run on every render (react-hooks/exhaustive-deps).
+  const attendedQuestions = useMemo(() => status?.attendedQuestions || [], [status]);
 
   // Default selection to first attended question when available
   useEffect(() => {
@@ -112,18 +126,80 @@ export default function AssessmentResultPage() {
     navigate('/student/my-courses');
   };
 
+  // Automatically trigger Post-Test Code Review Prompt Modal on test completion
+  // Open the code-review prompt once, when an unreviewed result first appears.
+  // Routed through an effect event so the effect itself stays free of
+  // synchronous setState calls.
+  const openReviewPrompt = useEffectEvent(() => {
+    setPromptShown(true);
+    setIsReviewModalOpen(true);
+  });
+  useEffect(() => {
+    if (
+      status?.hasResult &&
+      !promptShown &&
+      status.reviewStatus !== 'REVIEW_REQUESTED' &&
+      status.reviewStatus !== 'REVIEWED'
+    ) {
+      openReviewPrompt();
+    }
+  }, [status?.hasResult, status?.reviewStatus, promptShown]);
+
   if (isLoading) {
     return <LoadingSpinner message="Loading assessment result..." className="h-screen bg-slate-50" />;
   }
 
-  // Student never finished this assessment
-  if (!status?.hasResult) {
+  // The fetch itself failed (network/server) — do NOT render "Result Not Found",
+  // which would wrongly tell the student they never finished.
+  if (isError || !status) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-slate-50 p-4">
         <div className="w-full max-w-md bg-white border border-slate-200 rounded-3xl p-6 text-center shadow-lg animate-fadeIn">
           <XCircle className="h-12 w-12 text-rose-500 mx-auto mb-3" />
-          <h2 className="text-lg font-bold text-slate-900 mb-1">Result Not Found</h2>
-          <p className="text-xs text-slate-500 mb-5">You may not have completed this assessment yet.</p>
+          <h2 className="text-lg font-bold text-slate-900 mb-1">Unable to load your result</h2>
+          <p className="text-xs text-slate-500 mb-5">Something went wrong while fetching this result. Please try again.</p>
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={() => refetch()}
+              className="flex-1 py-2.5 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold transition-all cursor-pointer"
+            >
+              Try again
+            </button>
+            <button
+              type="button"
+              onClick={() => navigate('/student/my-courses')}
+              className="flex-1 py-2.5 px-4 rounded-xl bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-bold transition-all cursor-pointer"
+            >
+              Return to My Courses
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // No result. The server now reports the latest attempt's status, so a
+  // TERMINATED / INVALIDATED attempt gets an honest explanation instead of the
+  // misleading "you may not have completed this assessment yet" — the student
+  // DID sit it; the proctoring system (or an instructor) ended it.
+  if (!status?.hasResult) {
+    const attemptStatus = status?.attemptStatus;
+    const wasEnded = attemptStatus === 'TERMINATED' || attemptStatus === 'INVALIDATED';
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-slate-50 p-4">
+        <div className="w-full max-w-md bg-white border border-slate-200 rounded-3xl p-6 text-center shadow-lg animate-fadeIn">
+          <XCircle className="h-12 w-12 text-rose-500 mx-auto mb-3" />
+          <h2 className="text-lg font-bold text-slate-900 mb-1">
+            {wasEnded ? 'Assessment ended without a result' : 'Result Not Found'}
+          </h2>
+          <p className="text-xs text-slate-500 mb-5">
+            {wasEnded
+              ? attemptStatus === 'INVALIDATED'
+                ? 'This assessment was invalidated by a confirmed decision, so no result was recorded for it. Please contact your instructor.'
+                : 'This assessment was ended during the exam (for example by a monitoring rule or an instructor action), so no result was recorded for it. Please contact your instructor.'
+              : 'You may not have completed this assessment yet.'}
+          </p>
           <button
             type="button"
             onClick={() => navigate('/student/my-courses')}
@@ -136,10 +212,14 @@ export default function AssessmentResultPage() {
     );
   }
 
-  const finalStatus = status.finalStatus || (status.passed ? 'CLEARED' : 'NOT_CLEARED');
+  // The server's verdict is authoritative. The old fallback
+  // (`passed ? CLEARED : NOT_CLEARED`) collapsed the third state, so a BLOCKED
+  // result delivered without finalStatus rendered as "Not Cleared". When the
+  // server sends no verdict at all, say so rather than inventing one.
+  const finalStatus = status.finalStatus || null;
+  const verdictKnown = finalStatus != null || typeof status.passed === 'boolean';
   const isEligible = Boolean(status.codeReviewCriteriaMet);
   const activeQuestion = attendedQuestions.find((q) => q.questionId === selectedQuestionId) || attendedQuestions[0];
-  const isCurrentQSubmitted = activeQuestion && submittedQuestions.has(activeQuestion.questionId);
 
   // Resolved feedback message
   const feedbackMessage =
@@ -147,16 +227,18 @@ export default function AssessmentResultPage() {
     status.verdictReason ||
     (finalStatus === 'PENDING'
       ? 'Your assessment has been submitted. The instructor will review your submission and provide feedback shortly.'
-      : status.passed
-        ? 'Great job! You have successfully completed this assessment.'
-        : 'Assessment completed. Please review your concepts and prepare for the next attempt.');
+      : finalStatus === 'BLOCKED'
+        ? 'This assessment was blocked by a confirmed decision. Please contact your instructor.'
+        : finalStatus === 'CLEARED'
+          ? 'Great job! You have successfully completed this assessment.'
+          : 'Assessment completed. Please review your concepts and prepare for the next attempt.');
 
   return (
     <div className="min-h-screen bg-[#f8fafc] text-slate-900 flex flex-col items-center justify-center p-4 sm:p-6 relative select-none">
       {/* Soft ambient project brand background glow */}
       <div className="fixed inset-0 overflow-hidden pointer-events-none -z-10 bg-[#f8fafc]">
-        <div className="absolute -top-24 right-1/4 w-[600px] h-[600px] bg-indigo-100/50 rounded-full blur-[100px]" />
-        <div className="absolute -bottom-24 left-1/4 w-[600px] h-[600px] bg-violet-100/40 rounded-full blur-[100px]" />
+        <div className="absolute -top-24 right-1/4 w-150 h-150 bg-indigo-100/50 rounded-full blur-[100px]" />
+        <div className="absolute -bottom-24 left-1/4 w-150 h-150 bg-violet-100/40 rounded-full blur-[100px]" />
       </div>
 
       {/* Main Container Card */}
@@ -201,14 +283,22 @@ export default function AssessmentResultPage() {
                   ? "bg-emerald-100 text-emerald-700 border border-emerald-200"
                   : finalStatus === 'PENDING'
                     ? "bg-amber-100 text-amber-700 border border-amber-200"
-                    : "bg-rose-100 text-rose-700 border border-rose-200"
+                    : finalStatus === 'BLOCKED'
+                      ? "bg-slate-800 text-white border border-slate-700"
+                      : verdictKnown
+                        ? "bg-rose-100 text-rose-700 border border-rose-200"
+                        : "bg-gray-100 text-gray-600 border border-gray-200"
               )}
             >
               {finalStatus === 'CLEARED'
                 ? 'Passed / Cleared'
                 : finalStatus === 'PENDING'
                   ? 'Result Awaited'
-                  : 'Not Cleared'}
+                  : finalStatus === 'BLOCKED'
+                    ? 'Blocked'
+                    : verdictKnown
+                      ? 'Not Cleared'
+                      : 'No verdict yet'}
             </span>
           </div>
         </div>
@@ -332,7 +422,7 @@ export default function AssessmentResultPage() {
                               </span>
                             )}
                           </div>
-                          <span className="text-[10px] text-slate-500 truncate max-w-[130px]">
+                          <span className="text-[10px] text-slate-500 truncate max-w-32.5">
                             {q.questionTitle || `Question #${q.questionNumber}`}
                           </span>
                         </button>
@@ -442,13 +532,114 @@ export default function AssessmentResultPage() {
           </p>
         </div>
 
+        {/* 4. PROCTORING EVIDENCE NOTICE — rendered only when the backend reports that
+            this session's evidence was actually removed by the retention policy (stripped
+            payloads or a purged session), never merely because a cleanup run completed. */}
+        {status.evidenceNotice && (
+          <div className="mb-6 p-4 rounded-2xl bg-amber-50/90 border border-amber-200/90 space-y-1.5">
+            <div className="flex items-center gap-2.5 text-amber-800 text-xs font-bold uppercase tracking-wider">
+              <Clock className="h-4 w-4 text-amber-600 shrink-0" />
+              <span>Proctoring Records</span>
+            </div>
+            <p className="text-xs sm:text-sm text-amber-900/90 leading-relaxed">
+              {status.evidenceNotice} Your scores, result and the recorded event counts are
+              unchanged and remain part of your assessment history.
+            </p>
+          </div>
+        )}
+
+        {/* Section-wise result (multi-section assessments). Gated like the score card above,
+            so an unpublished Manual Correction result never reveals its section marks. */}
+        {status.finalStatus !== 'PENDING' && <SectionBreakdown sections={status.sectionResults} />}
+
+        {/* Attempt N of M — the attempt number and the limit were on the response
+            but never rendered, so a student could not tell which try they were
+            looking at. */}
+        {status.attemptNumber != null && (
+          <div className="w-full max-w-3xl rounded-2xl border border-slate-200 bg-white px-5 py-3 shadow-sm flex items-center justify-between gap-3">
+            <span className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+              Attempt
+            </span>
+            <span className="text-sm font-semibold text-slate-800">
+              {status.attemptNumber}
+              {status.attemptLimit != null ? ` of ${status.attemptLimit}` : ''}
+              {attemptHistory?.totalAttempts > 1 ? (
+                <span className="ml-2 text-xs font-normal text-slate-500">
+                  ({attemptHistory.totalAttempts} attempts in total)
+                </span>
+              ) : null}
+            </span>
+          </div>
+        )}
+
+        {/* Every attempt of this assessment, with the score recorded for it. */}
+        {attemptHistory?.attempts?.length > 1 && (
+          <div className="w-full max-w-3xl rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+            <h3 className="text-sm font-semibold text-slate-800 mb-3">Attempt history</h3>
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="border-b border-slate-200 text-left">
+                    <th className="py-2 pr-3 text-xs font-semibold uppercase tracking-wide text-slate-500">Attempt</th>
+                    <th className="py-2 pr-3 text-xs font-semibold uppercase tracking-wide text-slate-500">Status</th>
+                    <th className="py-2 pr-3 text-xs font-semibold uppercase tracking-wide text-slate-500">Score</th>
+                    <th className="py-2 pr-3 text-xs font-semibold uppercase tracking-wide text-slate-500">Verdict</th>
+                    <th className="py-2 text-xs font-semibold uppercase tracking-wide text-slate-500">Completed</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {attemptHistory.attempts.map((a) => (
+                    <tr key={a.attemptId}>
+                      <td className="py-2 pr-3 text-slate-800">
+                        #{a.attemptNumber}
+                        {a.attemptCycle > 1 ? ` (cycle ${a.attemptCycle})` : ''}
+                      </td>
+                      <td className="py-2 pr-3 text-slate-600">{a.status}</td>
+                      <td className="py-2 pr-3 text-slate-800">
+                        {a.percentage != null ? `${a.percentage.toFixed(1)}%` : '—'}
+                        {a.maxScore ? ` (${a.totalScore}/${a.maxScore})` : ''}
+                      </td>
+                      <td className="py-2 pr-3">
+                        <span
+                          className={cn(
+                            'inline-block rounded-md px-2 py-0.5 text-[10px] font-bold',
+                            a.finalStatus === 'CLEARED'
+                              ? 'bg-emerald-100 text-emerald-700'
+                              : a.finalStatus === 'NOT_CLEARED'
+                                ? 'bg-rose-100 text-rose-700'
+                                : a.finalStatus === 'PENDING'
+                                  ? 'bg-amber-100 text-amber-700'
+                                  : 'bg-slate-100 text-slate-600',
+                          )}
+                        >
+                          {a.finalStatus || (a.status === 'TERMINATED' ? 'TERMINATED' : '—')}
+                        </span>
+                      </td>
+                      <td className="py-2 text-slate-500">
+                        {a.completedAt
+                          ? new Date(a.completedAt).toLocaleString('en-US', {
+                              month: 'short',
+                              day: 'numeric',
+                              hour: '2-digit',
+                              minute: '2-digit',
+                            })
+                          : '—'}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+
         {/* 4. END ASSESSMENT BUTTON */}
         <div>
           <button
             type="button"
             onClick={handleEndAssessment}
             disabled={isEnding || submitQueryMutation.isPending}
-            className="w-full py-3.5 px-6 rounded-2xl font-bold text-sm sm:text-base text-white shadow-lg bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-700 hover:to-violet-700 shadow-indigo-600/25 active:scale-[0.99] flex items-center justify-center gap-2.5 transition-all duration-200 cursor-pointer group disabled:opacity-60"
+            className="w-full py-3.5 px-6 rounded-2xl font-bold text-sm sm:text-base text-white shadow-lg bg-linear-to-r from-indigo-600 to-violet-600 hover:from-indigo-700 hover:to-violet-700 shadow-indigo-600/25 active:scale-[0.99] flex items-center justify-center gap-2.5 transition-all duration-200 cursor-pointer group disabled:opacity-60"
           >
             {isEnding || submitQueryMutation.isPending ? (
               <>
@@ -465,6 +656,16 @@ export default function AssessmentResultPage() {
         </div>
 
       </div>
+
+      <PostTestCodeReviewModal
+        isOpen={isReviewModalOpen}
+        onClose={() => setIsReviewModalOpen(false)}
+        assessmentId={assessmentId ? Number(assessmentId) : null}
+        assessmentTitle={status.assessmentTitle || 'Assessment'}
+        resultId={status?.resultId ? Number(status.resultId) : null}
+        percentage={status?.percentage}
+        onSuccess={() => queryClient.invalidateQueries({ queryKey: ['result-status', assessmentId, user?.userId] })}
+      />
     </div>
   );
 }

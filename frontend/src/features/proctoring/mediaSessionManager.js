@@ -12,7 +12,6 @@ const state = {
 };
 
 const listeners = new Set();
-let mediaSessionCounter = 0;
 
 const isSecureRuntime = () => {
   if (typeof window === 'undefined') return true;

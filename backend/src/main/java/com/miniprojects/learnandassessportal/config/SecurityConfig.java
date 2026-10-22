@@ -114,6 +114,27 @@ public class SecurityConfig {
                     // surfaces. They are owner-gated in the service; these matchers are
                     // defense in depth so a role regression can never reach them.
                     .requestMatchers(HttpMethod.GET, "/api/assessments/*/report", "/api/assessments/*/question-analysis").hasAnyRole("INSTRUCTOR", "ADMIN")
+                    // V080 instructor-marked attendance. The student self-status GET is
+                    // declared FIRST because Spring Security takes the first match, and the
+                    // blanket instructor roll-call rule below would otherwise 403 the
+                    // student's own read. The student has NO attendance write rule anywhere —
+                    // attendance is marked by the instructor only.
+                    .requestMatchers(HttpMethod.GET, "/api/assessments/*/attendance/my-status").hasRole("STUDENT")
+                    .requestMatchers(HttpMethod.GET, "/api/assessments/*/attendance").hasAnyRole("INSTRUCTOR", "ADMIN")
+                    .requestMatchers(HttpMethod.PUT, "/api/assessments/*/attendance").hasAnyRole("INSTRUCTOR", "ADMIN")
+                    // Cross-course roll-call. Read-only, instructor/admin only; the service
+                    // narrows it to assessments the caller owns. Declared as defense in depth
+                    // so a student can never read another student's attendance list.
+                    .requestMatchers(HttpMethod.GET, "/api/attendance/**").hasAnyRole("INSTRUCTOR", "ADMIN")
+                    // Live Monitoring's "Slot Booked Students" view and its course/level
+                    // filter options. The service scopes rows to what the caller owns, but
+                    // the role is declared here as defense in depth so a student can never
+                    // reach the endpoint at all.
+                    .requestMatchers(HttpMethod.GET, "/api/assessments/monitoring/**").hasAnyRole("INSTRUCTOR", "ADMIN")
+                    // Scope-wide policy read/write (the course/level filter replaces the
+                    // old per-assessment selector). Service-level ownership checks do the
+                    // real work; the role here keeps a student out entirely.
+                    .requestMatchers(HttpMethod.PUT, "/api/assessments/monitoring/**").hasAnyRole("INSTRUCTOR", "ADMIN")
                     .requestMatchers(HttpMethod.GET, "/api/assessments/*/sections/*/availability").hasRole("STUDENT")
                     // Per-section clock (V070). Declared BEFORE the sections/** rule below,
                     // which is INSTRUCTOR/ADMIN, because Spring Security takes the first
@@ -133,6 +154,14 @@ public class SecurityConfig {
                     // student can still only ever manage their own booking.
                     .requestMatchers(HttpMethod.POST, "/api/assessments/*/bookings/*/cancel").hasAnyRole("INSTRUCTOR", "ADMIN")
                     .requestMatchers(HttpMethod.DELETE, "/api/assessments/*/bookings/*").hasAnyRole("INSTRUCTOR", "ADMIN")
+                    // Staff-side booking create / reschedule / availability-for-a-student.
+                    // The service re-asserts assessment ownership on each, so these matchers
+                    // are defense in depth: a student role can never reach them even if a
+                    // service check regressed. The /api/student/** self-service routes below
+                    // are untouched — a student still only ever manages their own booking.
+                    .requestMatchers(HttpMethod.POST, "/api/assessments/*/bookings").hasAnyRole("INSTRUCTOR", "ADMIN")
+                    .requestMatchers(HttpMethod.PUT, "/api/assessments/*/bookings/*").hasAnyRole("INSTRUCTOR", "ADMIN")
+                    .requestMatchers(HttpMethod.GET, "/api/assessments/*/bookings/available-slots").hasAnyRole("INSTRUCTOR", "ADMIN")
                     .requestMatchers(HttpMethod.DELETE, "/api/assessments/**").hasAnyRole("INSTRUCTOR", "ADMIN")
                         .requestMatchers(
                             HttpMethod.POST,
@@ -163,9 +192,17 @@ public class SecurityConfig {
                     .requestMatchers(HttpMethod.POST, "/api/assessments/*/proctoring-policy/reset").hasAnyRole("INSTRUCTOR", "ADMIN")
                     .requestMatchers(HttpMethod.GET, "/api/assessments/*/proctoring-policy/state").hasAnyRole("INSTRUCTOR", "ADMIN")
                     .requestMatchers(HttpMethod.GET, "/api/assessments/*/unlock-status").hasRole("STUDENT")
-                    .requestMatchers(HttpMethod.GET, "/api/assessments/*/my-questions", "/api/assessments/my-slots", "/api/assessments/*/result-status", "/api/assessments/*/linux-progress", "/api/assessments/*/section-progress").hasRole("STUDENT")
+                    .requestMatchers(HttpMethod.GET, "/api/assessments/*/my-questions", "/api/assessments/my-slots", "/api/assessments/*/result-status", "/api/assessments/*/linux-progress", "/api/assessments/*/section-progress", "/api/assessments/*/attempts").hasRole("STUDENT")
                     .requestMatchers(HttpMethod.GET, "/api/assessments/categories/enabled", "/api/assessments/categories/*/types/enabled").hasAnyRole("INSTRUCTOR", "ADMIN")
-                        .requestMatchers(HttpMethod.GET, "/api/courses/mine", "/api/assessments/mine", "/api/assessments/review/submissions", "/api/assessments/*/results", "/api/assessments/*/students", "/api/assessments/*/report", "/api/assessments/*/linux-marked-sheet").hasAnyRole("INSTRUCTOR", "ADMIN")
+                        // Code review and instructor feedback are instructor-owned academic
+                    // operations (see PermissionService: ADMIN deliberately does NOT hold
+                    // ASSESSMENT_REVIEW). The URL layer used to advertise ADMIN here and
+                    // then the method-level @PreAuthorize rejected it with a bare 403, so
+                    // the two layers disagreed about who the surface was for. Match the
+                    // method security so the answer is consistent and self-explanatory.
+                    .requestMatchers(HttpMethod.GET, "/api/assessments/review/submissions").hasRole("INSTRUCTOR")
+                    .requestMatchers(HttpMethod.POST, "/api/assessments/review/feedback").hasRole("INSTRUCTOR")
+                    .requestMatchers(HttpMethod.GET, "/api/courses/mine", "/api/assessments/mine", "/api/assessments/*/results", "/api/assessments/*/report", "/api/assessments/*/linux-marked-sheet").hasAnyRole("INSTRUCTOR", "ADMIN")
                         .requestMatchers(HttpMethod.GET, "/api/modules/*/quizzes/*/attempts").hasAnyRole("INSTRUCTOR", "ADMIN")
                     .requestMatchers(
                             "/api/proctoring/sessions/start",
@@ -196,9 +233,7 @@ public class SecurityConfig {
                     // readable by non-instructor operators.
                     .requestMatchers("/api/proctoring/integration/health")
                         .hasAnyRole("INSTRUCTOR", "ADMIN")
-                    .requestMatchers("/api/proctoring/sessions/pending",
-                                     "/api/proctoring/sessions/monitor",
-                                     "/api/proctoring/sessions/*/approve",
+                    .requestMatchers("/api/proctoring/sessions/monitor",
                                      "/api/proctoring/sessions/*/reject",
                                      "/api/proctoring/sessions/*/warn",
                                      "/api/proctoring/sessions/*/terminate",

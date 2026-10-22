@@ -253,12 +253,12 @@ function SecureAssessmentPage() {
   const location = useLocation();
   const { user } = useAuth();
 
-  const [sessionId, setSessionId] = useState(() => {
+  const [sessionId] = useState(() => {
     if (location.state?.sessionId) return location.state.sessionId;
     try {
       const saved = sessionStorage.getItem("proctoring_session");
       if (saved) return JSON.parse(saved).sessionId;
-    } catch {}
+    } catch { /* no saved session — start fresh */ }
     return null;
   });
   const sessionTokenFromState =
@@ -302,19 +302,18 @@ function SecureAssessmentPage() {
   const [saveStatus, setSaveStatus] = useState("idle"); // 'idle' | 'saving' | 'saved'
   const saveTimerRef = useRef(null);
   const lastActionRef = useRef("run"); // 'run' | 'submit' — decides output panel mode
-  const [examStarted, setExamStarted] = useState(true);
-  const outputDragRef = useRef(null);
+  const [examStarted, setExamStarted] = useState(false);
 
-  // Direct exam writing after completing setup
-  const [preExamCountdown, setPreExamCountdown] = useState(0);
-  const [showPreExamOverview, setShowPreExamOverview] = useState(false);
+  // ─── Pre-exam 30s overview countdown (after setup, before exam UI) ──
+  const [preExamCountdown, setPreExamCountdown] = useState(30);
+  const [showPreExamOverview, setShowPreExamOverview] = useState(true);
 
   const toggleEditorTheme = () => {
     setEditorTheme((prev) => {
       const next = prev === "dark" ? "light" : "dark";
       try {
         localStorage.setItem(EDITOR_THEME_KEY, next);
-      } catch {}
+      } catch { /* storage unavailable (private mode) — theme just won't persist */ }
       return next;
     });
   };
@@ -327,7 +326,7 @@ function SecureAssessmentPage() {
       } else {
         await document.exitFullscreen?.();
       }
-    } catch {}
+    } catch { /* fullscreen request denied — exam continues windowed */ }
   };
 
   useEffect(() => {
@@ -400,15 +399,19 @@ function SecureAssessmentPage() {
 
   const showToast = useCallback((key, message, level = "warning") => {
     const now = Date.now();
-    const last =
-      JSON.parse(sessionStorage.getItem("toast-last") || "{}")[key] || 0;
+    // STU-026b: merge per-key timestamps — the old write clobbered the map with
+    // a single entry, so every other key's rate-limit state was lost and
+    // repeated warnings re-toasted on every tick.
+    const stored = JSON.parse(sessionStorage.getItem("toast-last") || "{}");
+    const last = stored[key] || 0;
     if (now - last < 5000) return;
-    sessionStorage.setItem("toast-last", JSON.stringify({ [key]: now }));
+    stored[key] = now;
+    sessionStorage.setItem("toast-last", JSON.stringify(stored));
     level === "error" ? toast.error(message) : toast(message);
   }, []);
 
   const showBanner = useCallback((message, level = "warning") => {
-    setViolationBanner((prev) => ({ message, level, time: Date.now() }));
+    setViolationBanner(() => ({ message, level, time: Date.now() }));
     setTimeout(() => setViolationBanner((prev) => (prev?.message === message ? null : prev)), 4500);
   }, []);
 
@@ -457,7 +460,7 @@ function SecureAssessmentPage() {
         autoFinishAssessmentRef.current?.(payload);
       }
     },
-    [showToast],
+    [showToast, showBanner],
   );
 
   const restoreCamera = useCallback(async () => {
@@ -651,7 +654,9 @@ function SecureAssessmentPage() {
     return () => clearInterval(watcher);
   }, [examStarted, fullscreenRequired]);
 
-  const secureExam = useSecureExam({
+  // Runs the secure-exam enforcements (fullscreen, focus, copy guards) as a side
+  // effect only — no return value is read.
+  useSecureExam({
     enabled: !!sessionId && !loadingProctoringPolicy,
     policy: proctoringPolicy,
     onViolation: handleViolation,
@@ -780,7 +785,7 @@ function SecureAssessmentPage() {
             scriptAnswers,
           }),
         );
-      } catch {}
+      } catch { /* beacon failed — answers already saved via mutation */ }
     };
     window.addEventListener("beforeunload", flush);
     return () => window.removeEventListener("beforeunload", flush);
@@ -815,8 +820,7 @@ function SecureAssessmentPage() {
         setActiveQuestionIdx(draft.activeQuestionIdx);
         setMaxReachedQuestionIdx(draft.activeQuestionIdx);
       }
-    } catch {}
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    } catch { /* corrupted draft — start with blank answers */ }
   }, [draftKey]);
 
   const { data: assessment, isLoading: loadingAssessment } = useQuery({
@@ -833,6 +837,37 @@ function SecureAssessmentPage() {
         user?.userId,
       );
       if (Array.isArray(fetched)) {
+        // STU-018: cross-device restore — answers the server already persisted
+        // (MCQ selections, script answers, last submitted code) seed every
+        // bucket the LOCAL draft didn't cover. Local keystrokes always win;
+        // this only fills the gaps, so a resume on a different browser or a
+        // cleared site data no longer shows an empty paper. Runs before the
+        // starter-code default-fill below so a restored answer is never
+        // overwritten by an empty template.
+        fetched.forEach((q) => {
+          const answer = q.studentAnswer;
+          if (answer == null || answer === "") return;
+          const savedLang = q.studentAnswerLanguage;
+          if (savedLang === "mcq") {
+            setMcqAnswers((prev) =>
+              prev[q.questionId] ? prev : { ...prev, [q.questionId]: answer },
+            );
+          } else if (savedLang === "script") {
+            setScriptAnswers((prev) =>
+              prev[q.questionId] ? prev : { ...prev, [q.questionId]: answer },
+            );
+          } else {
+            const savedLangEntry = POPULAR_LANGUAGES.find(
+              (l) => l.id === savedLang,
+            );
+            if (!savedLangEntry) return;
+            const key = codeKey(q.questionId, savedLangEntry);
+            setCodeMap((prev) => (prev[key] ? prev : { ...prev, [key]: answer }));
+            setLangMap((prev) =>
+              prev[q.questionId] ? prev : { ...prev, [q.questionId]: savedLangEntry },
+            );
+          }
+        });
         setCodeMap((prev) => {
           const next = { ...prev };
           fetched.forEach((q) => {
@@ -1125,12 +1160,16 @@ function SecureAssessmentPage() {
       }
       try {
         localStorage.removeItem(draftKey);
-      } catch {}
+      } catch { /* already cleared — nothing to do */ }
       toast.success("Assessment completed!");
       navigate(`/student/assessment/${assessmentId}/result`);
     },
-    onError: (e) =>
-      toast.error(e.response?.data?.message || "Failed to finish"),
+    onError: (e) => {
+      // Release the one-shot finish guard so the student can retry Finish after a
+      // failed attempt (network/500), otherwise the button stays dead until reload.
+      autoSubmitHandledRef.current = false;
+      toast.error(e.response?.data?.message || "Failed to finish");
+    },
   });
 
   useEffect(() => {
@@ -1651,8 +1690,6 @@ function SecureAssessmentPage() {
     bookmarkSet.has(String(q.questionId)),
   ).length;
 
-  const assessmentTypeName = (assessment?.type?.name || "").toLowerCase();
-
   return (
     <DesktopOnlyGate>
       <div className="h-dvh flex flex-col bg-slate-50 overflow-hidden select-none">
@@ -2033,6 +2070,10 @@ function SecureAssessmentPage() {
           progress={linuxProgress}
           evaluating={evaluateProgressMutation.isPending}
         />
+      )}
+
+      {examStarted && sectionProgress?.sections?.length > 0 && (
+        <LiveSectionMarks progress={sectionProgress} />
       )}
 
       {(aiProctoringEnabled || webcamMonitoringEnabled) && webcamReady && (

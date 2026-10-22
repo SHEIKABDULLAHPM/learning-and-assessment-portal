@@ -1,6 +1,5 @@
 package com.miniprojects.learnandassessportal.security;
 
-import com.miniprojects.learnandassessportal.model.User;
 import com.miniprojects.learnandassessportal.repository.UserRepository;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;

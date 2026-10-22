@@ -107,7 +107,7 @@ public class QuestionResponse {
                         ? List.of()
                         : question.getTestCases().stream()
                                 .sorted(Comparator.comparing(
-                                        AssessmentTestCase::getTestCaseOrder,
+                                        (AssessmentTestCase t) -> t.getTestCaseOrder(),
                                         Comparator.nullsLast(Comparator.naturalOrder())))
                                 .map(QuestionResponse::fromTestCase)
                                 .toList())

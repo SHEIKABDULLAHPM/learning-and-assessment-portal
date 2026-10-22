@@ -1,10 +1,9 @@
-import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   BookOpen, ChevronRight, Lock, CheckCircle2, Circle, PlayCircle,
   BarChart3, Layers, ArrowRight, HelpCircle, ClipboardCheck,
-  Clock, ChevronDown, ChevronUp, GraduationCap, Calendar
+  ChevronDown, ChevronUp, GraduationCap
 } from 'lucide-react';
 import api from '../../lib/axios';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
@@ -14,8 +13,6 @@ import Badge from '../../components/ui/Badge';
 import { cn, getCompletedLessonsKey } from '../../lib/utils';
 import { getCourseThumbnail } from '../../lib/courseImages';
 import { useAuth } from '../../hooks/useAuth';
-import AssessmentBookingModal from '../../components/student/AssessmentBookingModal';
-
 const S = {
   COMPLETED:    { icon: CheckCircle2, color: 'text-emerald-500', bg: 'bg-emerald-50', badge: 'green', label: 'Completed' },
   IN_PROGRESS:  { icon: PlayCircle,   color: 'text-indigo-500', bg: 'bg-indigo-50', badge: 'indigo', label: 'In Progress' },
@@ -24,20 +21,11 @@ const S = {
   FAILED:       { icon: Lock,         color: 'text-red-500',    bg: 'bg-red-50',    badge: 'red',    label: 'Failed' },
 };
 
-function LevelRow({ lv, cid, idx, expanded, toggle, onViewBooking }) {
+function LevelRow({ lv, cid, idx, expanded, toggle }) {
   const st = S[lv.levelStatus] || S.LOCKED;
   const locked = lv.levelStatus === 'LOCKED';
   const current = lv.levelStatus === 'AVAILABLE' || lv.levelStatus === 'IN_PROGRESS';
   const done = lv.levelStatus === 'COMPLETED';
-
-  const actionLabel = () => {
-    const m = {
-      CONTINUE_LEARNING: 'Continue Learning', TAKE_QUIZ: 'Take Quiz', RETAKE_QUIZ: 'Retake Quiz',
-      BOOK_ASSESSMENT: 'Book Slot', VIEW_BOOKING: 'View Booking',
-      BOOK_REATTEMPT: 'Book Reattempt', CONTINUE_TO_NEXT_LEVEL: 'Next Level',
-    };
-    return m[lv.nextAction] || 'View';
-  };
 
   return (
     <div className={cn(
@@ -112,39 +100,14 @@ function LevelRow({ lv, cid, idx, expanded, toggle, onViewBooking }) {
               <p className="text-[10px] text-gray-400 mt-0.5">{lv.assessmentStatus === 'PASSED' ? 'Passed' : lv.assessmentStatus === 'FAILED' ? 'Failed' : lv.assessmentStatus === 'ELIGIBLE' ? 'Eligible' : lv.assessmentStatus === 'BOOKED' ? 'Booked' : 'Pending'}</p>
             </div>
           </div>
-          {lv.assessmentStatus === 'BOOKED' && (
-            <div
-              className="mt-3 bg-amber-50 border border-amber-200 rounded-lg p-3 flex items-center gap-3 cursor-pointer hover:bg-amber-100/60 transition-colors"
-              onClick={(e) => {
-                e.stopPropagation();
-                if (onViewBooking) onViewBooking({ courseId: cid, levelId: lv.levelId });
-              }}
-            >
-              <Clock className="h-4 w-4 text-amber-500 shrink-0" />
-              <div className="flex-1 min-w-0">
-                <p className="text-xs font-medium text-amber-800">Booked Slot</p>
-                <p className="text-[11px] text-amber-600">{lv.bookingInfo?.date || 'Booked'}{lv.bookingInfo?.time ? ` at ${lv.bookingInfo.time}` : ''}</p>
-              </div>
-              <button
-                type="button"
-                className="text-xs font-medium text-amber-700 hover:text-amber-900 cursor-pointer"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  if (onViewBooking) onViewBooking({ courseId: cid, levelId: lv.levelId });
-                }}
-              >
-                View →
-              </button>
-            </div>
-          )}
+
         </div>
       )}
     </div>
   );
 }
 
-function formatRegisteredCourseTitle(course, targetLevel) {
-  const levelNum = targetLevel?.levelNumber || course?.currentLevelNumber || 1;
+function formatRegisteredCourseTitle(course, targetLevel) {  const levelNum = targetLevel?.levelNumber || course?.currentLevelNumber || 1;
   const rawLevelTitle = targetLevel?.title || '';
   const courseTitle = course?.title || 'Course';
 
@@ -183,11 +146,13 @@ export default function MyCoursesPage() {
   const queryClient = useQueryClient();
   const { user } = useAuth();
   const userId = user?.userId;
-  const [bookingModalState, setBookingModalState] = useState(null);
-
   const { data: courses, isLoading, isError } = useQuery({
     queryKey: ['my-courses'],
     queryFn: () => api.get('/student/my-courses').then(r => r.data),
+    // Booking/cancel/expiry/progression change these cards server-side; poll so a
+    // completed or expired seat cannot sit here looking actionable indefinitely.
+    refetchInterval: 30000,
+    refetchOnWindowFocus: true,
   });
 
   // Fetch real-time learning phase progress for enrolled courses
@@ -224,7 +189,7 @@ export default function MyCoursesPage() {
                   }
                 }
               }
-            } catch {}
+            } catch { /* corrupted local progress — fall back to server data */ }
 
             const completedSet = new Set([...(progRes.data || []), ...localCompleted]);
             const modules = modsRes.data || [];
@@ -274,7 +239,20 @@ export default function MyCoursesPage() {
           <h1 className="text-2xl font-bold text-gray-900">My Courses</h1>
           <p className="text-sm text-gray-500 mt-1">Your enrolled courses and progression.</p>
         </div>
-        <EmptyState icon={BookOpen} title="Unable to load courses" description="Please try again later." />
+        <EmptyState
+          icon={BookOpen}
+          title="Unable to load courses"
+          description="Something went wrong while loading your enrolled courses."
+          action={
+            <button
+              type="button"
+              onClick={() => queryClient.refetchQueries({ queryKey: ['my-courses'] })}
+              className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold shadow-sm transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40"
+            >
+              Try again
+            </button>
+          }
+        />
       </div>
     );
   }
@@ -390,15 +368,9 @@ export default function MyCoursesPage() {
                       </div>
 
                       {/* 3. Eligible: green line ONLY when eligible to book assessment */}
-                      <div 
-                        className={cn("h-2 bg-slate-100 rounded-full overflow-hidden", isEligible && "cursor-pointer")}
-                        title={isEligible ? 'Eligible — Click to view/book assessment slots' : 'Locked'}
-                        onClick={(e) => {
-                          if (isEligible) {
-                            e.stopPropagation();
-                            setBookingModalState({ courseId: c.courseId, levelId: targetLevel.levelId });
-                          }
-                        }}
+                      <div
+                        className="h-2 bg-slate-100 rounded-full overflow-hidden"
+                        title={isEligible ? 'Eligible' : 'Locked'}
                       >
                         <div 
                           className={cn(
@@ -423,59 +395,17 @@ export default function MyCoursesPage() {
                       )}>
                         Quiz
                       </span>
-                      <span 
-                        onClick={(e) => {
-                          if (isEligible) {
-                            e.stopPropagation();
-                            setBookingModalState({ courseId: c.courseId, levelId: targetLevel.levelId });
-                          }
-                        }}
-                        className={cn(
-                          "text-[11px] font-semibold truncate",
-                          isEligible ? "text-emerald-600 font-bold cursor-pointer hover:underline" : "text-slate-400"
-                        )}
-                      >
+                      <span className={cn(
+                        "text-[11px] font-semibold truncate",
+                        isEligible ? "text-emerald-600 font-bold" : "text-slate-400"
+                      )}>
                         Eligible
                       </span>
                     </div>
 
-                    {/* Action Footer: Slot Booking button / status */}
+                    {/* Action Footer */}
                     <div className="mt-3 pt-2.5 border-t border-slate-100 flex items-center justify-between gap-2">
-                      {targetLevel.assessmentStatus === 'BOOKED' ? (
-                        <>
-                          <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-800 bg-amber-50 px-2.5 py-1 rounded-lg border border-amber-200">
-                            <Clock className="h-3.5 w-3.5 text-amber-600" />
-                            Slot Booked
-                          </span>
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setBookingModalState({ courseId: c.courseId, levelId: targetLevel.levelId });
-                            }}
-                            className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-bold text-amber-700 bg-amber-100/70 hover:bg-amber-200/70 rounded-lg transition-colors cursor-pointer"
-                          >
-                            View Slot <ChevronRight className="h-3.5 w-3.5" />
-                          </button>
-                        </>
-                      ) : isEligible && !isCompletedLevel ? (
-                        <>
-                          <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-800 bg-emerald-50 px-2.5 py-1 rounded-lg border border-emerald-200">
-                            <Calendar className="h-3.5 w-3.5 text-emerald-600" />
-                            Slots Available
-                          </span>
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setBookingModalState({ courseId: c.courseId, levelId: targetLevel.levelId });
-                            }}
-                            className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 active:bg-indigo-800 rounded-lg shadow-xs transition-all cursor-pointer hover:shadow-indigo-500/20"
-                          >
-                            Book Slot <ChevronRight className="h-3.5 w-3.5" />
-                          </button>
-                        </>
-                      ) : isCompletedLevel ? (
+                      {isCompletedLevel ? (
                         <div className="flex items-center justify-between w-full text-xs font-semibold text-emerald-600">
                           <span className="flex items-center gap-1.5">
                             <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" /> Course Completed
@@ -501,17 +431,7 @@ export default function MyCoursesPage() {
         </div>
       )}
 
-      {/* In-place Booking Popup Modal */}
-      <AssessmentBookingModal
-        isOpen={!!bookingModalState}
-        onClose={() => setBookingModalState(null)}
-        courseId={bookingModalState?.courseId}
-        levelId={bookingModalState?.levelId}
-        onSlotBooked={() => {
-          queryClient.invalidateQueries({ queryKey: ['my-courses'] });
-          queryClient.invalidateQueries({ queryKey: ['course-levels'] });
-        }}
-      />
+
     </div>
   );
 }

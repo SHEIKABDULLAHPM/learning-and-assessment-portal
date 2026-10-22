@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useEffectEvent } from 'react';
 import {
   Terminal, CheckCircle2, XCircle, AlertTriangle, Clock, Cpu,
   Check, Clipboard, Keyboard, Play, Trash2
@@ -12,8 +12,6 @@ export default function OutputPanel({
   error,
   isRunning,
   problem,
-  onRun,
-  code,
 }) {
   const [activeTab, setActiveTab] = useState('input');
   const [panelHeight, setPanelHeight] = useState(250);
@@ -22,18 +20,23 @@ export default function OutputPanel({
 
   const result = executionData?.data;
 
-  // When execution completes, switch to output tab (or compiler if error)
+  // When execution completes, switch to output tab (or compiler if error).
+  // The tab update lives in an effect event so the effect itself stays free of
+  // synchronous setState calls.
+  const selectTabForResult = useEffectEvent((nextResult) => {
+    if (
+      nextResult.status === 'COMPILATION_ERROR' ||
+      nextResult.status === 'COMPILE_ERROR' ||
+      ((nextResult.compileOutput || nextResult.error) && nextResult.status !== 'SUCCESS' && nextResult.status !== 'ACCEPTED')
+    ) {
+      setActiveTab('compiler');
+    } else {
+      setActiveTab('output');
+    }
+  });
   useEffect(() => {
     if (result) {
-      if (
-        result.status === 'COMPILATION_ERROR' ||
-        result.status === 'COMPILE_ERROR' ||
-        ((result.compileOutput || result.error) && result.status !== 'SUCCESS' && result.status !== 'ACCEPTED')
-      ) {
-        setActiveTab('compiler');
-      } else {
-        setActiveTab('output');
-      }
+      selectTabForResult(result);
     }
   }, [result]);
 

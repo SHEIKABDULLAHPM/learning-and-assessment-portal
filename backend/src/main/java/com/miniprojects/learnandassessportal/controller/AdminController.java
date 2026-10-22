@@ -1,6 +1,7 @@
 package com.miniprojects.learnandassessportal.controller;
 
 import com.miniprojects.learnandassessportal.model.*;
+import com.miniprojects.learnandassessportal.repository.AssessmentAttemptRepository;
 import com.miniprojects.learnandassessportal.repository.*;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
@@ -34,6 +35,7 @@ public class AdminController {
     private final QuizAttemptRepository quizAttemptRepository;
     private final AssessmentSubmissionRepository assessmentSubmissionRepository;
     private final AssessmentResultRepository assessmentResultRepository;
+    private final AssessmentAttemptRepository assessmentAttemptRepository;
     private final ProctoringViolationRepository proctoringViolationRepository;
     private final CodingProfileRepository codingProfileRepository;
     private final SystemSettingRepository systemSettingRepository;
@@ -150,7 +152,17 @@ public class AdminController {
         practiceSubmissionRepository.deleteByUser_UserId(userId);
         courseEnrollmentRepository.deleteByStudent_UserId(userId);
         assessmentSubmissionRepository.deleteByStudent_UserId(userId);
+        // assessment_results.attempt_id and assessment_attempts.result_id point at each
+        // other (both NO ACTION), and the attempt rows also point at the user being
+        // deleted (NO ACTION). Deleting the results first trips the attempt's
+        // back-pointer, and the attempt rows were never deleted at all — so deleting a
+        // student who has any attempt failed with an FK 1451. Clear BOTH pointers and
+        // delete the attempts (the permanent per-try audit record goes with the user
+        // they belong to) before the results go.
+        assessmentResultRepository.clearAttemptPointerByStudentId(userId);
+        assessmentAttemptRepository.clearResultBackPointerByStudentId(userId);
         assessmentResultRepository.deleteByStudent_UserId(userId);
+        assessmentAttemptRepository.deleteByStudent_UserId(userId);
         // Release the venue-seat counters held by this user's active bookings BEFORE
         // deleting them, otherwise the booking slot booked_count stays inflated and the
         // affected windows permanently lose capacity. Statuses that hold a seat:
@@ -211,9 +223,9 @@ public class AdminController {
 
     @GetMapping("/instructors")
     public List<User> getInstructors() {
-        return userRepository.findAll().stream()
-                .filter(u -> u.getRole() == User.Role.INSTRUCTOR || u.getRole() == User.Role.ADMIN)
-                .toList();
+        // Filtered in the database — loading every user and filtering in Java
+        // puts the whole user table on the request thread.
+        return userRepository.findByRoleIn(List.of(User.Role.INSTRUCTOR, User.Role.ADMIN));
     }
 
     // ─── Course Assignment ───────────────────────────────────────
@@ -239,9 +251,8 @@ public class AdminController {
 
     @GetMapping("/courses/unassigned")
     public List<Course> getUnassignedCourses() {
-        return courseRepository.findAll().stream()
-                .filter(c -> c.getInstructor() == null)
-                .toList();
+        // Filtered in the database — see getInstructors().
+        return courseRepository.findByInstructorIsNull();
     }
 
     // ─── Course Enrollment (Admin-managed) ───────────────────────
@@ -413,11 +424,7 @@ public class AdminController {
     public ResponseEntity<?> getSettings() {
         SystemSetting s = systemSettingRepository.findById(1)
                 .orElseGet(() -> systemSettingRepository.save(new SystemSetting()));
-        return ResponseEntity.ok(Map.of(
-                "enableSelfRegistration", s.getEnableSelfRegistration(),
-                "enableGoogleAuth", s.getEnableGoogleAuth(),
-                "bookingSlotCleanupHours", s.getBookingSlotCleanupHours()
-        ));
+        return ResponseEntity.ok(settingsPayload(s));
     }
 
     @PutMapping("/settings")
@@ -431,18 +438,56 @@ public class AdminController {
             s.setEnableGoogleAuth((Boolean) body.get("enableGoogleAuth"));
         }
         if (body.containsKey("bookingSlotCleanupHours")) {
-            Object raw = body.get("bookingSlotCleanupHours");
-            Integer hours = raw instanceof Number ? ((Number) raw).intValue()
-                    : Integer.valueOf(String.valueOf(raw));
-            s.setBookingSlotCleanupHours(Math.max(hours, 0));
+            s.setBookingSlotCleanupHours(Math.max(intOrThrow(body.get("bookingSlotCleanupHours"),
+                    "bookingSlotCleanupHours"), 0));
+        }
+        // --- Proctoring evidence retention (authoritative; see EvidenceRetentionService) ---
+        if (body.containsKey("proctoringEvidenceRetentionDays")) {
+            s.setProctoringEvidenceRetentionDays(intOrThrow(
+                    body.get("proctoringEvidenceRetentionDays"), "proctoringEvidenceRetentionDays"));
+        }
+        if (body.containsKey("proctoringLogRetentionDays")) {
+            s.setProctoringLogRetentionDays(intOrThrow(
+                    body.get("proctoringLogRetentionDays"), "proctoringLogRetentionDays"));
+        }
+        if (body.containsKey("proctoringEvidenceCleanupEnabled")) {
+            s.setProctoringEvidenceCleanupEnabled(Boolean.TRUE.equals(body.get("proctoringEvidenceCleanupEnabled")));
+        }
+        if (body.containsKey("proctoringEvidenceCleanupDryRun")) {
+            s.setProctoringEvidenceCleanupDryRun(Boolean.TRUE.equals(body.get("proctoringEvidenceCleanupDryRun")));
+        }
+        if (body.containsKey("proctoringEvidenceCleanupBatch")) {
+            s.setProctoringEvidenceCleanupBatch(Math.max(1, Math.min(intOrThrow(
+                    body.get("proctoringEvidenceCleanupBatch"), "proctoringEvidenceCleanupBatch"), 5000)));
         }
         systemSettingRepository.save(s);
-        return ResponseEntity.ok(Map.of(
-                "message", "Settings saved",
-                "enableSelfRegistration", s.getEnableSelfRegistration(),
-                "enableGoogleAuth", s.getEnableGoogleAuth(),
-                "bookingSlotCleanupHours", s.getBookingSlotCleanupHours()
-        ));
+        Map<String, Object> response = new java.util.LinkedHashMap<>(settingsPayload(s));
+        response.put("message", "Settings saved");
+        return ResponseEntity.ok(response);
+    }
+
+    private static int intOrThrow(Object raw, String field) {
+        if (raw instanceof Number number) {
+            return number.intValue();
+        }
+        try {
+            return Integer.valueOf(String.valueOf(raw).trim());
+        } catch (NumberFormatException ex) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, field + " must be a whole number");
+        }
+    }
+
+    private static Map<String, Object> settingsPayload(SystemSetting s) {
+        Map<String, Object> payload = new java.util.LinkedHashMap<>();
+        payload.put("enableSelfRegistration", s.getEnableSelfRegistration());
+        payload.put("enableGoogleAuth", s.getEnableGoogleAuth());
+        payload.put("bookingSlotCleanupHours", s.getBookingSlotCleanupHours());
+        payload.put("proctoringEvidenceRetentionDays", s.getProctoringEvidenceRetentionDays());
+        payload.put("proctoringLogRetentionDays", s.getProctoringLogRetentionDays());
+        payload.put("proctoringEvidenceCleanupEnabled", s.getProctoringEvidenceCleanupEnabled());
+        payload.put("proctoringEvidenceCleanupDryRun", s.getProctoringEvidenceCleanupDryRun());
+        payload.put("proctoringEvidenceCleanupBatch", s.getProctoringEvidenceCleanupBatch());
+        return payload;
     }
 
     // ─── Assessment Categories & Types ────────────────────────────

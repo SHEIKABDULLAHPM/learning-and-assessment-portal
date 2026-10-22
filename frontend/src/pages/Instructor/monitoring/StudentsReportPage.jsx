@@ -1,4 +1,3 @@
-import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import {
@@ -6,46 +5,56 @@ import {
   Users,
   BarChart3,
   Trophy,
-  Monitor,
-  ChevronDown,
   CheckCircle2,
   XCircle,
 } from 'lucide-react';
-import {
-  getMyAssessments,
-  getAssessmentResults,
-  getAssessmentResultSettings,
-} from '../../../features/assessment/assessmentService';
+import { getScopedResults } from '../../../features/assessment/assessmentService';
 import PageHeader from '../../../components/common/PageHeader';
+import CourseLevelFilter from '../../../components/monitoring/CourseLevelFilter';
+import useCourseLevelFilters from './useCourseLevelFilters';
 import LoadingSpinner from '../../../components/common/LoadingSpinner';
 import EmptyState from '../../../components/ui/EmptyState';
 
+/**
+ * Each row carries the server's own `passed` verdict, so the pass rule is never
+ * re-derived here — which matters now that a single list spans several papers
+ * with different pass marks.
+ *
+ * A previous fallback (`percentage >= (passMarks ?? 100)`) silently applied a
+ * DIFFERENT rule when the server omitted `passed`, and with an unset pass mark
+ * that fallback is 100 — so a 90 % result rendered "Failed" right next to the
+ * server's own "Cleared" verdict. The verdict is now read from the server, and
+ * a row that carries no verdict is shown as such rather than guessed.
+ */
+function rowPassed(r) {
+  return r?.passed === true;
+}
+
+/** True when the server gave no verdict for this row (nothing to guess). */
+function rowHasNoVerdict(r) {
+  return typeof r?.passed !== 'boolean';
+}
+
 export default function StudentsReportPage() {
-  const [selectedAssessmentId, setSelectedAssessmentId] = useState('');
+  // Course/level scope is the ONLY filter: the server returns every result row in the
+  // scope, each tagged with the assessment it belongs to.
+  const filters = useCourseLevelFilters();
+  const { courseId, levelId } = filters;
 
-  const { data: assessments = [] } = useQuery({
-    queryKey: ['my-assessments'],
-    queryFn: getMyAssessments,
+  const { data: results = [], isLoading, isError, error, refetch } = useQuery({
+    queryKey: ['monitoring-results', courseId, levelId],
+    queryFn: () => getScopedResults(courseId, levelId),
+    // Result-affecting actions (finish, verdict, override, booking changes)
+    // invalidate this key; polling covers anything missed between visits.
+    refetchInterval: 15000,
+    refetchOnWindowFocus: true,
   });
 
-  const { data: results = [], isLoading } = useQuery({
-    queryKey: ['assessment-results', selectedAssessmentId],
-    queryFn: () => getAssessmentResults(selectedAssessmentId),
-    enabled: !!selectedAssessmentId,
-  });
-
-  const { data: resultSettings } = useQuery({
-    queryKey: ['assessment-result-settings', selectedAssessmentId],
-    queryFn: () => getAssessmentResultSettings(selectedAssessmentId),
-    enabled: !!selectedAssessmentId,
-  });
-
-  const passMarks = resultSettings?.passMarks ?? 100;
   const avgPercentage =
     results.length > 0
       ? results.reduce((sum, r) => sum + (r.percentage || 0), 0) / results.length
       : 0;
-  const passedCount = results.filter((r) => (r.percentage || 0) >= passMarks).length;
+  const passedCount = results.filter(rowPassed).length;
 
   return (
     <div className="space-y-5">
@@ -56,42 +65,31 @@ export default function StudentsReportPage() {
         backLabel="Back to Live Monitoring"
       />
 
-      {/* ── Assessment Selector ── */}
+      {/* ── Scope: Course + Level only — no per-assessment selector ── */}
       <div className="rounded-xl border border-gray-200 bg-white p-3 shadow-sm">
-        <div className="flex flex-wrap items-end gap-2.5">
-          <div className="relative min-w-64 flex-1">
-            <label className="mb-1 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-gray-500">
-              <Monitor className="h-3.5 w-3.5" />
-              Choose Assessment
-            </label>
-            <div className="relative">
-              <select
-                className="w-full appearance-none rounded-lg border border-gray-300 bg-white py-2 pl-3.5 pr-9 text-sm text-gray-800 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"
-                value={selectedAssessmentId}
-                onChange={(e) => setSelectedAssessmentId(e.target.value)}
-              >
-                <option value="">Select an assessment…</option>
-                {assessments.map((a) => (
-                  <option key={a.assessmentId} value={a.assessmentId}>
-                    {a.title}
-                  </option>
-                ))}
-              </select>
-              <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
-            </div>
-          </div>
-        </div>
+        <CourseLevelFilter filters={filters} />
       </div>
 
       {/* ── Content ── */}
-      {!selectedAssessmentId ? (
-        <EmptyState
-          icon={FileText}
-          title="Select an assessment to view student reports"
-          description="Choose an assessment from the dropdown above to view per-student results, scores, and detailed proctoring reports."
-        />
-      ) : isLoading ? (
+      {isLoading ? (
         <LoadingSpinner message="Loading results..." className="h-64" />
+      ) : isError ? (
+        // A denied read must not look like an empty report: this page renders the
+        // empty state for zero rows, so a 403 used to read as "no results yet".
+        <div className="rounded-xl border border-red-200 bg-red-50/60 p-6">
+          <p className="text-sm font-semibold text-red-800">Could not load the results</p>
+          <p className="text-xs text-red-700 mt-1">
+            {error?.response?.data?.message ||
+              'The results could not be read. This is a read failure, not an empty report.'}
+          </p>
+          <button
+            type="button"
+            onClick={() => refetch()}
+            className="mt-3 inline-flex items-center rounded-lg bg-white px-3 py-1.5 text-xs font-semibold text-red-700 ring-1 ring-inset ring-red-200 hover:bg-red-100"
+          >
+            Try again
+          </button>
+        </div>
       ) : results.length === 0 ? (
         <EmptyState
           icon={Trophy}
@@ -116,7 +114,7 @@ export default function StudentsReportPage() {
             />
             <SummaryStat
               icon={CheckCircle2}
-              label={`Passed (≥ ${passMarks}%)`}
+              label="Passed"
               value={passedCount}
               color="bg-indigo-50 text-indigo-700 ring-indigo-200"
             />
@@ -132,6 +130,9 @@ export default function StudentsReportPage() {
                       Candidate
                     </th>
                     <th className="px-4 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">
+                      Assessment
+                    </th>
+                    <th className="px-4 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">
                       Score
                     </th>
                     <th className="px-4 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">
@@ -139,6 +140,12 @@ export default function StudentsReportPage() {
                     </th>
                     <th className="px-4 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">
                       Status
+                    </th>
+                    <th className="px-4 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">
+                      Attempt
+                    </th>
+                    <th className="px-4 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">
+                      Review
                     </th>
                     <th className="px-4 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">
                       Completed
@@ -151,7 +158,7 @@ export default function StudentsReportPage() {
                 <tbody className="divide-y divide-gray-50">
                   {results.map((r) => {
                     const pct = r.percentage || 0;
-                    const passed = pct >= passMarks;
+                    const passed = rowPassed(r);
                     return (
                       <tr
                         key={r.resultId}
@@ -160,19 +167,25 @@ export default function StudentsReportPage() {
                         <td className="px-4 py-3">
                           <div className="flex items-center gap-3">
                             <div className="flex h-9 w-9 items-center justify-center rounded-full bg-gradient-to-br from-indigo-100 to-blue-100 text-indigo-700 font-bold text-xs shrink-0">
-                              {(r.student?.fullName ||
-                                r.student?.email ||
-                                'S').charAt(0).toUpperCase()}
+                              {(r.studentName || r.studentEmail || 'S')
+                                .charAt(0)
+                                .toUpperCase()}
                             </div>
                             <div className="min-w-0">
                               <p className="text-sm font-medium text-gray-900 truncate">
-                                {r.student?.fullName || 'Student'}
+                                {r.studentName || 'Student'}
                               </p>
                               <p className="text-xs text-gray-500 truncate">
-                                {r.student?.email || '—'}
+                                {r.studentEmail ||
+                                  (r.rollNumber ? `Roll ${r.rollNumber}` : '—')}
                               </p>
                             </div>
                           </div>
+                        </td>
+                        <td className="px-4 py-3">
+                          <p className="text-sm text-gray-700 max-w-56 truncate">
+                            {r.assessmentTitle || '—'}
+                          </p>
                         </td>
                         <td className="px-4 py-3 text-sm font-medium text-gray-900">
                           {r.totalScore}/{r.maxScore}
@@ -182,7 +195,11 @@ export default function StudentsReportPage() {
                             <div className="flex-1 h-2 bg-gray-200 rounded-full max-w-25">
                               <div
                                 className={`h-2 rounded-full ${
-                                  passed ? 'bg-green-500' : 'bg-red-500'
+                                  rowHasNoVerdict(r)
+                                    ? 'bg-gray-400'
+                                    : passed
+                                      ? 'bg-green-500'
+                                      : 'bg-red-500'
                                 }`}
                                 style={{ width: `${Math.min(pct, 100)}%` }}
                               />
@@ -193,7 +210,11 @@ export default function StudentsReportPage() {
                           </div>
                         </td>
                         <td className="px-4 py-3">
-                          {passed ? (
+                          {rowHasNoVerdict(r) ? (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-gray-50 text-gray-600 ring-1 ring-inset ring-gray-200 px-2.5 py-0.5 text-[10px] font-semibold">
+                              No verdict
+                            </span>
+                          ) : passed ? (
                             <span className="inline-flex items-center gap-1 rounded-full bg-green-50 text-green-700 ring-1 ring-inset ring-green-200 px-2.5 py-0.5 text-[10px] font-semibold">
                               <CheckCircle2 className="h-3 w-3" /> Passed
                             </span>
@@ -202,6 +223,48 @@ export default function StudentsReportPage() {
                               <XCircle className="h-3 w-3" /> Failed
                             </span>
                           )}
+                        </td>
+                        <td className="px-4 py-3">
+                          <p className="text-xs text-gray-500 whitespace-nowrap">
+                            Attempt {r.attemptNumber ?? '—'}
+                            {r.attemptLimit ? ` of ${r.attemptLimit}` : ''}
+                          </p>
+                        </td>
+                        <td className="px-4 py-3">
+                          <div className="flex flex-col items-start gap-1">
+                            {r.finalStatus && r.finalStatus !== 'PENDING' ? (
+                              <span
+                                className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-[10px] font-semibold ring-1 ring-inset ${
+                                  r.finalStatus === 'CLEARED'
+                                    ? 'bg-green-50 text-green-700 ring-green-200'
+                                    : r.finalStatus === 'BLOCKED'
+                                      ? 'bg-gray-800 text-white ring-gray-800'
+                                      : 'bg-red-50 text-red-700 ring-red-200'
+                                }`}
+                              >
+                                {r.finalStatus === 'CLEARED'
+                                  ? 'Cleared'
+                                  : r.finalStatus === 'BLOCKED'
+                                    ? 'Blocked'
+                                    : 'Not cleared'}
+                              </span>
+                            ) : r.reviewStatus === 'REVIEW_REQUESTED' ? (
+                              <span className="inline-flex items-center rounded-full bg-amber-50 text-amber-700 ring-1 ring-inset ring-amber-200 px-2.5 py-0.5 text-[10px] font-semibold">
+                                Review requested
+                              </span>
+                            ) : r.reviewStatus === 'REVIEWED' ? (
+                              <span className="inline-flex items-center rounded-full bg-blue-50 text-blue-700 ring-1 ring-inset ring-blue-200 px-2.5 py-0.5 text-[10px] font-semibold">
+                                Reviewed
+                              </span>
+                            ) : (
+                              <span className="text-xs text-gray-400">Auto</span>
+                            )}
+                            {r.resultVisibility === 'MANUAL' && !r.published && (
+                              <span className="inline-flex items-center rounded-full bg-gray-100 text-gray-500 ring-1 ring-inset ring-gray-200 px-2.5 py-0.5 text-[10px] font-semibold">
+                                Unpublished
+                              </span>
+                            )}
+                          </div>
                         </td>
                         <td className="px-4 py-3">
                           <p className="text-xs text-gray-500 whitespace-nowrap">
@@ -220,9 +283,9 @@ export default function StudentsReportPage() {
                           </p>
                         </td>
                         <td className="px-4 py-3">
-                          {r.student?.userId ? (
+                          {r.assessmentId && r.studentId ? (
                             <Link
-                              to={`/instructor/assessments/${selectedAssessmentId}/report/${r.student?.userId}`}
+                              to={`/instructor/assessments/${r.assessmentId}/report/${r.studentId}`}
                               className="inline-flex items-center gap-1 text-xs font-medium text-indigo-600 hover:text-indigo-800"
                             >
                               <FileText className="h-3.5 w-3.5" /> View Report

@@ -1,20 +1,18 @@
-import { History, Search, AlertTriangle, Filter, Monitor, ChevronDown } from "lucide-react";
+import { History, Search, AlertTriangle, Filter } from "lucide-react";
 import { useState, useMemo } from "react";
-import useMonitorData, {
-  prettifyViolationType,
-  formatEventDetails,
-} from "./useMonitorData";
+import useMonitorData from "./useMonitorData";
+import { prettifyViolationType, formatEventDetails, normalizeSeverityLevel } from "./monitorUtils";
 import LoadingSpinner from "../../../components/common/LoadingSpinner";
 import EmptyState from "../../../components/ui/EmptyState";
 import PageHeader from "../../../components/common/PageHeader";
+import CourseLevelFilter from "../../../components/monitoring/CourseLevelFilter";
 
 export default function ViolationLogsPage() {
   const {
-    selectedAssessmentId,
-    setSelectedAssessmentId,
-    assessments,
     assessmentLogs,
+    assessmentSummary,
     loadingLogs,
+    courseLevelFilters,
   } = useMonitorData("logs");
 
   return (
@@ -27,58 +25,34 @@ export default function ViolationLogsPage() {
         backLabel="Back to Live Monitoring"
       />
 
-      {/* ── Assessment Selector ── */}
+      {/* ── Scope: Course + Level only — no per-assessment selector ── */}
       <div className="rounded-xl border border-gray-200 bg-white p-3 shadow-sm">
-        <div className="flex flex-wrap items-end gap-2.5">
-          <div className="relative min-w-64 flex-1">
-            <label className="mb-1 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-gray-500">
-              <Monitor className="h-3.5 w-3.5" />
-              Choose Assessment
-            </label>
-            <div className="relative">
-              <select
-                className="w-full appearance-none rounded-lg border border-gray-300 bg-white py-2 pl-3.5 pr-9 text-sm text-gray-800 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"
-                value={selectedAssessmentId}
-                onChange={(e) => setSelectedAssessmentId(e.target.value)}
-              >
-                <option value="">Select an assessment…</option>
-                {assessments.map((a) => (
-                  <option key={a.assessmentId} value={a.assessmentId}>
-                    {a.title}
-                  </option>
-                ))}
-              </select>
-              <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
-            </div>
-          </div>
-        </div>
+        <CourseLevelFilter filters={courseLevelFilters} />
       </div>
 
       {/* ── Content ── */}
-      {!selectedAssessmentId ? (
-        <EmptyState
-          icon={History}
-          title="Select an assessment to view violation logs"
-          description="Choose an assessment from the dropdown above to view the full audit trail of proctoring violations and system events."
-        />
-      ) : (
-        <LogsContent logs={assessmentLogs} loading={loadingLogs} />
-      )}
+      <LogsContent
+        logs={assessmentLogs}
+        summary={assessmentSummary}
+        loading={loadingLogs}
+      />
     </div>
   );
 }
 
-function LogsContent({ logs, loading }) {
+function LogsContent({ logs, summary, loading }) {
   const [search, setSearch] = useState("");
   const [severityFilter, setSeverityFilter] = useState("all");
   const [typeFilter, setTypeFilter] = useState("all");
 
-  const allLogs = logs || [];
+  const allLogs = useMemo(() => logs || [], [logs]);
 
   const severityCounts = useMemo(() => {
     const counts = { HIGH: 0, MEDIUM: 0, LOW: 0 };
     allLogs.forEach((v) => {
-      const sev = String(v?.severity || "").toUpperCase();
+      // CRITICAL folds into HIGH, matching the live-alert normalization — a
+      // critical row must never be counted (or painted) as low-severity.
+      const sev = normalizeSeverityLevel(v?.severity);
       if (counts[sev] !== undefined) counts[sev]++;
     });
     return counts;
@@ -97,7 +71,7 @@ function LogsContent({ logs, loading }) {
     return allLogs.filter((v) => {
       const sevOk =
         severityFilter === "all" ||
-        String(v?.severity || "").toUpperCase() ===
+        normalizeSeverityLevel(v?.severity) ===
           severityFilter.toUpperCase();
       const typeOk =
         typeFilter === "all" || v?.violationType === typeFilter;
@@ -119,10 +93,38 @@ function LogsContent({ logs, loading }) {
     });
   }, [allLogs, search, severityFilter, typeFilter]);
 
+  // Durable totals maintained on the session, independent of the rows shown here.
+  // They keep counting after the retention sweep removes screenshots, event details
+  // or entire aged rows, so a gap between the two is expected and explainable.
+  const durableTotal = summary?.totalEvents != null ? Number(summary.totalEvents) : null;
+  const rowStripped = allLogs.filter((v) => v?.evidenceStrippedAt).length;
+  const retentionNotice =
+    "Evidence expired and removed according to retention policy.";
+  const rowsGone =
+    durableTotal != null && durableTotal > allLogs.length
+      ? durableTotal - allLogs.length
+      : 0;
+
   if (loading) return <LoadingSpinner />;
 
   if (!allLogs.length)
-    return (
+    return durableTotal != null && durableTotal > 0 ? (
+      <div className="space-y-4">
+        <div className="rounded-xl border border-amber-200 bg-amber-50 p-4">
+          <p className="text-sm font-semibold text-amber-800">{retentionNotice}</p>
+          <p className="text-xs text-amber-700 mt-1">
+            This view keeps no event rows for this scope, but {durableTotal} events are
+            still counted in monitoring summaries and reports. Counts, termination facts
+            and results are never affected by retention.
+          </p>
+        </div>
+        <EmptyState
+          icon={History}
+          title="Log entries removed"
+          description="The event rows shown here aged past the retention window and were deleted. Summary counts above remain accurate."
+        />
+      </div>
+    ) : (
       <EmptyState
         icon={History}
         title="No violation logs"
@@ -132,6 +134,22 @@ function LogsContent({ logs, loading }) {
 
   return (
     <div className="space-y-4">
+      {/* Retention disclosure: either rows were stripped of evidence, or whole rows
+          aged out while the durable counters kept counting. */}
+      {(rowStripped > 0 || rowsGone > 0) && (
+        <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3">
+          <p className="text-sm font-semibold text-amber-800">{retentionNotice}</p>
+          <p className="text-xs text-amber-700 mt-1">
+            {rowStripped > 0 &&
+              `${rowStripped} of the entries below lost their screenshots and event details. `}
+            {rowsGone > 0 &&
+              `${rowsGone} aged event rows were deleted entirely - ${
+                durableTotal
+              } events are still counted in summaries and reports.`}
+          </p>
+        </div>
+      )}
+
       {/* Severity Distribution */}
       <div className="grid grid-cols-3 gap-3">
         <SeverityStat
@@ -216,6 +234,9 @@ function LogsContent({ logs, loading }) {
                   Student
                 </th>
                 <th className="px-4 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">
+                  Assessment
+                </th>
+                <th className="px-4 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">
                   Severity
                 </th>
                 <th className="px-4 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">
@@ -235,7 +256,7 @@ function LogsContent({ logs, loading }) {
             <tbody className="divide-y divide-gray-50">
               {violations.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="px-4 py-12 text-center">
+                  <td colSpan={7} className="px-4 py-12 text-center">
                     <AlertTriangle className="mx-auto h-8 w-8 text-gray-300 mb-2" />
                     <p className="text-sm text-gray-500">
                       No violations match your filters
@@ -254,7 +275,10 @@ function LogsContent({ logs, loading }) {
                           {v?.studentName?.[0] || "?"}
                         </div>
                         <div className="min-w-0">
-                          <p className="text-sm font-medium text-gray-900 truncate">
+                          <p
+                            className="text-sm font-medium text-gray-900 truncate"
+                            title={v?.studentName || "Student"}
+                          >
                             {v?.studentName || "Student"}
                           </p>
                           <p className="text-[11px] text-gray-400">
@@ -264,11 +288,19 @@ function LogsContent({ logs, loading }) {
                       </div>
                     </td>
                     <td className="px-4 py-3">
+                      <p
+                        className="text-sm text-gray-700 max-w-56 truncate"
+                        title={v?.assessmentTitle || "—"}
+                      >
+                        {v?.assessmentTitle || "—"}
+                      </p>
+                    </td>
+                    <td className="px-4 py-3">
                       <span
                         className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wide ${
-                          v?.severity === "HIGH"
+                          normalizeSeverityLevel(v?.severity) === "HIGH"
                             ? "bg-red-100 text-red-700 ring-1 ring-inset ring-red-200"
-                            : v?.severity === "MEDIUM"
+                            : normalizeSeverityLevel(v?.severity) === "MEDIUM"
                               ? "bg-amber-100 text-amber-700 ring-1 ring-inset ring-amber-200"
                               : "bg-blue-100 text-blue-700 ring-1 ring-inset ring-blue-200"
                         }`}
@@ -282,9 +314,23 @@ function LogsContent({ logs, loading }) {
                       </span>
                     </td>
                     <td className="px-4 py-3">
-                      <p className="text-xs text-gray-600 max-w-xs truncate">
+                      {/* The details ARE the violation log data — they wrap instead
+                          of being clipped to an unreadable ellipsis, and the raw
+                          value stays reachable on hover. */}
+                      <p
+                        className="text-xs text-gray-600 max-w-xs break-words whitespace-pre-wrap"
+                        title={String(v?.details || "")}
+                      >
                         {formatEventDetails(v?.details)}
                       </p>
+                      {v?.evidenceStrippedAt && (
+                        <span
+                          className="text-[11px] text-amber-600"
+                          title="Evidence expired and removed according to retention policy."
+                        >
+                          Removed per retention
+                        </span>
+                      )}
                     </td>
                     <td className="px-4 py-3">
                       {v?.confidence != null ? (

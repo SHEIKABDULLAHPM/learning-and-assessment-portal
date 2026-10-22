@@ -1,4 +1,4 @@
-import { useState, useMemo } from "react";
+import { useState } from "react";
 import {
   Shield,
   RotateCcw,
@@ -6,17 +6,14 @@ import {
   Clock,
   User,
   FileText,
-  Monitor,
-  ChevronDown,
 } from "lucide-react";
-import useMonitorData, {
-  StatusBadge,
-  formatEventDetails,
-  prettifyViolationType,
-} from "./useMonitorData";
+import useMonitorData from "./useMonitorData";
+import { formatEventDetails, prettifyViolationType } from "./monitorUtils";
+import { StatusBadge } from "./sharedComponents";
 import EmptyState from "../../../components/ui/EmptyState";
 import Button from "../../../components/ui/Button";
 import PageHeader from "../../../components/common/PageHeader";
+import CourseLevelFilter from "../../../components/monitoring/CourseLevelFilter";
 import ConfirmDialog from "../../../components/common/ConfirmDialog";
 
 // V062 redesign: the ONLY override action is a single RESUME of the same
@@ -25,12 +22,10 @@ import ConfirmDialog from "../../../components/common/ConfirmDialog";
 // Admin-only, so neither "allow reattempt" nor "keep blocked" belong here.
 export default function ReattemptOverridePage() {
   const {
-    selectedAssessmentId,
-    setSelectedAssessmentId,
-    assessments,
     blockedCandidates,
     assessmentLogs,
     overrideMut,
+    courseLevelFilters,
   } = useMonitorData("blocked");
 
   const [timelineSession, setTimelineSession] = useState(null);
@@ -46,54 +41,24 @@ export default function ReattemptOverridePage() {
         backLabel="Back to Live Monitoring"
       />
 
-      {/* ── Assessment Selector ── */}
+      {/* ── Scope: Course + Level only — no per-assessment selector ── */}
       <div className="rounded-xl border border-gray-200 bg-white p-3 shadow-sm">
-        <div className="flex flex-wrap items-end gap-2.5">
-          <div className="relative min-w-64 flex-1">
-            <label className="mb-1 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-gray-500">
-              <Monitor className="h-3.5 w-3.5" />
-              Choose Assessment
-            </label>
-            <div className="relative">
-              <select
-                className="w-full appearance-none rounded-lg border border-gray-300 bg-white py-2 pl-3.5 pr-9 text-sm text-gray-800 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"
-                value={selectedAssessmentId}
-                onChange={(e) => setSelectedAssessmentId(e.target.value)}
-              >
-                <option value="">Select an assessment…</option>
-                {assessments.map((a) => (
-                  <option key={a.assessmentId} value={a.assessmentId}>
-                    {a.title}
-                  </option>
-                ))}
-              </select>
-              <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
-            </div>
-          </div>
-        </div>
+        <CourseLevelFilter filters={courseLevelFilters} />
       </div>
 
       {/* ── Content ── */}
-      {!selectedAssessmentId ? (
-        <EmptyState
-          icon={Shield}
-          title="Select an assessment to view resumable sessions"
-          description="Choose an assessment from the dropdown above to review blocked or rejected sessions that can be resumed."
-        />
-      ) : (
-        <BlockedContent
-          sessions={blockedCandidates}
-          logs={assessmentLogs || []}
-          actionPending={overrideMut.isPending}
-          onViewTimeline={(session) => setTimelineSession(session)}
-          onResume={(sessionId) =>
-            setOverrideDialog({
-              sessionId,
-              defaultReason: "Session resumed by instructor override",
-            })
-          }
-        />
-      )}
+      <BlockedContent
+        sessions={blockedCandidates}
+        logs={assessmentLogs || []}
+        actionPending={overrideMut.isPending}
+        onViewTimeline={(session) => setTimelineSession(session)}
+        onResume={(sessionId) =>
+          setOverrideDialog({
+            sessionId,
+            defaultReason: "Session resumed by instructor override",
+          })
+        }
+      />
 
       {timelineSession && (
         <ViolationTimelineModal
@@ -135,6 +100,29 @@ export default function ReattemptOverridePage() {
   );
 }
 
+/**
+ * Live Monitoring no longer reads one paper at a time, so a violation row belongs to a
+ * session only when it names the same student AND the same assessment. When either side
+ * is missing an assessment id (legacy row) the student match still applies rather than
+ * dropping history that cannot be attributed.
+ */
+function sameSubject(entry, session) {
+  const sameStudent =
+    String(entry?.studentId || "") === String(session?.studentId || "");
+  if (!sameStudent) return false;
+  const entryAssessment = entry?.assessmentId;
+  const sessionAssessment = session?.assessmentId;
+  if (entryAssessment == null || sessionAssessment == null) return true;
+  return String(entryAssessment) === String(sessionAssessment);
+}
+
+function countViolationsFor(logs, session) {
+  return logs.reduce(
+    (total, entry) => total + (sameSubject(entry, session) ? 1 : 0),
+    0,
+  );
+}
+
 function BlockedContent({
   sessions,
   logs,
@@ -142,15 +130,6 @@ function BlockedContent({
   onViewTimeline,
   onResume,
 }) {
-  const violationCounts = useMemo(() => {
-    const counts = {};
-    logs.forEach((entry) => {
-      const sid = String(entry?.studentId || "");
-      if (sid) counts[sid] = (counts[sid] || 0) + 1;
-    });
-    return counts;
-  }, [logs]);
-
   if (!sessions.length)
     return (
       <EmptyState
@@ -168,14 +147,16 @@ function BlockedContent({
         <p className="text-sm text-amber-700">
           <span className="font-semibold">{sessions.length}</span> candidate
           {sessions.length !== 1 ? "s" : ""} with a stopped/rejected session
-          eligible for a single resume (same attempt, within the booking window).
+          ready for a single resume (same attempt, booking window still open).
         </p>
       </div>
 
-      {/* Resumable Session Cards */}
+      {/* Resumable Session Cards — every card rendered here is actionable:
+          blocked session, open booking window (backend `resumableOnly` filter
+          plus the hook gate below). Anything else never becomes a card. */}
       <div className="grid gap-4 lg:grid-cols-2">
         {sessions.map((session) => {
-          const vCount = violationCounts[String(session.studentId)] || 0;
+          const vCount = countViolationsFor(logs, session);
 
           return (
             <div
@@ -267,11 +248,9 @@ function BlockedContent({
 }
 
 function ViolationTimelineModal({ session, logs, onClose }) {
-  const timeline = (logs || [])
-    .filter(
-      (entry) =>
-        String(entry?.studentId || "") === String(session?.studentId || ""),
-    )
+  const timeline = (logs || []).filter((entry) =>
+    sameSubject(entry, session),
+  )
     .sort(
       (a, b) =>
         new Date(a?.timestamp || 0).getTime() -
@@ -352,7 +331,10 @@ function ViolationTimelineModal({ session, logs, onClose }) {
                             : "N/A"}
                         </span>
                       </div>
-                      <p className="mt-1 text-xs text-gray-600">
+                      <p
+                        className="mt-1 text-xs text-gray-600 whitespace-pre-wrap break-words"
+                        title={String(item?.details || "")}
+                      >
                         {formatEventDetails(item?.details)}
                       </p>
                       <div className="mt-1.5 flex items-center gap-2">

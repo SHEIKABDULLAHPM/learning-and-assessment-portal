@@ -255,3 +255,35 @@ export const getBookingSlotStats = async () => {
   const response = await api.get('/admin/booking-slots/stats');
   return response.data;
 };
+
+// ─── Proctoring Evidence Retention ─────────────────────────
+
+/** Current retention policy + what the last cleanup run did (read-only). */
+export const getEvidenceCleanupStatus = async () => {
+  const response = await api.get('/admin/evidence-cleanup/status');
+  return response.data;
+};
+
+/**
+ * Trigger the evidence cleanup. `dryRun === null` honours the stored dry-run
+ * setting; `true` reports what would change and writes nothing.
+ */
+export const runEvidenceCleanup = async (dryRun) => {
+  const response = await api.post(
+    '/admin/evidence-cleanup/run',
+    dryRun == null ? {} : { dryRun },
+  );
+  return response.data;
+};
+
+/**
+ * Truncates the proctoring VIOLATION LOG data.
+ *
+ * `dryRun: true` reports what would be removed and changes nothing. The
+ * per-session durable counters are kept by default (so the report's historical
+ * totals stay truthful) unless `resetCounters` is set.
+ */
+export const purgeViolationLogs = async (options = {}) => {
+  const response = await api.post('/admin/violations/purge', options);
+  return response.data;
+};

@@ -19,4 +19,10 @@ public class ProctoringSessionLogsResponse {
     private LocalDateTime startedAt;
     private LocalDateTime endedAt;
     private List<ProctoringViolationDto> logs;
+
+    /** Durable total (severity counters), independent of how many rows survive retention. */
+    private Long totalEvents;
+
+    /** Set when evidence was removed by the retention policy. */
+    private String evidenceNotice;
 }

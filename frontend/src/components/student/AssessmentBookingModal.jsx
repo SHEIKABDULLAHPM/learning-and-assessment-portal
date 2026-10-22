@@ -10,7 +10,7 @@ import { getBookableSlots, bookBookingSlot } from '../../features/assessment/ass
 import LoadingSpinner from '../common/LoadingSpinner';
 import Button from '../ui/Button';
 import Modal from '../ui/Modal';
-import { cn, formatISTDateTime } from '../../lib/utils';
+import { formatISTDateTime, cn } from '../../lib/utils';
 import { toast } from 'react-hot-toast';
 
 function fmtSlotDateTime(iso) {
@@ -19,16 +19,6 @@ function fmtSlotDateTime(iso) {
     day: '2-digit', month: '2-digit', year: 'numeric',
     hour: '2-digit', minute: '2-digit', hour12: false,
   });
-}
-
-function fmtAvailableSlot(slot) {
-  const capacity = slot?.maxCapacity != null
-    ? ` · ${slot.bookedCount ?? 0}/${slot.maxCapacity} booked · ${slot.remainingCapacity ?? 0} left`
-    : '';
-  if (slot?.date && slot?.startTime && slot?.endTime) {
-    return `${fmtSlotDateTime(`${slot.date}T${slot.startTime}:00`)} - ${slot.endTime}${capacity}`;
-  }
-  return `${slot?.label || 'Unavailable time window'}${capacity}`;
 }
 
 export default function AssessmentBookingModal({ isOpen, onClose, courseId, levelId, onSlotBooked }) {
@@ -179,16 +169,10 @@ export default function AssessmentBookingModal({ isOpen, onClose, courseId, leve
               <span className="font-semibold text-gray-700">Duration</span>
               <span className="font-bold text-slate-800">{assessmentData.durationMinutes || 30} minutes</span>
             </div>
-            {assessmentData.attemptCycle != null && (
-              <div className="flex items-center justify-between text-xs text-gray-500">
-                <span>Attempts</span>
-                <span className="font-medium text-slate-700">
-                  {assessmentData.cycleAttemptsUsed ?? 0}
-                  {assessmentData.cycleAttemptLimit ? ` / ${assessmentData.cycleAttemptLimit}` : ''}
-                  {assessmentData.attemptCycle ? ` (cycle ${assessmentData.attemptCycle})` : ''}
-                </span>
-              </div>
-            )}
+            {/* Attempt count is intentionally NOT shown. The per-cycle attempt limit is
+                still fully enforced server-side (registerAssessmentAttempt /
+                canBookAssessmentAttempt); surfacing "2 / 3" here only gave students a
+                number to reason about with no action they could take. */}
           </div>
 
           {/* Booked State */}

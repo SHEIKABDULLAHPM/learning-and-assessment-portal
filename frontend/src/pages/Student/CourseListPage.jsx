@@ -1,15 +1,14 @@
 import { useState, useMemo } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 import {
-  BookOpen, Search, Filter, ChevronRight, Layers, Tag,
-  CheckCircle2, ArrowRight, List, GraduationCap
+  BookOpen, Search, Filter,
+  CheckCircle2, List, GraduationCap
 } from 'lucide-react';
 import api from '../../lib/axios';
 import { toast } from 'react-hot-toast';
 import EmptyState from '../../components/ui/EmptyState';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
-import Button from '../../components/ui/Button';
 import { cn } from '../../lib/utils';
 import { getCourseThumbnail } from '../../lib/courseImages';
 
@@ -35,12 +34,12 @@ export default function CourseListPage() {
     onError: (e) => toast.error(e.response?.data?.message || 'Enrollment failed'),
   });
 
-  const list = courses ?? [];
+  const list = useMemo(() => courses ?? [], [courses]);
 
   const cats = useMemo(() => {
     const s = new Set();
     list.forEach(c => c.category && s.add(c.category));
-    return ['All', ...Array.from(s).sort()];
+    return ['All', ...Array.from(s).sort((a, b) => a.localeCompare(b))];
   }, [list]);
 
   const counts = useMemo(() => {
@@ -68,7 +67,20 @@ export default function CourseListPage() {
   if (isLoading) return <LoadingSpinner message="Loading courses..." className="h-64" />;
   if (isError) return (
     <div className="p-8 text-center">
-      <EmptyState icon={BookOpen} title="Unable to load courses" description="Please try again later." />
+      <EmptyState
+        icon={BookOpen}
+        title="Unable to load courses"
+        description="Something went wrong while loading your courses."
+        action={
+          <button
+            type="button"
+            onClick={() => queryClient.refetchQueries({ queryKey: ['available-courses'] })}
+            className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold shadow-sm transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40"
+          >
+            Try again
+          </button>
+        }
+      />
     </div>
   );
 
@@ -159,7 +171,7 @@ export default function CourseListPage() {
               key={course.courseId}
               course={course}
               onEnroll={() => enroll.mutate(course.courseId)}
-              loading={enroll.isPending}
+              enrolling={enroll.isPending && enroll.variables === course.courseId}
             />
           ))}
         </div>
@@ -168,25 +180,23 @@ export default function CourseListPage() {
   );
 }
 
-function CourseCard({ course, onEnroll, loading }) {
+function CourseCard({ course, onEnroll, enrolling }) {
   const enrolled = course.enrolled;
   const total = course.totalLevels || 0;
   const done = course.completedLevels || 0;
   const pct = total > 0 ? Math.round((done / total) * 100) : 0;
-  const navigate = useNavigate();
   const thumbnail = getCourseThumbnail(course);
 
   return (
-    <div 
-      onClick={() => navigate(`/student/courses/${course.courseId}`)}
+    <div
       className={cn(
-        "group bg-white rounded-2xl border border-gray-200 p-3 shadow-sm hover:shadow-lg hover:shadow-gray-200/50 hover:-translate-y-0.5 transition-all duration-300 cursor-pointer flex flex-col justify-between",
-        loading && "opacity-70 pointer-events-none"
+        "group relative bg-white rounded-2xl border border-gray-200 p-3 shadow-sm hover:shadow-lg hover:shadow-gray-200/50 hover:-translate-y-0.5 transition-all duration-300 flex flex-col justify-between",
+        enrolling && "opacity-70"
       )}
     >
       <div>
         {/* Photo & Frame */}
-        <div className="relative h-[250px] w-full bg-slate-100 rounded-xl overflow-hidden mb-3 border border-gray-100/80">
+        <div className="relative h-62.5 w-full bg-slate-100 rounded-xl overflow-hidden mb-3 border border-gray-100/80">
           {thumbnail ? (
             <img
               src={thumbnail}
@@ -198,7 +208,7 @@ function CourseCard({ course, onEnroll, loading }) {
               className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500 rounded-xl"
             />
           ) : (
-            <div className="flex items-center justify-center h-full w-full bg-gradient-to-br from-indigo-50 via-slate-50 to-indigo-100 rounded-xl">
+            <div className="flex items-center justify-center h-full w-full bg-linear-to-br from-indigo-50 via-slate-50 to-indigo-100 rounded-xl">
               <GraduationCap className="h-16 w-16 text-indigo-300" />
             </div>
           )}
@@ -244,6 +254,29 @@ function CourseCard({ course, onEnroll, loading }) {
           <p className="text-[11px] text-gray-500 font-medium text-center">
             Progress: {done}/{total} levels ({pct}%)
           </p>
+        </div>
+      )}
+
+      {/* Whole-card navigation — a sibling overlay so the Enroll button below can
+          sit above it (a button nested inside the card link would be invalid HTML). */}
+      <Link
+        to={`/student/courses/${course.courseId}`}
+        aria-label={`View course ${course.title}`}
+        className="absolute inset-0 rounded-2xl focus-visible:outline focus-visible:outline-2 focus-visible:outline-indigo-500"
+      />
+
+      {/* Footer action — real enrollment from the catalog (previously this
+          onEnroll prop was accepted but never rendered, so the button was dead). */}
+      {!enrolled && (
+        <div className="relative z-10 mt-3 flex justify-end">
+          <button
+            type="button"
+            disabled={enrolling}
+            onClick={onEnroll}
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white text-xs font-semibold shadow-sm transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40"
+          >
+            {enrolling ? 'Enrolling…' : 'Enroll'}
+          </button>
         </div>
       )}
     </div>

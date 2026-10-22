@@ -39,15 +39,46 @@ public interface AssessmentAttemptRepository extends JpaRepository<AssessmentAtt
             Long assessmentId, Integer userId, Collection<AssessmentAttempt.AttemptStatus> statuses);
 
     /**
+     * Attempts that were actually STARTED on a given booking. Used by the missed-slot
+     * cooldown resolver: an EXPIRED booking only counts as a no-show when the student
+     * never entered the exam (no PRESENT attendance row and no attempt past CREATED).
+     */
+    long countByBooking_BookingIdAndStatusIn(
+            Long bookingId, Collection<AssessmentAttempt.AttemptStatus> statuses);
+
+    /**
+     * Every attempt row bound to one booking (V045 booking_id). A booking creates at
+     * most one attempt row at book time, but the exam-start lazy claim can add a fresh
+     * attempt on the SAME booking after a terminal one — cancel/remove need the full
+     * set to decide refund and deletion safely.
+     */
+    List<AssessmentAttempt> findByBooking_BookingId(Long bookingId);
+
+    /** True when any attempt points at this one as its parent (reattempt chain). */
+    boolean existsByParentAttempt_AttemptId(Long attemptId);
+
+    /**
      * Every attempt on an assessment, grouped student-by-student with each student's
      * LATEST attempt first. Used by the booked-students view to keep rendering a
      * student's exam window even after the booking-slot retention sweep (V065) or a
      * delete cascade has removed the student_bookings row.
      */
     @Query("SELECT a FROM AssessmentAttempt a " +
-            "WHERE a.assessment.id = :assessmentId " +
+            "WHERE a.assessment.assessmentId = :assessmentId " +
             "ORDER BY a.student.id ASC, a.attemptNumber DESC")
     List<AssessmentAttempt> findForAssessmentLatestPerStudent(@Param("assessmentId") Long assessmentId);
+
+    /**
+     * Same shape as {@link #findForAssessmentLatestPerStudent}, addressed at a whole set of
+     * assessments in ONE query. The Live Monitoring "Slot Booked Students" view lists every
+     * assessment the caller may see, so a per-assessment query would be an N+1 scan; the
+     * caller de-duplicates to one row per (assessment, student) itself.
+     */
+    @Query("SELECT a FROM AssessmentAttempt a " +
+            "WHERE a.assessment.id IN :assessmentIds " +
+            "ORDER BY a.assessment.id ASC, a.student.id ASC, a.attemptNumber DESC")
+    List<AssessmentAttempt> findLatestPerStudentForAssessments(
+            @Param("assessmentIds") Collection<Long> assessmentIds);
 
 
     /**
@@ -56,8 +87,42 @@ public interface AssessmentAttemptRepository extends JpaRepository<AssessmentAtt
      * already been removed; the assessment row itself is still cascade-covered by the DB.
      */
     @Modifying(flushAutomatically = true)
-    @Query("DELETE FROM AssessmentAttempt a WHERE a.assessment.id = :assessmentId")
+    @Query("DELETE FROM AssessmentAttempt a WHERE a.assessment.assessmentId = :assessmentId")
     void deleteByAssessment_AssessmentId(@Param("assessmentId") Long assessmentId);
+
+    /**
+     * Deletes every attempt of a student.
+     *
+     * <p>Needed by the admin user delete: assessment_attempts.student_id points
+     * at users(user_id) with NO ACTION, so a student who has any attempt could
+     * not be deleted at all.
+     */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("DELETE FROM AssessmentAttempt a WHERE a.student.userId = :studentId")
+    void deleteByStudent_UserId(@Param("studentId") Integer studentId);
+
+    /** Student-scoped mirror of {@link #clearResultBackPointerByAssessmentId(Long)}. */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("UPDATE AssessmentAttempt a SET a.result = null WHERE a.student.userId = :studentId")
+    int clearResultBackPointerByStudentId(@Param("studentId") Integer studentId);
+
+    /**
+     * Clears the attempt -> result back-pointer for every attempt of an assessment.
+     *
+     * <p>assessment_results.attempt_id and assessment_attempts.result_id point at
+     * each other, so the pair cannot be deleted in either order while the
+     * constraints are NO ACTION. The delete sites break the cycle by clearing
+     * both pointers first (V083 makes the database do it as ON DELETE SET NULL).
+     */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("UPDATE AssessmentAttempt a SET a.result = null WHERE a.assessment.assessmentId = :assessmentId")
+    int clearResultBackPointerByAssessmentId(@Param("assessmentId") Long assessmentId);
+
+    /** Clears the attempt -> result back-pointer for one student's attempts. */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("UPDATE AssessmentAttempt a SET a.result = null WHERE a.assessment.assessmentId = :assessmentId AND a.student.userId = :studentId")
+    int clearResultBackPointerByAssessmentIdAndStudentId(
+            @Param("assessmentId") Long assessmentId, @Param("studentId") Integer studentId);
 
     /**
      * Bulk delete every attempt of every assessment in a course (course-delete cascade).
@@ -67,6 +132,11 @@ public interface AssessmentAttemptRepository extends JpaRepository<AssessmentAtt
     @Modifying(flushAutomatically = true)
     @Query("DELETE FROM AssessmentAttempt a WHERE a.assessment.course.courseId = :courseId")
     void deleteByAssessment_Course_CourseId(@Param("courseId") Integer courseId);
+
+    /** Course-scoped mirror of {@link #clearResultBackPointerByAssessmentId(Long)}. */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("UPDATE AssessmentAttempt a SET a.result = null WHERE a.assessment.course.courseId = :courseId")
+    int clearResultBackPointerByCourseId(@Param("courseId") Integer courseId);
 
     /**
      * Detaches every attempt from a set of booking rows by nulling the FK, WITHOUT

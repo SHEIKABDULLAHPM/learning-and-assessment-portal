@@ -191,7 +191,7 @@ export default function AssessmentQuestionModal({
       verificationScript: question?.verificationScript || '',
       testCases: normalizeTestCases(question?.testCases),
     };
-  }, [question, kind, section, lockedSectionId]);
+  }, [question, section, lockedSectionId, lockedKind]);
 
   const [form, setForm] = useState(initial);
   const [saving, setSaving] = useState(false);

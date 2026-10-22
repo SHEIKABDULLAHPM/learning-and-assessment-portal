@@ -21,6 +21,27 @@ public class SchemaMigrationConfig {
     @Bean
     CommandLineRunner ensureSlotSchedulingSchema(JdbcTemplate jdbcTemplate) {
         return args -> {
+            // These guards are MySQL-dialect DDL/DML (MODIFY COLUMN, UPDATE..JOIN,
+            // ENGINE=InnoDB, ON DUPLICATE KEY UPDATE) for the production schema that
+            // runs under ddl-auto=validate. On any other database (H2 in tests, where
+            // Hibernate create-drop owns the schema) they can never succeed, so skip
+            // them with one INFO instead of a WARN per statement.
+            String product = "?";
+            try {
+                String detected = jdbcTemplate.execute(
+                        (ConnectionCallback<String>) conn -> conn.getMetaData().getDatabaseProductName());
+                if (detected != null) {
+                    product = detected;
+                }
+            } catch (Exception ex) {
+                log.debug("Could not detect database product, running MySQL guards anyway: {}", ex.getMessage());
+            }
+            String lowerProduct = product.toLowerCase();
+            if (!lowerProduct.contains("mysql") && !lowerProduct.contains("mariadb")) {
+                log.info("Schema migration guards target MySQL only — skipping on {} "
+                        + "(schema is Hibernate-managed here)", product);
+                return;
+            }
             try {
                 // Proctoring tables are now managed by JPA entities – do NOT drop them.
 
@@ -30,7 +51,7 @@ public class SchemaMigrationConfig {
 
                 ensureColumn(jdbcTemplate, "assessments", "negative_marking", "DOUBLE NOT NULL DEFAULT 0");
                 try {
-                    jdbcTemplate.execute("ALTER TABLE assessments MODIFY COLUMN negative_marking DOUBLE NOT NULL DEFAULT 0");
+                    safeExecute(jdbcTemplate, "ALTER TABLE assessments MODIFY COLUMN negative_marking DOUBLE NOT NULL DEFAULT 0");
                 } catch (Exception ex) {
                     log.warn("Could not widen assessments.negative_marking to DOUBLE: {}", ex.getMessage());
                 }
@@ -83,7 +104,7 @@ public class SchemaMigrationConfig {
                 // Slot status is persisted as a STRING enum. Widen any legacy MySQL
                 // ENUM column so the newer EXPIRED value can always be stored.
                 try {
-                    jdbcTemplate.execute("ALTER TABLE assessment_slots MODIFY COLUMN status VARCHAR(255) NOT NULL DEFAULT 'BOOKED'");
+                    safeExecute(jdbcTemplate, "ALTER TABLE assessment_slots MODIFY COLUMN status VARCHAR(255) NOT NULL DEFAULT 'BOOKED'");
                 } catch (Exception ex) {
                     log.warn("Could not widen assessment_slots.status: {}", ex.getMessage());
                 }
@@ -100,7 +121,7 @@ public class SchemaMigrationConfig {
                 // while the entity maps `Users` — metadata lookups are case-insensitive,
                 // raw SQL is not, so lowercase works on every host.
                 try {
-                    jdbcTemplate.execute(
+                    safeExecute(jdbcTemplate,
                         "UPDATE users SET auth_id = CONCAT(role, user_id) WHERE auth_id IS NULL");
                 } catch (Exception ex) {
                     log.warn("Could not backfill users.auth_id: {}", ex.getMessage());
@@ -114,30 +135,38 @@ public class SchemaMigrationConfig {
 
                 // FACULTY role has been removed; normalize legacy records.
                 try {
-                    jdbcTemplate.execute("UPDATE users SET role = 'INSTRUCTOR' WHERE role = 'FACULTY'");
+                    safeExecute(jdbcTemplate, "UPDATE users SET role = 'INSTRUCTOR' WHERE role = 'FACULTY'");
                 } catch (Exception ex) {
                     log.warn("Could not normalize FACULTY roles: {}", ex.getMessage());
                 }
 
                 // Backfill defaults for existing data when possible
-                jdbcTemplate.execute("UPDATE assessments SET slot_start_date = DATE(scheduled_at) WHERE slot_start_date IS NULL");
-                jdbcTemplate.execute("UPDATE assessments SET slot_end_date = DATE(scheduled_at) WHERE slot_end_date IS NULL");
-                jdbcTemplate.execute("UPDATE assessments SET slot_start_hour = HOUR(scheduled_at) WHERE slot_start_hour IS NULL");
-                jdbcTemplate.execute("UPDATE assessments SET slot_start_hour = 9 WHERE slot_start_hour IS NULL");
+                safeExecute(jdbcTemplate, "UPDATE assessments SET slot_start_date = DATE(scheduled_at) WHERE slot_start_date IS NULL");
+                safeExecute(jdbcTemplate, "UPDATE assessments SET slot_end_date = DATE(scheduled_at) WHERE slot_end_date IS NULL");
+                safeExecute(jdbcTemplate, "UPDATE assessments SET slot_start_hour = HOUR(scheduled_at) WHERE slot_start_hour IS NULL");
+                safeExecute(jdbcTemplate, "UPDATE assessments SET slot_start_hour = 9 WHERE slot_start_hour IS NULL");
 
-                jdbcTemplate.execute("UPDATE assessment_slots s JOIN assessments a ON s.assessment_id = a.assessment_id " +
-                        "SET s.slot_date = DATE(a.scheduled_at) WHERE s.slot_date IS NULL");
-                jdbcTemplate.execute("UPDATE assessment_slots s JOIN assessments a ON s.assessment_id = a.assessment_id " +
-                        "SET s.slot_time = TIME(a.scheduled_at) WHERE s.slot_time IS NULL");
-                jdbcTemplate.execute("UPDATE assessment_slots SET slot_index = 1 WHERE slot_index IS NULL");
-                jdbcTemplate.execute("UPDATE assessment_results r " +
+                // Legacy per-student slot backfill. Isolated in its own try/catch: on a
+                // schema without assessment_slots this must warn and continue — it must
+                // never abort the guards below it (that exact abort once skipped
+                // ai_capacity_leases creation in production).
+                try {
+                    safeExecute(jdbcTemplate, "UPDATE assessment_slots s JOIN assessments a ON s.assessment_id = a.assessment_id " +
+                            "SET s.slot_date = DATE(a.scheduled_at) WHERE s.slot_date IS NULL");
+                    safeExecute(jdbcTemplate, "UPDATE assessment_slots s JOIN assessments a ON s.assessment_id = a.assessment_id " +
+                            "SET s.slot_time = TIME(a.scheduled_at) WHERE s.slot_time IS NULL");
+                    safeExecute(jdbcTemplate, "UPDATE assessment_slots SET slot_index = 1 WHERE slot_index IS NULL");
+                } catch (Exception ex) {
+                    log.warn("Legacy assessment_slots backfill skipped: {}", ex.getMessage());
+                }
+                safeExecute(jdbcTemplate, "UPDATE assessment_results r " +
                         "JOIN (SELECT r2.result_id, COUNT(*) AS rn FROM assessment_results r2 " +
                         "  JOIN assessment_results r3 ON r3.assessment_id = r2.assessment_id " +
                         "    AND r3.student_id = r2.student_id AND r3.result_id <= r2.result_id " +
                         "  WHERE r2.attempt_number IS NULL GROUP BY r2.result_id) tmp " +
                         "ON r.result_id = tmp.result_id " +
                         "SET r.attempt_number = tmp.rn");
-                jdbcTemplate.execute("UPDATE assessment_results SET attempt_number = 1 WHERE attempt_number IS NULL");
+                safeExecute(jdbcTemplate, "UPDATE assessment_results SET attempt_number = 1 WHERE attempt_number IS NULL");
                 // Cross-instance safety nets: without these unique constraints, two
                 // instances finishing the same attempt (or saving the same question
                 // answer) could both insert — producing duplicate result rows. The
@@ -151,21 +180,21 @@ public class SchemaMigrationConfig {
                 // below. Leaving this recreate in place would churn the index on every
                 // startup and would fail once a reattempt stores a second submission
                 // for the same (assessment, question, student).
-                jdbcTemplate.execute("UPDATE refresh_tokens SET issued_at = NOW() WHERE issued_at IS NULL");
-                jdbcTemplate.execute("UPDATE refresh_tokens SET created_at = issued_at WHERE created_at IS NULL");
-                jdbcTemplate.execute("UPDATE refresh_tokens SET revoked = 0 WHERE revoked IS NULL");
+                safeExecute(jdbcTemplate, "UPDATE refresh_tokens SET issued_at = NOW() WHERE issued_at IS NULL");
+                safeExecute(jdbcTemplate, "UPDATE refresh_tokens SET created_at = issued_at WHERE created_at IS NULL");
+                safeExecute(jdbcTemplate, "UPDATE refresh_tokens SET revoked = 0 WHERE revoked IS NULL");
                 // Notification prefs
                 ensureColumn(jdbcTemplate, "Users", "email_notifications", "TINYINT(1) NOT NULL DEFAULT 1");
                 ensureColumn(jdbcTemplate, "Users", "assessment_reminders", "TINYINT(1) NOT NULL DEFAULT 1");
                 ensureColumn(jdbcTemplate, "Users", "course_updates", "TINYINT(1) NOT NULL DEFAULT 0");
                 // Fix defaults for any existing rows without proper values
-                jdbcTemplate.execute("UPDATE users SET email_notifications = 1 WHERE email_notifications IS NULL OR email_notifications = 0");
-                jdbcTemplate.execute("UPDATE users SET assessment_reminders = 1 WHERE assessment_reminders IS NULL OR assessment_reminders = 0");
-                jdbcTemplate.execute("UPDATE users SET course_updates = 0 WHERE course_updates IS NULL OR course_updates = 1");
+                safeExecute(jdbcTemplate, "UPDATE users SET email_notifications = 1 WHERE email_notifications IS NULL OR email_notifications = 0");
+                safeExecute(jdbcTemplate, "UPDATE users SET assessment_reminders = 1 WHERE assessment_reminders IS NULL OR assessment_reminders = 0");
+                safeExecute(jdbcTemplate, "UPDATE users SET course_updates = 0 WHERE course_updates IS NULL OR course_updates = 1");
                 // Bookmarked count on results (result breakdown display)
                 ensureColumn(jdbcTemplate, "assessment_results", "bookmarked_count", "INT NULL DEFAULT 0");
                 // System settings table
-                jdbcTemplate.execute("CREATE TABLE IF NOT EXISTS system_settings (" +
+                safeExecute(jdbcTemplate, "CREATE TABLE IF NOT EXISTS system_settings (" +
                     "id INT NOT NULL AUTO_INCREMENT, " +
                     "enable_self_registration TINYINT(1) NOT NULL DEFAULT 1, " +
                     "enable_google_auth TINYINT(1) NOT NULL DEFAULT 0, " +
@@ -174,7 +203,7 @@ public class SchemaMigrationConfig {
                 // Server-persisted lesson progress (V029). The course player used to
                 // keep completion state in localStorage only; this table is the source
                 // of truth so progress follows the student across devices.
-                jdbcTemplate.execute("CREATE TABLE IF NOT EXISTS lesson_progress (" +
+                safeExecute(jdbcTemplate, "CREATE TABLE IF NOT EXISTS lesson_progress (" +
                     "id BIGINT NOT NULL AUTO_INCREMENT, " +
                     "user_id INT NOT NULL, " +
                     "lesson_id BIGINT NOT NULL, " +
@@ -193,7 +222,7 @@ public class SchemaMigrationConfig {
                 // is treated as a soft/evictable cache beneath it. Acquired at exam
                 // start (registerFace), released on every terminal path, reconciled by a
                 // periodic sweep so abandoned/expired leases can never leak capacity.
-                jdbcTemplate.execute("CREATE TABLE IF NOT EXISTS ai_capacity_leases (" +
+                safeExecute(jdbcTemplate, "CREATE TABLE IF NOT EXISTS ai_capacity_leases (" +
                     "id BIGINT NOT NULL AUTO_INCREMENT, " +
                     "student_id INT NOT NULL, " +
                     "session_id VARCHAR(64) NOT NULL, " +
@@ -211,7 +240,7 @@ public class SchemaMigrationConfig {
                 // attempt number, booking ref, lifecycle timestamps, the FROZEN per-attempt
                 // question set (question_set_json), device/session binding, and a parent
                 // link so a REATTEMPT preserves the previous attempt instead of deleting it.
-                jdbcTemplate.execute("CREATE TABLE IF NOT EXISTS assessment_attempts (" +
+                safeExecute(jdbcTemplate, "CREATE TABLE IF NOT EXISTS assessment_attempts (" +
                     "attempt_id BIGINT NOT NULL AUTO_INCREMENT, " +
                     "assessment_id BIGINT NOT NULL, " +
                     "student_id INT NOT NULL, " +
@@ -259,7 +288,7 @@ public class SchemaMigrationConfig {
                 // minutes on the attempt, and the immutable audit table.
                 ensureColumn(jdbcTemplate, "assessment_attempts", "effective_deadline_at", "DATETIME NULL");
                 ensureColumn(jdbcTemplate, "assessment_attempts", "total_extension_minutes", "INT NOT NULL DEFAULT 0");
-                jdbcTemplate.execute("CREATE TABLE IF NOT EXISTS time_extensions (" +
+                safeExecute(jdbcTemplate, "CREATE TABLE IF NOT EXISTS time_extensions (" +
                     "extension_id BIGINT NOT NULL AUTO_INCREMENT, " +
                     "attempt_id BIGINT NOT NULL, " +
                     "original_deadline DATETIME NOT NULL, " +
@@ -294,7 +323,7 @@ public class SchemaMigrationConfig {
                 // dropped and recreated attempt-scoped. The unique attempt index is the
                 // cross-instance safety net for duplicate finish/reattempt rows.
                 try {
-                    jdbcTemplate.execute("ALTER TABLE assessment_submissions DROP INDEX uq_assessment_submissions_question");
+                    safeExecute(jdbcTemplate, "ALTER TABLE assessment_submissions DROP INDEX uq_assessment_submissions_question");
                 } catch (Exception ex) {
                     log.warn("Could not drop legacy uq_assessment_submissions_question: {}", ex.getMessage());
                 }
@@ -303,26 +332,26 @@ public class SchemaMigrationConfig {
 
                 // Backfill one COMPLETED attempt row per existing result (idempotent),
                 // then attach historical submissions/results/sessions to their attempt.
-                jdbcTemplate.execute("INSERT INTO assessment_attempts " +
+                safeExecute(jdbcTemplate, "INSERT INTO assessment_attempts " +
                     "(assessment_id, student_id, attempt_number, status, result_id, completed_at, submitted_at, evaluated_at, booked_at) " +
                     "SELECT r.assessment_id, r.student_id, r.attempt_number, 'COMPLETED', r.result_id, r.completed_at, r.completed_at, r.completed_at, r.completed_at " +
                     "FROM assessment_results r WHERE NOT EXISTS (SELECT 1 FROM assessment_attempts a " +
                     "WHERE a.assessment_id = r.assessment_id AND a.student_id = r.student_id AND a.attempt_number = r.attempt_number)");
-                jdbcTemplate.execute("UPDATE assessment_submissions s JOIN (" +
+                safeExecute(jdbcTemplate, "UPDATE assessment_submissions s JOIN (" +
                     "SELECT s2.submission_id, MAX(a.attempt_id) AS attempt_id FROM assessment_submissions s2 " +
                     "JOIN assessment_results r ON r.assessment_id = s2.assessment_id AND r.student_id = s2.student_id " +
                     "JOIN assessment_attempts a ON a.assessment_id = r.assessment_id AND a.student_id = r.student_id AND a.attempt_number = r.attempt_number " +
                     "GROUP BY s2.submission_id) x ON x.submission_id = s.submission_id SET s.attempt_id = x.attempt_id");
-                jdbcTemplate.execute("UPDATE assessment_results r " +
+                safeExecute(jdbcTemplate, "UPDATE assessment_results r " +
                     "JOIN assessment_attempts a ON a.assessment_id = r.assessment_id AND a.student_id = r.student_id AND a.attempt_number = r.attempt_number " +
                     "SET r.attempt_id = a.attempt_id");
-                jdbcTemplate.execute("UPDATE proctoring_sessions ps JOIN (" +
+                safeExecute(jdbcTemplate, "UPDATE proctoring_sessions ps JOIN (" +
                     "SELECT ps2.session_id, MAX(a.attempt_id) AS attempt_id FROM proctoring_sessions ps2 " +
                     "JOIN assessment_results r ON r.assessment_id = ps2.assessment_id AND r.student_id = ps2.student_id " +
                     "JOIN assessment_attempts a ON a.assessment_id = r.assessment_id AND a.student_id = r.student_id AND a.attempt_number = r.attempt_number " +
                     "GROUP BY ps2.session_id) x ON x.session_id = ps.session_id SET ps.attempt_id = x.attempt_id");
 
-                jdbcTemplate.execute("INSERT INTO system_settings (id, enable_self_registration, enable_google_auth) " +
+                safeExecute(jdbcTemplate, "INSERT INTO system_settings (id, enable_self_registration, enable_google_auth) " +
                     "VALUES (1, 1, 0) ON DUPLICATE KEY UPDATE id = id");
                 // V065: Admin-configurable retention (hours) for auto-cleanup of EXPIRED
                 // booking slots + their student bookings. Read by BookingEngine's hourly
@@ -341,7 +370,7 @@ public class SchemaMigrationConfig {
                     // itself — a slot whose end equals the attempt's deadline_at, then the
                     // assessment's duration, then booking-time proximity. student_bookings is
                     // not the update target, so the correlated subquery is legal.
-                    jdbcTemplate.execute("UPDATE assessment_attempts a " +
+                    safeExecute(jdbcTemplate, "UPDATE assessment_attempts a " +
                         "JOIN student_bookings b ON b.booking_id = (" +
                         "  SELECT b2.booking_id FROM student_bookings b2 " +
                         "  JOIN booking_slots s2 ON s2.slot_id = b2.slot_id " +
@@ -359,7 +388,7 @@ public class SchemaMigrationConfig {
                 }
 
                 // ─── V037: Level-wise Learning and Assessment Flow ──────────────
-                jdbcTemplate.execute("CREATE TABLE IF NOT EXISTS course_levels (" +
+                safeExecute(jdbcTemplate, "CREATE TABLE IF NOT EXISTS course_levels (" +
                     "level_id BIGINT NOT NULL AUTO_INCREMENT, " +
                     "course_id INT NOT NULL, " +
                     "level_number INT NOT NULL, " +
@@ -378,7 +407,7 @@ public class SchemaMigrationConfig {
                     "CONSTRAINT fk_course_levels_course FOREIGN KEY (course_id) REFERENCES courses (course_id) ON DELETE CASCADE" +
                     ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
 
-                jdbcTemplate.execute("CREATE TABLE IF NOT EXISTS level_progress (" +
+                safeExecute(jdbcTemplate, "CREATE TABLE IF NOT EXISTS level_progress (" +
                     "id BIGINT NOT NULL AUTO_INCREMENT, " +
                     "level_id BIGINT NOT NULL, " +
                     "student_id INT NOT NULL, " +
@@ -408,7 +437,7 @@ public class SchemaMigrationConfig {
                 // table is ever created again; the live V062 migration drops any
                 // pre-existing table. Per-cycle vs total attempt counters now live on
                 // level_progress, and each assessment_attempt is tagged with its cycle.
-                jdbcTemplate.execute("DROP TABLE IF EXISTS reattempt_requests");
+                safeExecute(jdbcTemplate, "DROP TABLE IF EXISTS reattempt_requests");
                 ensureColumn(jdbcTemplate, "level_progress", "current_attempt_cycle", "INT NOT NULL DEFAULT 1");
                 ensureColumn(jdbcTemplate, "level_progress", "current_cycle_attempt_count", "INT NOT NULL DEFAULT 0");
                 ensureColumn(jdbcTemplate, "level_progress", "total_attempt_count", "INT NOT NULL DEFAULT 0");
@@ -422,11 +451,11 @@ public class SchemaMigrationConfig {
                 ensureColumn(jdbcTemplate, "quizattempts", "course_id", "INT NULL");
 
                 // Add FK constraints (idempotent — ignore if already exists)
-                try { jdbcTemplate.execute("ALTER TABLE modules ADD CONSTRAINT fk_modules_level FOREIGN KEY (level_id) REFERENCES course_levels (level_id) ON DELETE SET NULL"); } catch (Exception ex) { log.debug("FK modules.level_id already exists"); }
-                try { jdbcTemplate.execute("ALTER TABLE quizzes ADD CONSTRAINT fk_quizzes_level FOREIGN KEY (level_id) REFERENCES course_levels (level_id) ON DELETE SET NULL"); } catch (Exception ex) { log.debug("FK quizzes.level_id already exists"); }
-                try { jdbcTemplate.execute("ALTER TABLE assessments ADD CONSTRAINT fk_assessments_level FOREIGN KEY (level_id) REFERENCES course_levels (level_id) ON DELETE SET NULL"); } catch (Exception ex) { log.debug("FK assessments.level_id already exists"); }
-                try { jdbcTemplate.execute("ALTER TABLE quizattempts ADD CONSTRAINT fk_qa_level FOREIGN KEY (level_id) REFERENCES course_levels (level_id) ON DELETE SET NULL"); } catch (Exception ex) { log.debug("FK quizattempts.level_id already exists"); }
-                try { jdbcTemplate.execute("ALTER TABLE quizattempts ADD CONSTRAINT fk_qa_course FOREIGN KEY (course_id) REFERENCES courses (course_id) ON DELETE SET NULL"); } catch (Exception ex) { log.debug("FK quizattempts.course_id already exists"); }
+                try { safeExecute(jdbcTemplate, "ALTER TABLE modules ADD CONSTRAINT fk_modules_level FOREIGN KEY (level_id) REFERENCES course_levels (level_id) ON DELETE SET NULL"); } catch (Exception ex) { log.debug("FK modules.level_id already exists"); }
+                try { safeExecute(jdbcTemplate, "ALTER TABLE quizzes ADD CONSTRAINT fk_quizzes_level FOREIGN KEY (level_id) REFERENCES course_levels (level_id) ON DELETE SET NULL"); } catch (Exception ex) { log.debug("FK quizzes.level_id already exists"); }
+                try { safeExecute(jdbcTemplate, "ALTER TABLE assessments ADD CONSTRAINT fk_assessments_level FOREIGN KEY (level_id) REFERENCES course_levels (level_id) ON DELETE SET NULL"); } catch (Exception ex) { log.debug("FK assessments.level_id already exists"); }
+                try { safeExecute(jdbcTemplate, "ALTER TABLE quizattempts ADD CONSTRAINT fk_qa_level FOREIGN KEY (level_id) REFERENCES course_levels (level_id) ON DELETE SET NULL"); } catch (Exception ex) { log.debug("FK quizattempts.level_id already exists"); }
+                try { safeExecute(jdbcTemplate, "ALTER TABLE quizattempts ADD CONSTRAINT fk_qa_course FOREIGN KEY (course_id) REFERENCES courses (course_id) ON DELETE SET NULL"); } catch (Exception ex) { log.debug("FK quizattempts.course_id already exists"); }
 
                 // Add indexes
                 ensureIndex(jdbcTemplate, "modules", "idx_modules_level", "level_id");
@@ -443,7 +472,7 @@ public class SchemaMigrationConfig {
                 // (LOCKED is only ever a derived access state, never persisted here).
                 ensureColumn(jdbcTemplate, "level_progress", "progress_status", "VARCHAR(20) NOT NULL DEFAULT 'NOT_CLEARED'");
                 // Backfill legacy COMPLETED rows to CLEARED (idempotent — only touches NOT_CLEARED rows).
-                jdbcTemplate.update("UPDATE level_progress SET progress_status = 'CLEARED', updated_at = COALESCE(updated_at, NOW()) WHERE level_status = 'COMPLETED' AND progress_status = 'NOT_CLEARED'");
+                safeUpdate(jdbcTemplate, "UPDATE level_progress SET progress_status = 'CLEARED', updated_at = COALESCE(updated_at, NOW()) WHERE level_status = 'COMPLETED' AND progress_status = 'NOT_CLEARED'");
                 ensureIndex(jdbcTemplate, "level_progress", "idx_lp_progress_status", "course_id, progress_status");
 
                 // V063: Fetch index on student_bookings.allocated_allocation_id so the
@@ -458,7 +487,7 @@ public class SchemaMigrationConfig {
                 // (Slot Date) and the venue schedule's daily hours. Isolated in its own
                 // try so a missing/legacy booking_slots table cannot abort the other guards.
                 try {
-                    jdbcTemplate.execute("CREATE TABLE IF NOT EXISTS booking_slots (" +
+                    safeExecute(jdbcTemplate, "CREATE TABLE IF NOT EXISTS booking_slots (" +
                         "slot_id BIGINT NOT NULL AUTO_INCREMENT, " +
                         "start_datetime DATETIME NOT NULL, " +
                         "end_datetime DATETIME NOT NULL, " +
@@ -478,9 +507,9 @@ public class SchemaMigrationConfig {
                     ensureColumn(jdbcTemplate, "booking_slots", "closes_at", "DATETIME NULL");
                     // opens_at is NOT NULL in the entity — backfill any legacy null to the
                     // slot's own start (open at start = immediately bookable) then tighten.
-                    jdbcTemplate.update("UPDATE booking_slots SET opens_at = start_datetime WHERE opens_at IS NULL");
+                    safeUpdate(jdbcTemplate, "UPDATE booking_slots SET opens_at = start_datetime WHERE opens_at IS NULL");
                     try {
-                        jdbcTemplate.execute("ALTER TABLE booking_slots MODIFY COLUMN opens_at DATETIME NOT NULL");
+                        safeExecute(jdbcTemplate, "ALTER TABLE booking_slots MODIFY COLUMN opens_at DATETIME NOT NULL");
                     } catch (Exception ex) {
                         log.warn("Could not set NOT NULL on booking_slots.opens_at: {}", ex.getMessage());
                     }
@@ -491,7 +520,15 @@ public class SchemaMigrationConfig {
                     log.warn("Could not ensure booking_slots Open At schema: {}", ex.getMessage());
                 }
 
-                jdbcTemplate.execute("CREATE TABLE IF NOT EXISTS student_level_status_history (" +
+                // V081: assessment_attempts.booking_id must clear itself when the transient
+                // booking row is deleted (retention sweep / cascades). V045 asked for
+                // ON DELETE SET NULL, but a Hibernate-generated constraint carries
+                // NO ACTION, so every booking-delete site would otherwise have to null the
+                // pointer by hand. SET NULL is strictly weaker, so applying it cannot break
+                // a delete that previously succeeded.
+                ensureAttemptBookingFkSetNull(jdbcTemplate);
+
+                safeExecute(jdbcTemplate, "CREATE TABLE IF NOT EXISTS student_level_status_history (" +
                     "history_id BIGINT NOT NULL AUTO_INCREMENT, " +
                     "student_id INT NOT NULL, " +
                     "course_id INT NOT NULL, " +
@@ -515,7 +552,7 @@ public class SchemaMigrationConfig {
 
                 // V042: Course image (thumbnail) for course photo upload feature
                 ensureColumn(jdbcTemplate, "courses", "thumbnail", "VARCHAR(500) NULL");
-                jdbcTemplate.update("UPDATE courses SET thumbnail = '/courses/backend-architecture.svg' WHERE title LIKE '%Backend Architecture%'");
+                safeUpdate(jdbcTemplate, "UPDATE courses SET thumbnail = '/courses/backend-architecture.svg' WHERE title LIKE '%Backend Architecture%'");
 
                 // V038: Questions-Per-Attempt (QPA) on quizzes
                 ensureColumn(jdbcTemplate, "quizzes", "questions_per_attempt", "INT NULL");
@@ -530,7 +567,7 @@ public class SchemaMigrationConfig {
                 ensureColumnNullable(jdbcTemplate, "quizzes", "module_id", "INT");
 
                 // V038: per-attempt frozen question set
-                jdbcTemplate.execute("CREATE TABLE IF NOT EXISTS quiz_attempt_questions (" +
+                safeExecute(jdbcTemplate, "CREATE TABLE IF NOT EXISTS quiz_attempt_questions (" +
                     "id BIGINT NOT NULL AUTO_INCREMENT, " +
                     "attempt_id BIGINT NOT NULL, " +
                     "question_id BIGINT NOT NULL, " +
@@ -545,7 +582,7 @@ public class SchemaMigrationConfig {
                     ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
 
                 // V042: Venue-capacity and priority-based booking system tables.
-                jdbcTemplate.execute("CREATE TABLE IF NOT EXISTS venues (" +
+                safeExecute(jdbcTemplate, "CREATE TABLE IF NOT EXISTS venues (" +
                     "venue_id BIGINT NOT NULL AUTO_INCREMENT, " +
                     "name VARCHAR(100) NOT NULL, " +
                     "physical_capacity INT NOT NULL, " +
@@ -556,7 +593,7 @@ public class SchemaMigrationConfig {
                     "PRIMARY KEY (venue_id)" +
                     ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
 
-                jdbcTemplate.execute("CREATE TABLE IF NOT EXISTS venue_allocations (" +
+                safeExecute(jdbcTemplate, "CREATE TABLE IF NOT EXISTS venue_allocations (" +
                     "allocation_id BIGINT NOT NULL AUTO_INCREMENT, " +
                     "venue_id BIGINT NOT NULL, " +
                     "name VARCHAR(150) NOT NULL, " +
@@ -569,7 +606,7 @@ public class SchemaMigrationConfig {
                     "CONSTRAINT fk_va_venue FOREIGN KEY (venue_id) REFERENCES venues(venue_id) ON DELETE CASCADE" +
                     ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
 
-                jdbcTemplate.execute("CREATE TABLE IF NOT EXISTS allocation_eligibilities (" +
+                safeExecute(jdbcTemplate, "CREATE TABLE IF NOT EXISTS allocation_eligibilities (" +
                     "eligibility_id BIGINT NOT NULL AUTO_INCREMENT, " +
                     "allocation_id BIGINT NOT NULL, " +
                     "course_id INT NULL, " +
@@ -580,7 +617,7 @@ public class SchemaMigrationConfig {
                     "CONSTRAINT fk_ae_allocation FOREIGN KEY (allocation_id) REFERENCES venue_allocations(allocation_id) ON DELETE CASCADE" +
                     ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
 
-                jdbcTemplate.execute("CREATE TABLE IF NOT EXISTS allocation_schedules (" +
+                safeExecute(jdbcTemplate, "CREATE TABLE IF NOT EXISTS allocation_schedules (" +
                     "schedule_id BIGINT NOT NULL AUTO_INCREMENT, " +
                     "allocation_id BIGINT NOT NULL, " +
                     "slot_duration_minutes INT NOT NULL, " +
@@ -602,7 +639,7 @@ public class SchemaMigrationConfig {
                 // V044: Student bookings table.
                 // The `slot_id`, allocated_venue_name and allocated_allocation_id columns applied
                 // by Hibernate (ddl-auto=update) / V051 migration.
-                jdbcTemplate.execute("CREATE TABLE IF NOT EXISTS student_bookings (" +
+                safeExecute(jdbcTemplate, "CREATE TABLE IF NOT EXISTS student_bookings (" +
                     "booking_id BIGINT NOT NULL AUTO_INCREMENT, " +
                     "student_id INT NOT NULL, " +
                     "assessment_id BIGINT NOT NULL, " +
@@ -634,7 +671,7 @@ public class SchemaMigrationConfig {
                 ensureUniqueIndex(jdbcTemplate, "student_bookings", "uq_student_bookings_active", "active_booking_key");
 
                 // ─── V056: Assessment Sections (multi-section architecture) ───────
-                jdbcTemplate.execute("CREATE TABLE IF NOT EXISTS assessment_sections (" +
+                safeExecute(jdbcTemplate, "CREATE TABLE IF NOT EXISTS assessment_sections (" +
                     "section_id BIGINT NOT NULL AUTO_INCREMENT, " +
                     "assessment_id BIGINT NOT NULL, " +
                     "title VARCHAR(200) NOT NULL, " +
@@ -659,14 +696,14 @@ public class SchemaMigrationConfig {
                 // Add section_id FK to assessment_questions (nullable for backward compat)
                 ensureColumn(jdbcTemplate, "assessment_questions", "section_id", "BIGINT NULL");
                 ensureIndex(jdbcTemplate, "assessment_questions", "idx_aq_section", "section_id");
-                try { jdbcTemplate.execute("ALTER TABLE assessment_questions ADD CONSTRAINT fk_aq_section FOREIGN KEY (section_id) REFERENCES assessment_sections(section_id) ON DELETE SET NULL"); } catch (Exception ex) { log.debug("FK assessment_questions.section_id already exists"); }
+                try { safeExecute(jdbcTemplate, "ALTER TABLE assessment_questions ADD CONSTRAINT fk_aq_section FOREIGN KEY (section_id) REFERENCES assessment_sections(section_id) ON DELETE SET NULL"); } catch (Exception ex) { log.debug("FK assessment_questions.section_id already exists"); }
 
                 // V070: per-section attempt clock that enforces time_limit_minutes.
                 // Own try/catch: the block above is one big try that swallows sibling
                 // failures, so a failure here must not be reported as the section work
                 // having succeeded.
                 try {
-                    jdbcTemplate.execute(
+                    safeExecute(jdbcTemplate,
                         "CREATE TABLE IF NOT EXISTS assessment_section_progress (" +
                         "progress_id BIGINT NOT NULL AUTO_INCREMENT, " +
                         "attempt_id BIGINT NOT NULL, " +
@@ -689,21 +726,21 @@ public class SchemaMigrationConfig {
                 }
 
                 // Auto-create one default section per existing assessment that has questions but no sections.
-                jdbcTemplate.execute("INSERT IGNORE INTO assessment_sections (assessment_id, title, display_order, category_id, type_id, navigation_mode, enabled) " +
+                safeExecute(jdbcTemplate, "INSERT IGNORE INTO assessment_sections (assessment_id, title, display_order, category_id, type_id, navigation_mode, enabled) " +
                     "SELECT a.assessment_id, a.title, 1, a.category_id, a.type_id, 'FREE', TRUE " +
                     "FROM assessments a " +
                     "WHERE EXISTS (SELECT 1 FROM assessment_questions q WHERE q.assessment_id = a.assessment_id) " +
                     "AND NOT EXISTS (SELECT 1 FROM assessment_sections s WHERE s.assessment_id = a.assessment_id)");
 
                 // Migrate existing questions to the default section
-                jdbcTemplate.execute("UPDATE assessment_questions q " +
+                safeExecute(jdbcTemplate, "UPDATE assessment_questions q " +
                     "JOIN assessment_sections s ON s.assessment_id = q.assessment_id AND s.display_order = 1 " +
                     "SET q.section_id = s.section_id " +
                     "WHERE q.section_id IS NULL");
 
                 // Code Review feature tables
                 try {
-                    jdbcTemplate.execute(
+                    safeExecute(jdbcTemplate,
                         "CREATE TABLE IF NOT EXISTS code_reviews (" +
                         "id BIGINT NOT NULL AUTO_INCREMENT, " +
                         "student_id INT NOT NULL, " +
@@ -741,7 +778,7 @@ public class SchemaMigrationConfig {
                 }
 
                 try {
-                    jdbcTemplate.execute(
+                    safeExecute(jdbcTemplate,
                         "CREATE TABLE IF NOT EXISTS code_review_messages (" +
                         "id BIGINT NOT NULL AUTO_INCREMENT, " +
                         "review_id BIGINT NOT NULL, " +
@@ -759,19 +796,19 @@ public class SchemaMigrationConfig {
 
                 // Ensure courses, assessments, and code reviews created by ADMIN are reallocated to the INSTRUCTOR
                 try {
-                    jdbcTemplate.execute(
+                    safeExecute(jdbcTemplate,
                         "UPDATE courses c " +
                         "JOIN users u ON c.instructor_id = u.user_id " +
                         "SET c.instructor_id = (SELECT user_id FROM (SELECT user_id FROM users WHERE role = 'INSTRUCTOR' ORDER BY user_id ASC LIMIT 1) AS tmp_inst) " +
                         "WHERE u.role = 'ADMIN'");
 
-                    jdbcTemplate.execute(
+                    safeExecute(jdbcTemplate,
                         "UPDATE assessments a " +
                         "JOIN users u ON a.instructor_id = u.user_id " +
                         "SET a.instructor_id = (SELECT user_id FROM (SELECT user_id FROM users WHERE role = 'INSTRUCTOR' ORDER BY user_id ASC LIMIT 1) AS tmp_inst) " +
                         "WHERE u.role = 'ADMIN'");
 
-                    jdbcTemplate.execute(
+                    safeExecute(jdbcTemplate,
                         "UPDATE code_reviews cr " +
                         "SET cr.instructor_id = (SELECT user_id FROM (SELECT user_id FROM users WHERE role = 'INSTRUCTOR' ORDER BY user_id ASC LIMIT 1) AS tmp_inst) " +
                         "WHERE cr.instructor_id IN (SELECT user_id FROM (SELECT user_id FROM users WHERE role = 'ADMIN') AS tmp_admin) OR cr.instructor_id IS NULL");
@@ -802,7 +839,264 @@ public class SchemaMigrationConfig {
             } catch (Exception ex) {
                 log.warn("assessment_sections per-section settings guard skipped: {}", ex.getMessage());
             }
+
+            // V080: Instructor-marked assessment attendance. Own try/catch so a failure
+            // here cannot be masked by (or mask) any block above — the assessment_sections
+            // block above shares the enclosing try, and the code-review block swallows
+            // sibling failures, which is exactly how a missing attendance table would go
+            // unnoticed until a student's exam launch started failing.
+            try {
+                jdbcTemplate.execute(
+                    "CREATE TABLE IF NOT EXISTS assessment_attendance (" +
+                    "attendance_id BIGINT NOT NULL AUTO_INCREMENT, " +
+                    // V074: nullable, with ON DELETE SET NULL below — attendance is a
+                    // HISTORY of a transient booking and must outlive it.
+                    "booking_id BIGINT NULL, " +
+                    "assessment_id BIGINT NOT NULL, " +
+                    "slot_id BIGINT NULL, " +
+                    "student_id INT NOT NULL, " +
+                    "status VARCHAR(20) NOT NULL DEFAULT 'ABSENT', " +
+                    "marked_by INT NULL, " +
+                    "marked_at DATETIME NULL, " +
+                    "created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, " +
+                    "updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP, " +
+                    "PRIMARY KEY (attendance_id), " +
+                    "UNIQUE KEY uq_attendance_booking (booking_id), " +
+                    "KEY idx_attendance_assessment (assessment_id, status), " +
+                    "KEY idx_attendance_student (student_id, assessment_id), " +
+                    "CONSTRAINT fk_attendance_booking FOREIGN KEY (booking_id) REFERENCES student_bookings(booking_id) ON DELETE SET NULL, " +
+                    "CONSTRAINT fk_attendance_assessment FOREIGN KEY (assessment_id) REFERENCES assessments(assessment_id) ON DELETE CASCADE, " +
+                    "CONSTRAINT fk_attendance_student FOREIGN KEY (student_id) REFERENCES users(user_id) ON DELETE CASCADE, " +
+                    "CONSTRAINT fk_attendance_marker FOREIGN KEY (marked_by) REFERENCES users(user_id) ON DELETE SET NULL" +
+                    ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+
+                // Backfill existing ACTIVE bookings as ABSENT. Defaulting to ABSENT is the
+                // fail-closed direction: switching the feature on mid-cycle must not hand
+                // an unmarked student an exam they were never rolled-called for. INSERT
+                // IGNORE keeps this idempotent across restarts.
+                jdbcTemplate.execute(
+                    "INSERT IGNORE INTO assessment_attendance (booking_id, assessment_id, slot_id, student_id, status) " +
+                    "SELECT b.booking_id, b.assessment_id, b.slot_id, b.student_id, 'ABSENT' " +
+                    "FROM student_bookings b " +
+                    "WHERE b.status IN ('BOOKED', 'CONFIRMED', 'CHECKED_IN', 'IN_PROGRESS')");
+
+                // V074: align the two transient-parent FKs to ON DELETE SET NULL. Runs after
+                // the CREATE TABLE above so a schema born in this same startup is aligned too.
+                ensureAttendanceFkSetNull(jdbcTemplate, "booking_id");
+                ensureAttendanceFkSetNull(jdbcTemplate, "slot_id");
+            } catch (Exception ex) {
+                log.warn("assessment_attendance guard skipped: {}", ex.getMessage());
+            }
+
+            // V075: proctoring violation evidence retention. MUST be its own try/catch
+            // AFTER the big guard above (which aborts at the legacy assessment_slots
+            // UPDATE on this database) — otherwise these columns are never created and
+            // ddl-auto=validate rejects the context before any later guard runs.
+            //
+            // Two lifetimes, one row: the EVENT (type, severity, timestamp) is an audit
+            // fact the permanent report keeps counting forever; the EVIDENCE (screenshot
+            // + details payload, ~38 KB avg) is a bulky artifact an admin can shorten.
+            // EvidenceRetentionService's 03:00 sweep phases them separately:
+            //   evidenceRetentionDays -> strip screenshot_data/details, keep the row
+            //   logRetentionDays      -> delete the row itself
+            // 0/negative disables a phase. Defaults are 90/90 = the pre-V075 behaviour.
+            try {
+                ensureColumn(jdbcTemplate, "proctoring_sessions", "violation_low_count", "INT NOT NULL DEFAULT 0");
+                ensureColumn(jdbcTemplate, "proctoring_sessions", "violation_medium_count", "INT NOT NULL DEFAULT 0");
+                ensureColumn(jdbcTemplate, "proctoring_sessions", "violation_high_count", "INT NOT NULL DEFAULT 0");
+                ensureColumn(jdbcTemplate, "proctoring_sessions", "violation_critical_count", "INT NOT NULL DEFAULT 0");
+                ensureColumn(jdbcTemplate, "proctoring_sessions", "fullscreen_exit_count", "INT NULL");
+                ensureColumn(jdbcTemplate, "proctoring_sessions", "termination_reason_final", "VARCHAR(64) NULL");
+                ensureColumn(jdbcTemplate, "proctoring_sessions", "terminated_at", "DATETIME NULL");
+                ensureColumn(jdbcTemplate, "proctoring_sessions", "threshold_reached", "TINYINT(1) NOT NULL DEFAULT 0");
+                ensureColumn(jdbcTemplate, "proctoring_sessions", "evidence_purged_at", "DATETIME NULL");
+                ensureColumn(jdbcTemplate, "proctoring_sessions", "hold_until", "DATETIME NULL");
+                ensureColumn(jdbcTemplate, "proctoring_violations", "evidence_stripped_at", "DATETIME NULL");
+
+                ensureColumn(jdbcTemplate, "system_settings", "proctoring_evidence_retention_days", "INT NOT NULL DEFAULT 90");
+                ensureColumn(jdbcTemplate, "system_settings", "proctoring_log_retention_days", "INT NOT NULL DEFAULT 90");
+                ensureColumn(jdbcTemplate, "system_settings", "proctoring_evidence_cleanup_enabled", "TINYINT(1) NOT NULL DEFAULT 1");
+                ensureColumn(jdbcTemplate, "system_settings", "proctoring_evidence_cleanup_dry_run", "TINYINT(1) NOT NULL DEFAULT 0");
+                ensureColumn(jdbcTemplate, "system_settings", "proctoring_evidence_cleanup_batch", "INT NOT NULL DEFAULT 500");
+
+                // Row id=1 has always existed (enable_self_registration); this is only a
+                // safety net for a schema rebuilt without the seed.
+                // Every column is named explicitly: a fresh H2/MySQL schema that created the
+                // table without defaults would otherwise insert NULL into the NOT NULL
+                // batch column and the whole guard block would abort.
+                jdbcTemplate.execute(
+                    "INSERT INTO system_settings (id, enable_google_auth, enable_self_registration, "
+                    + "booking_slot_cleanup_hours, proctoring_evidence_retention_days, proctoring_log_retention_days, "
+                    + "proctoring_evidence_cleanup_enabled, proctoring_evidence_cleanup_dry_run, proctoring_evidence_cleanup_batch) "
+                    + "VALUES (1, 0, 1, 24, 90, 90, 1, 0, 500) ON DUPLICATE KEY UPDATE id = id");
+
+                // Indexes the sweep actually scans on: the delete phase filters
+                // (evidence_stripped_at, detected_at), the strip phase filters detected_at.
+                ensureIndex(jdbcTemplate, "proctoring_violations", "idx_violation_detected", "detected_at");
+                if (!indexExists(jdbcTemplate, "proctoring_violations", "idx_violation_cleanup")) {
+                    try {
+                        jdbcTemplate.execute("CREATE INDEX idx_violation_cleanup ON proctoring_violations (evidence_stripped_at, detected_at)");
+                        log.info("Added index proctoring_violations.idx_violation_cleanup on (evidence_stripped_at, detected_at)");
+                    } catch (Exception ex) {
+                        log.warn("Could not add index idx_violation_cleanup: {}", ex.getMessage());
+                    }
+                }
+
+                // Idempotent catch-up for a database that never ran sql/migrations/V075:
+                // derive the durable per-severity counters from the rows still present,
+                // but ONLY for sessions whose counters are still all-zero (a session the
+                // application maintains has a non-zero counter; a purged session has no
+                // rows left to join), so a re-run can never lower a maintained counter.
+                // NOTE the join key: proctoring_violations.session_id is the BIGINT FK to
+                // proctoring_sessions.ID, not the varchar session_id business key.
+                jdbcTemplate.execute(
+                    "UPDATE proctoring_sessions s "
+                    + "LEFT JOIN ("
+                    + "  SELECT session_id,"
+                    + "         COALESCE(SUM(UPPER(severity) = 'LOW'), 0) AS c_low,"
+                    + "         COALESCE(SUM(UPPER(severity) = 'MEDIUM'), 0) AS c_medium,"
+                    + "         COALESCE(SUM(UPPER(severity) = 'HIGH'), 0) AS c_high,"
+                    + "         COALESCE(SUM(UPPER(severity) = 'CRITICAL'), 0) AS c_critical,"
+                    + "         COALESCE(SUM(UPPER(violation_type) IN ('FULLSCREEN_EXIT_DETECTED', 'FULLSCREEN_EXIT')), 0) AS c_fullscreen"
+                    + "  FROM proctoring_violations GROUP BY session_id"
+                    + ") v ON v.session_id = s.id "
+                    + "SET s.violation_low_count = COALESCE(v.c_low, 0), "
+                    + "    s.violation_medium_count = COALESCE(v.c_medium, 0), "
+                    + "    s.violation_high_count = COALESCE(v.c_high, 0), "
+                    + "    s.violation_critical_count = COALESCE(v.c_critical, 0), "
+                    + "    s.fullscreen_exit_count = COALESCE(v.c_fullscreen, s.fullscreen_exit_count) "
+                    + "WHERE v.session_id IS NOT NULL "
+                    + "  AND s.violation_low_count = 0 AND s.violation_medium_count = 0 "
+                    + "  AND s.violation_high_count = 0 AND s.violation_critical_count = 0");
+
+                // Termination facts for already-terminated sessions (legacy rows only).
+                jdbcTemplate.execute(
+                    "UPDATE proctoring_sessions "
+                    + "SET termination_reason_final = COALESCE(termination_reason_final, rejection_reason), "
+                    + "    terminated_at = COALESCE(terminated_at, ended_at, rejected_at) "
+                    + "WHERE status = 'TERMINATED' AND termination_reason_final IS NULL");
+            } catch (Exception ex) {
+                log.warn("proctoring evidence retention guard skipped: {}", ex.getMessage());
+            }
+
+            // V076/V060/V012/V071 guards. These columns were created by SQL
+            // migration files only, with no runtime guard, so a database reset
+            // that ran only the guard chain came up without them and the
+            // entities then failed ddl-auto=validate. Guarding them makes the
+            // chain self-sufficient.
+            try {
+                ensureColumn(jdbcTemplate, "assessment_results", "final_status",
+                        "ENUM('PENDING','CLEARED','NOT_CLEARED','BLOCKED') NOT NULL DEFAULT 'PENDING'");
+                ensureColumn(jdbcTemplate, "assessment_results", "verdict_reason", "VARCHAR(1000) NULL");
+                ensureColumn(jdbcTemplate, "assessment_results", "published", "BOOLEAN NOT NULL DEFAULT TRUE");
+                ensureColumn(jdbcTemplate, "assessment_sections", "marks_per_question", "INT NULL");
+            } catch (Exception ex) {
+                log.warn("result/section column guards skipped: {}", ex.getMessage());
+            }
+
+            // V084: the roll-call expiry marker. Without this guard a database
+            // reset that ran only the guard chain came up without the column
+            // and ddl-auto=validate then rejected the context.
+            try {
+                ensureColumn(jdbcTemplate, "assessment_attendance", "expired_at", "DATETIME(6) NULL");
+                ensureIndex(jdbcTemplate, "assessment_attendance", "idx_attendance_expired", "expired_at");
+            } catch (Exception ex) {
+                log.warn("assessment_attendance expiry guard skipped: {}", ex.getMessage());
+            }
+
+            // V082: retire the proctoring-session APPROVAL state machine. The
+            // attendance roll call is the single source of truth for launch
+            // eligibility, so the session no longer has an approval state.
+            // The columns are kept (historical rows keep their values) but the
+            // status enum loses 'PENDING_APPROVAL'.
+            try {
+                jdbcTemplate.execute(
+                    "UPDATE proctoring_sessions SET status = 'APPROVED' WHERE status = 'PENDING_APPROVAL'");
+            } catch (Exception ex) {
+                log.warn("Could not map legacy PENDING_APPROVAL sessions: {}", ex.getMessage());
+            }
+            try {
+                jdbcTemplate.execute(
+                    "ALTER TABLE proctoring_sessions MODIFY COLUMN status ENUM('APPROVED','COMPLETED','ENDED'," +
+                    "'INVALIDATED','IN_PROGRESS','RECONNECTED','REJECTED','TERMINATED') NOT NULL DEFAULT 'APPROVED'");
+                log.info("proctoring_sessions.status: retired the PENDING_APPROVAL value");
+            } catch (Exception ex) {
+                log.warn("Could not retire the PENDING_APPROVAL session status: {}", ex.getMessage());
+            }
+            try {
+                jdbcTemplate.execute(
+                    "ALTER TABLE proctoring_sessions MODIFY COLUMN approval_status " +
+                    "ENUM('APPROVED','PENDING','REJECTED') NOT NULL DEFAULT 'APPROVED'");
+                log.info("proctoring_sessions.approval_status: deprecated, defaulting to APPROVED");
+            } catch (Exception ex) {
+                log.warn("Could not default the deprecated approval_status column: {}", ex.getMessage());
+            }
+
+            // V076: "at most one live quiz attempt per (student, quiz)".
+            // The application serialises attempt creation per (student, quiz),
+            // but the durable invariant belongs in the database: opening a quiz
+            // is a GET, so a double-click / second tab can race the read that
+            // looks for an existing live attempt and create a SECOND one with a
+            // different frozen question set. The generated column is 1 while the
+            // attempt is unsubmitted and NULL once submitted, and MySQL does not
+            // compare NULLs in a unique index — so submitted attempts are
+            // unconstrained while live ones are limited to one per pair.
+            try {
+                ensureSingleLiveQuizAttempt(jdbcTemplate);
+            } catch (Exception ex) {
+                log.warn("quiz attempt live-attempt guard skipped: {}", ex.getMessage());
+            }
         };
+    }
+
+    /**
+     * Adds the {@code live_marker} generated column and the
+     * {@code uq_quizattempt_live} unique index that enforce a single live
+     * (unsubmitted) quiz attempt per (student, quiz).
+     *
+     * <p>Existing duplicates are closed first — keeping the newest attempt live
+     * and marking the older ones submitted — because a unique index cannot be
+     * created while duplicates exist.
+     */
+    private void ensureSingleLiveQuizAttempt(JdbcTemplate jdbcTemplate) {
+        // Close pre-existing duplicates (older attempts are submitted at their
+        // own deadline, or now when they have none) so the index can be created.
+        try {
+            jdbcTemplate.execute(
+                "UPDATE quizattempts a "
+                + "JOIN (SELECT attempt_id FROM ("
+                + "    SELECT attempt_id, ROW_NUMBER() OVER ("
+                + "        PARTITION BY user_id, quiz_id ORDER BY attempt_date DESC, attempt_id DESC"
+                + "    ) AS rn FROM quizattempts WHERE submitted_at IS NULL"
+                + ") ranked WHERE ranked.rn > 1"
+                + ") older ON older.attempt_id = a.attempt_id "
+                + "SET a.submitted_at = COALESCE(a.deadline_at, NOW()) "
+                + "WHERE a.submitted_at IS NULL");
+        } catch (Exception ex) {
+            log.warn("Could not close duplicate live quiz attempts: {}", ex.getMessage());
+        }
+
+        if (!columnExists(jdbcTemplate, "quizattempts", "live_marker")) {
+            try {
+                jdbcTemplate.execute("ALTER TABLE quizattempts ADD COLUMN live_marker TINYINT "
+                        + "GENERATED ALWAYS AS (IF(submitted_at IS NULL, 1, NULL)) STORED");
+                log.info("Added missing column quizattempts.live_marker");
+            } catch (Exception ex) {
+                log.warn("Could not ensure column quizattempts.live_marker: {}", ex.getMessage());
+                return;
+            }
+        }
+
+        if (indexExists(jdbcTemplate, "quizattempts", "uq_quizattempt_live")) {
+            return;
+        }
+        try {
+            jdbcTemplate.execute("CREATE UNIQUE INDEX uq_quizattempt_live "
+                    + "ON quizattempts (user_id, quiz_id, live_marker)");
+            log.info("Added unique index quizattempts.uq_quizattempt_live");
+        } catch (Exception ex) {
+            log.warn("Could not add index quizattempts.uq_quizattempt_live: {}", ex.getMessage());
+        }
     }
 
     private void dropLegacyUniqueIndexOnAssessmentSlots(JdbcTemplate jdbcTemplate) {
@@ -848,8 +1142,94 @@ public class SchemaMigrationConfig {
             jdbcTemplate.execute(sql);
             log.info("Added missing column {}.{}", table, column);
         } catch (Exception ex) {
+            // A table that no longer exists (e.g. the legacy `assessment_slots`,
+            // dropped by the booking rework) is an expected outcome here, not a
+            // problem worth a WARN on every boot.
+            if (isAlreadyApplied(ex)) {
+                log.debug("Schema guard already applied (skipped): {}.{}", table, column);
+                return;
+            }
             log.warn("Could not ensure column {}.{}: {}", table, column, ex.getMessage());
         }
+    }
+
+    /**
+     * Runs a DDL/DML guard statement without letting a failure abort the rest of
+     * the migration chain.
+     *
+     * <p>This is the whole point of the helper. The guard block used to be ONE
+     * giant try/catch, so a single failing statement (for example an
+     * {@code UPDATE} against a column that a given schema does not have) skipped
+     * every guard below it — including the {@code ai_capacity_leases} table
+     * creation, which is how the AI capacity reconciler ended up warning every
+     * 60 seconds about a missing table. Each statement is now isolated, so one
+     * failure degrades to a single warning and the rest of the chain still runs.
+     */
+    private void safeExecute(JdbcTemplate jdbcTemplate, String sql) {
+        try {
+            jdbcTemplate.execute(sql);
+        } catch (Exception ex) {
+            logGuardFailure(sql, ex);
+        }
+    }
+
+    /** Variant of {@link #safeExecute} for DML statements. */
+    private void safeUpdate(JdbcTemplate jdbcTemplate, String sql) {
+        try {
+            jdbcTemplate.update(sql);
+        } catch (Exception ex) {
+            logGuardFailure(sql, ex);
+        }
+    }
+
+    /**
+     * Logs a failed guard statement without letting it abort the chain.
+     *
+     * <p>"Already applied" outcomes (the column exists, the FK is already there,
+     * the legacy table is gone) are EXPECTED on a database that has been
+     * migrated before, so they are logged at DEBUG. Anything else is a real
+     * problem and is logged at WARN with the statement text, so the log stays
+     * actionable instead of being buried in benign noise on every boot.
+     */
+    private void logGuardFailure(String sql, Exception ex) {
+        if (isAlreadyApplied(ex)) {
+            log.debug("Schema guard already applied (skipped): {}", firstLine(sql));
+            return;
+        }
+        log.warn("Schema guard statement failed (continuing with the remaining guards): {} — {}",
+                firstLine(sql), ex.getMessage());
+    }
+
+    /**
+     * True when the failure means "this guard has already run" rather than
+     * "this guard is broken".
+     *
+     * <p>MySQL error codes: 1050 table exists, 1060 duplicate column,
+     * 1061 duplicate key name, 1091 cannot drop a missing index/column,
+     * 1146 no such table, 1826 duplicate foreign key constraint name.
+     */
+    private boolean isAlreadyApplied(Throwable ex) {
+        Throwable cause = ex;
+        while (cause != null) {
+            if (cause instanceof java.sql.SQLException sqlEx) {
+                int code = sqlEx.getErrorCode();
+                if (code == 1050 || code == 1060 || code == 1061
+                        || code == 1091 || code == 1146 || code == 1826) {
+                    return true;
+                }
+            }
+            cause = cause.getCause();
+        }
+        return false;
+    }
+
+    /** Trims a SQL statement down to its first line for readable logs. */
+    private String firstLine(String sql) {
+        if (sql == null) {
+            return "";
+        }
+        String trimmed = sql.trim().replaceAll("\\s+", " ");
+        return trimmed.length() > 160 ? trimmed.substring(0, 160) + "…" : trimmed;
     }
 
     /**
@@ -954,6 +1334,127 @@ public class SchemaMigrationConfig {
             log.info("Added unique index {}.{} on ({})", table, indexName, columns);
         } catch (Exception ex) {
             log.warn("Could not add unique index {}.{}: {}", table, indexName, ex.getMessage());
+        }
+    }
+
+    /**
+     * Rebuilds the {@code assessment_attempts.booking_id} foreign key as
+     * {@code ON DELETE SET NULL} if it is not already.
+     *
+     * <p>The constraint is located by COLUMN, not by name: V045 created it as
+     * {@code fk_attempt_booking}, but a schema generated by {@code ddl-auto} carries an
+     * auto-named constraint instead, so name-based lookups silently find nothing. Runs in
+     * its own try/catch because this migration class wraps sibling statements in one block
+     * whose failure would otherwise skip unrelated guards.</p>
+     *
+     * <p>Best-effort by design: a failure here must never block application startup, so it
+     * only logs. It is a safety net behind the V081 SQL migration, not a replacement.</p>
+     */
+    private void ensureAttemptBookingFkSetNull(JdbcTemplate jdbcTemplate) {
+        try {
+            List<String> fks = jdbcTemplate.queryForList(
+                    "SELECT rc.CONSTRAINT_NAME FROM information_schema.REFERENTIAL_CONSTRAINTS rc "
+                            + "JOIN information_schema.KEY_COLUMN_USAGE kcu "
+                            + "  ON kcu.CONSTRAINT_NAME = rc.CONSTRAINT_NAME "
+                            + "  AND kcu.CONSTRAINT_SCHEMA = rc.CONSTRAINT_SCHEMA "
+                            + "WHERE rc.CONSTRAINT_SCHEMA = DATABASE() "
+                            + "  AND rc.TABLE_NAME = 'assessment_attempts' "
+                            + "  AND kcu.COLUMN_NAME = 'booking_id'",
+                    String.class);
+            if (fks.isEmpty()) {
+                return; // column or FK absent (e.g. legacy schema) — nothing to align
+            }
+            String fk = fks.get(0);
+            String rule = jdbcTemplate.queryForObject(
+                    "SELECT DELETE_RULE FROM information_schema.REFERENTIAL_CONSTRAINTS "
+                            + "WHERE CONSTRAINT_SCHEMA = DATABASE() AND CONSTRAINT_NAME = ?",
+                    String.class, fk);
+            if ("SET NULL".equalsIgnoreCase(rule)) {
+                return;
+            }
+            jdbcTemplate.execute("ALTER TABLE assessment_attempts DROP FOREIGN KEY `" + fk + "`");
+            jdbcTemplate.execute("ALTER TABLE assessment_attempts ADD CONSTRAINT `" + fk
+                    + "` FOREIGN KEY (booking_id) REFERENCES student_bookings(booking_id) ON DELETE SET NULL");
+            log.info("Rebuilt {}.booking_id FK as ON DELETE SET NULL (was {})", "assessment_attempts", rule);
+        } catch (Exception ex) {
+            log.warn("Could not align assessment_attempts.booking_id FK to ON DELETE SET NULL: {}",
+                    ex.getMessage());
+        }
+    }
+
+    /**
+     * Aligns one {@code assessment_attendance} pointer at a foreign key on
+     * {@code ON DELETE SET NULL} (V074), widening the column to NULL first when needed.
+     *
+     * <p>Attendance is a HISTORY of a transient row: the retention sweep deletes expired
+     * {@code student_bookings} and {@code booking_slots} together with their slot after the
+     * admin-configured {@code booking_slot_cleanup_hours}. A CASCADE parent therefore
+     * destroys the PRESENT/ABSENT mark, its marker and its timestamp, and a NO ACTION
+     * parent refuses the delete outright — the per-slot sweep transaction rolls back and
+     * one marked student blocks their own slot's cleanup forever. SET NULL is strictly
+     * weaker than both, so applying it can never turn a previously successful delete into
+     * a failure, and the audit row (status, markedBy, markedAt) survives with only its
+     * pointer cleared.</p>
+     *
+     * <p>Located by COLUMN, not name: the live constraint on {@code booking_id} is the
+     * V080-named {@code fk_attendance_booking} while {@code slot_id} carries a
+     * Hibernate auto-name, and a fresh schema may carry neither. Best-effort by design —
+     * it only logs, never blocks startup, and sits behind the V074 SQL migration rather
+     * than replacing it.</p>
+     *
+     * @param column {@code booking_id} or {@code slot_id}
+     */
+    private void ensureAttendanceFkSetNull(JdbcTemplate jdbcTemplate, String column) {
+        try {
+            String refTable = switch (column) {
+                case "booking_id" -> "student_bookings";
+                case "slot_id" -> "booking_slots";
+                default -> null;
+            };
+            if (refTable == null) {
+                return;
+            }
+
+            // MySQL refuses an ON DELETE SET NULL FK on a NOT NULL column (error 1832),
+            // so widen first — idempotent, and harmless when already nullable.
+            String nullable = jdbcTemplate.queryForObject(
+                    "SELECT IS_NULLABLE FROM information_schema.COLUMNS "
+                            + "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'assessment_attendance' "
+                            + "AND COLUMN_NAME = ?",
+                    String.class, column);
+            if ("NO".equalsIgnoreCase(nullable)) {
+                jdbcTemplate.execute("ALTER TABLE assessment_attendance MODIFY COLUMN "
+                        + column + " BIGINT NULL");
+            }
+
+            List<String> fks = jdbcTemplate.queryForList(
+                    "SELECT rc.CONSTRAINT_NAME FROM information_schema.REFERENTIAL_CONSTRAINTS rc "
+                            + "JOIN information_schema.KEY_COLUMN_USAGE kcu "
+                            + "  ON kcu.CONSTRAINT_NAME = rc.CONSTRAINT_NAME "
+                            + "  AND kcu.CONSTRAINT_SCHEMA = rc.CONSTRAINT_SCHEMA "
+                            + "WHERE rc.CONSTRAINT_SCHEMA = DATABASE() "
+                            + "  AND rc.TABLE_NAME = 'assessment_attendance' "
+                            + "  AND kcu.COLUMN_NAME = ?",
+                    String.class, column);
+            if (fks.isEmpty()) {
+                return; // no FK on this column (e.g. a schema that never declared one)
+            }
+            String fk = fks.get(0);
+            String rule = jdbcTemplate.queryForObject(
+                    "SELECT DELETE_RULE FROM information_schema.REFERENTIAL_CONSTRAINTS "
+                            + "WHERE CONSTRAINT_SCHEMA = DATABASE() AND CONSTRAINT_NAME = ?",
+                    String.class, fk);
+            if ("SET NULL".equalsIgnoreCase(rule)) {
+                return;
+            }
+            jdbcTemplate.execute("ALTER TABLE assessment_attendance DROP FOREIGN KEY `" + fk + "`");
+            jdbcTemplate.execute("ALTER TABLE assessment_attendance ADD CONSTRAINT `" + fk
+                    + "` FOREIGN KEY (" + column + ") REFERENCES " + refTable
+                    + "(" + (column.equals("slot_id") ? "slot_id" : "booking_id") + ") ON DELETE SET NULL");
+            log.info("Rebuilt assessment_attendance.{} FK as ON DELETE SET NULL (was {})", column, rule);
+        } catch (Exception ex) {
+            log.warn("Could not align assessment_attendance.{} FK to ON DELETE SET NULL: {}",
+                    column, ex.getMessage());
         }
     }
 

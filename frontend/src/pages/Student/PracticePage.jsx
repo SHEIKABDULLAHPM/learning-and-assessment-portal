@@ -1,6 +1,6 @@
 import { useState, useCallback, useEffect, useMemo, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { Code2, Menu, LayoutGrid, ArrowLeft, Maximize2, Minimize2, AlertTriangle, ExternalLink, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import {
   getPracticeProblems,
@@ -18,7 +18,6 @@ import { cn, enterFullscreen, exitFullscreen } from '../../lib/utils';
 export default function PracticePage() {
   const { problemId, language: routeLang } = useParams();
   const navigate = useNavigate();
-  const queryClient = useQueryClient();
   const [activeProblem, setActiveProblem] = useState(null);
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [language, setLanguage] = useState(routeLang || 'java');
@@ -121,7 +120,7 @@ export default function PracticePage() {
   const [isDraggingSplit, setIsDraggingSplit] = useState(false);
 
   // Fetch all problems
-  const { data: problems = [], isLoading: loadingProblems } = useQuery({
+  const { data: problems = [], isLoading: loadingProblems, isError: isErrorProblems, refetch: refetchProblems } = useQuery({
     queryKey: ['practice-problems'],
     queryFn: () => getPracticeProblems(),
   });
@@ -162,7 +161,7 @@ export default function PracticePage() {
         setActiveProblem(problems[0]);
       }
     }
-  }, [problems, problemId]);
+  }, [problems, problemId, activeProblem]);
 
   // Pre-fill manual input with problem sample input when problem changes
   useEffect(() => {
@@ -231,6 +230,23 @@ export default function PracticePage() {
           message="Loading practice problems..."
           icon={Code2}
         />
+      </div>
+    );
+  }
+
+  // A failed fetch must not masquerade as an empty practice list.
+  if (isErrorProblems) {
+    return (
+      <div className="h-screen w-full flex flex-col items-center justify-center gap-3 bg-slate-50 animate-fadeIn px-4 text-center">
+        <p className="text-sm font-semibold text-slate-700">Unable to load practice problems</p>
+        <p className="text-xs text-slate-500">Something went wrong while fetching the problem list.</p>
+        <button
+          type="button"
+          onClick={() => refetchProblems()}
+          className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold shadow-sm transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40"
+        >
+          Try again
+        </button>
       </div>
     );
   }

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useAuth } from "../../hooks/useAuth";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
@@ -77,6 +78,12 @@ function errorMessage(err) {
  * container survives question navigation.
  */
 export default function LinuxTerminalPanel({ assessmentId, fill = false }) {
+  const { user } = useAuth();
+  // The command history is scoped per student: on a shared machine the next
+  // student would otherwise inherit (and could read) the previous student's
+  // shell history.
+  const historyScope = user?.userId ?? "anonymous";
+
   const containerRef = useRef(null);
   const termRef = useRef(null);
   const fitRef = useRef(null);
@@ -100,7 +107,7 @@ export default function LinuxTerminalPanel({ assessmentId, fill = false }) {
   const [scrolledAway, setScrolledAway] = useState(false);
 
   useEffect(() => {
-    const historyKey = `${HISTORY_KEY_PREFIX}${assessmentId}`;
+    const historyKey = `${HISTORY_KEY_PREFIX}${historyScope}_${assessmentId}`;
     const loadHistory = () => {
       try {
         const parsed = JSON.parse(localStorage.getItem(historyKey));
@@ -541,7 +548,7 @@ export default function LinuxTerminalPanel({ assessmentId, fill = false }) {
       fitRef.current = null;
       term.dispose();
     };
-  }, [assessmentId]);
+  }, [assessmentId, historyScope]);
 
   const handleRestart = useCallback(async () => {
     const term = termRef.current;
@@ -561,7 +568,7 @@ export default function LinuxTerminalPanel({ assessmentId, fill = false }) {
     // processes) intact. The backend /start is idempotent — it reuses a running
     // container instead of creating a new one.
     await bootRef.current?.();
-  }, [assessmentId]);
+  }, []);
 
   const handleClearScreen = useCallback(() => {
     const term = termRef.current;
@@ -596,7 +603,7 @@ export default function LinuxTerminalPanel({ assessmentId, fill = false }) {
   );
 
   const handleClearHistory = useCallback(() => {
-    const historyKey = `${HISTORY_KEY_PREFIX}${assessmentId}`;
+    const historyKey = `${HISTORY_KEY_PREFIX}${historyScope}_${assessmentId}`;
     historyRef.current = [];
     setHistory([]);
     setShowHistory(false);
@@ -605,7 +612,7 @@ export default function LinuxTerminalPanel({ assessmentId, fill = false }) {
     } catch {
       /* ignore */
     }
-  }, [assessmentId]);
+  }, [assessmentId, historyScope]);
 
   // Latest commands first, de-duplicated, capped for the popup.
   const popupHistory = [];

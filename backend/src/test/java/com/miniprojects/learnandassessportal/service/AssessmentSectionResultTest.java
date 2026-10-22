@@ -11,6 +11,7 @@ import com.miniprojects.learnandassessportal.model.AssessmentSection;
 import com.miniprojects.learnandassessportal.model.AssessmentSubmission;
 import com.miniprojects.learnandassessportal.repository.AssessmentQuestionRepository;
 import com.miniprojects.learnandassessportal.repository.AssessmentResultRepository;
+import com.miniprojects.learnandassessportal.repository.AssessmentAttemptRepository;
 import com.miniprojects.learnandassessportal.repository.AssessmentSubmissionRepository;
 import com.miniprojects.learnandassessportal.repository.ProctoringPolicyRepository;
 import org.junit.jupiter.api.BeforeEach;
@@ -33,7 +34,6 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.when;
@@ -57,6 +57,7 @@ class AssessmentSectionResultTest {
     @Mock private AssessmentQuestionRepository questionRepository;
     @Mock private AssessmentSubmissionRepository submissionRepository;
     @Mock private AssessmentResultRepository resultRepository;
+    @Mock private AssessmentAttemptRepository attemptRepository;
     @Mock private ProctoringPolicyRepository proctoringPolicyRepository;
     @Spy private ObjectMapper objectMapper = new ObjectMapper();
 
@@ -345,5 +346,67 @@ class AssessmentSectionResultTest {
 
         assertFalse(status.isHasResult());
         assertTrue(status.getSectionResults() == null || status.getSectionResults().isEmpty());
+    }
+
+    /**
+     * STU-002 (audit §G#1): a MANUAL-visibility result the instructor has not published
+     * must not expose a single grade on the student's always-200 status payload.
+     *
+     * <p>Bug: {@code getStudentResultStatus} returned the raw percentage, pass verdict,
+     * section marks and per-question scores while {@code getResult} correctly 403'd — so
+     * the "Result Awaited" page could read the real grade straight off the status call.</p>
+     */
+    @Test
+    void unpublishedManualResultWithholdsEveryGradeUntilPublished() {
+        assessment.setResultVisibility(Assessment.ResultVisibility.MANUAL);
+        stubResult(AssessmentResult.builder()
+                .resultId(7L).assessment(assessment).attempt(attempt)
+                .maxScore(100.0d).percentage(60.0d)
+                .finalStatus(AssessmentResult.FinalStatus.CLEARED)
+                .verdictReason("manual correction pending")
+                .instructorFeedback("review the edge cases")
+                .published(false)
+                .build());
+
+        StudentResultStatusResponse status = service.getStudentResultStatus(ASSESSMENT_ID, 5);
+
+        assertTrue(status.isHasResult(), "the contract stays 200 + hasResult for the awaited state");
+        assertEquals("MANUAL", status.getResultVisibility());
+        assertEquals("CLEARED", status.getFinalStatus(), "status colour is shown; grades are not");
+        assertFalse(status.isPublished());
+        assertNull(status.getPercentage(), "an unpublished percentage must be withheld");
+        assertFalse(status.isPassed(), "an unpublished result must never read as passed");
+        assertTrue(status.getSectionResults() == null || status.getSectionResults().isEmpty(),
+                "section marks must be withheld until the verdict is published");
+        assertTrue(status.getAttendedQuestions() == null || status.getAttendedQuestions().isEmpty(),
+                "per-question scores and source code must be withheld too");
+        assertNull(status.getVerdictReason());
+        assertNull(status.getInstructorFeedback());
+        assertFalse(status.isCodeReviewEligible());
+        assertFalse(status.isCodeReviewCriteriaMet());
+        assertNull(status.getCodeReviewCriteriaFeedback());
+    }
+
+    /** Once the instructor publishes, the same payload exposes exactly what IMMEDIATE shows. */
+    @Test
+    void publishedManualResultExposesTheGradesItWithheldWhilePending() {
+        assessment.setResultVisibility(Assessment.ResultVisibility.MANUAL);
+        stubResult(AssessmentResult.builder()
+                .resultId(8L).assessment(assessment).attempt(attempt)
+                .maxScore(100.0d).percentage(60.0d)
+                .finalStatus(AssessmentResult.FinalStatus.CLEARED)
+                .verdictReason("manual correction passed")
+                .published(true)
+                .build());
+
+        StudentResultStatusResponse status = service.getStudentResultStatus(ASSESSMENT_ID, 5);
+
+        assertTrue(status.isHasResult());
+        assertTrue(status.isPublished());
+        assertEquals(60.0d, status.getPercentage(), 0.001d);
+        assertTrue(status.isPassed(), "60 >= the assessment pass mark of 50");
+        assertEquals("manual correction passed", status.getVerdictReason());
+        assertNotNull(status.getSectionResults());
+        assertEquals(2, status.getSectionResults().size(), "section marks return with publication");
     }
 }

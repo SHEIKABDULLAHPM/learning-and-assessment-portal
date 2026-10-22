@@ -4,7 +4,7 @@ import {
   RotateCcw,
 } from "lucide-react";
 import { cn } from "../../lib/utils";
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 const LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 
@@ -169,9 +169,9 @@ export default function McqAnswerPanel({
   );
 }
 
-function FillBlankPanel({ question, value, isSaving, isAnswered, onTextChange, onClear }) {
+function FillBlankPanel({ value, isSaving, isAnswered, onTextChange, onClear }) {
   const [localValue, setLocalValue] = useState(value || '');
-  const debounceRef = useState(null);
+  const debounceRef = useRef(null);
 
   const handleChange = (text) => {
     setLocalValue(text);

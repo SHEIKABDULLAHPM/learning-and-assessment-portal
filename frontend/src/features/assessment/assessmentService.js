@@ -16,13 +16,22 @@ export const getAllAssessments = async () => {
   return response.data;
 };
 
-export const getAvailableAssessments = async () => {
-  const response = await api.get('/assessments/available');
-  return response.data;
-};
+/** True for an id that can safely be sent as a query parameter (never a QueryFunctionContext). */
+const isFilterId = (value) =>
+  typeof value === 'number' || (typeof value === 'string' && value.trim() !== '');
 
-export const getMyAssessments = async () => {
-  const response = await api.get('/assessments/mine');
+/**
+ * The signed-in instructor's own assessments, optionally narrowed to a course/level.
+ *
+ * Only a real number/string id is ever forwarded as a query parameter: TanStack Query
+ * hands a query *context* object to a bare `queryFn: getMyAssessments` reference, and
+ * serialising that object into `?courseId=` is exactly how a filter silently breaks.
+ */
+export const getMyAssessments = async (courseId, levelId) => {
+  const params = {};
+  if (isFilterId(courseId)) params.courseId = courseId;
+  if (isFilterId(levelId)) params.levelId = levelId;
+  const response = await api.get('/assessments/mine', { params });
   return response.data;
 };
 
@@ -73,19 +82,15 @@ export const addQuestion = async (assessmentId, question) => {
   return response.data;
 };
 
-export const getQuestions = async (assessmentId) => {
+export const getAssessmentQuestions = async (assessmentId) => {
   const response = await api.get(`/assessments/${assessmentId}/questions`);
   return response.data;
 };
 
-export const getAssessmentQuestions = getQuestions;
-
-export const deleteQuestion = async (questionId) => {
+export const deleteAssessmentQuestion = async (questionId) => {
   const response = await api.delete(`/assessments/questions/${questionId}`);
   return response.data;
 };
-
-export const deleteAssessmentQuestion = deleteQuestion;
 
 export const deleteAllAssessmentQuestions = async (assessmentId) => {
   const response = await api.delete(`/assessments/${assessmentId}/questions`);
@@ -99,121 +104,9 @@ export const updateAssessmentQuestion = async (questionId, question) => {
 
 // ─── CSV Bulk Upload ──────────────────────────────────────────
 
-export const uploadQuestionsCsv = async (assessmentId, file) => {
-  const formData = new FormData();
-  formData.append('file', file);
-  const response = await api.post(
-    `/assessments/${assessmentId}/questions/upload-csv`,
-    formData,
-    { headers: { 'Content-Type': 'multipart/form-data' } }
-  );
-  return response.data;
-};
-
 // Validate + preview a CSV upload WITHOUT importing anything. Returns the same
 // summary plus a per-row preview (row, question, type, status, error) so the
 // instructor can fix errors before confirming the real import.
-export const previewQuestionsCsv = async (assessmentId, file) => {
-  const formData = new FormData();
-  formData.append('file', file);
-  const response = await api.post(
-    `/assessments/${assessmentId}/questions/upload-csv/preview`,
-    formData,
-    { headers: { 'Content-Type': 'multipart/form-data' } }
-  );
-  return response.data;
-};
-
-export const ASSESSMENT_QUESTION_CSV_HEADERS = [
-  'Section',
-  'Question Title',
-  'Difficulty Level',
-  'Problem Description',
-  'Input Format',
-  'Output Format',
-  'Constraints',
-  'Sample Input',
-  'Sample Output',
-  'Test Case 1 Input',
-  'Test Case 1 Output',
-  'Test Case 2 Input',
-  'Test Case 2 Output',
-  'Hidden Test Case 1 Input',
-  'Hidden Test Case 1 Output',
-  'Hidden Test Case 2 Input',
-  'Hidden Test Case 2 Output',
-  'Hidden Test Case 3 Input',
-  'Hidden Test Case 3 Output',
-  'Hidden Test Case 4 Input',
-  'Hidden Test Case 4 Output',
-];
-
-export const MCQ_QUESTION_CSV_HEADERS = [
-  'Section',
-  'Question',
-  'Code',
-  'Question Type',
-  'Option 1',
-  'Option 2',
-  'Option 3',
-  'Option 4',
-  'Option 5',
-  'Answer',
-];
-
-export const MCQ_QUESTION_SAMPLE_ROW = [
-  'Default',
-  'Which command prints the current working directory?',
-  '',
-  'SINGLE_ANSWER',
-  'pwd',
-  'cd',
-  'ls',
-  'mkdir',
-  'cat',
-  'pwd',
-];
-
-export const LINUX_QUESTION_CSV_HEADERS = [
-  'Section',
-  'Title (Required)',
-  'Description',
-  'Difficulty (Easy/medium/Hard)',
-  'Marks (Number)',
-];
-
-export const LINUX_QUESTION_SAMPLE_ROW = [
-  'Default',
-  'Find large log files',
-  'Write a command that lists the five largest files under /var/log.',
-  'Medium',
-  '5',
-];
-
-export const ASSESSMENT_QUESTION_SAMPLE_ROW = [
-  'Default',
-  'Two Sum',
-  'Easy',
-  'Given an array nums and target, return indices of two numbers adding to target.',
-  'First line n, second line values, third line target',
-  'Two space-separated indices',
-  '2 <= n <= 10^4',
-  '4\\n2 7 11 15\\n9',
-  '0 1',
-  '3\\n1 2 3\\n5',
-  '1 2',
-  '5\\n3 2 4 1 5\\n6',
-  '1 2',
-  '4\\n1 5 3 7\\n8',
-  '1 3',
-  '6\\n0 1 2 3 4 5\\n9',
-  '4 5',
-  '3\\n-1 0 1\\n0',
-  '0 2',
-  '2\\n1000000 999999\\n1999999',
-  '0 1',
-];
-
 // Section-scoped template columns. These mirror the server's section templates
 // exactly (see AssessmentQuestionUploadService) and deliberately have NO "Section"
 // column: the section is carried by the request, not by the sheet.
@@ -328,13 +221,6 @@ export const previewSectionQuestionsCsv = async (assessmentId, sectionId, file) 
 };
 
 /** The question format a section accepts: 'coding' | 'mcq' | 'linux'. */
-export const getSectionQuestionFormat = async (assessmentId, sectionId) => {
-  const response = await api.get(
-    `/assessments/${assessmentId}/questions/sections/${sectionId}/format`
-  );
-  return response.data;
-};
-
 /**
  * Download the CSV template for ONE section. The server derives the columns
  * from the section's own category/type, so the sheet always matches the
@@ -358,41 +244,12 @@ export const downloadSectionQuestionTemplate = async (assessmentId, sectionId, f
  * Download the bulk-upload CSV template for the given question type.
  * @param {'coding'|'mcq'|'linux'|'mixed'} mode - defaults to 'coding'
  */
-export const downloadAssessmentQuestionTemplate = async (mode = 'coding') => {
-  const response = await api.get('/assessments/questions/template-csv', {
-    params: { mode },
-    responseType: 'blob',
-  });
-
-  const filename =
-    mode === 'mcq'
-      ? 'mcq_questions_template.csv'
-      : mode === 'linux'
-        ? 'linux_script_questions_template.csv'
-        : mode === 'mixed'
-          ? 'multi_section_questions_template.csv'
-        : 'assessment_questions_template.csv';
-
-  const blob = new Blob([response.data], { type: 'text/csv;charset=utf-8;' });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = filename;
-  link.click();
-  URL.revokeObjectURL(url);
-};
-
 // ─── Student Questions ────────────────────────────────────────
 
 export const getMyAssessmentQuestions = async (assessmentId, userId) => {
   const response = await api.get(`/assessments/${assessmentId}/my-questions`, {
     params: { userId },
   });
-  return response.data;
-};
-
-export const getAssessmentUnlockStatus = async (assessmentId, userId) => {
-  const response = await api.get(`/assessments/${assessmentId}/unlock-status`, { params: { userId } });
   return response.data;
 };
 
@@ -416,92 +273,28 @@ export const submitAssessmentCode = async (data) => {
  * Get the execution job status for a specific question.
  * Polls the backend for real-time execution status.
  */
-export const getExecutionStatus = async (assessmentId, { jobId, attemptId, questionId } = {}) => {
-  const params = {};
-  if (jobId) params.jobId = jobId;
-  if (attemptId) params.attemptId = attemptId;
-  if (questionId) params.questionId = questionId;
-  const response = await api.get(`/assessments/${assessmentId}/execution-status`, { params });
-  return response.data;
-};
-
 /**
  * Get all execution jobs for an assessment attempt.
  */
-export const getExecutionJobs = async (assessmentId, attemptId) => {
-  const response = await api.get(`/assessments/${assessmentId}/execution-jobs`, {
-    params: { attemptId },
-  });
-  return response.data;
-};
-
 /**
  * Get execution pool status (for instructors/admins monitoring capacity).
  */
-export const getPoolStatus = async () => {
-  const response = await api.get('/assessments/pools/status');
-  return response.data;
-};
-
 /**
  * Get comprehensive execution system status (admin/instructor).
  * Shows pool utilization, queue depth, error rates, and worker health.
  */
-export const getExecutionSystemStatus = async () => {
-  const response = await api.get('/assessments/execution/system-status');
-  return response.data;
-};
-
 /**
  * Get worker health status (admin only).
  */
-export const getWorkerHealth = async () => {
-  const response = await api.get('/assessments/execution/worker-health');
-  return response.data;
-};
-
 /**
  * Execution status constants for UI display.
  */
-export const EXECUTION_STATUS = {
-  QUEUED: { label: 'Queued', color: 'text-blue-600', bg: 'bg-blue-100', icon: 'clock' },
-  ASSIGNED: { label: 'Assigned', color: 'text-indigo-600', bg: 'bg-indigo-100', icon: 'loader' },
-  RUNNING: { label: 'Running', color: 'text-yellow-600', bg: 'bg-yellow-100', icon: 'play' },
-  COMPLETED: { label: 'Completed', color: 'text-green-600', bg: 'bg-green-100', icon: 'check-circle' },
-  FAILED: { label: 'Failed', color: 'text-red-600', bg: 'bg-red-100', icon: 'x-circle' },
-  TIMEOUT: { label: 'Timed Out', color: 'text-orange-600', bg: 'bg-orange-100', icon: 'alert-triangle' },
-  CANCELLED: { label: 'Cancelled', color: 'text-gray-600', bg: 'bg-gray-100', icon: 'x' },
-};
-
-export const EXECUTION_RESULT_STATUS = {
-  SUCCESS: { label: 'Success', color: 'text-green-600', bg: 'bg-green-100' },
-  COMPILE_ERROR: { label: 'Compile Error', color: 'text-red-600', bg: 'bg-red-100' },
-  RUNTIME_ERROR: { label: 'Runtime Error', color: 'text-red-600', bg: 'bg-red-100' },
-  WRONG_ANSWER: { label: 'Wrong Answer', color: 'text-red-600', bg: 'bg-red-100' },
-  TEST_FAILURE: { label: 'Test Failed', color: 'text-red-600', bg: 'bg-red-100' },
-  TIMEOUT: { label: 'Time Limit Exceeded', color: 'text-orange-600', bg: 'bg-orange-100' },
-  MEMORY_LIMIT: { label: 'Memory Limit Exceeded', color: 'text-orange-600', bg: 'bg-orange-100' },
-  WORKER_UNAVAILABLE: { label: 'System Busy', color: 'text-gray-600', bg: 'bg-gray-100' },
-  SANDBOX_START_FAILED: { label: 'System Error', color: 'text-gray-600', bg: 'bg-gray-100' },
-  SCHEDULER_ERROR: { label: 'System Error', color: 'text-gray-600', bg: 'bg-gray-100' },
-  EXECUTION_SERVICE_ERROR: { label: 'System Error', color: 'text-gray-600', bg: 'bg-gray-100' },
-  QUEUE_ERROR: { label: 'System Error', color: 'text-gray-600', bg: 'bg-gray-100' },
-  SYSTEM_ERROR: { label: 'System Error', color: 'text-gray-600', bg: 'bg-gray-100' },
-};
-
 // ─── Finish Assessment ────────────────────────────────────────
 
 // ─── Time Extension ───────────────────────────────────────────
 
 export const grantTimeExtension = async (assessmentId, data) => {
   const response = await api.post(`/assessments/${assessmentId}/time-extension`, data);
-  return response.data;
-};
-
-export const getTimeExtensions = async (assessmentId, params = {}) => {
-  const response = await api.get(`/assessments/${assessmentId}/time-extensions`, {
-    params,
-  });
   return response.data;
 };
 
@@ -540,6 +333,20 @@ export const getAssessmentResult = async (assessmentId, userId) => {
   const response = await api.get(`/assessments/${assessmentId}/result`, {
     params: { userId },
   });
+  return response.data;
+};
+
+/**
+ * The student's OWN attempt history for an assessment: every try, its status
+ * and the score recorded for it. Until now only the latest result was
+ * reachable, so a student who sat the exam several times could not see the
+ * earlier attempts.
+ */
+export const getStudentAttemptHistory = async (assessmentId, userId) => {
+  const response = await api.get(
+    `/assessments/${assessmentId}/attempts`,
+    userId ? { params: { userId } } : undefined,
+  );
   return response.data;
 };
 
@@ -611,14 +418,6 @@ export const updateAssessmentResultSettings = async (assessmentId, data) => {
 };
 
 // ─── Code Review ──────────────────────────────────────────────
-
-export const requestCodeReview = async (resultId, studentComment) => {
-  const response = await api.post('/assessments/review/request', {
-    resultId,
-    studentComment,
-  });
-  return response.data;
-};
 
 export const submitInstructorFeedback = async ({ resultId, feedback }) => {
   const response = await api.post('/assessments/review/feedback', {
@@ -759,16 +558,6 @@ export const deleteAssessmentCategory = async (categoryId) => {
   return response.data;
 };
 
-export const getAssessmentTypes = async () => {
-  const response = await api.get('/admin/assessment-types');
-  return response.data;
-};
-
-export const getAssessmentTypesByCategory = async (categoryId) => {
-  const response = await api.get(`/admin/assessment-categories/${categoryId}/types`);
-  return response.data;
-};
-
 export const getEnabledAssessmentTypesByCategory = async (categoryId) => {
   const response = await api.get(`/assessments/categories/${categoryId}/types/enabled`);
   return response.data;
@@ -793,11 +582,6 @@ export const deleteAssessmentType = async (typeId) => {
 
 export const getInstructorsWithAssignedTypes = async () => {
   const response = await api.get('/admin/instructors/with-assigned-types');
-  return response.data;
-};
-
-export const getInstructorAssignedTypes = async (instructorId) => {
-  const response = await api.get(`/admin/instructors/${instructorId}/assigned-types`);
   return response.data;
 };
 
@@ -885,9 +669,144 @@ export const bookBookingSlot = async (slotId, assessmentId) => {
   return response.data;
 };
 
-/** Read-only list of students booked for an assessment (instructor/admin). */
-export const getBookedStudents = async (assessmentId) => {
-  const response = await api.get(`/assessments/${assessmentId}/students`);
+/**
+ * Read-only list of slot-booked students, scoped server-side to what the caller owns.
+ *
+ * Pass NUMERIC ids (or nothing): the backend matches them against the assessment's own
+ * course/level foreign keys, so a user-visible title sent here is either a 400 or an
+ * empty list. With no ids the view lists every assessment the caller may see.
+ */
+export const getSlotBookedStudents = async (assessmentId, courseId, levelId) => {
+  const params = {};
+  if (isFilterId(assessmentId)) params.assessmentId = assessmentId;
+  if (isFilterId(courseId)) params.courseId = courseId;
+  if (isFilterId(levelId)) params.levelId = levelId;
+  const response = await api.get('/assessments/monitoring/slot-booked-students', { params });
+  return response.data;
+};
+
+// ─── Staff-managed bookings (Live Monitoring → Slot Booked Students) ───────────
+
+/**
+ * The slots a student could be booked into for an assessment — their OWN availability
+ * query run on their behalf (enrollment, level eligibility, slot eligibility, capacity and
+ * overlap all evaluated for that student), so staff are never offered a window the student
+ * could not take. Accepts an id or an email: an email is what an instructor has when the
+ * student does not hold a booking yet.
+ */
+export const getAvailableSlotsForBooking = async (assessmentId, { studentId, studentEmail } = {}) => {
+  const params = {};
+  if (studentId != null) params.studentId = studentId;
+  if (studentEmail) params.studentEmail = studentEmail;
+  const response = await api.get(`/assessments/${assessmentId}/bookings/available-slots`, { params });
+  return response.data;
+};
+
+/**
+ * Instructor places a booking on a student's behalf. Enrolment, prerequisites, attempt
+ * limits, duplicate/overlap rules, eligibility and capacity are the student's own — staff
+ * create a booking, they do not bypass the rules that make one legitimate.
+ */
+export const createBookingForStudent = async (assessmentId, payload) => {
+  const response = await api.post(`/assessments/${assessmentId}/bookings`, payload);
+  return response.data;
+};
+
+/**
+ * Move an existing booking onto another slot. Same booking id and same attempt — a move
+ * must never read as "cancelled one booking, created another", and both slots' seat
+ * counters are recomputed server-side so the released seat is genuinely free.
+ */
+export const rescheduleBookingForStudent = async (assessmentId, bookingId, slotId) => {
+  const response = await api.put(`/assessments/${assessmentId}/bookings/${bookingId}`, { slotId });
+  return response.data;
+};
+
+/**
+ * Course -> level filter options for every Live Monitoring subsection, scoped with the
+ * same rule that scopes the rows they filter. Options carry numeric ids only.
+ */
+export const getBookingFilterOptions = async () => {
+  const response = await api.get('/assessments/monitoring/booking-filters');
+  return response.data;
+};
+
+/**
+ * Every result row across the caller's own assessments, narrowed to a course/level scope.
+ *
+ * Replaces the per-assessment selector on the results subsection: one read returns the
+ * same shaped rows the per-assessment screen returns, already scoped server-side by the
+ * same ownership rule, so the page never assembles scope from a client-side loop.
+ */
+export const getScopedResults = async (courseId, levelId) => {
+  const params = {};
+  if (isFilterId(courseId)) params.courseId = courseId;
+  if (isFilterId(levelId)) params.levelId = levelId;
+  const response = await api.get('/assessments/monitoring/results', { params });
+  return response.data;
+};
+
+/**
+ * The AI/webcam/screen toggle state for a whole scope in one read.
+ *
+ * `aiProctoring`/`webcamMonitoring`/`screenMonitoring` are TRI-STATE booleans: `true` =
+ * every assessment in scope is on, `false` = every one is off, `null` = empty or mixed
+ * scope (the UI must render that as "mixed", not as "off").
+ */
+export const getScopeProctoringPolicy = async (courseId, levelId) => {
+  const params = {};
+  if (isFilterId(courseId)) params.courseId = courseId;
+  if (isFilterId(levelId)) params.levelId = levelId;
+  const response = await api.get('/assessments/monitoring/proctoring-policy/scope', { params });
+  return response.data;
+};
+
+/** Apply one policy change to every unlocked assessment in a scope. */
+export const updateScopeProctoringPolicy = async (courseId, levelId, payload) => {
+  const params = {};
+  if (isFilterId(courseId)) params.courseId = courseId;
+  if (isFilterId(levelId)) params.levelId = levelId;
+  const response = await api.put(
+    '/assessments/monitoring/proctoring-policy/scope',
+    payload,
+    { params },
+  );
+  return response.data;
+};
+
+// ─── Attendance (Instructor-marked, replaces student self-declaration) ───
+
+/**
+ * The signed-in student's own attendance state for their booked slot.
+ *
+ * Reading this is what creates the ABSENT record, so the student's first poll makes them
+ * visible on the instructor's roll-call as ABSENT rather than absent from it entirely.
+ */
+export const getMyAssessmentAttendance = async (assessmentId) => {
+  const response = await api.get(`/assessments/${assessmentId}/attendance/my-status`);
+  return response.data;
+};
+
+/** Instructor roll-call: every booked student for an assessment, ABSENT by default. */
+/**
+ * Mark one or many seats PRESENT/ABSENT. Accepts a list so a whole lab can be marked in
+ * one request when a demonstrator walks a row of seats.
+ */
+export const markAssessmentAttendance = async (assessmentId, entries) => {
+  const response = await api.put(`/assessments/${assessmentId}/attendance`, { entries });
+  return response.data;
+};
+
+/**
+ * Cross-course roll-call: every live seat across every assessment the caller owns,
+ * ordered by booked slot start. Read-only — marking still goes through the
+ * per-assessment endpoint above, which re-checks ownership per booking.
+ */
+export const getAttendanceOverview = async (courseId, levelId) => {
+  const params = {};
+  if (isFilterId(courseId)) params.courseId = courseId;
+  if (isFilterId(levelId)) params.levelId = levelId;
+  const response = await api.get('/attendance/overview', { params });
   return response.data;
 };
 
@@ -900,17 +819,7 @@ export const getAssessmentSections = async (assessmentId) => {
 };
 
 /** List only enabled sections for an assessment. */
-export const getEnabledAssessmentSections = async (assessmentId) => {
-  const response = await api.get(`/assessments/${assessmentId}/sections/enabled`);
-  return response.data;
-};
-
 /** Get a single section by ID. */
-export const getAssessmentSection = async (assessmentId, sectionId) => {
-  const response = await api.get(`/assessments/${assessmentId}/sections/${sectionId}`);
-  return response.data;
-};
-
 // ── Per-section clock (V070) ──────────────────────────────────────
 // The server owns the clock. The client never names the attempt — the backend
 // resolves the caller's current attempt from their authenticated identity — and
@@ -936,11 +845,6 @@ export const leaveAssessmentSection = async (assessmentId, sectionId) => {
 };
 
 /** Read-only clock status for one section. Never charges time. */
-export const getAssessmentSectionTime = async (assessmentId, sectionId) => {
-  const response = await api.get(`/assessments/${assessmentId}/sections/${sectionId}/time`);
-  return response.data;
-};
-
 /** Every section's clock for the current attempt, ordered by display order. */
 export const getAssessmentSectionTimes = async (assessmentId) => {
   const response = await api.get(`/assessments/${assessmentId}/sections/time`);
@@ -966,7 +870,3 @@ export const deleteAssessmentSection = async (assessmentId, sectionId) => {
 };
 
 /** Reorder sections to compact display_order values. */
-export const reorderAssessmentSections = async (assessmentId) => {
-  const response = await api.post(`/assessments/${assessmentId}/sections/reorder`);
-  return response.data;
-};

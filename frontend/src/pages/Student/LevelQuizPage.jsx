@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
-import { useParams, Link, useNavigate } from 'react-router-dom';
+import { useParams, Link } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   HelpCircle, CheckCircle2, XCircle, ArrowRight, ArrowLeft, Shuffle, Layers,
@@ -7,6 +7,7 @@ import {
 } from 'lucide-react';
 import api from '../../lib/axios';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
+import ConfirmDialog from '../../components/common/ConfirmDialog';
 import Button from '../../components/ui/Button';
 import Badge from '../../components/ui/Badge';
 import { formatTime, cn, enterFullscreen, exitFullscreen, isFullscreenActive } from '../../lib/utils';
@@ -104,7 +105,6 @@ function QuestionCard({ question, index, total, selectedAnswer, onSelect }) {
 
 export default function LevelQuizPage() {
   const { courseId, levelId } = useParams();
-  const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [phase, setPhase] = useState('loading'); // loading | start | attempt | result
   const [currentQ, setCurrentQ] = useState(0);
@@ -112,6 +112,8 @@ export default function LevelQuizPage() {
   const [result, setResult] = useState(null);
   const [timeExpiredNotice, setTimeExpiredNotice] = useState(false);
   const [showExitModal, setShowExitModal] = useState(false);
+  // STU-026c: in-app confirm for submitting with unanswered questions (replaces window.confirm).
+  const [showSubmitConfirm, setShowSubmitConfirm] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(isFullscreenActive());
   const isExitingRef = useRef(false);
   const autoSubmitRef = useRef(false);
@@ -122,6 +124,133 @@ export default function LevelQuizPage() {
     }
   }, [phase]);
 
+  const { data: quizData, isLoading, isError } = useQuery({
+    queryKey: ['level-quiz', levelId],
+    queryFn: async () => {
+      const res = await api.get(`/student/levels/${levelId}/quiz`);
+      return res.data;
+    },
+  });
+
+  const submitQuiz = useMutation({
+    mutationFn: async () => {
+      if (!quizData?.quizId || quizData?.attemptId == null) {
+        throw new Error('Quiz is not ready. Please refresh the page.');
+      }
+      const answerMap = {};
+      Object.entries(answers).forEach(([qId, text]) => {
+        answerMap[Number(qId)] = text;
+      });
+      const res = await api.post(`/student/levels/${levelId}/quiz/submit`, {
+        attemptId: quizData.attemptId,
+        answers: answerMap,
+      });
+      return res.data;
+    },
+    onSuccess: async (quizResult) => {
+      if (!quizResult) return;
+      setResult(quizResult);
+      if (answersStorageKey) {
+        try { localStorage.removeItem(answersStorageKey); } catch { /* ignore */ }
+      }
+
+      try {
+        const levelRes = await api.post(`/student/levels/${levelId}/quiz/evaluate`, {
+          percentage: quizResult.percentage,
+          quizId: quizData.quizId,
+        });
+        queryClient.invalidateQueries({ queryKey: ['level-dashboard', levelId] });
+        queryClient.invalidateQueries({ queryKey: ['course-levels', courseId] });
+        queryClient.invalidateQueries({ queryKey: ['level-assessment', levelId] });
+        queryClient.invalidateQueries({ queryKey: ['level-assessment'] });
+        queryClient.invalidateQueries({ queryKey: ['bookable-slots'] });
+        queryClient.invalidateQueries({ queryKey: ['my-courses'] });
+
+        if (levelRes.data.passed) {
+          toast.success('Quiz passed! Assessment is now available.');
+        } else {
+          toast(`${quizResult.timeExpired ? 'Time expired. ' : ''}Score: ${quizResult.percentage}%`, {
+            icon: quizResult.timeExpired ? '⏰' : '📖',
+          });
+        }
+      } catch (err) {
+        toast.error(err.response?.data?.message || 'Failed to evaluate level quiz');
+      }
+      setPhase('result');
+    },
+    onError: async (err) => {
+      const msg = err.response?.data?.message || err.message || 'Failed to submit quiz';
+      if (msg.includes('already been submitted')) {
+        // Another tab/device already submitted this attempt — surface the graded
+        // outcome (refetched) instead of entering the result phase with a null
+        // result and crashing on result.percentage.
+        autoSubmitRef.current = false;
+        isExitingRef.current = false;
+        if (answersStorageKey) {
+          try { localStorage.removeItem(answersStorageKey); } catch { /* ignore */ }
+        }
+        try {
+          const res = await api.get(`/student/levels/${levelId}/quiz`);
+          const data = res.data;
+          queryClient.setQueryData(['level-quiz', levelId], data);
+          const lastScore = typeof data.lastScore === 'number' ? data.lastScore : null;
+          if (lastScore == null) {
+            toast.info(msg);
+            setPhase('start');
+            return;
+          }
+          const passPct = typeof data.quizPassPercent === 'number' ? data.quizPassPercent : 50;
+          setResult({ percentage: lastScore, passed: lastScore >= passPct });
+          setPhase('result');
+        } catch {
+          toast.error(msg);
+          setPhase('start');
+        }
+        return;
+      }
+      // Failed submit — release the one-shot submit guard so the student can
+      // retry, and re-arm the exit guards that submitNow disabled pre-mutation.
+      autoSubmitRef.current = false;
+      isExitingRef.current = false;
+      toast.error(msg);
+      setPhase('attempt');
+    },
+  });
+
+  // Explicit Start click (STU-017): the server mints the countdown HERE, not on the
+  // page GET, so reading the instructions never consumes exam time. Idempotent —
+  // a mid-attempt refresh resumes the original deadline (set-once backend).
+  const startQuiz = useMutation({
+    mutationFn: async () => {
+      const res = await api.post(`/student/levels/${levelId}/quiz/start`);
+      return res.data;
+    },
+    onSuccess: async (data) => {
+      if (data.attemptId !== quizData?.attemptId) {
+        // The backend had to close/recreate the attempt (e.g. QPA changed between
+        // page load and Start) — refetch so questions, draw and timer all belong
+        // to the same attempt before entering the exam.
+        setAnswers({});
+        restoredAnswersRef.current = false;
+        await queryClient.invalidateQueries({ queryKey: ['level-quiz', levelId] });
+      } else {
+        queryClient.setQueryData(['level-quiz', levelId], (prev) =>
+          prev ? { ...prev, startedAt: data.startedAt, deadlineAt: data.deadlineAt } : prev,
+        );
+      }
+      await enterFullscreen();
+      setPhase('attempt');
+    },
+    onError: (err) => {
+      toast.error(err.response?.data?.message || 'Could not start the quiz. Please try again.');
+      exitFullscreen().catch(() => {});
+    },
+  });
+
+  // NOTE: declared after `submitQuiz` on purpose — its deps array reads
+  // submitQuiz.isPending during render, so it must not be hoisted above the
+  // mutation declaration (that was a TDZ crash: "Cannot access ... before
+  // initialization" killed the page on first render).
   useEffect(() => {
     if (phase !== 'attempt') return;
 
@@ -164,69 +293,7 @@ export default function LevelQuizPage() {
       window.removeEventListener('beforeunload', handleBeforeUnload);
       window.removeEventListener('popstate', handlePopState);
     };
-  }, [phase]);
-
-  const { data: quizData, isLoading, isError, refetch } = useQuery({
-    queryKey: ['level-quiz', levelId],
-    queryFn: async () => {
-      const res = await api.get(`/student/levels/${levelId}/quiz`);
-      return res.data;
-    },
-  });
-
-  const submitQuiz = useMutation({
-    mutationFn: async () => {
-      if (!quizData?.quizId || quizData?.attemptId == null) {
-        throw new Error('Quiz is not ready. Please refresh the page.');
-      }
-      const answerMap = {};
-      Object.entries(answers).forEach(([qId, text]) => {
-        answerMap[Number(qId)] = text;
-      });
-      const res = await api.post(`/student/levels/${levelId}/quiz/submit`, {
-        attemptId: quizData.attemptId,
-        answers: answerMap,
-      });
-      return res.data;
-    },
-    onSuccess: async (quizResult) => {
-      if (!quizResult) return;
-      setResult(quizResult);
-
-      try {
-        const levelRes = await api.post(`/student/levels/${levelId}/quiz/evaluate`, {
-          percentage: quizResult.percentage,
-          quizId: quizData.quizId,
-        });
-        queryClient.invalidateQueries({ queryKey: ['level-dashboard', levelId] });
-        queryClient.invalidateQueries({ queryKey: ['course-levels', courseId] });
-        queryClient.invalidateQueries({ queryKey: ['level-assessment', levelId] });
-        queryClient.invalidateQueries({ queryKey: ['level-assessment'] });
-        queryClient.invalidateQueries({ queryKey: ['bookable-slots'] });
-        queryClient.invalidateQueries({ queryKey: ['my-courses'] });
-
-        if (levelRes.data.passed) {
-          toast.success('Quiz passed! Assessment is now available.');
-        } else {
-          toast(`${quizResult.timeExpired ? 'Time expired. ' : ''}Score: ${quizResult.percentage}%`, {
-            icon: quizResult.timeExpired ? '⏰' : '📖',
-          });
-        }
-      } catch (err) {
-        toast.error(err.response?.data?.message || 'Failed to evaluate level quiz');
-      }
-      setPhase('result');
-    },
-    onError: (err) => {
-      const msg = err.response?.data?.message || 'Failed to submit quiz';
-      if (msg.includes('already been submitted')) {
-        setPhase('result');
-        return;
-      }
-      toast.error(msg);
-      setPhase('attempt');
-    },
-  });
+  }, [phase, submitQuiz.isPending]);
 
   const submitNow = async (opts = {}) => {
     if (autoSubmitRef.current) return;
@@ -250,18 +317,44 @@ export default function LevelQuizPage() {
   }, [isLoading, quizData?.hasQuiz]);
 
   // Re-entry: restore any previously saved per-question answers for this attempt.
+  // Server-side: graded answers come back on `q.answer`; in-progress answers are
+  // kept in localStorage (keyed by attempt) so a refresh or crash doesn't wipe them.
+  const answersStorageKey = quizData?.attemptId != null
+    ? `lap-level-quiz-answers:${levelId}:${quizData.attemptId}`
+    : null;
   const restoredAnswersRef = useRef(false);
+  // Gate the draft-save effect until restore has completed (and re-rendered), so
+  // an initial empty `answers` object can never overwrite a stored draft.
+  const [answersHydrated, setAnswersHydrated] = useState(false);
   useEffect(() => {
     if (!quizData || !quizData.questions?.length || restoredAnswersRef.current) return;
     const saved = {};
     (quizData.questions || []).forEach((q) => {
       if (q.answer) saved[q.questionId] = q.answer;
     });
-    if (Object.keys(saved).length > 0) {
-      setAnswers((prev) => ({ ...saved, ...prev }));
+    let draft = {};
+    if (answersStorageKey) {
+      try {
+        const raw = localStorage.getItem(answersStorageKey);
+        if (raw) draft = JSON.parse(raw) || {};
+      } catch { /* corrupt draft — ignore */ }
+    }
+    const merged = { ...saved, ...draft };
+    if (Object.keys(merged).length > 0) {
+      setAnswers((prev) => ({ ...merged, ...prev }));
     }
     restoredAnswersRef.current = true;
-  }, [quizData]);
+    setAnswersHydrated(true);
+  }, [quizData, answersStorageKey]);
+
+  // Persist the in-progress draft as the student answers (the "saved as you go"
+  // promise on the start screen). Cleared on successful submit below.
+  useEffect(() => {
+    if (!answersStorageKey || !answersHydrated) return;
+    try {
+      localStorage.setItem(answersStorageKey, JSON.stringify(answers));
+    } catch { /* storage full/unavailable — drafts are best-effort */ }
+  }, [answersStorageKey, answers, answersHydrated]);
 
   if (isLoading) return <LoadingSpinner message="Loading quiz..." className="h-64" />;
 
@@ -302,8 +395,6 @@ export default function LevelQuizPage() {
 
   const questions = quizData.questions || [];
   const totalQuestions = questions.length;
-  const qpa = quizData.questionsPerAttempt;
-  const poolSize = quizData.poolSize ?? totalQuestions;
   const duration = quizData.durationMinutes;
 
   if (phase === 'loading') return <LoadingSpinner message="Preparing quiz..." className="h-64" />;
@@ -348,9 +439,16 @@ export default function LevelQuizPage() {
               <ul className="text-sm text-gray-500 space-y-2">
                 <li>• You have <strong>{duration > 0 ? `${duration} minutes` : 'no time limit'}</strong> to complete this quiz.</li>
                 {duration > 0 && (
-                  <li>• The quiz <strong>auto-submits when the timer reaches zero</strong> — answers are graded at that point.</li>
+                  <>
+                    <li>• The timer <strong>starts when you click Start Quiz</strong> — reading these instructions doesn't use your time.{' '}
+                      {quizData.deadlineAt ? (
+                        <>Already started (e.g. after a refresh)? Time keeps running: <CountdownTimer deadlineAt={quizData.deadlineAt} /></>
+                      ) : null}
+                    </li>
+                    <li>• The quiz <strong>auto-submits when the timer reaches zero</strong> — answers are graded at that point.</li>
+                  </>
                 )}
-                <li>• Your attempt is saved as you go; a refresh or navigation returns you to the <strong>same questions</strong>.</li>
+                <li>• A refresh or navigation within the time limit returns you to the <strong>same questions</strong>. Your answers are kept in <strong>this browser only until you submit</strong> — don't clear site data or switch devices mid-attempt.</li>
                 <li>• Each attempt presents a <strong>randomized set of {totalQuestions}</strong> questions.</li>
                 <li>• Pass this quiz to unlock the assessment for this level.</li>
               </ul>
@@ -380,12 +478,18 @@ export default function LevelQuizPage() {
               <Button
                 className="flex-1"
                 onClick={async () => {
+                  // Fullscreen first — must stay inside the user gesture; the timer
+                  // is minted server-side by the mutation below.
                   await enterFullscreen();
-                  setPhase('attempt');
+                  startQuiz.mutate();
                 }}
+                disabled={startQuiz.isPending}
                 size="lg"
               >
-                {quizData.attemptsMade > 0 ? 'Start Next Attempt' : 'Start Quiz'} <ArrowRight className="h-4 w-4" />
+                {startQuiz.isPending
+                  ? 'Starting…'
+                  : quizData.attemptsMade > 0 ? 'Start Next Attempt' : 'Start Quiz'}{' '}
+                {!startQuiz.isPending && <ArrowRight className="h-4 w-4" />}
               </Button>
             </div>
           </div>
@@ -427,7 +531,7 @@ export default function LevelQuizPage() {
           <div className="my-6">
             <p className="text-xs font-semibold text-gray-400 uppercase tracking-wider mb-1">Final Score</p>
             <p className={cn('text-5xl font-black tracking-tight', passed ? 'text-emerald-600' : 'text-amber-600')}>
-              {result.percentage}%
+              {result?.percentage ?? 0}%
             </p>
             <p className="text-xs text-gray-500 mt-2">
               Pass requirement: <strong>{quizData.quizPassPercent}%</strong>
@@ -439,7 +543,7 @@ export default function LevelQuizPage() {
             <div className="h-2 bg-gray-100 rounded-full overflow-hidden">
               <div
                 className={cn('h-full rounded-full transition-all duration-500', passed ? 'bg-emerald-500' : 'bg-red-500')}
-                style={{ width: `${Math.min(100, result.percentage)}%` }}
+                style={{ width: `${Math.min(100, result?.percentage ?? 0)}%` }}
               />
             </div>
           </div>
@@ -590,10 +694,8 @@ export default function LevelQuizPage() {
               variant={answeredCount === totalQuestions ? 'success' : 'primary'}
               onClick={() => {
                 if (answeredCount < totalQuestions) {
-                  const canProceed = window.confirm(
-                    `You have answered ${answeredCount} of ${totalQuestions} questions. Unanswered questions will be marked as not attempted. Submit anyway?`
-                  );
-                  if (!canProceed) return;
+                  setShowSubmitConfirm(true);
+                  return;
                 }
                 submitNow();
               }}
@@ -604,6 +706,20 @@ export default function LevelQuizPage() {
           )}
         </div>
       </div>
+
+      {/* STU-026c: submit-with-unanswered confirm (replaces window.confirm) */}
+      <ConfirmDialog
+        isOpen={showSubmitConfirm}
+        onClose={() => setShowSubmitConfirm(false)}
+        onConfirm={async () => {
+          setShowSubmitConfirm(false);
+          submitNow();
+        }}
+        title="Submit quiz?"
+        message={`You have answered ${answeredCount} of ${totalQuestions} questions. Unanswered questions will be marked as not attempted. Submit anyway?`}
+        confirmLabel="Submit Quiz"
+        variant="primary"
+      />
 
       {/* Exit Confirmation Warning Modal */}
       {showExitModal && (

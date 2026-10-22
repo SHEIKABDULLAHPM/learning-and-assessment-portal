@@ -56,22 +56,30 @@ public class ProctoringSession {
     @Builder.Default
     private Boolean screenReady = false;
 
+    /**
+     * Session lifecycle state.
+     *
+     * <p>{@link SessionStatus#APPROVED} no longer means "an instructor approved
+     * this session" — the separate proctoring-approval step was removed. It now
+     * means "setup finished, the student may launch the exam", which is exactly
+     * the state a session is born in. Whether the student may actually launch is
+     * decided by the ASSESSMENT ATTENDANCE roll call
+     * ({@code AssessmentAttendanceService.assertPresentForLaunch}), which is the
+     * single source of truth for eligibility.
+     */
     @Enumerated(EnumType.STRING)
     @Column(nullable = false)
     @Builder.Default
-    private ApprovalStatus approvalStatus = ApprovalStatus.PENDING;
+    private SessionStatus status = SessionStatus.APPROVED;
 
-    @Enumerated(EnumType.STRING)
-    @Column(nullable = false)
-    @Builder.Default
-    private SessionStatus status = SessionStatus.PENDING_APPROVAL;
-
-    @ManyToOne
-    @JoinColumn(name = "approved_by")
-    private User approvedBy;
-
-    private LocalDateTime approvedAt;
-
+    /**
+     * The instructor who rejected this candidate (misconduct during a live
+     * exam), not an approval record.
+     *
+     * <p>The {@code approved_by} / {@code approved_at} / {@code approval_status}
+     * columns still exist in the database so historical rows keep their values;
+     * they are no longer mapped and are not written.
+     */
     @ManyToOne
     @JoinColumn(name = "rejected_by")
     private User rejectedBy;
@@ -91,6 +99,67 @@ public class ProctoringSession {
 
     @Builder.Default
     private Double riskScore = 0.0;
+
+    // ------------------------------------------------------------------
+    // Durable proctoring facts.
+    //
+    // These are maintained incrementally while violations exist so every report,
+    // summary and threshold decision keeps working AFTER the retention sweep has
+    // stripped evidence and deleted the underlying proctoring_violations rows.
+    // Counters are never lowered by the sweep; they are only raised at violation time.
+    // ------------------------------------------------------------------
+
+    /** Durable count of LOW-severity events ever recorded for this session. */
+    @Builder.Default
+    @Column(name = "violation_low_count", nullable = false)
+    private Integer violationLowCount = 0;
+
+    @Builder.Default
+    @Column(name = "violation_medium_count", nullable = false)
+    private Integer violationMediumCount = 0;
+
+    @Builder.Default
+    @Column(name = "violation_high_count", nullable = false)
+    private Integer violationHighCount = 0;
+
+    @Builder.Default
+    @Column(name = "violation_critical_count", nullable = false)
+    private Integer violationCriticalCount = 0;
+
+    /**
+     * Durable count of FULLSCREEN_EXIT(_DETECTED) events. The report used to recount
+     * these by walking the violation rows, which returns 0 once rows are deleted.
+     */
+    @Column(name = "fullscreen_exit_count")
+    private Integer fullscreenExitCount;
+
+    /**
+     * Threshold bookkeeping: set once when this session reached the policy's maximum
+     * violation count (the event that drove the termination / block decision).
+     */
+    @Builder.Default
+    @Column(name = "threshold_reached", nullable = false)
+    private Boolean thresholdReached = false;
+
+    /** Reason that finally terminated this session (survives the violation rows). */
+    @Column(name = "termination_reason_final", length = 64)
+    private String terminationReasonFinal;
+
+    private LocalDateTime terminatedAt;
+
+    /**
+     * Non-null once the retention sweep has deleted every violation row of this session.
+     * Cosmetic/report marker only - it never blocks an attempt or an override.
+     */
+    @Column(name = "evidence_purged_at")
+    private LocalDateTime evidencePurgedAt;
+
+    /**
+     * Manual legal/compliance hold. While set and in the future, the retention sweep
+     * skips every violation row of this session (evidence AND events).
+     */
+    @Column(name = "hold_until")
+    private LocalDateTime holdUntil;
 
     @Column(columnDefinition = "LONGTEXT")
     @JsonIgnore
@@ -148,11 +217,7 @@ public class ProctoringSession {
     @Column(length = 80)
     private String ipAddress;
 
-    public enum ApprovalStatus {
-        PENDING, APPROVED, REJECTED
-    }
-
     public enum SessionStatus {
-        PENDING_APPROVAL, APPROVED, IN_PROGRESS, COMPLETED, TERMINATED, ENDED, REJECTED, INVALIDATED, RECONNECTED
+        APPROVED, IN_PROGRESS, COMPLETED, TERMINATED, ENDED, REJECTED, INVALIDATED, RECONNECTED
     }
 }

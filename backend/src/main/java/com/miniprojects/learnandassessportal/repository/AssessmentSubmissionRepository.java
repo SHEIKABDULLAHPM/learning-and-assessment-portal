@@ -23,4 +23,7 @@ public interface AssessmentSubmissionRepository extends JpaRepository<Assessment
     void deleteByAssessment_Course_CourseId(Integer courseId);
     void deleteByAssessment_AssessmentIdAndStudent_UserId(Long assessmentId, Integer userId);
     void deleteByStudent_UserId(Integer userId);
+
+    /** True when the attempt has any recorded student work — it is no longer pristine. */
+    boolean existsByAttempt_AttemptId(Long attemptId);
 }

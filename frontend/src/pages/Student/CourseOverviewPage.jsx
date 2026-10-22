@@ -56,14 +56,25 @@ export default function CourseOverviewPage() {
   if (isLoading) return <LoadingSpinner message="Loading course details..." className="h-64" />;
   if (isError) return (
     <div className="p-8 text-center">
-      <EmptyState icon={BookOpen} title="Unable to load course" description="Please try again later." />
+      <EmptyState
+        icon={BookOpen}
+        title="Unable to load course"
+        description="Something went wrong while loading this course."
+        action={
+          <button
+            type="button"
+            onClick={() => qc.refetchQueries({ queryKey: ['course-levels', courseId] })}
+            className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold shadow-sm transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40"
+          >
+            Try again
+          </button>
+        }
+      />
     </div>
   );
   if (!dash) return <div className="p-8 text-center text-red-500">Course not found.</div>;
 
   const levels = dash.levels || [];
-  const pct = dash.progressPercent || 0;
-  const done = dash.completedLevels || 0;
   const total = dash.totalLevels || 0;
 
   return (
@@ -146,14 +157,13 @@ export default function CourseOverviewPage() {
             const inProgress = isPrevCompleted && lv.levelStatus === 'IN_PROGRESS';
             const isAvailable = isPrevCompleted && !completed && !inProgress;
             const current = inProgress || (isAvailable && enrolled && isFirstLevel);
-            const s = STATUS[lv.levelStatus] || STATUS.LOCKED;
-            
+
             // Try to parse concepts if available
             let conceptsList = [];
             if (lv.concepts) {
               try {
                 conceptsList = JSON.parse(lv.concepts);
-              } catch (e) {
+              } catch {
                 conceptsList = lv.concepts.split(',').map(c => c.trim()).filter(Boolean);
               }
             }
@@ -246,7 +256,6 @@ export default function CourseOverviewPage() {
                           <Link 
                             to={`/student/my-courses/${courseId}/learn`} 
                             className="block"
-                            onClick={() => toast.success(`Registered for ${lv.title}!`)}
                           >
                             <Button 
                               variant="primary" 

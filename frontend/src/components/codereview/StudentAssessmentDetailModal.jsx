@@ -24,22 +24,6 @@ export default function StudentAssessmentDetailModal({
     setTimeout(() => setCopiedIndex(null), 2000);
   };
 
-  const formatDate = (dateString) => {
-    if (!dateString) return 'N/A';
-    try {
-      const d = new Date(dateString);
-      return d.toLocaleDateString(undefined, {
-        month: 'short',
-        day: 'numeric',
-        year: 'numeric',
-        hour: '2-digit',
-        minute: '2-digit',
-      });
-    } catch {
-      return dateString;
-    }
-  };
-
   const studentName = review.studentName || review.studentEmail || 'Student';
   const studentEmail = review.studentEmail || 'N/A';
   const studentRollNo = review.studentRollNumber || 'N/A';

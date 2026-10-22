@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useEffectEvent, useRef } from 'react';
 import { Clock, AlertTriangle } from 'lucide-react';
 import { cn } from '../../lib/utils';
 
@@ -24,11 +24,16 @@ export default function ExamTimer({
   // Re-sync the countdown when the authoritative duration arrives after mount
   // (e.g. the server-capped remaining time resolves from the session status),
   // so a refresh or late-resolving value cannot silently restart the timer.
+  // The state update lives in an effect event: effects must not call setState
+  // synchronously, but may call an effect event that does.
+  const resyncCountdown = useEffectEvent((nextDuration) => {
+    appliedDurationRef.current = nextDuration;
+    warningsFiredRef.current = { low: false, critical: false };
+    setSecondsLeft(nextDuration * 60);
+  });
   useEffect(() => {
     if (appliedDurationRef.current !== durationMinutes) {
-      appliedDurationRef.current = durationMinutes;
-      warningsFiredRef.current = { low: false, critical: false };
-      setSecondsLeft(durationMinutes * 60);
+      resyncCountdown(durationMinutes);
     }
   }, [durationMinutes]);
 

@@ -14,19 +14,17 @@ import {
   WifiOff,
   RefreshCw,
   ChevronRight,
-  Clock,
   Maximize2,
 } from "lucide-react";
 import {
   getAssessment,
   getAssessmentProctoringPolicy,
-  getAssessmentResult,
 } from "../../features/assessment/assessmentService";
 import useProctoring from "../../hooks/useProctoring";
 import { useAuth } from "../../hooks/useAuth";
 import { isAiProctoringEnabled } from "../../features/proctoring/proctoringPolicy";
 import { getMediaStreams } from "../../features/proctoring/mediaSessionManager";
-import { startApprovedSession } from "../../features/proctoring/proctoringService";
+import { startProctoringExam } from "../../features/proctoring/proctoringService";
 import DesktopOnlyGate from "../../components/common/DesktopOnlyGate";
 import AssessmentTopHeader from "../../components/student/AssessmentTopHeader";
 import toast from "react-hot-toast";
@@ -72,7 +70,7 @@ function StepIndicator({ steps, currentStep }) {
 }
 
 function CheckCard({
-  icon: Icon,
+  icon,
   label,
   checked,
   loading,
@@ -80,6 +78,7 @@ function CheckCard({
   detail,
   onRetry,
 }) {
+  const Icon = icon;
   return (
     <div
       className={`rounded-xl border p-4 transition-all ${
@@ -161,6 +160,7 @@ function ViolationAlert({ violation }) {
     CRITICAL: "bg-red-100 border-red-300 text-red-900",
   };
   const color = severityColors[violation?.severity] || severityColors.MEDIUM;
+  const detectedAt = violation?.detectedAt || violation?.timestamp;
   return (
     <div className={`rounded-lg border p-3 text-xs ${color}`}>
       <div className="flex items-center gap-2">
@@ -168,12 +168,11 @@ function ViolationAlert({ violation }) {
         <span className="font-mono font-semibold">
           {violation?.violationType || "VIOLATION"}
         </span>
-        <span className="ml-auto opacity-70">
-          {(() => {
-            const d = new Date(violation?.detectedAt || violation?.timestamp || Date.now());
-            return d.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' });
-          })()}
-        </span>
+        {detectedAt && (
+          <span className="ml-auto opacity-70">
+            {new Date(detectedAt).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' })}
+          </span>
+        )}
       </div>
       {violation?.details && (
         <p className="mt-1 opacity-80">{violation.details}</p>
@@ -264,24 +263,6 @@ export default function ProctoringSetupPage() {
     enabled: !!assessmentId,
   });
 
-  const { data: completedResult } = useQuery({
-    queryKey: [
-      "assessment-result",
-      assessmentId,
-      user?.userId,
-      "proctoring-precheck",
-    ],
-    queryFn: async () => {
-      try {
-        return await getAssessmentResult(assessmentId, user?.userId);
-      } catch (err) {
-        if (err.response?.status === 404) return null;
-        throw err;
-      }
-    },
-    enabled: !!assessmentId && !!user?.userId,
-  });
-
   const aiProctoringEnabled = isAiProctoringEnabled(proctoringPolicy);
 
   const handleViolation = useCallback((v) => {
@@ -294,29 +275,20 @@ export default function ProctoringSetupPage() {
 
   const handleStatusChange = useCallback(
     (data) => {
-      if (
-        (data.status === "APPROVED" || data.status === "IN_PROGRESS") &&
-        !navigatedToExamRef.current
-      ) {
-        if (aiProctoringEnabled) {
-          navigatedToExamRef.current = true;
-          toast.success("Session approved! Starting exam...");
-          setTimeout(
-            () =>
-              navigate(`/student/assessment/${assessmentId}/exam`, {
-                state: { sessionId: data.sessionId },
-              }),
-            1000,
-          );
-        }
-      } else if (data.status === "REJECTED") {
-        toast.error("Session was rejected by instructor.");
+      // There is no instructor-approval step any more: the attendance roll call
+      // already cleared the student to launch, and the exam is entered by the
+      // explicit "Start Assessment" button once every setup check has passed.
+      // So a non-terminal session status (APPROVED = setup complete, IN_PROGRESS)
+      // must NOT navigate on its own — doing so would drop the student into the
+      // exam before the remaining checks (identity, fullscreen) had run.
+      if (data.status === "REJECTED") {
+        toast.error("Your session was rejected by the instructor.");
       } else if (data.status === "TERMINATED") {
-        toast.error("Session was terminated.");
+        toast.error("Your session was terminated.");
         navigate("/student/my-courses");
       }
     },
-    [assessmentId, navigate, aiProctoringEnabled],
+    [navigate],
   );
 
   const {
@@ -333,8 +305,6 @@ export default function ProctoringSetupPage() {
     canvasRef,
     identityVerification,
     streamHealth,
-    startExamSession,
-    sessionToken,
     retryIdentityVerification,
     captureAndVerifyIdentity,
     capturing,
@@ -520,11 +490,6 @@ export default function ProctoringSetupPage() {
     }
   };
 
-  // Step 0: Permissions → go to next step
-  const handlePermissionsDone = () => {
-    advanceToStep("permissions");
-  };
-
   // Camera & Mic
   const handleCameraMicDone = () => {
     advanceToStep("camera");
@@ -577,28 +542,25 @@ export default function ProctoringSetupPage() {
     if (startingExam) return;
     setStartingExam(true);
     try {
-      if (aiProctoringEnabled) {
-        if (identityVerification.verified !== true) {
-          toast.error("Please complete identity verification first.");
-          setCurrentStep(findStepIndex("identity"));
-          setStartingExam(false);
-          return;
-        }
-        toast.success(
-          "All checks passed! Waiting for instructor approval to begin...",
-        );
-        setCurrentStep(findStepIndex("ready"));
+      if (aiProctoringEnabled && identityVerification.verified !== true) {
+        toast.error("Please complete identity verification first.");
+        setCurrentStep(findStepIndex("identity"));
+        setStartingExam(false);
         return;
       }
 
-      // For non-AI: start the approved session and navigate to exam
+      // Both AI and non-AI sessions follow the SAME path: the attendance roll
+      // call already cleared the student at startSession (attendance PRESENT
+      // is the only gate), so there is no instructor approval to wait for.
+      // Launching is the same call for both: mint the session token and enter
+      // the exam.
       if (!session?.sessionId) {
         toast.error("Session not created. Please retry setup.");
         setStartingExam(false);
         return;
       }
 
-      const data = await startApprovedSession(session.sessionId);
+      const data = await startProctoringExam(session.sessionId);
       const sessionToken = data.sessionToken;
 
       toast.success("All checks passed! Starting assessment...");
@@ -630,10 +592,7 @@ export default function ProctoringSetupPage() {
       "Screen sharing is required for proctored exams. Please allow permissions and retry.",
     IDENTITY_CHECK_FAILED:
       "Identity verification failed. Ensure good lighting, center your face, and retry.",
-    PENDING_APPROVAL:
-      "All checks passed! Your session is pending instructor approval. Please wait...",
-    APPROVED: "Session approved! Starting exam...",
-    REJECTED: "Your session was rejected by instructor.",
+    APPROVED: "All checks passed. You are cleared to start the assessment.",
     TERMINATED: "Your session was terminated.",
     ERROR: "Setup failed. Please check the details below and retry.",
   };
@@ -656,17 +615,9 @@ export default function ProctoringSetupPage() {
 
   // Determine if current step requirements are met
   const isCameraRequired = aiProctoringEnabled;
-  const isCameraOptional =
-    !aiProctoringEnabled &&
-    (proctoringPolicy?.webcamMonitoring === true ||
-      proctoringPolicy?.optionalWebcamRequired === true);
   const isScreenRequired =
     aiProctoringEnabled ||
     (!aiProctoringEnabled && proctoringPolicy?.screenSharingRequired === true);
-  const isScreenOptional =
-    !aiProctoringEnabled &&
-    (proctoringPolicy?.screenMonitoring === true ||
-      proctoringPolicy?.optionalScreenSharingRequired === true);
   const isMicRequired = aiProctoringEnabled && proctoringPolicy?.microphoneRequired === true;
 
   const stepRequirementsMet = () => {
@@ -1460,9 +1411,9 @@ export default function ProctoringSetupPage() {
             </div>
 
             <div
-              className={`rounded-lg p-4 text-center ${status === "PENDING_APPROVAL" ? "bg-blue-50" : status === "APPROVED" || status === "IN_PROGRESS" ? "bg-emerald-50" : status === "ERROR" || status?.includes("FAILED") ? "bg-red-50" : "bg-gray-50"}`}
+              className={`rounded-lg p-4 text-center ${status === "APPROVED" || status === "IN_PROGRESS" ? "bg-emerald-50" : status === "ERROR" || status?.includes("FAILED") ? "bg-red-50" : "bg-gray-50"}`}
             >
-              {status === "STARTING" || status === "PENDING_APPROVAL" ? (
+              {status === "STARTING" ? (
                 <div className="flex items-center justify-center gap-2">
                   <Loader2 className="h-4 w-4 animate-spin text-blue-600" />
                   <span className="text-sm font-medium text-blue-700">
@@ -1615,31 +1566,22 @@ export default function ProctoringSetupPage() {
             {/* "Start Assessment" button on Ready step */}
             {isReadyStep && (
               <div className="flex flex-col items-center gap-3 mt-6 pt-4 border-t border-gray-100">
-                {status === "PENDING_APPROVAL" && aiProctoringEnabled ? (
-                  <div className="flex items-center gap-2 text-sm text-yellow-600 bg-yellow-50 rounded-lg px-6 py-3">
-                    <Clock className="h-4 w-4" /> Waiting for instructor
-                    approval...
-                  </div>
-                ) : (
-                  <button
-                    onClick={handleStartAssessment}
-                    disabled={startingExam}
-                    className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-8 py-3 text-sm font-semibold text-white shadow-sm hover:bg-emerald-700 disabled:opacity-50 transition"
-                  >
-                    {startingExam ? (
-                      <Loader2 className="h-4 w-4 animate-spin" />
-                    ) : (
-                      <CheckCircle className="h-4 w-4" />
-                    )}
-                    {startingExam ? "Starting..." : "Start Assessment"}
-                  </button>
-                )}
-                {!aiProctoringEnabled && (
-                  <p className="text-[10px] text-gray-400">
-                    All verification checks passed. Click to begin your
-                    assessment.
-                  </p>
-                )}
+                <button
+                  onClick={handleStartAssessment}
+                  disabled={startingExam}
+                  className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-8 py-3 text-sm font-semibold text-white shadow-sm hover:bg-emerald-700 disabled:opacity-50 transition"
+                >
+                  {startingExam ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <CheckCircle className="h-4 w-4" />
+                  )}
+                  {startingExam ? "Starting..." : "Start Assessment"}
+                </button>
+                <p className="text-[10px] text-gray-400">
+                  All verification checks passed. Click to begin your
+                  assessment.
+                </p>
               </div>
             )}
 

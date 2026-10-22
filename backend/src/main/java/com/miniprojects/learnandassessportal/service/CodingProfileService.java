@@ -10,6 +10,7 @@ import org.slf4j.LoggerFactory;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.*;
+import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.client.RestTemplate;
@@ -28,8 +29,37 @@ public class CodingProfileService {
     @Value("${github.token:}")
     private String githubToken;
 
-    private final RestTemplate restTemplate = new RestTemplate();
+    @Value("${coding-profile.http-connect-timeout-ms:5000}")
+    private long connectTimeoutMs;
+
+    @Value("${coding-profile.http-read-timeout-ms:10000}")
+    private long readTimeoutMs;
+
+    /**
+     * Client for the external coding-profile APIs (LeetCode GraphQL, GitHub REST).
+     *
+     * <p>Built with explicit connect/read timeouts. A plain {@code new RestTemplate()}
+     * uses {@code SimpleClientHttpRequestFactory}, whose timeouts are infinite by
+     * default — an unreachable or slow third-party host would then hold the
+     * request thread forever and, under load, exhaust the Tomcat thread pool
+     * (a full backend outage rather than a degraded page).
+     *
+     * <p>Built in {@link #initRestTemplate()} rather than in a field
+     * initializer: field initializers run before {@code @Value} injection, so the
+     * timeout properties would still be 0 (= infinite) at that point.
+     */
+    private RestTemplate restTemplate;
     private final ObjectMapper objectMapper = new ObjectMapper();
+
+    @jakarta.annotation.PostConstruct
+    void initRestTemplate() {
+        SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
+        factory.setConnectTimeout((int) connectTimeoutMs);
+        factory.setReadTimeout((int) readTimeoutMs);
+        this.restTemplate = new RestTemplate(factory);
+        logger.info("Coding-profile HTTP client configured: connect={}ms read={}ms",
+                connectTimeoutMs, readTimeoutMs);
+    }
 
     public CodingProfile getOrCreate(User user) {
         return codingProfileRepository.findByUser_UserId(user.getUserId())

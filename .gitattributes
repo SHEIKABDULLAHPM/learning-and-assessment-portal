@@ -1,1 +1,7 @@
 ai-proctoring-engine/models/.deepface/weights/facenet_weights.h5 filter=lfs diff=lfs merge=lfs -text
+# Java sources are committed with CRLF in this repo; do not treat the CR as trailing whitespace.
+*.java whitespace=cr-at-eol
+# A minority of frontend sources are likewise CRLF in HEAD (the rest LF);
+# exempt both the same way so diff --check stays meaningful either way.
+*.js whitespace=cr-at-eol
+*.jsx whitespace=cr-at-eol

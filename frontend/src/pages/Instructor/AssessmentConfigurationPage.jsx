@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useEffectEvent } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
@@ -78,14 +78,13 @@ export default function AssessmentConfigurationPage() {
     ? POPULAR_COMPILERS.filter((c) => typePermittedCompilers.includes(c.id))
     : POPULAR_COMPILERS;
 
-  const currentAllowed = assessment?.allowedCompilers || '';
-
   const [mode, setMode] = useState('all'); // 'all' | 'specific'
   const [selected, setSelected] = useState([]);
 
-  useEffect(() => {
-    if (!assessment) return;
-    const allowed = (assessment.allowedCompilers || '')
+  // Hydrate the compiler mode/selection when the assessment loads. Routed through
+  // an effect event so the effect itself stays free of synchronous setState calls.
+  const hydrateCompilerMode = useEffectEvent((serverAssessment) => {
+    const allowed = (serverAssessment.allowedCompilers || '')
       .split(',')
       .map((s) => s.trim())
       .filter(Boolean);
@@ -96,6 +95,10 @@ export default function AssessmentConfigurationPage() {
       setMode('specific');
       setSelected(allowed);
     }
+  });
+  useEffect(() => {
+    if (!assessment) return;
+    hydrateCompilerMode(assessment);
   }, [assessment]);
 
   const saveMutation = useMutation({

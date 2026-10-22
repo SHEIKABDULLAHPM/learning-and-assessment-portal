@@ -50,6 +50,7 @@ import java.time.LocalDateTime;
 import java.time.Duration;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.stream.Collectors;
 import com.miniprojects.learnandassessportal.util.AssessmentSlotTimeUtil;
 
 @Service
@@ -74,6 +75,13 @@ public class ProctoringService {
     private final AssessmentAttemptRepository attemptRepository;
     private final ExecutionSchedulerService executionSchedulerService;
 
+    /** Per-session, per-violation-type throttle to suppress duplicate detections. */
+    private final ConcurrentHashMap<String, LocalDateTime> violationThrottle = new ConcurrentHashMap<>();
+
+    /** Default deduplication window in minutes (configurable via system settings). */
+    static final int DEFAULT_DEDUP_WINDOW_MINUTES = 5;
+    private final AssessmentAttendanceService assessmentAttendanceService;
+
     @Value("${proctoring.heartbeat-timeout-seconds:45}")
     private long heartbeatTimeoutSeconds;
 
@@ -92,9 +100,6 @@ public class ProctoringService {
 
     @Value("${proctoring.session-token-ttl-minutes:20}")
     private long sessionTokenTtlMinutes;
-
-    @Value("${proctoring.evidence-retention-days:90}")
-    private long evidenceRetentionDays;
 
     @Value("${proctoring.approval.two-person.enabled:false}")
     private boolean twoPersonApprovalEnabled;
@@ -123,7 +128,6 @@ public class ProctoringService {
     private static final long AI_WARNING_COOLDOWN_MS = 30_000;
     private static final long IDENTITY_MISMATCH_COOLDOWN_MS = 10_000;
     private static final Set<ProctoringSession.SessionStatus> ACTIVE_ENFORCEABLE_STATUSES = EnumSet.of(
-            ProctoringSession.SessionStatus.PENDING_APPROVAL,
             ProctoringSession.SessionStatus.APPROVED,
             ProctoringSession.SessionStatus.IN_PROGRESS,
             ProctoringSession.SessionStatus.RECONNECTED);
@@ -188,6 +192,28 @@ public class ProctoringService {
     private final Map<String, AiCircuitBreakerState> aiCircuitBreakers = new ConcurrentHashMap<>();
     private final Map<String, LocalDateTime> lastWebcamDisconnectAt = new ConcurrentHashMap<>();
     private final Map<String, Long> lastFrameWsAt = new ConcurrentHashMap<>();
+
+    /**
+     * Removes every per-session runtime entry for the given session id.
+     *
+     * <p>These maps are keyed by session id and were only ever written to, never
+     * evicted, so a long-running process accumulated one entry per session for
+     * every map — monotonic heap growth, and stale entries that read as "live".
+     * Called from every terminal session transition (alongside the frame-cache
+     * removal) and from the periodic sweep as a backstop.
+     */
+    private void evictSessionRuntimeState(String sessionId) {
+        if (sessionId == null || sessionId.isBlank()) {
+            return;
+        }
+        violationThrottle.remove(sessionId);
+        aiUnavailableWarningAt.remove(sessionId);
+        identityMismatchCooldownAt.remove(sessionId);
+        warningThresholdNotified.remove(sessionId);
+        aiCircuitBreakers.remove(sessionId);
+        lastWebcamDisconnectAt.remove(sessionId);
+        lastFrameWsAt.remove(sessionId);
+    }
 
     private static class AiCircuitBreakerState {
         volatile boolean open;
@@ -293,10 +319,59 @@ public class ProctoringService {
     private volatile boolean aiHealthCached = false;
     private volatile boolean lastAiHealthWasHealthy = false;
 
+    /**
+     * Periodic backstop for the per-session runtime maps.
+     *
+     * <p>{@link #evictSessionRuntimeState(String)} runs on every terminal session
+     * transition, but a session can also disappear without passing through one
+     * (a row deleted by the booking cleanup, a process restart, a session that
+     * expired while the service was down). This sweep removes any map entry
+     * whose session no longer exists in a live state.
+     */
+    @Scheduled(fixedDelay = 300000, initialDelay = 60000)
+    @Transactional(readOnly = true)
+    public void evictOrphanedSessionRuntimeState() {
+        List<ProctoringSession.SessionStatus> liveStatuses = List.of(
+                ProctoringSession.SessionStatus.APPROVED,
+                ProctoringSession.SessionStatus.IN_PROGRESS,
+                ProctoringSession.SessionStatus.RECONNECTED);
+
+        Set<String> liveSessionIds = sessionRepository.findByStatusInOrderByStartedAtDesc(liveStatuses)
+                .stream()
+                .map(ProctoringSession::getSessionId)
+                .filter(id -> id != null && !id.isBlank())
+                .collect(Collectors.toSet());
+
+        int evicted = 0;
+        evicted += evictOrphans(violationThrottle.keySet(), liveSessionIds, violationThrottle::remove);
+        evicted += evictOrphans(aiUnavailableWarningAt.keySet(), liveSessionIds, aiUnavailableWarningAt::remove);
+        evicted += evictOrphans(identityMismatchCooldownAt.keySet(), liveSessionIds, identityMismatchCooldownAt::remove);
+        evicted += evictOrphans(warningThresholdNotified.keySet(), liveSessionIds, warningThresholdNotified::remove);
+        evicted += evictOrphans(aiCircuitBreakers.keySet(), liveSessionIds, aiCircuitBreakers::remove);
+        evicted += evictOrphans(lastWebcamDisconnectAt.keySet(), liveSessionIds, lastWebcamDisconnectAt::remove);
+        evicted += evictOrphans(lastFrameWsAt.keySet(), liveSessionIds, lastFrameWsAt::remove);
+
+        if (evicted > 0) {
+            log.debug("Evicted {} orphaned proctoring runtime entries", evicted);
+        }
+    }
+
+    /** Removes the keys that no longer correspond to a live session. */
+    private <T> int evictOrphans(Set<String> keys, Set<String> liveSessionIds,
+                                 java.util.function.Consumer<String> remover) {
+        int evicted = 0;
+        for (String key : keys) {
+            if (key != null && !liveSessionIds.contains(key)) {
+                remover.accept(key);
+                evicted++;
+            }
+        }
+        return evicted;
+    }
+
     @Scheduled(fixedDelay = 10000)
     @Transactional
-    public void enforceHeartbeatTimeouts() {
-        List<ProctoringSession.SessionStatus> activeStatuses = List.of(
+    public void enforceHeartbeatTimeouts() {        List<ProctoringSession.SessionStatus> activeStatuses = List.of(
                 ProctoringSession.SessionStatus.IN_PROGRESS,
                 ProctoringSession.SessionStatus.RECONNECTED);
 
@@ -361,28 +436,10 @@ public class ProctoringService {
         }
     }
 
-    @Scheduled(cron = "0 0 3 * * *")
-    @Transactional
-    public void purgeExpiredEvidence() {
-        if (evidenceRetentionDays <= 0) {
-            return;
-        }
-        LocalDateTime cutoff = LocalDateTime.now().minusDays(evidenceRetentionDays);
-        long deleted = violationRepository.deleteByDetectedAtBefore(cutoff);
-        if (deleted > 0) {
-            auditLogService.logEvent(
-                    "system",
-                    "SYSTEM",
-                    "EVIDENCE",
-                    null,
-                    "EVIDENCE_PURGE",
-                    Map.of("cutoff", cutoff.toString()),
-                    Map.of("deleted", deleted),
-                    null,
-                    null,
-                    "Retention policy");
-        }
-    }
+    // NOTE: the 03:00 evidence purge moved to EvidenceRetentionService. Retention is now
+    // driven by system_settings (evidence retention, log retention, dry run, batch size),
+    // runs in bounded batches with hold/live-session protection and an audit event, and
+    // never touches enforcement counters.
 
     @Transactional
     public StartProctoringSessionResponse startSession(StartProctoringSessionRequest request, String authenticatedEmail,
@@ -419,6 +476,15 @@ public class ProctoringService {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN,
                     "Booking slot not found. Please rebook.");
         }
+
+        // Instructor-marked attendance. Placed AFTER the booking check and BEFORE the
+        // window check so an ABSENT student is told the actionable thing ("wait to be
+        // marked Present") rather than a clock message they cannot act on.
+        //
+        // This is the authoritative launch gate: the student's browser hides the Launch
+        // button until polling reports PRESENT, but that is only a courtesy — this check
+        // is what actually prevents an ABSENT student from starting a proctored session.
+        assessmentAttendanceService.assertPresentForLaunch(studentBooking);
 
         // Validate the student can start within the booking window.
         LocalDateTime slotStart = bookingSlot.getStartDateTime();
@@ -481,7 +547,6 @@ public class ProctoringService {
             // device/tab via the getMyActiveSession resume path.
             if (singleDeviceLogin) {
                 List<ProctoringSession.SessionStatus> activeStatuses = List.of(
-                        ProctoringSession.SessionStatus.PENDING_APPROVAL,
                         ProctoringSession.SessionStatus.APPROVED,
                         ProctoringSession.SessionStatus.IN_PROGRESS,
                         ProctoringSession.SessionStatus.RECONNECTED);
@@ -504,12 +569,11 @@ public class ProctoringService {
                     bookingSlot != null ? bookingSlot.getSlotId() : null,
                     safeTrim(request.getDeviceHash(), 128));
 
-            ProctoringSession.ApprovalStatus approvalStatus = aiEnabled
-                    ? ProctoringSession.ApprovalStatus.PENDING
-                    : ProctoringSession.ApprovalStatus.APPROVED;
-            ProctoringSession.SessionStatus sessionStatus = aiEnabled
-                    ? ProctoringSession.SessionStatus.PENDING_APPROVAL
-                    : ProctoringSession.SessionStatus.APPROVED;
+            // The session is born "setup complete, ready to launch". Whether the
+            // student may actually launch is decided by the attendance roll call
+            // (assertPresentForLaunch above) — there is no separate instructor
+            // approval of a proctoring session any more.
+            ProctoringSession.SessionStatus sessionStatus = ProctoringSession.SessionStatus.APPROVED;
 
             ProctoringSession session = ProctoringSession.builder()
                     .sessionId(UUID.randomUUID().toString())
@@ -519,7 +583,6 @@ public class ProctoringService {
                     .referenceEmbedding(request.getReferenceEmbedding())
                     .webcamReady(Boolean.TRUE.equals(request.getWebcamReady()))
                     .screenReady(Boolean.TRUE.equals(request.getScreenReady()))
-                    .approvalStatus(approvalStatus)
                     .status(sessionStatus)
                     .deviceHash(safeTrim(request.getDeviceHash(), 128))
                     .userAgent(safeTrim(request.getUserAgent(), 255))
@@ -532,7 +595,6 @@ public class ProctoringService {
                     .build();
 
             if (!aiEnabled) {
-                session.setApprovedAt(LocalDateTime.now());
                 session.setLastHeartbeatAt(LocalDateTime.now());
             }
 
@@ -577,7 +639,6 @@ public class ProctoringService {
     public Map<String, Object> getMyActiveSession(Long assessmentId, String studentEmail) {
         User student = findStudentByEmail(studentEmail);
         List<ProctoringSession.SessionStatus> activeStatuses = List.of(
-                ProctoringSession.SessionStatus.PENDING_APPROVAL,
                 ProctoringSession.SessionStatus.APPROVED,
                 ProctoringSession.SessionStatus.IN_PROGRESS,
                 ProctoringSession.SessionStatus.RECONNECTED);
@@ -859,7 +920,7 @@ public class ProctoringService {
     }
 
     @Transactional
-    public StartApprovedSessionResponse startApprovedSession(String sessionId, String studentEmail) {
+    public StartExamSessionResponse startExamSession(String sessionId, String studentEmail) {
         ProctoringSession session = sessionRepository.findBySessionId(sessionId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Session not found"));
 
@@ -868,16 +929,22 @@ public class ProctoringService {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Not allowed to start this session");
         }
 
-        if (session.getApprovalStatus() != ProctoringSession.ApprovalStatus.APPROVED) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Session not approved by instructor");
-        }
 
         if (session.getStatus() != ProctoringSession.SessionStatus.APPROVED
-                && session.getStatus() != ProctoringSession.SessionStatus.PENDING_APPROVAL
                 && session.getStatus() != ProctoringSession.SessionStatus.IN_PROGRESS
                 && session.getStatus() != ProctoringSession.SessionStatus.RECONNECTED) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Session cannot be started in current state");
         }
+
+        // Launch-time re-check: a PRESENT mark flipped to ABSENT after approval must
+        // still block the start. Attendance gates LAUNCH (here and at startSession);
+        // it deliberately does not gate finish/submit.
+        if (session.getAssessment() == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Session has no assessment; attendance cannot be verified");
+        }
+        assessmentAttendanceService.assertPresentForLaunch(
+                session.getAssessment().getAssessmentId(), session.getStudent().getUserId());
 
         session.setStatus(ProctoringSession.SessionStatus.IN_PROGRESS);
         String sessionToken = generateSessionToken();
@@ -932,7 +999,7 @@ public class ProctoringService {
             cappedDuration = Math.max(cappedDuration, Math.max(1, (int) remainingFromExtension));
         }
 
-        return StartApprovedSessionResponse.builder()
+        return StartExamSessionResponse.builder()
                 .sessionId(session.getSessionId())
                 .status(session.getStatus().name())
                 .startedAt(session.getStartedAt())
@@ -941,64 +1008,23 @@ public class ProctoringService {
                 .build();
     }
 
-    @Transactional(readOnly = true)
-    public List<Map<String, Object>> getPendingSessions(Long assessmentId, String instructorEmail) {
-        List<ProctoringSession> sessions;
-        if (instructorEmail != null) {
-            // Instructor-scoped: only sessions for assessments they own.
-            sessions = (assessmentId == null
-                    ? sessionRepository.findByAssessment_Instructor_EmailAndApprovalStatusOrderByStartedAtDesc(
-                            instructorEmail, ProctoringSession.ApprovalStatus.PENDING)
-                    : sessionRepository.findByAssessment_AssessmentIdAndApprovalStatusOrderByStartedAtDesc(
-                            assessmentId, ProctoringSession.ApprovalStatus.PENDING));
-            if (assessmentId != null) {
-                assertFacultyAccessToAssessment(assessmentId, instructorEmail);
-            }
-        } else {
-            // Admin (no instructor scope): all pending sessions.
-            sessions = (assessmentId == null
-                    ? sessionRepository.findByApprovalStatusOrderByStartedAtDesc(
-                            ProctoringSession.ApprovalStatus.PENDING)
-                    : sessionRepository.findByAssessment_AssessmentIdAndApprovalStatusOrderByStartedAtDesc(
-                            assessmentId, ProctoringSession.ApprovalStatus.PENDING));
-        }
-
-        return sessions.stream()
-                .map(s -> toSessionPayload(s, "PENDING"))
-                .toList();
-    }
-
+    /**
+     * Rejects a CANDIDATE during a live exam (misconduct).
+     *
+     * <p>This is NOT an approval-step action: the student's launch eligibility is
+     * decided by the attendance roll call, and there is no separate instructor
+     * approval of a proctoring session any more. Rejecting a candidate ends the
+     * live session and blocks the student from rejoining until an instructor
+     * grants one explicitly through the override endpoint.
+     */
     @Transactional
-    public Map<String, Object> approveSession(String sessionId, String facultyEmail) {
+    public Map<String, Object> rejectCandidate(String sessionId, String reason, String facultyEmail) {
         ProctoringSession session = sessionRepository.findBySessionId(sessionId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Session not found"));
 
         User faculty = findFacultyByEmail(facultyEmail);
         assertFacultyAccessToAssessment(session.getAssessment().getAssessmentId(), facultyEmail);
 
-        if (session.getApprovalStatus() == ProctoringSession.ApprovalStatus.REJECTED) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Rejected session cannot be approved");
-        }
-
-        session.setApprovalStatus(ProctoringSession.ApprovalStatus.APPROVED);
-        session.setStatus(ProctoringSession.SessionStatus.APPROVED);
-        session.setApprovedBy(faculty);
-        session.setApprovedAt(LocalDateTime.now());
-        session = sessionRepository.save(session);
-
-        publishSessionState(session, "APPROVED");
-        return toSessionPayload(session, "APPROVED");
-    }
-
-    @Transactional
-    public Map<String, Object> rejectSession(String sessionId, String reason, String facultyEmail) {
-        ProctoringSession session = sessionRepository.findBySessionId(sessionId)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Session not found"));
-
-        User faculty = findFacultyByEmail(facultyEmail);
-        assertFacultyAccessToAssessment(session.getAssessment().getAssessmentId(), facultyEmail);
-
-        session.setApprovalStatus(ProctoringSession.ApprovalStatus.REJECTED);
         session.setStatus(ProctoringSession.SessionStatus.REJECTED);
         session.setRejectedBy(faculty);
         session.setRejectedAt(LocalDateTime.now());
@@ -1007,11 +1033,75 @@ public class ProctoringService {
         session.setSessionTokenExpiresAt(null);
         session.setSessionTokenIssuedAt(null);
         session = sessionRepository.save(session);
+        // The exam is void for this student: close the attempt too, otherwise
+        // the student could still POST /finish and collect a graded result for
+        // a rejected exam.
+        closeAttemptForSession(session, AssessmentAttempt.AttemptStatus.TERMINATED);
         frameCacheService.removeSession(session.getSessionId());
+        evictSessionRuntimeState(session.getSessionId());
         releaseAiSession(session);
 
         publishSessionState(session, "REJECTED");
         return toSessionPayload(session, "REJECTED");
+    }
+
+    /**
+     * Instructor-initiated termination of a live session.
+     *
+     * <p>Ends the session AND closes the attempt: ending the session alone left
+     * the attempt IN_PROGRESS, and the finish path never consults the proctoring
+     * session, so the student could still POST /finish and collect a graded
+     * result for an exam the instructor had just terminated.
+     */
+    public EndProctoringSessionResponse terminateSessionByFaculty(String sessionId, String facultyEmail) {
+        findFacultyByEmail(facultyEmail);
+
+        ProctoringSession session = sessionRepository.findBySessionId(sessionId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Session not found"));
+
+        assertFacultyAccessToAssessment(session.getAssessment().getAssessmentId(), facultyEmail);
+        if (!ensureTwoPersonApproval(session, "TERMINATE", facultyEmail, "Instructor termination")) {
+            return EndProctoringSessionResponse.builder()
+                    .sessionId(session.getSessionId())
+                    .status("PENDING_APPROVAL")
+                    .totalViolations(session.getTotalViolations())
+                    .endedAt(null)
+                    .build();
+        }
+
+        String beforeStatus = session.getStatus().name();
+        session.setStatus(ProctoringSession.SessionStatus.TERMINATED);
+        session.setEndedAt(LocalDateTime.now());
+        session.setSessionTokenHash(null);
+        session.setSessionTokenExpiresAt(null);
+        session.setSessionTokenIssuedAt(null);
+        sessionRepository.save(session);
+        // The exam is void for this student: close the attempt too, otherwise
+        // the student could still POST /finish and collect a graded result for
+        // a terminated exam.
+        closeAttemptForSession(session, AssessmentAttempt.AttemptStatus.TERMINATED);
+        frameCacheService.removeSession(session.getSessionId());
+        releaseAiSession(session);
+        publishSessionState(session, "TERMINATED_BY_INSTRUCTOR");
+
+        auditLogService.logEvent(
+                facultyEmail,
+                null,
+                "PROCTORING_SESSION",
+                session.getSessionId(),
+                "TERMINATE_SESSION",
+                Map.of("status", beforeStatus),
+                Map.of("status", session.getStatus().name()),
+                null,
+                null,
+                "Instructor termination");
+
+        return EndProctoringSessionResponse.builder()
+                .sessionId(session.getSessionId())
+                .status(session.getStatus().name())
+                .totalViolations(session.getTotalViolations())
+                .endedAt(session.getEndedAt())
+                .build();
     }
 
     // NOT read-only: live monitoring enforces webcam staleness, which records
@@ -1020,6 +1110,19 @@ public class ProctoringService {
     // "Connection is read-only" and breaks the instructor monitor entirely.
     @Transactional
     public List<Map<String, Object>> getMonitorSessions(Long assessmentId, String instructorEmail) {
+        return getMonitorSessions(assessmentId, null, null, instructorEmail);
+    }
+
+    /**
+     * Monitorable sessions, optionally narrowed to a course and/or level. The scope
+     * filter intersects with the caller's own scope instead of replacing it, so it can
+     * only ever remove rows. It runs BEFORE the per-student dedupe, so a student's
+     * newest session inside the selected course/level is the one that survives rather
+     * than one from outside it.
+     */
+    @Transactional
+    public List<Map<String, Object>> getMonitorSessions(Long assessmentId, Integer courseId, Long levelId,
+            String instructorEmail) {
         List<ProctoringSession.SessionStatus> monitorStatuses = List.of(
                 ProctoringSession.SessionStatus.APPROVED,
                 ProctoringSession.SessionStatus.IN_PROGRESS,
@@ -1044,6 +1147,8 @@ public class ProctoringService {
                     : sessionRepository.findByAssessment_AssessmentIdAndStatusInOrderByStartedAtDesc(assessmentId,
                             monitorStatuses));
         }
+
+        sessions = applyAssessmentScopeFilter(sessions, assessmentId, courseId, levelId, instructorEmail);
 
         sessions = sessions.stream()
                 .filter(s -> s.getStatus() != ProctoringSession.SessionStatus.TERMINATED
@@ -1161,8 +1266,27 @@ public class ProctoringService {
             if (!shouldTrackViolation(session, violationType)) {
                 continue;
             }
+
+            // --- deduplication throttle: suppress duplicate low/medium detections ---
             String severity = ViolationSeverity.from(
                     String.valueOf(item.getOrDefault("severity", "MEDIUM"))).name();
+            String throttleKey = session.getSessionId() + ":" + violationType;
+            LocalDateTime lastDetected = violationThrottle.get(throttleKey);
+            boolean isSevere = "HIGH".equals(severity) || "CRITICAL".equals(severity);
+            if (lastDetected != null && Duration.between(lastDetected, LocalDateTime.now()).toMillis() < Duration.ofMinutes(DEFAULT_DEDUP_WINDOW_MINUTES).toMillis()) {
+                if (!isSevere) {
+                    // Throttled: same low/medium violation within the window.
+                    // Still update session counters so authoritative totals are preserved,
+                    // but do NOT create a new violation row or capture evidence.
+                    // (No placeholder is added: violationDtos must never contain null —
+                    // the identity-mismatch check below dereferences every entry.)
+                    applyRiskAndCounters(session, violationType, severity);
+                    continue;
+                }
+                // Severe violation: fall through and create a new row despite the window.
+            }
+            // If lastDetected is null this is a new violation type for this session,
+            // and if the window elapsed the previous detection is stale — allow through.
             Double confidence = toDouble(item.get("confidence"));
             if (confidence != null) {
                 confidence = Math.max(0.0, Math.min(1.0, confidence));
@@ -1173,6 +1297,13 @@ public class ProctoringService {
 
             String screenshotData = captureViolationScreenshot(session);
 
+            // Compute evidence hash from the JSON payload for integrity tracking.
+            // The hash is computed from the raw screenshot data before saving.
+            String evidenceHash = null;
+            if (screenshotData != null) {
+                evidenceHash = computeEvidenceHash(screenshotData);
+            }
+
             ProctoringViolation violation = ProctoringViolation.builder()
                     .session(session)
                     .violationType(violationType)
@@ -1181,9 +1312,15 @@ public class ProctoringService {
                     .details(details)
                     .frameId(frameId)
                     .screenshotData(screenshotData)
+                    .evidenceHash(evidenceHash)
                     .build();
 
             violation = violationRepository.save(violation);
+
+            // Set the evidence reference using the DB-generated violation ID.
+            String evidenceReference = buildEvidenceReference(session.getSessionId(), violation.getId());
+            violation.setEvidenceReference(evidenceReference);
+            violationRepository.save(violation);
 
             violationDtos.add(ProctoringViolationDto.builder()
                     .violationType(violation.getViolationType())
@@ -1195,12 +1332,17 @@ public class ProctoringService {
                     .timestamp(violation.getDetectedAt() == null ? LocalDateTime.now() : violation.getDetectedAt())
                     .build());
 
+            // Arm the throttle AFTER persisting, so the first detection of a type starts
+            // the window (previously only repeat detections updated it, so a steady
+            // same-type stream was never throttled) and rapid severe events re-arm it.
+            violationThrottle.put(throttleKey, LocalDateTime.now().withNano(0));
+
             applyRiskAndCounters(session, violationType, severity);
         }
 
         // Continuous identity verification: check if the AI response indicates
         // the current frame does not match the registered face.
-        if (!violationDtos.stream().anyMatch(v -> ViolationTypes.IDENTITY_MISMATCH.equals(v.getViolationType()))) {
+        if (!violationDtos.stream().anyMatch(v -> v != null && ViolationTypes.IDENTITY_MISMATCH.equals(v.getViolationType()))) {
             Map<String, Object> policy = resolveSessionPolicy(session);
             boolean continuousIdentityVerification = policyFlag(policy, "continuousIdentityVerification", false);
             if (continuousIdentityVerification) {
@@ -1418,8 +1560,7 @@ public class ProctoringService {
 
         if (session.getStatus() == ProctoringSession.SessionStatus.IN_PROGRESS) {
             session.setStatus(ProctoringSession.SessionStatus.COMPLETED);
-        } else if (session.getStatus() == ProctoringSession.SessionStatus.PENDING_APPROVAL
-                || session.getStatus() == ProctoringSession.SessionStatus.APPROVED) {
+        } else if (session.getStatus() == ProctoringSession.SessionStatus.APPROVED) {
             session.setStatus(ProctoringSession.SessionStatus.TERMINATED);
         } else if (session.getStatus() == ProctoringSession.SessionStatus.ENDED) {
             // legacy value, keep as-is
@@ -1430,122 +1571,9 @@ public class ProctoringService {
         session.setSessionTokenExpiresAt(null);
         sessionRepository.save(session);
         frameCacheService.removeSession(session.getSessionId());
+        evictSessionRuntimeState(session.getSessionId());
         releaseAiSession(session);
         publishSessionState(session, "ENDED");
-
-        return EndProctoringSessionResponse.builder()
-                .sessionId(session.getSessionId())
-                .status(session.getStatus().name())
-                .totalViolations(session.getTotalViolations())
-                .endedAt(session.getEndedAt())
-                .build();
-    }
-
-    /**
-     * Reconciles any still-open proctoring session for a (assessment, student) pair
-     * with an instructor-driven slot-status change on the Student Allocations page.
-     *
-     * Per policy these are SYSTEM/AUDIT actions and must NOT be recorded as student
-     * misconduct (no violation is created; audit events are logged by the caller):
-     *
-     * - CANCELLED / slot deleted while active: terminates the live session (clears its
-     *   token, drops the frame cache, publishes TERMINATED_BY_SLOT_CANCELLATION) so the
-     *   monitor stops showing a feed and no further violations are recorded. All
-     *   historical violations/evidence are preserved.
-     * - COMPLETED: ends the session (COMPLETED when it was live/IN_PROGRESS, else
-     *   TERMINATED) and clears the frame cache (ended at publishes ENDED).
-     * - IN_PROGRESS / BOOKED / CONFIRMED: the session is NOT auto-started here — it must
-     *   only begin when the student actually starts the assessment and passes the required
-     *   checks (handled by startProctoringSession). Pre-exam states are a no-op.
-     *
-     * Terminal/ended sessions are never touched; the call is idempotent and a no-op when
-     * no non-terminal session exists.
-     */
-    @Transactional
-    public void syncActiveSessionToSlotStatus(Long assessmentId, Integer studentId,
-            StudentBooking.BookingStatus bookingStatus) {
-        List<ProctoringSession.SessionStatus> nonTerminal = List.of(
-                ProctoringSession.SessionStatus.PENDING_APPROVAL,
-                ProctoringSession.SessionStatus.APPROVED,
-                ProctoringSession.SessionStatus.IN_PROGRESS,
-                ProctoringSession.SessionStatus.RECONNECTED);
-
-        sessionRepository
-                .findByAssessment_AssessmentIdAndStudent_UserIdAndStatusInOrderByStartedAtDesc(assessmentId, studentId, nonTerminal)
-                .forEach(session -> {
-                    switch (bookingStatus) {
-                        case CANCELLED -> {
-                            session.setStatus(ProctoringSession.SessionStatus.TERMINATED);
-                            session.setEndedAt(LocalDateTime.now());
-                            session.setSessionTokenHash(null);
-                            session.setSessionTokenIssuedAt(null);
-                            session.setSessionTokenExpiresAt(null);
-                            sessionRepository.save(session);
-                            frameCacheService.removeSession(session.getSessionId());
-                            releaseAiSession(session);
-                            publishSessionState(session, "TERMINATED_BY_SLOT_CANCELLATION");
-                        }
-                        case COMPLETED -> {
-                            boolean wasLive = session.getStatus() == ProctoringSession.SessionStatus.IN_PROGRESS
-                                    || session.getStatus() == ProctoringSession.SessionStatus.RECONNECTED;
-                            session.setStatus(wasLive
-                                    ? ProctoringSession.SessionStatus.COMPLETED
-                                    : ProctoringSession.SessionStatus.TERMINATED);
-                            session.setEndedAt(LocalDateTime.now());
-                            session.setSessionTokenHash(null);
-                            session.setSessionTokenIssuedAt(null);
-                            session.setSessionTokenExpiresAt(null);
-                            sessionRepository.save(session);
-                            frameCacheService.removeSession(session.getSessionId());
-                            releaseAiSession(session);
-                            publishSessionState(session, wasLive ? "ENDED" : "TERMINATED_BY_SLOT_COMPLETION");
-                        }
-                        default -> {
-                            /* IN_PROGRESS / BOOKED / CONFIRMED: never auto-start a session here */
-                        }
-                    }
-                });
-    }
-
-    @Transactional
-    public EndProctoringSessionResponse terminateSessionByFaculty(String sessionId, String facultyEmail) {
-        findFacultyByEmail(facultyEmail);
-
-        ProctoringSession session = sessionRepository.findBySessionId(sessionId)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Session not found"));
-
-        assertFacultyAccessToAssessment(session.getAssessment().getAssessmentId(), facultyEmail);
-        if (!ensureTwoPersonApproval(session, "TERMINATE", facultyEmail, "Instructor termination")) {
-            return EndProctoringSessionResponse.builder()
-                    .sessionId(session.getSessionId())
-                    .status("PENDING_APPROVAL")
-                    .totalViolations(session.getTotalViolations())
-                    .endedAt(null)
-                    .build();
-        }
-
-        String beforeStatus = session.getStatus().name();
-        session.setStatus(ProctoringSession.SessionStatus.TERMINATED);
-        session.setEndedAt(LocalDateTime.now());
-        session.setSessionTokenHash(null);
-        session.setSessionTokenExpiresAt(null);
-        session.setSessionTokenIssuedAt(null);
-        sessionRepository.save(session);
-        frameCacheService.removeSession(session.getSessionId());
-        releaseAiSession(session);
-        publishSessionState(session, "TERMINATED_BY_INSTRUCTOR");
-
-        auditLogService.logEvent(
-                facultyEmail,
-                null,
-                "PROCTORING_SESSION",
-                session.getSessionId(),
-                "TERMINATE_SESSION",
-                Map.of("status", beforeStatus),
-                Map.of("status", session.getStatus().name()),
-                null,
-                null,
-                "Instructor termination");
 
         return EndProctoringSessionResponse.builder()
                 .sessionId(session.getSessionId())
@@ -1629,10 +1657,26 @@ public class ProctoringService {
                 .map(this::toDto)
                 .toList();
 
-        long fullscreenExits = events.stream()
-                .filter(e -> "FULLSCREEN_EXIT_DETECTED".equalsIgnoreCase(e.getViolationType())
-                        || "FULLSCREEN_EXIT".equalsIgnoreCase(e.getViolationType()))
-                .count();
+        // Durable first: the column is maintained at violation time and survives the
+        // retention sweep. Rows are only used as a fallback for sessions recorded before
+        // the counter existed (their rows are still present by definition).
+        Integer storedFullscreen = session.getFullscreenExitCount();
+        long fullscreenExits = storedFullscreen != null ? storedFullscreen
+                : events.stream()
+                        .filter(e -> "FULLSCREEN_EXIT_DETECTED".equalsIgnoreCase(e.getViolationType())
+                                || "FULLSCREEN_EXIT".equalsIgnoreCase(e.getViolationType()))
+                        .count();
+
+        boolean evidencePurged = session.getEvidencePurgedAt() != null;
+        boolean anyStripped = events.stream().anyMatch(e -> e.getEvidenceStrippedAt() != null);
+        boolean anyEvidenceLeft = events.stream().anyMatch(e ->
+                e.getScreenshotData() != null || e.getDetails() != null);
+        String evidenceNotice = (evidencePurged || anyStripped)
+                ? EvidenceRetentionService.EVIDENCE_NOTICE
+                : null;
+        Boolean evidenceAvailable = (events.isEmpty() && !evidencePurged)
+                ? null
+                : (evidencePurged || events.isEmpty() ? false : anyEvidenceLeft);
 
         java.time.LocalDateTime endAt = session.getEndedAt();
         if (endAt == null) endAt = session.getLastFrameAt();
@@ -1658,6 +1702,16 @@ public class ProctoringService {
                 .totalViolations(session.getTotalViolations())
                 .totalWarnings(session.getTotalWarnings())
                 .events(events)
+                .violationsBySeverity(severityBreakdown(session, events))
+                .totalEvents(durableEventCount(session))
+                .thresholdReached(session.getThresholdReached() == null
+                        ? Boolean.FALSE : session.getThresholdReached())
+                .terminationReason(session.getTerminationReasonFinal() != null
+                        ? session.getTerminationReasonFinal() : session.getRejectionReason())
+                .terminatedAt(session.getTerminatedAt())
+                .evidencePurgedAt(session.getEvidencePurgedAt())
+                .evidenceAvailable(evidenceAvailable)
+                .evidenceNotice(evidenceNotice)
                 .build();
     }
 
@@ -1683,6 +1737,11 @@ public class ProctoringService {
                 .startedAt(session.getStartedAt())
                 .endedAt(session.getEndedAt())
                 .logs(logs)
+                .totalEvents(durableEventCount(session))
+                .evidenceNotice(session.getEvidencePurgedAt() != null
+                                || logs.stream().anyMatch(l -> l.getEvidenceStrippedAt() != null)
+                        ? EvidenceRetentionService.EVIDENCE_NOTICE
+                        : null)
                 .build();
         auditLogService.logEvent(
                 reviewerEmail,
@@ -1721,6 +1780,49 @@ public class ProctoringService {
     }
 
     /**
+     * Intersects a session list with the assessment ids a course/level filter allows.
+     *
+     * <p>Returns the input untouched when no filter is set, or when the caller asked for
+     * one specific {@code assessmentId} (that read is already ownership-asserted). A
+     * filter therefore can only ever shrink the list — it can never widen the caller's
+     * scope. {@code scopeEmail == null} is the ADMIN/system-wide case and is filtered
+     * against every assessment rather than an instructor's own.
+     */
+    private List<ProctoringSession> applyAssessmentScopeFilter(List<ProctoringSession> sessions,
+            Long assessmentId, Integer courseId, Long levelId, String scopeEmail) {
+        if (assessmentId != null || (courseId == null && levelId == null)) {
+            return sessions;
+        }
+        java.util.Set<Long> allowed = assessmentService.resolveScopedAssessmentIds(scopeEmail, courseId, levelId);
+        if (allowed == null) {
+            return sessions;
+        }
+        return sessions.stream()
+                .filter(s -> s.getAssessment() != null
+                        && s.getAssessment().getAssessmentId() != null
+                        && allowed.contains(s.getAssessment().getAssessmentId()))
+                .toList();
+    }
+
+    /** Same intersecting, never-widening contract as {@link #applyAssessmentScopeFilter}. */
+    private List<ProctoringViolation> applyViolationScopeFilter(List<ProctoringViolation> rows,
+            Integer courseId, Long levelId, String scopeEmail) {
+        if (courseId == null && levelId == null) {
+            return rows;
+        }
+        java.util.Set<Long> allowed = assessmentService.resolveScopedAssessmentIds(scopeEmail, courseId, levelId);
+        if (allowed == null) {
+            return rows;
+        }
+        return rows.stream()
+                .filter(v -> v.getSession() != null
+                        && v.getSession().getAssessment() != null
+                        && v.getSession().getAssessment().getAssessmentId() != null
+                        && allowed.contains(v.getSession().getAssessment().getAssessmentId()))
+                .toList();
+    }
+
+    /**
      * System-wide violation log listing.
      *
      * @param reviewerEmail ownership scope. An instructor's email restricts the result
@@ -1734,9 +1836,22 @@ public class ProctoringService {
      */
     @Transactional(readOnly = true)
     public List<ProctoringViolationDto> getAllAssessmentLogs(String reviewerEmail, String actorEmail) {
+        return getAllAssessmentLogs(reviewerEmail, null, null, actorEmail);
+    }
+
+    /**
+     * Every violation the caller may review, optionally narrowed to a course and/or
+     * level. The filter is applied to the already-scope-filtered rows, so it narrows
+     * the instructor's (or admin's system-wide) view and never widens it. See
+     * {@link #getAllAssessmentLogs(String, String)} for the ownership contract.
+     */
+    @Transactional(readOnly = true)
+    public List<ProctoringViolationDto> getAllAssessmentLogs(String reviewerEmail, Integer courseId, Long levelId,
+            String actorEmail) {
         List<ProctoringViolation> rows = (reviewerEmail == null)
                 ? violationRepository.findAllByOrderByDetectedAtDesc()
                 : violationRepository.findBySession_Assessment_Instructor_EmailOrderByDetectedAtDesc(reviewerEmail);
+        rows = applyViolationScopeFilter(rows, courseId, levelId, reviewerEmail);
         List<ProctoringViolationDto> logs = rows.stream()
                 .map(this::toDto)
                 .toList();
@@ -1756,6 +1871,18 @@ public class ProctoringService {
 
     @Transactional(readOnly = true)
     public Map<String, Object> getAssessmentSummary(Long assessmentId, String reviewerEmail) {
+        return getAssessmentSummary(assessmentId, reviewerEmail, false);
+    }
+
+    /**
+     * @param resumableOnly when true, the {@code candidates} list holds only rows
+     *                      with {@code resumeEligible == true} (blocked session AND
+     *                      open booking window). Aggregates always describe the full
+     *                      scope; only the actionable list is narrowed.
+     */
+    @Transactional(readOnly = true)
+    public Map<String, Object> getAssessmentSummary(Long assessmentId, String reviewerEmail,
+            boolean resumableOnly) {
         assertFacultyAccessToAssessment(assessmentId, reviewerEmail);
         List<ProctoringSession> sessions = sessionRepository
                 .findByAssessment_AssessmentIdOrderByStartedAtDesc(assessmentId);
@@ -1799,6 +1926,7 @@ public class ProctoringService {
             row.put("status", status);
             row.put("rejectionReason", session.getRejectionReason());
             row.put("blocked", isRejoinBlockedTermination(session));
+            putResumeEligibility(row, session, assessmentId);
             row.put("totalViolations", sessionViolations);
             row.put("totalWarnings", sessionWarnings);
             row.put("riskScore", sessionRisk);
@@ -1813,13 +1941,13 @@ public class ProctoringService {
         payload.put("assessmentId", assessmentId);
         payload.put("timestamp", LocalDateTime.now().toString());
         payload.put("candidateCount", sessions.size());
-        payload.put("totalEvents", logs.size());
+        payload.put("totalEvents", durableTotalEvents(sessions, logs));
         payload.put("totalViolations", totalViolations);
         payload.put("totalWarnings", totalWarnings);
         payload.put("averageRiskScore", sessions.isEmpty() ? 0.0 : riskSum / sessions.size());
         payload.put("maxRiskScore", maxRisk);
         payload.put("statusCounts", statusCounts);
-        payload.put("candidates", candidates);
+        payload.put("candidates", resumableOnly ? actionableCandidates(candidates) : candidates);
         auditLogService.logEvent(
             reviewerEmail,
             null,
@@ -1827,7 +1955,8 @@ public class ProctoringService {
             String.valueOf(assessmentId),
             "EVIDENCE_SUMMARY_ACCESS",
             null,
-            Map.of("sessionCount", sessions.size(), "violationCount", logs.size()),
+            Map.of("sessionCount", sessions.size(),
+                    "violationCount", durableTotalEvents(sessions, logs)),
             null,
             null,
             "Assessment summary viewed");
@@ -1842,12 +1971,37 @@ public class ProctoringService {
      */
     @Transactional(readOnly = true)
     public Map<String, Object> getAllAssessmentSummary(String reviewerEmail, String actorEmail) {
+        return getAllAssessmentSummary(reviewerEmail, null, null, actorEmail);
+    }
+
+    /**
+     * System-wide monitoring summary, optionally narrowed to a course and/or level.
+     * Both the sessions and the violations feeding the aggregate are intersected with
+     * the same allowed-id set, so the counts can never mix in an out-of-scope session.
+     * See {@link #getAllAssessmentLogs(String, String)} for the scope contract.
+     */
+    @Transactional(readOnly = true)
+    public Map<String, Object> getAllAssessmentSummary(String reviewerEmail, Integer courseId, Long levelId,
+            String actorEmail) {
+        return getAllAssessmentSummary(reviewerEmail, courseId, levelId, actorEmail, false);
+    }
+
+    /**
+     * @param resumableOnly when true, {@code candidates} holds only actionable rows
+     *                      ({@code resumeEligible == true}); aggregates still describe
+     *                      the full scope.
+     */
+    @Transactional(readOnly = true)
+    public Map<String, Object> getAllAssessmentSummary(String reviewerEmail, Integer courseId, Long levelId,
+            String actorEmail, boolean resumableOnly) {
         List<ProctoringSession> sessions = (reviewerEmail == null)
                 ? sessionRepository.findAllByOrderByStartedAtDesc()
                 : sessionRepository.findByAssessment_Instructor_EmailOrderByStartedAtDesc(reviewerEmail);
         List<ProctoringViolation> logs = (reviewerEmail == null)
                 ? violationRepository.findAllByOrderByDetectedAtDesc()
                 : violationRepository.findBySession_Assessment_Instructor_EmailOrderByDetectedAtDesc(reviewerEmail);
+        sessions = applyAssessmentScopeFilter(sessions, null, courseId, levelId, reviewerEmail);
+        logs = applyViolationScopeFilter(logs, courseId, levelId, reviewerEmail);
 
         int totalViolations = 0;
         int totalWarnings = 0;
@@ -1880,11 +2034,15 @@ public class ProctoringService {
 
             Map<String, Object> row = new HashMap<>();
             row.put("sessionId", session.getSessionId());
+            row.put("assessmentId", session.getAssessment() == null ? null : session.getAssessment().getAssessmentId());
+            row.put("assessmentTitle", session.getAssessment() == null ? null : session.getAssessment().getTitle());
             row.put("studentId", session.getStudent() == null ? null : session.getStudent().getUserId());
             row.put("studentName", session.getStudent() == null ? "Unknown" : session.getStudent().getFullName());
             row.put("status", status);
             row.put("rejectionReason", session.getRejectionReason());
             row.put("blocked", isRejoinBlockedTermination(session));
+            putResumeEligibility(row, session,
+                    session.getAssessment() == null ? null : session.getAssessment().getAssessmentId());
             row.put("totalViolations", sessionViolations);
             row.put("totalWarnings", sessionWarnings);
             row.put("riskScore", sessionRisk);
@@ -1899,13 +2057,13 @@ public class ProctoringService {
         payload.put("assessmentId", null);
         payload.put("timestamp", LocalDateTime.now().toString());
         payload.put("candidateCount", sessions.size());
-        payload.put("totalEvents", logs.size());
+        payload.put("totalEvents", durableTotalEvents(sessions, logs));
         payload.put("totalViolations", totalViolations);
         payload.put("totalWarnings", totalWarnings);
         payload.put("averageRiskScore", sessions.isEmpty() ? 0.0 : riskSum / sessions.size());
         payload.put("maxRiskScore", maxRisk);
         payload.put("statusCounts", statusCounts);
-        payload.put("candidates", candidates);
+        payload.put("candidates", resumableOnly ? actionableCandidates(candidates) : candidates);
         auditLogService.logEvent(
             (actorEmail != null ? actorEmail : reviewerEmail),
             null,
@@ -1914,7 +2072,7 @@ public class ProctoringService {
             "EVIDENCE_ALL_SUMMARY_ACCESS",
             null,
             Map.of("sessionCount", sessions.size(),
-                   "violationCount", logs.size(),
+                   "violationCount", durableTotalEvents(sessions, logs),
                    "scope", (reviewerEmail == null ? "SYSTEM" : "OWNED")),
             null,
             null,
@@ -2069,6 +2227,62 @@ public class ProctoringService {
         return dto;
     }
 
+    /**
+     * Resume-window check shared by the override endpoint and the monitoring summary.
+     *
+     * <p>A blocked session is resumable only while the student still holds an ACTIVE
+     * booking on the same assessment whose slot has not ended yet (slot-less or
+     * open-ended bookings count as open). Returns {@code null} when the window is
+     * open, otherwise the machine-readable reason the Reattempt page shows instead
+     * of offering a Resume action that could only fail: {@code NO_ACTIVE_BOOKING}
+     * or {@code SLOT_ENDED}.
+     */
+    String resumeWindowBlockReason(Integer studentId, Long assessmentId) {
+        List<StudentBooking> active =
+                studentBookingRepository.findActiveBooking(studentId, assessmentId);
+        if (active == null || active.isEmpty()) {
+            return "NO_ACTIVE_BOOKING";
+        }
+        StudentBooking booking = active.get(0);
+        if (booking.getSlot() != null && booking.getSlot().getEndDateTime() != null
+                && AssessmentSlotTimeUtil.nowDateTime().isAfter(booking.getSlot().getEndDateTime())) {
+            return "SLOT_ENDED";
+        }
+        return null;
+    }
+
+    /**
+     * Narrows a summary candidate list to genuinely actionable Resume rows
+     * (blocked session AND open booking window). Aggregates are intentionally
+     * left untouched: they describe the scope, not the actionable subset.
+     */
+    private static List<Map<String, Object>> actionableCandidates(List<Map<String, Object>> candidates) {
+        return candidates.stream()
+                .filter(c -> Boolean.TRUE.equals(c.get("resumeEligible")))
+                .toList();
+    }
+
+    /**
+     * Adds the resume-eligibility signal to a monitoring summary candidate row.
+     * The Reattempt page offers Resume only when {@code resumeEligible} is true;
+     * otherwise it shows {@code resumeBlockedReason} ({@code NO_ACTIVE_BOOKING} /
+     * {@code SLOT_ENDED}) instead of firing a request the override endpoint
+     * could only refuse. Unblocked rows carry {@code false}/{@code null}.
+     */
+    private void putResumeEligibility(Map<String, Object> row, ProctoringSession session, Long assessmentId) {
+        boolean blocked = Boolean.TRUE.equals(row.get("blocked"));
+        String reason = null;
+        if (blocked) {
+            // Without an attributable student/assessment no booking can be found,
+            // which is the same outcome as NO_ACTIVE_BOOKING at the endpoint.
+            reason = (session.getStudent() == null || assessmentId == null)
+                    ? "NO_ACTIVE_BOOKING"
+                    : resumeWindowBlockReason(session.getStudent().getUserId(), assessmentId);
+        }
+        row.put("resumeEligible", blocked && reason == null);
+        row.put("resumeBlockedReason", reason);
+    }
+
     @Transactional
     public Map<String, Object> reviewBlockedSession(String sessionId, ProctoringOverrideRequest request,
             String facultyEmail) {
@@ -2102,16 +2316,9 @@ public class ProctoringService {
         // The resume must land inside the booking window (SAME attempt). Once the
         // slot window has closed the session is finalized and the student must book
         // a fresh attempt instead.
-        LocalDateTime now = AssessmentSlotTimeUtil.nowDateTime();
-        boolean windowOpen = studentBookingRepository
-                .findActiveBooking(session.getStudent().getUserId(), session.getAssessment().getAssessmentId())
-                .stream()
-                .findFirst()
-                .map(b -> b.getSlot() == null
-                        || b.getSlot().getEndDateTime() == null
-                        || !now.isAfter(b.getSlot().getEndDateTime()))
-                .orElse(false);
-        if (!windowOpen) {
+        String windowReason = resumeWindowBlockReason(
+                session.getStudent().getUserId(), session.getAssessment().getAssessmentId());
+        if (windowReason != null) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                     "The resume window for this booking has closed. Use the per-cycle reattempt flow "
                             + "to book a fresh attempt.");
@@ -2156,7 +2363,7 @@ public class ProctoringService {
         payload.put("reviewedBy", faculty.getEmail());
         payload.put("reason", reason);
         payload.put("message", "Session resumed by instructor override (same attempt, same session).");
-        payload.put("timestamp", now.toString());
+        payload.put("timestamp", AssessmentSlotTimeUtil.nowDateTime().toString());
         return payload;
     }
 
@@ -2294,11 +2501,15 @@ public class ProctoringService {
         String beforeStatus = session.getStatus().name();
         session.setStatus(ProctoringSession.SessionStatus.INVALIDATED);
         session.setEndedAt(LocalDateTime.now());
+        // The exam is void: close the attempt too, so the student cannot POST
+        // /finish and collect a result for an invalidated exam.
+        closeAttemptForSession(session, AssessmentAttempt.AttemptStatus.INVALIDATED);
         session.setSessionTokenHash(null);
         session.setSessionTokenExpiresAt(null);
 session.setSessionTokenIssuedAt(null);
             sessionRepository.save(session);
             frameCacheService.removeSession(session.getSessionId());
+        evictSessionRuntimeState(session.getSessionId());
             releaseAiSession(session);
             publishSessionState(session, "INVALIDATED");
 
@@ -2322,7 +2533,9 @@ session.setSessionTokenIssuedAt(null);
     }
 
     private ProctoringViolationDto toDto(ProctoringViolation violation) {
+        ProctoringSession session = violation.getSession();
         return ProctoringViolationDto.builder()
+                .id(violation.getId())
                 .violationType(violation.getViolationType())
                 .severity(violation.getSeverity())
                 .confidence(violation.getConfidence())
@@ -2330,8 +2543,11 @@ session.setSessionTokenIssuedAt(null);
                 .frameId(violation.getFrameId())
                 .screenshotData(violation.getScreenshotData())
                 .timestamp(violation.getDetectedAt())
-                .studentId(violation.getSession().getStudent().getUserId())
-                .studentName(violation.getSession().getStudent().getFullName())
+                .evidenceStrippedAt(violation.getEvidenceStrippedAt())
+                .studentId(session.getStudent().getUserId())
+                .studentName(session.getStudent().getFullName())
+                .assessmentId(session.getAssessment() == null ? null : session.getAssessment().getAssessmentId())
+                .assessmentTitle(session.getAssessment() == null ? null : session.getAssessment().getTitle())
                 .build();
     }
 
@@ -2442,15 +2658,15 @@ session.setSessionTokenIssuedAt(null);
 
         LocalDateTime now = LocalDateTime.now();
         if (session.getLastHeartbeatAt() != null) {
-            // Non-AI sessions auto-approve and pre-stamp lastHeartbeatAt at creation
-            // time, so the FIRST real heartbeat would otherwise measure its gap
-            // against the approval instant and could exceed heartbeatTimeoutSeconds
+            // Non-AI sessions pre-stamp lastHeartbeatAt at creation time, so the
+            // FIRST real heartbeat would otherwise measure its gap against the
+            // session's creation instant and could exceed heartbeatTimeoutSeconds
             // on a slow machine/network — falsely terminating + auto-submitting an
             // empty attempt. A pre-stamped value sits within a couple seconds of
-            // approvedAt; a real client heartbeat never does. Skip the inactivity
+            // startedAt; a real client heartbeat never does. Skip the inactivity
             // check for that first heartbeat.
-            boolean preStampedFirstHeartbeat = session.getApprovedAt() != null
-                    && java.time.Duration.between(session.getApprovedAt(), session.getLastHeartbeatAt()).abs().getSeconds() <= 2L;
+            boolean preStampedFirstHeartbeat = session.getStartedAt() != null
+                    && java.time.Duration.between(session.getStartedAt(), session.getLastHeartbeatAt()).abs().getSeconds() <= 2L;
             long gapSeconds = java.time.Duration.between(session.getLastHeartbeatAt(), now).getSeconds();
             if (!preStampedFirstHeartbeat && gapSeconds > heartbeatLimitSeconds && disconnectAutoSubmit) {
                 session = terminateSessionWithReason(
@@ -2589,9 +2805,9 @@ session.setSessionTokenIssuedAt(null);
             return false;
         }
 
-        // A REJECTED session is always an instructor rejection (the only place
-        // status is set to REJECTED is rejectSession). It must lock the student
-        // out by default until reattempt is granted.
+        // A REJECTED session is always an instructor rejection of the CANDIDATE
+        // (the only place status is set to REJECTED is rejectCandidate). It must
+        // lock the student out by default until reattempt is granted.
         if (session.getStatus() == ProctoringSession.SessionStatus.REJECTED) {
             return true;
         }
@@ -2639,18 +2855,27 @@ session.setSessionTokenIssuedAt(null);
         }
 
         String normalizedReason = normalizePolicyReason(reason);
+        LocalDateTime terminatedAt = LocalDateTime.now();
         session.setStatus(ProctoringSession.SessionStatus.TERMINATED);
-        session.setEndedAt(LocalDateTime.now());
+        session.setEndedAt(terminatedAt);
         session.setSessionTokenHash(null);
         session.setSessionTokenIssuedAt(null);
         session.setSessionTokenExpiresAt(null);
         if (normalizedReason != null && !normalizedReason.isBlank()) {
             session.setRejectionReason(normalizedReason);
+            // Durable: the report must still be able to say WHY this session ended long
+            // after its violation rows have been deleted by the retention sweep.
+            session.setTerminationReasonFinal(normalizedReason);
+        }
+        session.setTerminatedAt(terminatedAt);
+        if (normalizedReason != null && THRESHOLD_TERMINATION_REASONS.contains(normalizedReason)) {
+            session.setThresholdReached(Boolean.TRUE);
         }
 
         appendTerminationReasonViolation(session, normalizedReason);
         session = sessionRepository.save(session);
         frameCacheService.removeSession(session.getSessionId());
+        evictSessionRuntimeState(session.getSessionId());
         releaseAiSession(session);
 
         // Mark the associated attempt as TERMINATED so the student cannot restart
@@ -2730,6 +2955,53 @@ session.setSessionTokenIssuedAt(null);
         return session;
     }
 
+    /**
+     * Closes the ATTEMPT that belongs to a proctoring session.
+     *
+     * <p>Ending the session alone was not enough: the attempt stayed
+     * IN_PROGRESS, and {@code enforceSlotTimeOrProctoring} only ever looks at the
+     * BOOKING and the time window — never at the proctoring session. A student
+     * whose instructor had just terminated / rejected / invalidated the exam
+     * could therefore still POST /finish and walk away with a fully graded
+     * result for an exam that was supposed to be void.
+     *
+     * <p>Closing the attempt makes the normal finish refuse it (see
+     * AssessmentService.finishAssessment), so no result is produced for a void
+     * exam.
+     *
+     * @param status {@link AssessmentAttempt.AttemptStatus#TERMINATED} for a
+     *                termination/rejection, {@code INVALIDATED} for a mark-invalid
+     */
+    private void closeAttemptForSession(ProctoringSession session,
+                                        AssessmentAttempt.AttemptStatus status) {
+        if (session == null || session.getAssessment() == null || session.getStudent() == null) {
+            return;
+        }
+        try {
+            AssessmentAttempt attempt = attemptRepository
+                    .findTopByAssessment_AssessmentIdAndStudent_UserIdOrderByAttemptNumberDesc(
+                            session.getAssessment().getAssessmentId(),
+                            session.getStudent().getUserId())
+                    .orElse(null);
+            if (attempt == null) {
+                return;
+            }
+            if (attempt.getStatus() == AssessmentAttempt.AttemptStatus.COMPLETED
+                    || attempt.getStatus() == AssessmentAttempt.AttemptStatus.SUBMITTED
+                    || attempt.getStatus() == AssessmentAttempt.AttemptStatus.EVALUATING
+                    || attempt.getStatus() == status) {
+                // Already graded (or already closed the same way) — leave it alone.
+                return;
+            }
+            attempt.setStatus(status);
+            attemptRepository.save(attempt);
+            log.info("Closed attempt {} of session {} as {} after an instructor proctoring action",
+                    attempt.getAttemptId(), session.getSessionId(), status);
+        } catch (Exception ex) {
+            log.warn("Could not close the attempt of session {}: {}", session.getSessionId(), ex.toString());
+        }
+    }
+
     private void autoSubmitIfConfigured(ProctoringSession session, String normalizedReason) {
         if (session == null || !AUTO_SUBMIT_TERMINATION_REASONS.contains(normalizedReason)) {
             return;
@@ -2744,7 +3016,12 @@ session.setSessionTokenIssuedAt(null);
         try {
             // Run on the async executor so the docker marked-sheet evaluation
             // (up to 120s) never blocks this caller's transaction or connection.
-            assessmentService.finishAssessmentAsync(
+            // The attempt was already marked TERMINATED above, so the plain
+            // finish would refuse it and the student would end up with no
+            // result at all. Grade the terminated attempt instead: the score is
+            // recorded, the verdict stays NOT_CLEARED, and the level is not
+            // cleared.
+            assessmentService.finishTerminatedAttemptAsync(
                     session.getAssessment().getAssessmentId(),
                     session.getStudent().getUserId());
         } catch (Exception ex) {
@@ -2927,8 +3204,6 @@ session.setSessionTokenIssuedAt(null);
             payload.put("remainingMinutes", computeRemainingMinutes(session));
         }
         payload.put("status", session.getStatus() == null ? "UNKNOWN" : session.getStatus().name());
-        payload.put("approvalStatus",
-                session.getApprovalStatus() == null ? "UNKNOWN" : session.getApprovalStatus().name());
         payload.put("webcamReady", Boolean.TRUE.equals(session.getWebcamReady()));
         payload.put("screenReady", Boolean.TRUE.equals(session.getScreenReady()));
         // Identity verification completed at exam start (a reference face was
@@ -2949,7 +3224,7 @@ session.setSessionTokenIssuedAt(null);
         payload.put("timezone", session.getTimezone());
         payload.put("ipAddress", session.getIpAddress());
         payload.put("startedAt", session.getStartedAt());
-        payload.put("approvedAt", session.getApprovedAt());
+        payload.put("sessionStartedAt", session.getStartedAt());
         payload.put("rejectedAt", session.getRejectedAt());
         payload.put("terminationReason", rejectionReason);
         payload.put("lastFrameAt", session.getLastFrameAt());
@@ -3038,9 +3313,6 @@ session.setSessionTokenIssuedAt(null);
                     "/topic/proctoring/session/" + session.getSessionId() + "/status",
                     payload);
             if (assessmentId != null) {
-                messagingTemplate.convertAndSend(
-                        "/topic/proctoring/assessment/" + assessmentId + "/pending",
-                        payload);
                 messagingTemplate.convertAndSend(
                         "/topic/proctoring/assessment/" + assessmentId + "/live",
                         payload);
@@ -3483,6 +3755,30 @@ session.setSessionTokenIssuedAt(null);
     }
 
     /**
+     * Compute a SHA-256 hash of the evidence payload JSON for integrity tracking.
+     * The hash is stored in the violation metadata so that retained evidence can be
+     * verified even after the payload is stripped from the row.
+     */
+    private String computeEvidenceHash(String evidenceJson) {
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            byte[] hash = digest.digest(evidenceJson.getBytes(StandardCharsets.UTF_8));
+            return Base64.getEncoder().withoutPadding().encodeToString(hash);
+        } catch (Exception ex) {
+            log.warn("Failed to compute evidence hash: {}", ex.getMessage());
+            return null;
+        }
+    }
+
+    /**
+     * Build an evidence reference key from the session ID and violation ID.
+     * Format: "proctoring/{sessionId}/{violationId}"
+     */
+    private String buildEvidenceReference(String sessionId, Long violationId) {
+        return "proctoring/" + sessionId + "/" + violationId;
+    }
+
+    /**
      * Ensures an evidence frame is rendered as a data URI. The webcam/screen
      * capture pipeline strips the MIME prefix (raw base64 from a canvas
      * toDataURL split), so it is re-added here so the stored JSON can be fed
@@ -3685,6 +3981,11 @@ session.setSessionTokenIssuedAt(null);
         payload.put("continuousIdentityVerification", policyFlag(policy, "continuousIdentityVerification", true));
         payload.put("captureEvidenceOnViolation", policyFlag(policy, "captureEvidenceOnViolation", true));
         payload.put("assessmentMonitoringEnabled", policyFlag(policy, "assessmentMonitoringEnabled", true));
+        // Per-session feed gates: Live Monitoring now lists sessions from several
+        // assessments together, so the client needs the flags of THIS paper's policy
+        // rather than a single scope-level value.
+        payload.put("webcamMonitoring", policyFlag(policy, "webcamMonitoring", true));
+        payload.put("screenMonitoring", policyFlag(policy, "screenMonitoring", true));
         return payload;
     }
 
@@ -4143,6 +4444,71 @@ session.setSessionTokenIssuedAt(null);
         }
     }
 
+    /** Termination reasons that mean "the session hit a configured policy threshold". */
+    private static final Set<String> THRESHOLD_TERMINATION_REASONS = Set.of(
+            "POLICY_MAX_VIOLATIONS_REACHED",
+            "RISK_THRESHOLD_REACHED",
+            "TAB_SWITCH_LIMIT_REACHED");
+
+    private static int nz(Integer value) {
+        return value == null ? 0 : value;
+    }
+
+    /** Raises exactly one per-severity event counter (unknown severities count as MEDIUM). */
+    private static void bumpSeverityCounter(ProctoringSession session, String severity) {
+        String level = severity == null ? "MEDIUM" : severity.trim().toUpperCase(Locale.ROOT);
+        switch (level) {
+            case "LOW" -> session.setViolationLowCount(nz(session.getViolationLowCount()) + 1);
+            case "HIGH" -> session.setViolationHighCount(nz(session.getViolationHighCount()) + 1);
+            case "CRITICAL" -> session.setViolationCriticalCount(nz(session.getViolationCriticalCount()) + 1);
+            default -> session.setViolationMediumCount(nz(session.getViolationMediumCount()) + 1);
+        }
+    }
+
+    /**
+     * Total events ever recorded for this session. Prefers the durable severity counters
+     * (which survive the retention sweep) and falls back to the legacy totals for sessions
+     * created before those counters existed.
+     */
+    /**
+     * Assessment-wide event total for a summary payload: prefers the durable counters so
+     * the number does not shrink when retention deletes rows, and falls back to the live
+     * row count for sessions recorded before the counters existed.
+     */
+    private static long durableTotalEvents(List<ProctoringSession> sessions,
+            List<ProctoringViolation> liveRows) {
+        long durable = sessions.stream().mapToLong(ProctoringService::durableEventCount).sum();
+        return durable > 0 ? durable : (liveRows == null ? 0 : liveRows.size());
+    }
+
+    private static long durableEventCount(ProctoringSession session) {
+        long bySeverity = nz(session.getViolationLowCount()) + nz(session.getViolationMediumCount())
+                + nz(session.getViolationHighCount()) + nz(session.getViolationCriticalCount());
+        if (bySeverity > 0) {
+            return bySeverity;
+        }
+        return nz(session.getTotalViolations()) + nz(session.getTotalWarnings());
+    }
+
+    /** Severity breakdown for the report, counters-first with a row-based legacy fallback. */
+    private static Map<String, Integer> severityBreakdown(ProctoringSession session,
+            List<ProctoringViolationDto> events) {
+        Map<String, Integer> counts = new LinkedHashMap<>();
+        counts.put("LOW", nz(session.getViolationLowCount()));
+        counts.put("MEDIUM", nz(session.getViolationMediumCount()));
+        counts.put("HIGH", nz(session.getViolationHighCount()));
+        counts.put("CRITICAL", nz(session.getViolationCriticalCount()));
+        boolean any = counts.values().stream().anyMatch(v -> v > 0);
+        if (!any && !events.isEmpty()) {
+            for (ProctoringViolationDto event : events) {
+                String level = event.getSeverity() == null ? "MEDIUM"
+                        : event.getSeverity().trim().toUpperCase(Locale.ROOT);
+                counts.merge(level, 1, (a, b) -> a + b);
+            }
+        }
+        return counts;
+    }
+
     private void applyRiskAndCounters(ProctoringSession session, String violationType, String severity) {
         String type = violationType == null ? "UNKNOWN" : violationType.trim().toUpperCase(Locale.ROOT);
         String level = severity == null ? "MEDIUM" : severity.trim().toUpperCase(Locale.ROOT);
@@ -4157,6 +4523,14 @@ session.setSessionTokenIssuedAt(null);
             session.setTotalWarnings((session.getTotalWarnings() == null ? 0 : session.getTotalWarnings()) + 1);
         } else {
             session.setTotalViolations((session.getTotalViolations() == null ? 0 : session.getTotalViolations()) + 1);
+        }
+
+        // Durable facts: raised for EVERY event (warnings included) so the report keeps its
+        // severity breakdown and fullscreen count after retention deletes the rows. The sweep
+        // only ever removes rows - these counters are never lowered.
+        bumpSeverityCounter(session, level);
+        if ("FULLSCREEN_EXIT_DETECTED".equals(type) || "FULLSCREEN_EXIT".equals(type)) {
+            session.setFullscreenExitCount(nz(session.getFullscreenExitCount()) + 1);
         }
 
         if (type.contains("TAB")) {

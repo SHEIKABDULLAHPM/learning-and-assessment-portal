@@ -60,7 +60,7 @@
 ## Slide 6: Proposed Methodology (Flowchart)
 - Methodology Flow (for visual flowchart):
   - User Authentication -> Role Validation -> Assessment Enrollment -> Proctoring Session Start
-  - Device/Media Checks -> Face Registration -> Session Approval/Auto-Approval
+  - Device/Media Checks -> Face Registration -> Auto-Approval (integrated into attendance roll-call)
   - Live Exam Monitoring (Frame + Audio + Heartbeat + Browser Signals)
   - AI Violation Analysis -> Backend Risk/Policy Engine -> Real-time Faculty Alerts
   - Session End/Termination -> Violation Log Aggregation -> Result Review and Reporting

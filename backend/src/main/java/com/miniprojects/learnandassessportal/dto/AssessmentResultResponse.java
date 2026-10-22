@@ -128,7 +128,12 @@ public class AssessmentResultResponse {
         private Double marksPerQuestion;
         /** This section's own negative-marking percentage (falls back to the assessment's). */
         private Double negativeMarking;
-        /** How this section's maximum was arrived at: DRAWN_SUM | CONFIGURED. */
+        /**
+         * How this section's maximum was arrived at:
+         * CONFIGURED — the instructor declared the section's maxMarks;
+         * AUTO_CALCULATED — marksPerQuestion x questionsPerAttempt;
+         * DRAWN_SUM — the sum of the drawn, in-denominator question marks.
+         */
         private String maxMarksSource;
         /** Marks earned by correct/partially-correct answers. */
         private Double positiveMarks;

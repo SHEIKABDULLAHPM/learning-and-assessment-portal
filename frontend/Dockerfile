@@ -28,6 +28,10 @@ FROM nginx:alpine
 
 COPY --from=build /app/dist /usr/share/nginx/html
 COPY nginx.conf /etc/nginx/conf.d/default.conf
+# Security headers live in a snippet that is included by the server block AND
+# by every location that declares its own `add_header` (nginx drops all
+# inherited `add_header` directives in that case).
+COPY nginx-security-headers.conf /etc/nginx/snippets/security-headers.conf
 
 EXPOSE 80
 CMD ["nginx", "-g", "daemon off;"]

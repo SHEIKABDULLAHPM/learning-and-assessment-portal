@@ -43,7 +43,6 @@ const ExamSecuritySettingsPage = lazy(() => import('../pages/Instructor/ExamSecu
 const ManageAssessmentQuestionsPage = lazy(() => import('../pages/Instructor/ManageAssessmentQuestionsPage'));
 const AssessmentResultsPage = lazy(() => import('../pages/Instructor/AssessmentResultsPage'));
 const AssessmentReportPage = lazy(() => import('../pages/Instructor/AssessmentReportPage'));
-const BookedStudentsPage = lazy(() => import('../pages/Instructor/BookedStudentsPage'));
 const ReviewSubmissionsPage = lazy(() => import('../pages/Instructor/ReviewSubmissionsPage'));
 
 // Proctoring pages
@@ -54,6 +53,7 @@ const AssessmentAttendancesPage = lazy(() => import('../pages/Instructor/monitor
 const ReattemptOverridePage = lazy(() => import('../pages/Instructor/monitoring/ReattemptOverridePage'));
 const ViolationLogsPage = lazy(() => import('../pages/Instructor/monitoring/ViolationLogsPage'));
 const StudentsReportPage = lazy(() => import('../pages/Instructor/monitoring/StudentsReportPage'));
+const SlotBookedStudentsPage = lazy(() => import('../pages/Instructor/monitoring/SlotBookedStudentsPage'));
 
 // Admin pages
 const AdminLayout = lazy(() => import('../features/admin/AdminLayout'));
@@ -189,7 +189,10 @@ export default function AppRoutes() {
             <Route path="assessments/:assessmentId/configure" element={<AssessmentConfigurationPage />} />
             <Route path="assessments/:assessmentId/security" element={<ExamSecuritySettingsPage />} />
             <Route path="assessments/:assessmentId/questions" element={<ManageAssessmentQuestionsPage />} />
-            <Route path="assessments/:assessmentId/students" element={<BookedStudentsPage />} />
+            {/* Roll-call attendance lives under Live Monitoring → Assessment Attendances
+                (monitoring/attendances), where an instructor already goes to start a
+                cohort. There is no second, per-assessment attendance route: two entrances to
+                one authoritative record is how the two drift apart. */}
             <Route path="assessments/reviews" element={<ReviewSubmissionsPage />} />
             <Route path="code-reviews" element={<ReviewSubmissionsPage />} />
             <Route path="code-reviews/:reviewId" element={<ReviewSubmissionsPage />} />
@@ -199,6 +202,7 @@ export default function AppRoutes() {
             <Route path="monitoring/reattempt" element={<ReattemptOverridePage />} />
             <Route path="monitoring/logs" element={<ViolationLogsPage />} />
             <Route path="monitoring/students" element={<StudentsReportPage />} />
+            <Route path="monitoring/slot-booked-students" element={<SlotBookedStudentsPage />} />
             <Route path="monitoring/:assessmentId" element={<InstructorMonitorDashboard />} />
             <Route path="profile" element={<ProfilePage />} />
 
