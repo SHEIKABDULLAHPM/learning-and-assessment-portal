@@ -64,6 +64,9 @@ class AssessmentDeleteCascadeFixTest {
     @Mock private com.miniprojects.learnandassessportal.repository.AssessmentQuestionRepository questionRepository;
     @Mock private com.miniprojects.learnandassessportal.repository.AssessmentTestCaseRepository testCaseRepository;
     @Mock private com.miniprojects.learnandassessportal.repository.TimeExtensionRepository timeExtensionRepository;
+    @Mock private com.miniprojects.learnandassessportal.repository.AssessmentSectionProgressRepository sectionProgressRepository;
+    @Mock private com.miniprojects.learnandassessportal.repository.AssessmentAttendanceRepository attendanceRepository;
+    @Mock private com.miniprojects.learnandassessportal.repository.LegacyTableCleanupRepository legacyTableCleanupRepository;
     @Mock private UserRepository userRepository;
     @Mock private AuthorizationPolicyService authorizationPolicyService;
 
@@ -93,6 +96,50 @@ class AssessmentDeleteCascadeFixTest {
         order.verify(attemptRepository).clearResultBackPointerByAssessmentId(ASSESSMENT_ID);
         order.verify(resultRepository).deleteByAssessment_AssessmentId(ASSESSMENT_ID);
         order.verify(attemptRepository).deleteByAssessment_AssessmentId(ASSESSMENT_ID);
+    }
+
+    /**
+     * Section clocks point at both the attempt and the section with NO ACTION keys, and
+     * a retake chain is a self-reference, so both must be cleared before the parents go.
+     *
+     * <p>Without the progress delete, deleting an assessment a student had actually
+     * started failed with FK 1451 on {@code assessment_section_progress}.</p>
+     */
+    @Test
+    void sectionProgressAndRetakeChainsAreClearedBeforeAttemptsAndSections() {
+        Assessment assessment = Assessment.builder().assessmentId(ASSESSMENT_ID).title("Final").build();
+        org.mockito.Mockito.lenient().when(assessmentRepository.findById(ASSESSMENT_ID))
+                .thenReturn(java.util.Optional.of(assessment));
+
+        service.deleteAssessment(ASSESSMENT_ID, "owner@example.com");
+
+        InOrder order = inOrder(sectionProgressRepository, assessmentSectionRepository,
+                attemptRepository, resultRepository);
+        order.verify(sectionProgressRepository).deleteByAttempt_Assessment_AssessmentId(ASSESSMENT_ID);
+        order.verify(assessmentSectionRepository).deleteByAssessment_AssessmentId(ASSESSMENT_ID);
+        order.verify(attemptRepository).clearParentPointerByAssessmentId(ASSESSMENT_ID);
+        order.verify(resultRepository).deleteByAssessment_AssessmentId(ASSESSMENT_ID);
+        order.verify(attemptRepository).deleteByAssessment_AssessmentId(ASSESSMENT_ID);
+    }
+
+    /**
+     * Attendance rows hold NO ACTION keys on the assessment (and its slot), so an
+     * assessment that had actually been rolled call could not be deleted while one that
+     * was merely created deleted fine. Proven live before the fix: FK 1451 on
+     * {@code assessment_attendance}.
+     */
+    @Test
+    void attendanceRowsAreDeletedBeforeTheAssessment() {
+        Assessment assessment = Assessment.builder().assessmentId(ASSESSMENT_ID).title("Final").build();
+        org.mockito.Mockito.lenient().when(assessmentRepository.findById(ASSESSMENT_ID))
+                .thenReturn(java.util.Optional.of(assessment));
+
+        service.deleteAssessment(ASSESSMENT_ID, "owner@example.com");
+
+        InOrder order = inOrder(attendanceRepository, studentBookingRepository, assessmentRepository);
+        order.verify(attendanceRepository).deleteByAssessment_AssessmentId(ASSESSMENT_ID);
+        order.verify(studentBookingRepository).deleteByAssessment_AssessmentId(ASSESSMENT_ID);
+        order.verify(assessmentRepository).deleteByAssessmentIdBulk(ASSESSMENT_ID);
     }
 
     /** The attempt rows are deleted by the course cascade in the same order. */

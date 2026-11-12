@@ -1,4 +1,5 @@
 import { useState, useMemo } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   Calendar, Clock, Users, Plus, Pencil, Trash2, ChevronDown, ChevronRight,
@@ -95,6 +96,7 @@ function StatsCard({ icon, label, value, color }) {
 
 // ─── Slot Card ────────────────────────────────────────────────
 function SlotCard({ slot, onEdit, onDelete }) {
+  const navigate = useNavigate();
   const eligibilities = slot.eligibilities || [];
   const venueAllocations = slot.venueAllocations || [];
   const remaining = slot.remainingCapacity ?? (slot.maxCapacity - slot.bookedCount);
@@ -197,6 +199,14 @@ function SlotCard({ slot, onEdit, onDelete }) {
             </span>
           )}
         </div>
+        <Button
+          variant="outline"
+          size="sm"
+          className="mt-3 w-full"
+          onClick={() => navigate(`/admin/bookings?slotId=${slot.slotId}`)}
+        >
+          View students booked in this slot
+        </Button>
       </div>
     </div>
   );

@@ -70,6 +70,7 @@ const SystemSettingsPage = lazy(() => import('../pages/Admin/SystemSettingsPage'
 const AssessmentCategoriesPage = lazy(() => import('../pages/Admin/AssessmentCategoriesPage'));
 const AdminVenuesPage = lazy(() => import('../pages/Admin/AdminVenuesPage'));
 const AdminBookingSlotsPage = lazy(() => import('../pages/Admin/AdminBookingSlotsPage'));
+const AdminBookingsPage = lazy(() => import('../pages/Admin/AdminBookingsPage'));
 const ProfilePage = lazy(() => import('../pages/ProfilePage'));
 
 function RouteFallback() {
@@ -110,6 +111,7 @@ export default function AppRoutes() {
             <Route path="courses/:courseId/levels/:levelId/assessment" element={<AdminLevelAssessmentPage />} />
             <Route path="assessment-categories" element={<AssessmentCategoriesPage />} />
             <Route path="booking-slots" element={<AdminBookingSlotsPage />} />
+            <Route path="bookings" element={<AdminBookingsPage />} />
             <Route path="venues" element={<AdminVenuesPage />} />
             <Route path="student-management" element={<StudentManagementPage />} />
             <Route path="student-management/:studentId" element={<StudentManagementPage />} />

@@ -21,6 +21,12 @@ public interface TimeExtensionRepository extends JpaRepository<TimeExtension, Lo
     /** Delete all extensions whose attempt belongs to a given assessment and student. */
     void deleteByAttempt_Assessment_AssessmentIdAndAttempt_Student_UserId(Long assessmentId, Integer userId);
 
+    /**
+     * Removes every time extension granted on a student's attempts. The row has no user
+     * column, so account deletion reaches it through the attempt it extends.
+     */
+    void deleteByAttempt_Student_UserId(Integer userId);
+
     /** Delete all extensions linked to attempts of a given assessment (by attempt FK). */
     @Modifying(flushAutomatically = true)
     @Query("DELETE FROM TimeExtension e WHERE e.attempt.assessment.id = :assessmentId")

@@ -82,7 +82,18 @@ public class LevelProgressionService {
         com.miniprojects.learnandassessportal.model.Course courseEntity = courseRepository.findById(courseId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Course not found"));
         level.setCourse(courseEntity);
-        return courseLevelRepository.save(level);
+        CourseLevel savedLevel = courseLevelRepository.save(level);
+
+        // Students may already be enrolled when an instructor adds a new level.
+        // Enrollment-time initialization cannot create progress for a level that
+        // did not exist yet, which would make its modules appear empty to those
+        // students because the student module endpoint correctly hides inaccessible
+        // level content. Reconcile all existing enrollments immediately; the
+        // initializer is idempotent and preserves the sequential lock state.
+        courseEnrollmentRepository.findByCourse_CourseId(courseId)
+                .forEach(enrollment -> initializeCourseProgress(courseId, enrollment.getStudent().getUserId()));
+
+        return savedLevel;
     }
 
     @Transactional(readOnly = true)
@@ -112,7 +123,29 @@ public class LevelProgressionService {
     public CourseLevel updateLevelStatus(Long levelId, CourseLevel.LevelStatus status) {
         CourseLevel level = getLevelById(levelId);
         level.setStatus(status);
-        return courseLevelRepository.save(level);
+        CourseLevel saved = courseLevelRepository.save(level);
+
+        // Publishing is what makes a level's modules and lessons visible to students.
+        // Students who enrolled before the level existed already have progress rows,
+        // so re-derive their unlock frontier immediately instead of waiting for a
+        // completion event that will never fire for an appended level.
+        if (status == CourseLevel.LevelStatus.PUBLISHED && saved.getCourse() != null) {
+            Integer courseId = saved.getCourse().getCourseId();
+            courseEnrollmentRepository.findByCourse_CourseId(courseId).forEach(enrollment -> {
+                Integer studentId = enrollment.getStudent().getUserId();
+                ensureCourseProgress(courseId, studentId);
+                // After re-initializing progress, reconcile the published sequence so that
+                // the just-published level gets released if all preceding published levels
+                // are completed/cleared. This handles the case where a student enrolled
+                // before a level was added, and the new level's modules should now be visible.
+                List<CourseLevel> allLevels = courseLevelRepository.findByCourse_CourseIdOrderByLevelNumberAsc(courseId);
+                List<CourseLevel> publishedLevels = allLevels.stream()
+                        .filter(l -> l.getStatus() == CourseLevel.LevelStatus.PUBLISHED)
+                        .toList();
+                reconcilePublishedSequence(studentId, publishedLevels);
+            });
+        }
+        return saved;
     }
 
     @Transactional
@@ -128,7 +161,15 @@ public class LevelProgressionService {
 
     /**
      * Initialize level progress for a student when they enroll in a course.
-     * Only the first level is AVAILABLE, all others are LOCKED.
+     *
+     * <p>The sequential unlock chain runs over PUBLISHED levels only. Draft and
+     * archived levels are instructor workflow states that students cannot see or
+     * complete, so they must never consume the "first level" slot or sit between
+     * two published levels in the chain — doing so left the later published level
+     * permanently LOCKED and its modules rendered with no lessons on the student
+     * side. The first PUBLISHED level starts AVAILABLE, every other level starts
+     * LOCKED, and existing rows are re-derived so content published (or added)
+     * after enrollment becomes reachable.</p>
      */
     @Transactional
     public void initializeCourseProgress(Integer courseId, Integer studentId) {
@@ -139,12 +180,17 @@ public class LevelProgressionService {
         User student = userRepository.findById(studentId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Student not found"));
 
-        for (int i = 0; i < levels.size(); i++) {
-            CourseLevel level = levels.get(i);
+        List<CourseLevel> publishedLevels = levels.stream()
+                .filter(level -> level.getStatus() == CourseLevel.LevelStatus.PUBLISHED)
+                .toList();
+        Long frontierLevelId = publishedLevels.isEmpty() ? null : publishedLevels.get(0).getLevelId();
+
+        for (CourseLevel level : levels) {
             if (!levelProgressRepository.existsByLevel_LevelIdAndStudent_UserId(level.getLevelId(), studentId)) {
-                LevelProgress.LevelOverallStatus initialStatus = (i == 0) ?
-                        LevelProgress.LevelOverallStatus.AVAILABLE :
-                        LevelProgress.LevelOverallStatus.LOCKED;
+                LevelProgress.LevelOverallStatus initialStatus =
+                        frontierLevelId != null && frontierLevelId.equals(level.getLevelId())
+                                ? LevelProgress.LevelOverallStatus.AVAILABLE
+                                : LevelProgress.LevelOverallStatus.LOCKED;
 
                 LevelProgress progress = LevelProgress.builder()
                         .level(level)
@@ -158,6 +204,105 @@ public class LevelProgressionService {
                         .build();
                 levelProgressRepository.save(progress);
             }
+        }
+
+        reconcilePublishedSequence(studentId, publishedLevels);
+        reconcileQuizUnlocks(studentId, publishedLevels);
+    }
+
+    /**
+     * A level quiz published AFTER the student completed the learning content must
+     * unlock the quiz on the next read. The learning reconcile only runs on lesson
+     * toggles, so without this the dashboard and the my-courses summaries kept
+     * reporting the quiz as LOCKED while the instructor's quiz was already published
+     * — the student's "Start quiz" button stayed disabled.
+     */
+    private void reconcileQuizUnlocks(Integer studentId, List<CourseLevel> publishedLevels) {
+        if (publishedLevels.isEmpty() || publishedLevels.get(0).getCourse() == null) return;
+        Map<Long, LevelProgress> progressByLevel = levelProgressRepository
+                .findByStudent_UserIdAndCourse_CourseIdOrderByLevel_LevelNumberAsc(
+                        studentId, publishedLevels.get(0).getCourse().getCourseId())
+                .stream()
+                .filter(progress -> progress.getLevel() != null)
+                .collect(Collectors.toMap(progress -> progress.getLevel().getLevelId(),
+                        progress -> progress, (first, second) -> first));
+
+        for (CourseLevel level : publishedLevels) {
+            LevelProgress progress = progressByLevel.get(level.getLevelId());
+            if (progress == null
+                    || progress.getProgressStatus() == LevelProgress.ProgressStatus.BLOCKED
+                    || progress.getLevelStatus() != LevelProgress.LevelOverallStatus.IN_PROGRESS
+                    || progress.getLearningStatus() != LevelProgress.LearningStatus.COMPLETED
+                    || progress.getQuizStatus() != LevelProgress.QuizStatus.LOCKED) {
+                continue;
+            }
+            if (levelHasPublishedQuiz(level.getLevelId())) {
+                progress.setQuizStatus(LevelProgress.QuizStatus.AVAILABLE);
+                progress.setUpdatedAt(LocalDateTime.now());
+                levelProgressRepository.save(progress);
+                log.info("Unlocked quiz for student {} level {} (quiz published after learning completed)",
+                        studentId, level.getLevelId());
+            }
+        }
+    }
+
+    /**
+     * Re-derive the sequential unlock frontier over the published levels.
+     *
+     * <p>Walks the published levels in order and releases the first one that is
+     * still LOCKED once every published level before it is done (a level counts as
+     * done when it is COMPLETED or its canonical verdict is CLEARED). Nothing after
+     * the frontier is touched, and only LOCKED rows are ever released — in-flight
+     * (IN_PROGRESS / FAILED / REATTEMPT_REQUIRED) and settled (COMPLETED / BLOCKED)
+     * levels are never reopened or downgraded by a read.</p>
+     */
+    private void reconcilePublishedSequence(Integer studentId, List<CourseLevel> publishedLevels) {
+        for (CourseLevel level : publishedLevels) {
+            LevelProgress progress = levelProgressRepository
+                    .findByLevel_LevelIdAndStudent_UserId(level.getLevelId(), studentId)
+                    .orElse(null);
+            if (progress == null) {
+                continue;
+            }
+            if (isPublishedLevelDone(progress)) {
+                continue;
+            }
+            if (progress.getProgressStatus() != LevelProgress.ProgressStatus.BLOCKED
+                    && progress.getLevelStatus() == LevelProgress.LevelOverallStatus.LOCKED) {
+                progress.setLevelStatus(LevelProgress.LevelOverallStatus.AVAILABLE);
+                progress.setUpdatedAt(LocalDateTime.now());
+                levelProgressRepository.save(progress);
+                log.info("Released level {} for student {} — every earlier published level is complete",
+                        level.getLevelId(), studentId);
+            }
+            // The chain stops at the first unfinished published level.
+            break;
+        }
+    }
+
+    private boolean isPublishedLevelDone(LevelProgress progress) {
+        return progress.getLevelStatus() == LevelProgress.LevelOverallStatus.COMPLETED
+                || progress.getProgressStatus() == LevelProgress.ProgressStatus.CLEARED;
+    }
+
+    /**
+     * Reconcile level progress for an already-enrolled student. This is safe to
+     * call from student read paths and repairs data created before a level was
+     * added to the course.
+     * <p>This method ensures ALL levels have progress rows and the unlock
+     * frontier is properly derived, even for levels published after enrollment.</p>
+     */
+    @Transactional
+    public void ensureCourseProgress(Integer courseId, Integer studentId) {
+        initializeCourseProgress(courseId, studentId);
+        // After initializaCourseProgress, ensure the published sequence is
+        // fully reconciled so that any newly-published levels get released.
+        List<CourseLevel> allLevels = courseLevelRepository.findByCourse_CourseIdOrderByLevelNumberAsc(courseId);
+        List<CourseLevel> publishedLevels = allLevels.stream()
+                .filter(level -> level.getStatus() == CourseLevel.LevelStatus.PUBLISHED)
+                .toList();
+        if (!publishedLevels.isEmpty()) {
+            reconcilePublishedSequence(studentId, publishedLevels);
         }
     }
 
@@ -632,11 +777,16 @@ public class LevelProgressionService {
             progress.setUpdatedAt(LocalDateTime.now());
             levelProgressRepository.save(progress);
 
-            // Check if this was the final level — if so, mark course enrollment as completed
+            // Check if this was the final level — if so, mark course enrollment as completed.
+            // "Final" is measured against PUBLISHED levels: a trailing DRAFT level is not
+            // student content yet and must not keep the enrollment open forever.
             CourseLevel completedLevel = progress.getLevel();
-            Optional<CourseLevel> nextLevelOpt = courseLevelRepository
-                    .findByCourse_CourseIdAndLevelNumber(completedLevel.getCourse().getCourseId(), completedLevel.getLevelNumber() + 1);
-            if (nextLevelOpt.isEmpty()) {
+            boolean higherPublishedLevelExists = courseLevelRepository
+                    .findByCourse_CourseIdOrderByLevelNumberAsc(completedLevel.getCourse().getCourseId()).stream()
+                    .anyMatch(candidate -> candidate.getLevelNumber() != null
+                            && candidate.getLevelNumber() > completedLevel.getLevelNumber()
+                            && candidate.getStatus() == CourseLevel.LevelStatus.PUBLISHED);
+            if (!higherPublishedLevelExists) {
                 // This is the final level — mark enrollment as completed
                 courseEnrollmentRepository.findByCourse_CourseIdAndStudent_UserId(
                         completedLevel.getCourse().getCourseId(), studentId
@@ -1034,12 +1184,15 @@ public class LevelProgressionService {
     // ────────────────────────────────────────────────────────────────
 
 
-    @Transactional(readOnly = true)
+    @Transactional
     public Map<String, Object> getCourseDashboard(Integer studentId, Integer courseId) {
         com.miniprojects.learnandassessportal.model.Course course = courseRepository.findById(courseId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Course not found"));
 
-        List<CourseLevel> levels = courseLevelRepository.findByCourse_CourseIdOrderByLevelNumberAsc(courseId);
+        ensureCourseProgress(courseId, studentId);
+        List<CourseLevel> levels = courseLevelRepository.findByCourse_CourseIdOrderByLevelNumberAsc(courseId).stream()
+                .filter(level -> level.getStatus() == CourseLevel.LevelStatus.PUBLISHED)
+                .toList();
         List<LevelProgress> progressList = levelProgressRepository.findByStudent_UserIdAndCourse_CourseIdOrderByLevel_LevelNumberAsc(studentId, courseId);
 
         Map<Long, LevelProgress> progressMap = progressList.stream()
@@ -1177,6 +1330,9 @@ public class LevelProgressionService {
         LevelProgress progress = levelProgressRepository.findByLevel_LevelIdAndStudent_UserId(levelId, studentId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.FORBIDDEN, "You are not enrolled in this level"));
 
+        if (progress.getLevel().getStatus() != CourseLevel.LevelStatus.PUBLISHED) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "This level is not published");
+        }
         if (progress.getProgressStatus() == LevelProgress.ProgressStatus.BLOCKED) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN,
                     "This level is blocked by a confirmed decision. Contact the course instructor.");
@@ -1192,12 +1348,21 @@ public class LevelProgressionService {
         }
     }
 
+    /**
+     * Release the next PUBLISHED level after the completed one. Draft and archived
+     * levels are invisible to students, so they neither unlock nor block the chain;
+     * the next published level is unlocked instead.
+     */
     private void unlockNextLevel(Integer studentId, Long completedLevelId) {
         CourseLevel completedLevel = courseLevelRepository.findById(completedLevelId).orElse(null);
-        if (completedLevel == null) return;
+        if (completedLevel == null || completedLevel.getCourse() == null) return;
 
         Optional<CourseLevel> nextLevel = courseLevelRepository
-                .findByCourse_CourseIdAndLevelNumber(completedLevel.getCourse().getCourseId(), completedLevel.getLevelNumber() + 1);
+                .findByCourse_CourseIdOrderByLevelNumberAsc(completedLevel.getCourse().getCourseId()).stream()
+                .filter(candidate -> candidate.getLevelNumber() != null
+                        && candidate.getLevelNumber() > completedLevel.getLevelNumber()
+                        && candidate.getStatus() == CourseLevel.LevelStatus.PUBLISHED)
+                .findFirst();
 
         if (nextLevel.isPresent()) {
             LevelProgress nextProgress = levelProgressRepository

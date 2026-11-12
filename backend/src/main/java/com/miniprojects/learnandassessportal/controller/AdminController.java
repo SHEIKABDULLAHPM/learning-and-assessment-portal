@@ -26,6 +26,7 @@ import java.util.stream.Collectors;
 @org.springframework.transaction.annotation.Transactional
 public class AdminController {
 
+    private final com.miniprojects.learnandassessportal.repository.LegacyTableCleanupRepository legacyTableCleanupRepository;
     private final UserRepository userRepository;
     private final CourseRepository courseRepository;
     private final AssessmentRepository assessmentRepository;
@@ -52,6 +53,13 @@ public class AdminController {
     private final StudentLevelStatusHistoryRepository studentLevelStatusHistoryRepository;
     private final com.miniprojects.learnandassessportal.service.LevelProgressionService levelProgressionService;
     private final com.miniprojects.learnandassessportal.service.AdminStudentManagementService studentManagementService;
+    private final com.miniprojects.learnandassessportal.repository.AssessmentAttendanceRepository assessmentAttendanceRepository;
+    private final com.miniprojects.learnandassessportal.repository.ExecutionJobRepository executionJobRepository;
+    private final com.miniprojects.learnandassessportal.repository.PracticeProgressRepository practiceProgressRepository;
+    private final com.miniprojects.learnandassessportal.repository.CodeReviewQueryRepository codeReviewQueryRepository;
+    private final com.miniprojects.learnandassessportal.repository.CodeReviewMessageRepository codeReviewMessageRepository;
+    private final com.miniprojects.learnandassessportal.repository.AssessmentSectionProgressRepository assessmentSectionProgressRepository;
+    private final com.miniprojects.learnandassessportal.repository.TimeExtensionRepository timeExtensionRepository;
 
 
     // ─── Dashboard ──────────────────────────────────────────────
@@ -152,6 +160,23 @@ public class AdminController {
         practiceSubmissionRepository.deleteByUser_UserId(userId);
         courseEnrollmentRepository.deleteByStudent_UserId(userId);
         assessmentSubmissionRepository.deleteByStudent_UserId(userId);
+        // Attendance holds a NO ACTION key on BOTH ends: the student who was rolled call and
+        // the instructor who marked them. Without this, deleting any student who ever sat an
+        // exam failed with a 400 "violates a data constraint" — the seat row is the student's
+        // own record, so it goes with them, while the marker is only detached (their other
+        // roll calls are not theirs to lose).
+        assessmentAttendanceRepository.deleteByStudent_UserId(userId);
+        assessmentAttendanceRepository.clearMarkerByUserId(userId);
+        // Legacy tables (code_reviews / code_review_messages / assessment_slots) have no
+        // entity any more but still hold NO ACTION keys onto the user AND onto the result
+        // row a review points at, so they must go before the result delete below.
+        legacyTableCleanupRepository.deleteForUser(userId);
+        // Coding/judging artefacts and code review carry the same NO ACTION references.
+        executionJobRepository.deleteByStudent_UserId(userId);
+        practiceProgressRepository.deleteByUser_UserId(userId);
+        codeReviewMessageRepository.deleteBySender_UserId(userId);
+        codeReviewQueryRepository.deleteByStudent_UserId(userId);
+        codeReviewQueryRepository.deleteByInstructor_UserId(userId);
         // assessment_results.attempt_id and assessment_attempts.result_id point at each
         // other (both NO ACTION), and the attempt rows also point at the user being
         // deleted (NO ACTION). Deleting the results first trips the attempt's
@@ -159,8 +184,20 @@ public class AdminController {
         // student who has any attempt failed with an FK 1451. Clear BOTH pointers and
         // delete the attempts (the permanent per-try audit record goes with the user
         // they belong to) before the results go.
+        //
+        // Everything that hangs off an attempt must go FIRST: proctoring_sessions
+        // .attempt_id, assessment_section_progress.attempt_id and time_extensions
+        // .attempt_id are all NO ACTION, and the attempt's own parent_attempt_id is a
+        // self-reference. Deleting the attempts before the sessions that point at them
+        // failed with FK 1451 (proven live: a student who ever sat a proctored exam could
+        // not be deleted). The rows are personal to the student, so they go with them.
+        assessmentSectionProgressRepository.deleteByAttempt_Student_UserId(userId);
+        timeExtensionRepository.deleteByAttempt_Student_UserId(userId);
+        assessmentAttemptRepository.clearParentPointerByStudentId(userId);
         assessmentResultRepository.clearAttemptPointerByStudentId(userId);
         assessmentAttemptRepository.clearResultBackPointerByStudentId(userId);
+        proctoringViolationRepository.deleteBySession_Student_UserId(userId);
+        proctoringSessionRepository.deleteByStudent_UserId(userId);
         assessmentResultRepository.deleteByStudent_UserId(userId);
         assessmentAttemptRepository.deleteByStudent_UserId(userId);
         // Release the venue-seat counters held by this user's active bookings BEFORE
@@ -199,8 +236,10 @@ public class AdminController {
                 }
             });
         }
-        proctoringViolationRepository.deleteBySession_Student_UserId(userId);
-        proctoringSessionRepository.deleteByStudent_UserId(userId);
+        // A staff member may be referenced as the actor who rejected or flagged a session.
+        // Detach them; the student's session and evidence stay where they belong.
+        proctoringSessionRepository.clearRejecterByUserId(userId);
+        proctoringSessionRepository.clearFlaggerByUserId(userId);
         codingProfileRepository.deleteByUser_UserId(userId);
         instructorTypeAssignmentRepository.deleteByUser_UserId(userId);
         // Level progression and its audit trail. Both tables hold NO ACTION foreign

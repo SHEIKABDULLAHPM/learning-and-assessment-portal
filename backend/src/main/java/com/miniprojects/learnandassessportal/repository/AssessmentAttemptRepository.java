@@ -107,6 +107,19 @@ public interface AssessmentAttemptRepository extends JpaRepository<AssessmentAtt
     int clearResultBackPointerByStudentId(@Param("studentId") Integer studentId);
 
     /**
+     * Detaches retake chain links before the attempts themselves are deleted.
+     *
+     * <p>{@code assessment_attempts.parent_attempt_id} is a self-referencing FK with no
+     * cascade. A single bulk {@code DELETE ... WHERE student_id = ?} removes both the
+     * parent and its retakes, but InnoDB evaluates the constraint row by row and can
+     * refuse the statement if a child is checked before it disappears. Clearing the
+     * back-pointer first makes the delete order-independent.</p>
+     */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("UPDATE AssessmentAttempt a SET a.parentAttempt = null WHERE a.student.userId = :studentId")
+    int clearParentPointerByStudentId(@Param("studentId") Integer studentId);
+
+    /**
      * Clears the attempt -> result back-pointer for every attempt of an assessment.
      *
      * <p>assessment_results.attempt_id and assessment_attempts.result_id point at
@@ -132,6 +145,21 @@ public interface AssessmentAttemptRepository extends JpaRepository<AssessmentAtt
     @Modifying(flushAutomatically = true)
     @Query("DELETE FROM AssessmentAttempt a WHERE a.assessment.course.courseId = :courseId")
     void deleteByAssessment_Course_CourseId(@Param("courseId") Integer courseId);
+
+    /**
+     * Detaches retake chain links for one assessment before its attempts are deleted.
+     * See {@link #clearParentPointerByStudentId(Integer)}: the self-referencing
+     * {@code parent_attempt_id} key has no cascade, so a bulk delete of a whole attempt
+     * tree relies on the pointer being cleared first.
+     */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("UPDATE AssessmentAttempt a SET a.parentAttempt = null WHERE a.assessment.assessmentId = :assessmentId")
+    int clearParentPointerByAssessmentId(@Param("assessmentId") Long assessmentId);
+
+    /** Course-scoped mirror of {@link #clearParentPointerByAssessmentId(Long)}. */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("UPDATE AssessmentAttempt a SET a.parentAttempt = null WHERE a.assessment.course.courseId = :courseId")
+    int clearParentPointerByCourseId(@Param("courseId") Integer courseId);
 
     /** Course-scoped mirror of {@link #clearResultBackPointerByAssessmentId(Long)}. */
     @Modifying(flushAutomatically = true, clearAutomatically = true)

@@ -12,6 +12,7 @@ import com.miniprojects.learnandassessportal.repository.StudentBookingRepository
 import com.miniprojects.learnandassessportal.repository.UserRepository;
 import com.miniprojects.learnandassessportal.security.AuthorizationPolicyService;
 import com.miniprojects.learnandassessportal.util.AssessmentSlotTimeUtil;
+import com.miniprojects.learnandassessportal.util.SessionLifecycle;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
@@ -100,6 +101,18 @@ public class AssessmentAttendanceService {
             ProctoringSession.SessionStatus.COMPLETED,
             ProctoringSession.SessionStatus.ENDED,
             ProctoringSession.SessionStatus.TERMINATED,
+            ProctoringSession.SessionStatus.INVALIDATED);
+
+    /**
+     * Session states that mean the exam is over for this seat, and therefore that the
+     * attendance row must no longer be edited: it is now the record of an event that
+     * happened, not a pending roll-call decision.
+     */
+    private static final List<ProctoringSession.SessionStatus> ENDED_SESSION_STATUSES = List.of(
+            ProctoringSession.SessionStatus.COMPLETED,
+            ProctoringSession.SessionStatus.ENDED,
+            ProctoringSession.SessionStatus.TERMINATED,
+            ProctoringSession.SessionStatus.REJECTED,
             ProctoringSession.SessionStatus.INVALIDATED);
 
     private final AssessmentAttendanceRepository attendanceRepository;
@@ -514,7 +527,27 @@ public class AssessmentAttendanceService {
             StudentBooking booking = studentBookingRepository.findById(entry.getBookingId())
                     .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Booking not found"));
 
+            // Read the existing record FIRST. The history guard below protects a row that
+            // already exists from being rewritten once its exam has ended, while the very
+            // first mark on a seat must stay possible — that is the roll call itself.
+            Optional<AssessmentAttendance> existingRow =
+                    attendanceRepository.findByBooking_BookingId(booking.getBookingId());
             AssessmentAttendance attendance = resolveOrCreateForBooking(booking);
+
+            // History guard. Once this seat's session has ended — submitted, exited,
+            // terminated, rejected or invalidated — the row is part of the record of an
+            // exam that actually happened, alongside its result, attempt and violation
+            // history. A late flip would desynchronise the roll-call from that record,
+            // so it is refused instead of silently rewriting it. Seats that are still
+            // live, or that were never sat, remain fully markable: the existing
+            // PRESENT/ABSENT pendulum and the approval process are unchanged.
+            if (existingRow.isPresent()
+                    && existingRow.get().getStatus() != status
+                    && hasEndedSession(assessmentId, booking.getStudent())) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "Attendance for this seat can no longer be changed: the student's session for this "
+                                + "assessment has already ended, and its status is part of the assessment record.");
+            }
             attendance.setStatus(status);
             attendance.setMarkedBy(marker);
             attendance.setMarkedAt(now);
@@ -550,6 +583,32 @@ public class AssessmentAttendanceService {
         var course = assessment != null ? assessment.getCourse() : null;
         var level = assessment != null ? assessment.getLevel() : null;
 
+        LocalDateTime now = AssessmentSlotTimeUtil.nowDateTime();
+        // Two reads, two questions. The "started" flag keeps its own status-filtered
+        // query (it deliberately excludes REJECTED and pre-start states, and that set is
+        // asserted directly by the tests); the lifecycle chip needs the NEWEST session
+        // whatever its status, so it can say "exited" / "terminated" / "reconnected".
+        List<ProctoringSession> sessions = (assessment != null && student != null)
+                ? proctoringSessionRepository.findByAssessment_AssessmentIdAndStudent_UserIdOrderByStartedAtDesc(
+                        assessment.getAssessmentId(), student.getUserId())
+                : List.of();
+        boolean sessionStarted = assessment != null
+                && hasStartedSession(assessment.getAssessmentId(), student);
+        ProctoringSession latest = sessions.isEmpty() ? null : sessions.get(0);
+        int heartbeatTimeout = heartbeatTimeoutFor(assessment);
+        String sessionState;
+        String connectionState = null;
+        if (latest != null) {
+            sessionState = SessionLifecycle.lifecycleState(latest.getStatus(), latest.getRejectionReason(),
+                    latest.getLastHeartbeatAt(), heartbeatTimeout, now);
+            connectionState = SessionLifecycle.connectionState(latest.getStatus(), latest.getLastHeartbeatAt(),
+                    heartbeatTimeout, now);
+        } else {
+            // No session yet: the seat can only be scheduled, waiting to be marked,
+            // cleared to launch, or over — never "in progress".
+            sessionState = SessionLifecycle.preSessionState(attendance.isPresent(), isSlotOver(attendance, now));
+        }
+
         return InstructorAttendanceResponse.Row.builder()
                 .attendanceId(attendance.getAttendanceId())
                 .bookingId(booking.getBookingId())
@@ -575,7 +634,9 @@ public class AssessmentAttendanceService {
                 .status(attendance.getStatus() != null ? attendance.getStatus().name() : "ABSENT")
                 .markedByName(attendance.getMarkedBy() != null ? attendance.getMarkedBy().getFullName() : null)
                 .markedAt(attendance.getMarkedAt() != null ? attendance.getMarkedAt().toString() : null)
-                .sessionStarted(assessment != null && hasStartedSession(assessment.getAssessmentId(), student))
+                .sessionStarted(sessionStarted)
+                .sessionState(sessionState)
+                .connectionState(connectionState)
                 .build();
     }
 
@@ -811,11 +872,55 @@ public class AssessmentAttendanceService {
         return end.plusHours(hours);
     }
 
+    /**
+     * True once the student has actually got past the launch gate, judged against the
+     * exact status set the roll-call documents — REJECTED and pre-start states are
+     * deliberately not evidence that the exam began.
+     */
     private boolean hasStartedSession(Long assessmentId, User student) {
         if (student == null) return false;
         return !proctoringSessionRepository
                 .findByAssessment_AssessmentIdAndStudent_UserIdAndStatusInOrderByStartedAtDesc(
                         assessmentId, student.getUserId(), STARTED_SESSION_STATUSES)
+                .isEmpty();
+    }
+
+    /** True when this seat's slot has already finished (its schedule is over). */
+    private boolean isSlotOver(AssessmentAttendance attendance, LocalDateTime now) {
+        BookingSlot slot = attendance.getSlot();
+        if (slot == null) {
+            // The slot was cleaned up: the seat it belonged to is gone.
+            return true;
+        }
+        LocalDateTime end = resolveSlotEnd(slot);
+        return end != null && now.isAfter(end);
+    }
+
+    /** Heartbeat window for this paper's own policy, defaulting to the platform default. */
+    private int heartbeatTimeoutFor(Assessment assessment) {
+        try {
+            if (assessment != null && assessment.getProctoringPolicy() != null
+                    && assessment.getProctoringPolicy().getHeartbeatTimeoutSeconds() != null) {
+                return assessment.getProctoringPolicy().getHeartbeatTimeoutSeconds();
+            }
+        } catch (RuntimeException ex) {
+            log.debug("Could not read the proctoring policy of assessment {}: {}",
+                    assessment != null ? assessment.getAssessmentId() : null, ex.getMessage());
+        }
+        return 45;
+    }
+
+    /**
+     * True when this student's session on this assessment has already finished, which
+     * makes the attendance row part of history rather than a live roll-call decision.
+     */
+    private boolean hasEndedSession(Long assessmentId, User student) {
+        if (assessmentId == null || student == null) {
+            return false;
+        }
+        return !proctoringSessionRepository
+                .findByAssessment_AssessmentIdAndStudent_UserIdAndStatusInOrderByStartedAtDesc(
+                        assessmentId, student.getUserId(), ENDED_SESSION_STATUSES)
                 .isEmpty();
     }
 

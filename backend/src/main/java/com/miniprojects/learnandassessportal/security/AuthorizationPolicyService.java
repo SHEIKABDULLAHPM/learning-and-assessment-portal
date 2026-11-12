@@ -16,6 +16,7 @@ import com.miniprojects.learnandassessportal.repository.ModuleRepository;
 import com.miniprojects.learnandassessportal.repository.QuizAttemptRepository;
 import com.miniprojects.learnandassessportal.repository.QuizRepository;
 import com.miniprojects.learnandassessportal.repository.UserRepository;
+import com.miniprojects.learnandassessportal.service.LevelProgressionService;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
@@ -34,6 +35,7 @@ public class AuthorizationPolicyService {
     private final AssessmentRepository assessmentRepository;
     private final CourseEnrollmentRepository courseEnrollmentRepository;
     private final QuizAttemptRepository quizAttemptRepository;
+    private final LevelProgressionService levelProgressionService;
 
     public AuthorizationPolicyService(
             UserRepository userRepository,
@@ -44,7 +46,8 @@ public class AuthorizationPolicyService {
             QuizRepository quizRepository,
             AssessmentRepository assessmentRepository,
             CourseEnrollmentRepository courseEnrollmentRepository,
-            QuizAttemptRepository quizAttemptRepository) {
+            QuizAttemptRepository quizAttemptRepository,
+            LevelProgressionService levelProgressionService) {
         this.userRepository = userRepository;
         this.courseRepository = courseRepository;
         this.courseLevelRepository = courseLevelRepository;
@@ -54,6 +57,7 @@ public class AuthorizationPolicyService {
         this.assessmentRepository = assessmentRepository;
         this.courseEnrollmentRepository = courseEnrollmentRepository;
         this.quizAttemptRepository = quizAttemptRepository;
+        this.levelProgressionService = levelProgressionService;
     }
 
     public User requireUser(String email) {
@@ -97,9 +101,19 @@ public class AuthorizationPolicyService {
         if (module.getCourse() != null) {
             assertCourseAccess(module.getCourse().getCourseId(), email);
         }
-        // If the module is linked to a level, skip the old sequential module unlock check —
-        // level progression is managed by LevelProgress (server-side) instead.
+        // Level-linked modules use the level workflow, including publication and
+        // progression gates. This also protects direct module-ID access; list
+        // filtering alone is not sufficient authorization.
         if (module.getLevel() != null) {
+            User user = requireUser(email);
+            if (user.getRole() == User.Role.STUDENT) {
+                if (module.getLevel().getStatus() != CourseLevel.LevelStatus.PUBLISHED) {
+                    throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                            "This level is not published");
+                }
+                levelProgressionService.assertLevelContentAccessible(
+                        user.getUserId(), module.getLevel().getLevelId());
+            }
             return;
         }
         // Enforce sequential unlock for students: module N is only reachable after

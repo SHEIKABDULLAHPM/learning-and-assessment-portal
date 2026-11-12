@@ -9,6 +9,7 @@ import com.miniprojects.learnandassessportal.model.BookingSlot;
 import com.miniprojects.learnandassessportal.model.StudentBooking;
 import com.miniprojects.learnandassessportal.model.ProctoringSession;
 import com.miniprojects.learnandassessportal.model.ProctoringViolation;
+import com.miniprojects.learnandassessportal.model.ViolationSeverityPolicy;
 import com.miniprojects.learnandassessportal.model.User;
 import com.miniprojects.learnandassessportal.model.ViolationSeverity;
 import com.miniprojects.learnandassessportal.model.ViolationTypes;
@@ -158,7 +159,6 @@ public class ProctoringService {
             "POLICY_MAX_VIOLATIONS_REACHED",
             "TAB_SWITCH_LIMIT_REACHED");
     private static final String INSTRUCTOR_REJOIN_ALLOWED_REASON = "INSTRUCTOR_REJOIN_ALLOWED";
-    private static final String REATTEMPT_ALLOWED_REASON = "REATTEMPT_ALLOWED";
     private static final Set<String> INSTRUCTOR_VISIBLE_TERMINATION_REASONS = REJOIN_BLOCK_TERMINATION_REASONS;
     private static final Set<String> AUTO_SUBMIT_TERMINATION_REASONS = Set.of(
             "INACTIVITY_TIMEOUT",
@@ -182,6 +182,15 @@ public class ProctoringService {
     private static final int DEFAULT_HEARTBEAT_TIMEOUT_SECONDS = 45;
     private static final double RISK_TERMINATION_THRESHOLD = 100.0;
     private static final long WEBCAM_STALE_THRESHOLD_SECONDS = 6;
+    /**
+     * Two missed client heartbeats (the client beats every 10s) is a real disconnection,
+     * not a scheduling hiccup. Used to derive "temporarily disconnected" while the gap
+     * lasts and to mark the RECONNECTED transition when the client comes back — both
+     * states were previously unreachable because nothing ever wrote RECONNECTED.
+     */
+    private static final long DISCONNECT_DETECTED_GAP_SECONDS = 20;
+    /** How long a session reads as RECONNECTED before it is simply in progress again. */
+    private static final long RECONNECT_STABLE_SECONDS = 60;
     // Screen frames are pushed every 5s; a feed that stops updating for this
     // long (4+ missed frames) is reported to the monitor as disconnected so the
     // green "Screen" badge never outlives the actual stream.
@@ -1554,16 +1563,81 @@ public class ProctoringService {
                 .build();
     }
 
+    /** Compatibility overload: no reason means the historical behaviour (submission). */
     @Transactional
     public EndProctoringSessionResponse endSessionByStudent(String sessionId, String studentEmail) {
-        ProctoringSession session = validateSessionOwnership(sessionId, studentEmail);
+        return endSessionByStudent(sessionId, studentEmail, null);
+    }
 
-        if (session.getStatus() == ProctoringSession.SessionStatus.IN_PROGRESS) {
+    /**
+     * Ends a session on the student's own request.
+     *
+     * <p>Three different things arrive here and they must not be conflated:</p>
+     * <ul>
+     *   <li>a normal <b>submission</b> — the attempt is graded, so the session closes
+     *       as COMPLETED (historical behaviour);</li>
+     *   <li>a <b>confirmed exit</b> — the student chose to leave mid-exam, which applies
+     *       the configured assessment rules (attempt closed as TERMINATED, auto-submit
+     *       when {@code disconnectAutoSubmit} is on, rejoin blocked) instead of claiming
+     *       the assessment completed when nothing was submitted;</li>
+     *   <li>a leave from the pre-exam READY state — nothing was ever sat, so the session
+     *       ends ENDED and the attempt is left alone.</li>
+     * </ul>
+     *
+     * <p>Idempotent: a session that is already terminal is returned untouched, so a
+     * duplicate exit (double click, delayed retry, a forced exit the server already
+     * processed) can never rewrite {@code endedAt}, re-run cleanup or change the
+     * recorded reason.</p>
+     */
+    @Transactional
+    public EndProctoringSessionResponse endSessionByStudent(String sessionId, String studentEmail,
+            String requestedReason) {
+        ProctoringSession session = validateSessionOwnership(sessionId, studentEmail);
+        String reason = normalizePolicyReason(requestedReason);
+
+        if (!ACTIVE_ENFORCEABLE_STATUSES.contains(session.getStatus())) {
+            // Already ended (COMPLETED / ENDED / TERMINATED / REJECTED / INVALIDATED):
+            // duplicate request — report the state that actually stands.
+            return toEndResponse(session);
+        }
+
+        boolean examRunning = session.getStatus() == ProctoringSession.SessionStatus.IN_PROGRESS
+                || session.getStatus() == ProctoringSession.SessionStatus.RECONNECTED;
+
+        if (examRunning
+                && com.miniprojects.learnandassessportal.util.SessionLifecycle.isStudentExitReason(reason)) {
+            String beforeStatus = session.getStatus().name();
+            session = terminateSessionWithReason(session, reason, "SESSION_LEFT");
+            auditLogService.logEvent(
+                    studentEmail,
+                    null,
+                    "PROCTORING_SESSION",
+                    session.getSessionId(),
+                    "EXIT_ASSESSMENT",
+                    Map.of("status", beforeStatus),
+                    Map.of("status", session.getStatus().name()),
+                    null,
+                    null,
+                    "Student confirmed exit from the assessment");
+            return toEndResponse(session);
+        }
+
+        if (examRunning) {
+            // Legacy / submission path: the attempt was graded (or the caller gave no
+            // reason at all), so the session really is over and done.
             session.setStatus(ProctoringSession.SessionStatus.COMPLETED);
-        } else if (session.getStatus() == ProctoringSession.SessionStatus.APPROVED) {
-            session.setStatus(ProctoringSession.SessionStatus.TERMINATED);
-        } else if (session.getStatus() == ProctoringSession.SessionStatus.ENDED) {
-            // legacy value, keep as-is
+        } else {
+            // Pre-exam READY state: the student walked away before starting, so the
+            // session ENDED without touching the attempt. The reason is recorded so
+            // the instructor sees WHY the setup session is no longer live — the old
+            // code wrote TERMINATED with a null reason, which is indistinguishable
+            // from an instructor termination in every report.
+            session.setStatus(ProctoringSession.SessionStatus.ENDED);
+            if (reason != null) {
+                session.setRejectionReason(reason);
+            } else {
+                session.setRejectionReason("SESSION_LEFT");
+            }
         }
         session.setEndedAt(LocalDateTime.now());
         session.setSessionTokenHash(null);
@@ -1575,6 +1649,11 @@ public class ProctoringService {
         releaseAiSession(session);
         publishSessionState(session, "ENDED");
 
+        return toEndResponse(session);
+    }
+
+    /** Shared response shape for every end/exit path, including the idempotent no-op. */
+    private EndProctoringSessionResponse toEndResponse(ProctoringSession session) {
         return EndProctoringSessionResponse.builder()
                 .sessionId(session.getSessionId())
                 .status(session.getStatus().name())
@@ -2116,10 +2195,16 @@ public class ProctoringService {
                     .build();
         }
 
+        // The client owns the browser the event came from, so it must not own the
+        // severity: the server resolves it from the type and only ever raises it.
+        // See ViolationSeverityPolicy for the reasoning and the no-regression rule.
+        ViolationSeverity effectiveSeverity = ViolationSeverityPolicy.resolve(
+                request.getViolationType(), request.getSeverity());
+
         ProctoringViolation violation = ProctoringViolation.builder()
                 .session(session)
                 .violationType(request.getViolationType())
-                .severity(ViolationSeverity.from(request.getSeverity()).name())
+                .severity(effectiveSeverity.name())
                 .confidence(request.getConfidence())
                 .details(request.getDetails())
                 .frameId(request.getFrameId())
@@ -2657,6 +2742,7 @@ session.setSessionTokenIssuedAt(null);
         boolean disconnectAutoSubmit = policyFlag(policy, "disconnectAutoSubmit", true);
 
         LocalDateTime now = LocalDateTime.now();
+        boolean recoveredFromDisconnect = false;
         if (session.getLastHeartbeatAt() != null) {
             // Non-AI sessions pre-stamp lastHeartbeatAt at creation time, so the
             // FIRST real heartbeat would otherwise measure its gap against the
@@ -2685,6 +2771,28 @@ session.setSessionTokenIssuedAt(null);
                 payload.put("deviceState", request != null ? request.getDeviceState() : null);
                 return payload;
             }
+
+            // A beat arriving after a gap the client cannot have sat through silently
+            // (two or more missed beats) is a RECONNECT, not a fresh session. Recording
+            // it is what lets the instructor's monitor tell a temporary disconnection
+            // apart from an exit: the gap itself is derived as "temporarily
+            // disconnected" while it lasts, and this transition marks the recovery.
+            //
+            // Deliberately NOT gated on preStampedFirstHeartbeat: a launch also stamps
+            // lastHeartbeatAt, so a student who was silent from the moment the exam
+            // opened would otherwise hit their first beat with a pre-stamped value and
+            // the recovery would never be recorded — the session would sit in
+            // IN_PROGRESS while the instructor watched a student who had just come
+            // back. The pre-stamp guard above protects only the TERMINATION check (its
+            // real purpose); a silent-then-beating student is a recovery either way.
+            long disconnectGapSeconds = com.miniprojects.learnandassessportal.util.SessionLifecycle
+                    .disconnectGapSeconds(heartbeatLimitSeconds);
+            if (gapSeconds >= disconnectGapSeconds
+                    && session.getStatus() == ProctoringSession.SessionStatus.IN_PROGRESS) {
+                recoveredFromDisconnect = true;
+                session.setStatus(ProctoringSession.SessionStatus.RECONNECTED);
+                session.setReconnectedAt(now);
+            }
         }
 
         String normalizedDeviceState = normalizePolicyReason(request != null ? request.getDeviceState() : null);
@@ -2708,6 +2816,19 @@ session.setSessionTokenIssuedAt(null);
 
         refreshSessionTokenExpiry(session);
         session.setLastHeartbeatAt(now);
+        // "Reconnected" is a transient state: once the client has been stable for a
+        // while the session is simply in progress again (otherwise a single blip would
+        // paint the monitor with "Reconnected" for the rest of the exam and hide it
+        // from the live-student counters). reconnectedAt stays set for the history.
+        boolean recoveredAgain = false;
+        if (session.getStatus() == ProctoringSession.SessionStatus.RECONNECTED
+                && session.getReconnectedAt() != null
+                && !recoveredFromDisconnect
+                && Duration.between(session.getReconnectedAt(), now).getSeconds()
+                        >= RECONNECT_STABLE_SECONDS) {
+            session.setStatus(ProctoringSession.SessionStatus.IN_PROGRESS);
+            recoveredAgain = true;
+        }
         sessionRepository.save(session);
         // Keep the AI capacity lease fresh so the reconcile sweep (idle timeout)
         // never mistakes a live exam for an abandoned one.
@@ -2718,7 +2839,8 @@ session.setSessionTokenIssuedAt(null);
                 log.debug("AI lease touch failed for {}: {}", session.getSessionId(), ex.getMessage());
             }
         }
-        publishSessionState(session, "HEARTBEAT");
+        publishSessionState(session, recoveredFromDisconnect ? "RECONNECTED"
+                : recoveredAgain ? "IN_PROGRESS" : "HEARTBEAT");
 
         Map<String, Object> payload = new HashMap<>();
         payload.put("sessionId", session.getSessionId());
@@ -2731,6 +2853,8 @@ session.setSessionTokenIssuedAt(null);
         payload.put("deviceState", request != null ? request.getDeviceState() : null);
         payload.put("heartbeatTimeoutSeconds", heartbeatLimitSeconds);
         payload.put("disconnectAutoSubmit", disconnectAutoSubmit);
+        payload.put("connectionState", connectionState(session));
+        payload.put("lifecycleState", lifecycleState(session));
         return payload;
     }
 
@@ -2798,10 +2922,8 @@ session.setSessionTokenIssuedAt(null);
 
         String normalized = normalizePolicyReason(session.getRejectionReason());
 
-        // If the instructor has explicitly allowed a rejoin or a reattempt, the
-        // terminal session never locks the student out.
-        if (INSTRUCTOR_REJOIN_ALLOWED_REASON.equalsIgnoreCase(normalized)
-                || REATTEMPT_ALLOWED_REASON.equalsIgnoreCase(normalized)) {
+        // Only the current same-session resume action can clear this lock.
+        if (INSTRUCTOR_REJOIN_ALLOWED_REASON.equalsIgnoreCase(normalized)) {
             return false;
         }
 
@@ -3237,10 +3359,57 @@ session.setSessionTokenIssuedAt(null);
         payload.put("blocked", blocked);
         payload.put("sessionLifecycleState", blocked ? "BLOCKED" : "ACTIVE");
         payload.put("overrideState", blocked ? "OVERRIDE_PENDING" : "ACTIVE");
+        // Instructor-facing lifecycle: one string that answers "what is actually
+        // happening to this student right now", derived on the server from the status,
+        // the recorded reason and the heartbeat clock — so the attendance sheet, the
+        // live streams and the report all say the same thing without trusting the
+        // browser's idea of its own state.
+        payload.put("lifecycleState", lifecycleState(session));
+        payload.put("connectionState", connectionState(session));
         payload.putAll(monitoringPolicy);
         payload.put("policy", monitoringPolicy);
         payload.put("timestamp", LocalDateTime.now().toString());
         return payload;
+    }
+
+    /**
+     * Connection truth for one session, derived from the server's own clock:
+     * {@code CONNECTED} / {@code DISCONNECTED} / {@code ENDED}.
+     *
+     * <p>The heartbeat clock is the only input. The browser cannot claim it is
+     * connected while it is gone, and a student who closes the tab stops beating, so
+     * they read as DISCONNECTED until the heartbeat timeout turns that into a
+     * termination. That is what makes "temporarily disconnected" distinguishable from
+     * "exited" in every monitoring view.</p>
+     */
+    private String connectionState(ProctoringSession session) {
+        Map<String, Object> policy = resolveSessionPolicy(session);
+        int limitSeconds = policyInt(policy, "heartbeatTimeoutSeconds", (int) heartbeatTimeoutSeconds);
+        return com.miniprojects.learnandassessportal.util.SessionLifecycle.connectionState(
+                session == null ? null : session.getStatus(),
+                session == null ? null : session.getLastHeartbeatAt(),
+                limitSeconds,
+                LocalDateTime.now());
+    }
+
+    /**
+     * The instructor-visible lifecycle of a session — see
+     * {@link com.miniprojects.learnandassessportal.util.SessionLifecycle} for the rule.
+     * The heartbeat timeout comes from THIS session's policy, so a paper configured with
+     * a shorter disconnect window is reflected identically everywhere.
+     */
+    private String lifecycleState(ProctoringSession session) {
+        if (session == null) {
+            return "UNKNOWN";
+        }
+        Map<String, Object> policy = resolveSessionPolicy(session);
+        int limitSeconds = policyInt(policy, "heartbeatTimeoutSeconds", (int) heartbeatTimeoutSeconds);
+        return com.miniprojects.learnandassessportal.util.SessionLifecycle.lifecycleState(
+                session.getStatus(),
+                session.getRejectionReason(),
+                session.getLastHeartbeatAt(),
+                limitSeconds,
+                LocalDateTime.now());
     }
 
     /**

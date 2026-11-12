@@ -17,6 +17,23 @@ public interface AssessmentSectionProgressRepository extends JpaRepository<Asses
     List<AssessmentSectionProgress> findByAttempt_AttemptId(Long attemptId);
 
     /**
+     * Removes a student's per-section clocks. The row references the attempt and the
+     * section but has no user column of its own, so account deletion has to reach it
+     * through the attempt before the attempt rows go.
+     */
+    void deleteByAttempt_Student_UserId(Integer studentId);
+
+    /**
+     * Removes the per-section clocks of an assessment's attempts. The row points at both
+     * the attempt and the section with NO ACTION keys, so it must be emptied before
+     * either the attempts or the sections are bulk-deleted.
+     */
+    void deleteByAttempt_Assessment_AssessmentId(Long assessmentId);
+
+    /** Course-scoped mirror of {@link #deleteByAttempt_Assessment_AssessmentId(Long)}. */
+    void deleteByAttempt_Assessment_Course_CourseId(Integer courseId);
+
+    /**
      * Locking read used when accruing time.
      *
      * <p>The accrual is a read-modify-write ({@code timeSpent += now - lastEnteredAt}), so

@@ -5,6 +5,7 @@ import com.miniprojects.learnandassessportal.model.User;
 import com.miniprojects.learnandassessportal.repository.AllocationEligibilityRepository;
 import com.miniprojects.learnandassessportal.repository.AssessmentRepository;
 import com.miniprojects.learnandassessportal.repository.AssessmentResultRepository;
+import com.miniprojects.learnandassessportal.repository.AssessmentSectionProgressRepository;
 import com.miniprojects.learnandassessportal.repository.AssessmentAttemptRepository;
 import com.miniprojects.learnandassessportal.repository.BookingSlotEligibilityRepository;
 import com.miniprojects.learnandassessportal.repository.StudentBookingRepository;
@@ -56,6 +57,9 @@ public class CourseService {
     private final AssessmentSubmissionRepository assessmentSubmissionRepository;
     private final AssessmentResultRepository assessmentResultRepository;
     private final AssessmentAttemptRepository assessmentAttemptRepository;
+    private final AssessmentSectionProgressRepository sectionProgressRepository;
+    private final com.miniprojects.learnandassessportal.repository.AssessmentAttendanceRepository attendanceRepository;
+    private final com.miniprojects.learnandassessportal.repository.LegacyTableCleanupRepository legacyTableCleanupRepository;
     private final ProctoringSessionRepository proctoringSessionRepository;
     private final ProctoringViolationRepository proctoringViolationRepository;
     private final CourseLevelRepository courseLevelRepository;
@@ -141,7 +145,14 @@ public class CourseService {
         // otherwise the derived bulk deletes below (which bypass JPA cascade)
         // would raise an FK constraint error — and no other course's data may
         // be touched, so all scoping is courseId-based.
+        // Legacy tables first: code_reviews holds NO ACTION keys onto the course, its
+        // assessments and their results, so one review request used to block the whole
+        // course cascade with FK 1451.
+        legacyTableCleanupRepository.deleteForCourse(courseId);
         timeExtensionRepository.deleteByAttempt_Assessment_Course_CourseId(courseId);
+        // Section clocks reference both the attempt and the section (NO ACTION), so they
+        // must be removed before either parent subtree is bulk-deleted.
+        sectionProgressRepository.deleteByAttempt_Assessment_Course_CourseId(courseId);
         executionJobRepository.deleteByAssessment_Course_CourseId(courseId);
         proctoringViolationRepository.deleteBySession_Assessment_Course_CourseId(courseId);
         proctoringSessionRepository.deleteByAssessment_Course_CourseId(courseId);
@@ -153,6 +164,8 @@ public class CourseService {
         // working on a database where that migration has not been applied yet.)
         assessmentResultRepository.clearAttemptPointerByCourseId(courseId);
         assessmentAttemptRepository.clearResultBackPointerByCourseId(courseId);
+        // Retake chains are a self-referencing NO ACTION key; detach before deleting.
+        assessmentAttemptRepository.clearParentPointerByCourseId(courseId);
         assessmentResultRepository.deleteByAssessment_Course_CourseId(courseId);
         // Attempts reference the assessments (NO ACTION FK) and are pointed back to by
         // results/submissions/time_extensions/execution_jobs (all cleared above), so the
@@ -161,6 +174,8 @@ public class CourseService {
         // Student bookings and venue/booking-slot eligibilities are removed per
         // assessment (they reference assessment, course AND level, all NO ACTION).
         assessmentRepository.findByCourse_CourseIdOrderByScheduledAtDesc(courseId).forEach(a -> {
+            // Roll-call rows reference the assessment and its slot with NO ACTION keys.
+            attendanceRepository.deleteByAssessment_AssessmentId(a.getAssessmentId());
             studentBookingRepository.deleteByAssessment_AssessmentId(a.getAssessmentId());
             bookingSlotEligibilityRepository.deleteByAssessment_AssessmentId(a.getAssessmentId());
             allocationEligibilityRepository.deleteByAssessment_AssessmentId(a.getAssessmentId());

@@ -91,5 +91,20 @@ public class InstructorAttendanceResponse {
 
         /** True once the student has actually started, so a PRESENT mark is no longer late. */
         private Boolean sessionStarted;
+
+        /**
+         * What is happening to this seat right now, derived on the server from the
+         * booking, the slot and the proctoring session: {@code SCHEDULED},
+         * {@code AWAITING_ATTENDANCE}, {@code READY_TO_START}, {@code IN_PROGRESS},
+         * {@code TEMPORARILY_DISCONNECTED}, {@code RECONNECTED}, {@code EXITED},
+         * {@code TERMINATED}, {@code COMPLETED}, {@code ENDED}, {@code EXPIRED}.
+         *
+         * <p>Exactly the same derivation the Live Streams panel uses, so the roll-call
+         * and the monitor can never disagree about a student.</p>
+         */
+        private String sessionState;
+
+        /** CONNECTED / DISCONNECTED / ENDED for a live session, null when none exists. */
+        private String connectionState;
     }
 }

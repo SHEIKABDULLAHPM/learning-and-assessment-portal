@@ -445,7 +445,6 @@ export default function AssessmentReportPage() {
       {/* 01 · Student Information */}
       <SectionCard
         id="student-info"
-        id="student-info"
         index="01 · Student Information"
         title={`${report.studentName || 'Student'}`}
         subtitle={report.studentEmail || undefined}

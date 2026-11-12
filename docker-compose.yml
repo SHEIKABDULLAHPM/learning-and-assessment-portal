@@ -90,6 +90,9 @@ services:
       SERVER_FORWARD_HEADERS_STRATEGY: ${SERVER_FORWARD_HEADERS_STRATEGY:-framework}
       AUTH_ADMIN_EMAILS: ${AUTH_ADMIN_EMAILS:-}
       AUTH_ADMIN_DOMAINS: ${AUTH_ADMIN_DOMAINS:-}
+      # Domain-wide ADMIN is opt-in: with self-registration enabled, an open admin domain
+      # lets any account at that domain promote itself. Prefer AUTH_ADMIN_EMAILS.
+      AUTH_ADMIN_DOMAIN_AUTO_PROMOTION: ${AUTH_ADMIN_DOMAIN_AUTO_PROMOTION:-false}
       # Only these Google account domains may sign in via Google OAuth (comma-separated).
       AUTH_LOGIN_ALLOWED_DOMAINS: ${AUTH_LOGIN_ALLOWED_DOMAINS:-@bitsathy.ac.in}
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-${VITE_GOOGLE_CLIENT_ID:-}}

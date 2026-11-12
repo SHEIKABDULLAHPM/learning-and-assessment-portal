@@ -45,9 +45,13 @@ public class SchemaMigrationConfig {
             try {
                 // Proctoring tables are now managed by JPA entities – do NOT drop them.
 
-                ensureColumn(jdbcTemplate, "assessments", "slot_start_date", "DATE NULL");
-                ensureColumn(jdbcTemplate, "assessments", "slot_end_date", "DATE NULL");
-                ensureColumn(jdbcTemplate, "assessments", "slot_start_hour", "INT NULL");
+                // Course IDs regressed to negative values while Course used AUTO
+                // generation (Hibernate emulated a sequence in `courses_seq`). Align the
+                // column with the entity's IDENTITY strategy and remove the emulation
+                // table. Idempotent: a correct schema is untouched.
+                ensureCourseIdAutoIncrement(jdbcTemplate);
+
+                dropLegacyAssessmentSlotColumns(jdbcTemplate);
 
                 ensureColumn(jdbcTemplate, "assessments", "negative_marking", "DOUBLE NOT NULL DEFAULT 0");
                 try {
@@ -140,11 +144,11 @@ public class SchemaMigrationConfig {
                     log.warn("Could not normalize FACULTY roles: {}", ex.getMessage());
                 }
 
-                // Backfill defaults for existing data when possible
-                safeExecute(jdbcTemplate, "UPDATE assessments SET slot_start_date = DATE(scheduled_at) WHERE slot_start_date IS NULL");
-                safeExecute(jdbcTemplate, "UPDATE assessments SET slot_end_date = DATE(scheduled_at) WHERE slot_end_date IS NULL");
-                safeExecute(jdbcTemplate, "UPDATE assessments SET slot_start_hour = HOUR(scheduled_at) WHERE slot_start_hour IS NULL");
-                safeExecute(jdbcTemplate, "UPDATE assessments SET slot_start_hour = 9 WHERE slot_start_hour IS NULL");
+                // (The old assessments.slot_* backfills were removed: the columns themselves
+                // are dropped by dropLegacyAssessmentSlotColumns above, so these UPDATEs could
+                // never succeed and only printed four WARNs on every boot. Slot scheduling
+                // now lives in booking_slots; the assessment_attempts.slot_start_at backfill
+                // further down is the remaining historical timeline repair.)
 
                 // Legacy per-student slot backfill. Isolated in its own try/catch: on a
                 // schema without assessment_slots this must warn and continue — it must
@@ -270,9 +274,6 @@ public class SchemaMigrationConfig {
                     "CONSTRAINT fk_attempt_result FOREIGN KEY (result_id) REFERENCES assessment_results (result_id) ON DELETE SET NULL " +
                     ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
 
-                // Per-window booking capacity (NULL = legacy global total_slots cap).
-                ensureColumn(jdbcTemplate, "assessments", "capacity_per_slot", "INT NULL");
-
                 // Attempt numbering must be unique per (assessment, student). This key is
                 // declared in the CREATE TABLE above, but an install whose table was
                 // created before that declaration never receives it. Without it two
@@ -351,8 +352,10 @@ public class SchemaMigrationConfig {
                     "JOIN assessment_attempts a ON a.assessment_id = r.assessment_id AND a.student_id = r.student_id AND a.attempt_number = r.attempt_number " +
                     "GROUP BY ps2.session_id) x ON x.session_id = ps.session_id SET ps.attempt_id = x.attempt_id");
 
-                safeExecute(jdbcTemplate, "INSERT INTO system_settings (id, enable_self_registration, enable_google_auth) " +
-                    "VALUES (1, 1, 0) ON DUPLICATE KEY UPDATE id = id");
+                // The settings seed lives further down, after every NOT NULL settings
+                // column is guaranteed to exist: a partial INSERT here failed on schemas
+                // where booking_slot_cleanup_hours / proctoring_* are NOT NULL without a
+                // default (Hibernate-managed tables), producing a WARN on every boot.
                 // V065: Admin-configurable retention (hours) for auto-cleanup of EXPIRED
                 // booking slots + their student bookings. Read by BookingEngine's hourly
                 // cleanup sweep; 0/negative disables auto-cleanup.
@@ -406,6 +409,18 @@ public class SchemaMigrationConfig {
                     "KEY idx_course_levels_course (course_id), " +
                     "CONSTRAINT fk_course_levels_course FOREIGN KEY (course_id) REFERENCES courses (course_id) ON DELETE CASCADE" +
                     ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+                // Legacy deployments may retain this retired column without a
+                // default, which breaks inserts because CourseLevel no longer
+                // maps it.
+                safeExecute(jdbcTemplate,
+                    "ALTER TABLE course_levels MODIFY COLUMN requires_approval TINYINT(1) NOT NULL DEFAULT 0");
+
+                // Keep legacy databases compatible with the expanded assessment
+                // lifecycle enum used by the current entity and seeders.
+                safeExecute(jdbcTemplate,
+                    "ALTER TABLE assessments MODIFY COLUMN status " +
+                    "ENUM('DRAFT','VALIDATED','PUBLISHED','SCHEDULED','OPEN','CLOSED'," +
+                    "'ARCHIVED','IN_PROGRESS','COMPLETED','CANCELLED') NOT NULL DEFAULT 'SCHEDULED'");
 
                 safeExecute(jdbcTemplate, "CREATE TABLE IF NOT EXISTS level_progress (" +
                     "id BIGINT NOT NULL AUTO_INCREMENT, " +
@@ -692,6 +707,14 @@ public class SchemaMigrationConfig {
                     "CONSTRAINT fk_section_category FOREIGN KEY (category_id) REFERENCES assessment_categories(category_id) ON DELETE SET NULL, " +
                     "CONSTRAINT fk_section_type FOREIGN KEY (type_id) REFERENCES assessment_types(type_id) ON DELETE SET NULL" +
                     ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+                // Older section rows may contain MySQL's legacy zero datetime. The
+                // JDBC driver rejects those values while hydrating a section proxy,
+                // which makes unrelated monitoring/booking reads fail with HTTP 500.
+                safeExecute(jdbcTemplate,
+                    "UPDATE assessment_sections s " +
+                    "LEFT JOIN assessments a ON a.assessment_id = s.assessment_id " +
+                    "SET s.created_at = COALESCE(a.created_at, CURRENT_TIMESTAMP) " +
+                    "WHERE YEAR(s.created_at) = 0");
 
                 // Add section_id FK to assessment_questions (nullable for backward compat)
                 ensureColumn(jdbcTemplate, "assessment_questions", "section_id", "BIGINT NULL");
@@ -924,7 +947,7 @@ public class SchemaMigrationConfig {
                 // Every column is named explicitly: a fresh H2/MySQL schema that created the
                 // table without defaults would otherwise insert NULL into the NOT NULL
                 // batch column and the whole guard block would abort.
-                jdbcTemplate.execute(
+                safeExecute(jdbcTemplate,
                     "INSERT INTO system_settings (id, enable_google_auth, enable_self_registration, "
                     + "booking_slot_cleanup_hours, proctoring_evidence_retention_days, proctoring_log_retention_days, "
                     + "proctoring_evidence_cleanup_enabled, proctoring_evidence_cleanup_dry_run, proctoring_evidence_cleanup_batch) "
@@ -1138,6 +1161,7 @@ public class SchemaMigrationConfig {
             if (columnExists(jdbcTemplate, table, column)) {
                 return;
             }
+
             String sql = "ALTER TABLE " + table + " ADD COLUMN " + column + " " + sqlType;
             jdbcTemplate.execute(sql);
             log.info("Added missing column {}.{}", table, column);
@@ -1150,6 +1174,70 @@ public class SchemaMigrationConfig {
                 return;
             }
             log.warn("Could not ensure column {}.{}: {}", table, column, ex.getMessage());
+        }
+    }
+
+    /**
+     * Slot dates/capacity are now owned by the booking/allocation tables. Keeping
+     * the old NOT NULL columns on assessments makes inserts fail because the
+     * current entity deliberately does not populate them.
+     */
+    /**
+     * Course.courseId is mapped with {@code GenerationType.IDENTITY} (like every
+     * other entity), but schemas created while it used {@code GenerationType.AUTO}
+     * have no AUTO_INCREMENT on {@code courses.course_id} and a legacy
+     * {@code courses_seq} emulation table that issued negative IDs. Repair both,
+     * idempotently.
+     */
+    private void ensureCourseIdAutoIncrement(JdbcTemplate jdbcTemplate) {
+        try {
+            Integer missing = jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM information_schema.COLUMNS " +
+                            "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'courses' " +
+                            "AND COLUMN_NAME = 'course_id' AND EXTRA NOT LIKE '%auto_increment%'",
+                    Integer.class);
+            if (missing != null && missing > 0) {
+                // course_id is referenced by a dozen foreign keys, and MySQL refuses
+                // MODIFY on an FK-referenced column while checks are on (error 1833).
+                // Adding AUTO_INCREMENT does not alter the FK-compatible type, so
+                // suspending the checks for this single DDL is safe.
+                jdbcTemplate.execute("SET FOREIGN_KEY_CHECKS=0");
+                try {
+                    safeExecute(jdbcTemplate,
+                            "ALTER TABLE courses MODIFY COLUMN course_id INT NOT NULL AUTO_INCREMENT");
+                    log.info("Repaired courses.course_id: missing AUTO_INCREMENT restored");
+                } finally {
+                    jdbcTemplate.execute("SET FOREIGN_KEY_CHECKS=1");
+                }
+            }
+        } catch (Exception ex) {
+            log.warn("Could not verify courses.course_id AUTO_INCREMENT: {}", ex.getMessage());
+        }
+        // Only the legacy AUTO strategy creates this table; nothing reads it once the
+        // column is a real auto-increment key.
+        safeExecute(jdbcTemplate, "DROP TABLE IF EXISTS courses_seq");
+    }
+
+    private void dropLegacyAssessmentSlotColumns(JdbcTemplate jdbcTemplate) {
+        String[] columns = {
+                "slot_start_date", "slot_end_date", "slot_start_hour",
+                "slot_end_hour", "total_slots", "capacity_per_slot", "booked_slots",
+                "show_detailed_result", "show_proctoring_info"
+        };
+        for (String column : columns) {
+            try {
+                Integer count = jdbcTemplate.queryForObject(
+                        "SELECT COUNT(*) FROM information_schema.COLUMNS " +
+                                "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'assessments' " +
+                                "AND COLUMN_NAME = ?",
+                        Integer.class, column);
+                if (count != null && count > 0) {
+                    safeExecute(jdbcTemplate, "ALTER TABLE assessments DROP COLUMN `" + column + "`");
+                    log.info("Removed obsolete assessments.{} column", column);
+                }
+            } catch (Exception ex) {
+                log.warn("Could not remove obsolete assessments.{} column: {}", column, ex.getMessage());
+            }
         }
     }
 

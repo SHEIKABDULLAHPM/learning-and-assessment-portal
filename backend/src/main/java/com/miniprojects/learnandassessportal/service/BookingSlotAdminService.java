@@ -535,17 +535,23 @@ public class BookingSlotAdminService {
 
     private Map<String, Object> enrichSlotData(BookingSlot slot) {
         Map<String, Object> data = new LinkedHashMap<>();
+        List<StudentBooking> bookings = studentBookingRepository.findBySlot_SlotId(slot.getSlotId());
+        long activeBookingCount = bookings.stream()
+                .filter(b -> ACTIVE_BOOKING_STATUSES.contains(b.getStatus()))
+                .count();
         data.put("slotId", slot.getSlotId());
         data.put("startDateTime", slot.getStartDateTime());
         data.put("endDateTime", slot.getEndDateTime());
         data.put("durationMinutes", slot.getDurationMinutes());
         data.put("maxCapacity", slot.getMaxCapacity());
-        data.put("bookedCount", slot.getBookedCount());
-        data.put("remainingCapacity", slot.getRemainingCapacity());
+        data.put("bookedCount", activeBookingCount);
+        data.put("remainingCapacity", Math.max(0,
+                (slot.getMaxCapacity() == null ? 0 : slot.getMaxCapacity()) - activeBookingCount));
         data.put("opensAt", slot.getOpensAt());
         data.put("closesAt", slot.getClosesAt());
         data.put("status", slot.getStatus().name());
         data.put("createdAt", slot.getCreatedAt());
+        data.put("bookings", bookings.stream().map(this::bookingSummary).toList());
 
         // Enrich eligibility info
         try {
@@ -595,6 +601,21 @@ public class BookingSlotAdminService {
         }
 
         return data;
+    }
+
+    private Map<String, Object> bookingSummary(StudentBooking booking) {
+        Map<String, Object> row = new LinkedHashMap<>();
+        row.put("bookingId", booking.getBookingId());
+        row.put("status", booking.getStatus() == null ? null : booking.getStatus().name());
+        row.put("studentId", booking.getStudent() == null ? null : booking.getStudent().getUserId());
+        row.put("studentName", booking.getStudent() == null ? null : booking.getStudent().getFullName());
+        row.put("studentEmail", booking.getStudent() == null ? null : booking.getStudent().getEmail());
+        row.put("assessmentId", booking.getAssessment() == null ? null : booking.getAssessment().getAssessmentId());
+        row.put("assessmentTitle", booking.getAssessment() == null ? null : booking.getAssessment().getTitle());
+        row.put("allocatedVenueName", booking.getAllocatedVenueName());
+        row.put("bookedAt", booking.getBookedAt());
+        row.put("updatedAt", booking.getUpdatedAt());
+        return row;
     }
 
 

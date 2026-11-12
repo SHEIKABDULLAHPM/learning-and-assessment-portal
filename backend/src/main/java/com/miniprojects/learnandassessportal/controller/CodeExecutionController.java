@@ -42,7 +42,10 @@ public class CodeExecutionController {
             if (user != null) userId = user.getUserId();
         }
 
-        CodeExecutionResponse result = judge0Service.executeCode(request, userId);
+        // The playground entry is rate-limited per user AND bounded by a process-wide
+        // ceiling; assessment/practice grading call Judge0Service.executeCode directly and
+        // are therefore never throttled by this endpoint's capacity.
+        CodeExecutionResponse result = judge0Service.executePlaygroundCode(request, userId);
         return ResponseEntity.ok(result);
     }
 

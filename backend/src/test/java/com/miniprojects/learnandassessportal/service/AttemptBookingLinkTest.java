@@ -219,4 +219,3 @@ class AttemptBookingLinkTest {
         verify(levelProgressionService, never()).registerAssessmentAttempt(anyInt(), any());
     }
 }
-}

@@ -87,6 +87,15 @@ public class StudentLevelController {
             long publishedLevels = levels.stream().filter(l -> l.getStatus() == CourseLevel.LevelStatus.PUBLISHED).count();
             boolean isEnrolled = enrolledCourseIds.contains(course.getCourseId());
 
+            // A course with no PUBLISHED level has no content a student could open:
+            // draft levels are hidden and their modules/lessons are gated. Listing it
+            // (and allowing enrollment) produced an "enrolled but empty course" dead
+            // end. Already-enrolled students still see their course so its progress
+            // stays reachable; the catalog only advertises courses with content.
+            if (publishedLevels == 0 && !isEnrolled) {
+                continue;
+            }
+
             CourseWithLevelsResponse.CourseWithLevelsResponseBuilder builder = CourseWithLevelsResponse.builder()
                     .courseId(course.getCourseId())
                     .title(course.getTitle())
@@ -100,7 +109,11 @@ public class StudentLevelController {
 
             if (isEnrolled) {
                 // Get progress
-                List<LevelProgress> progressList = levelProgressionService.getStudentCourseProgress(student.getUserId(), course.getCourseId());
+                levelProgressionService.ensureCourseProgress(course.getCourseId(), student.getUserId());
+                List<LevelProgress> progressList = levelProgressionService.getStudentCourseProgress(student.getUserId(), course.getCourseId())
+                        .stream()
+                        .filter(progress -> progress.getLevel().getStatus() == CourseLevel.LevelStatus.PUBLISHED)
+                        .toList();
                 long completed = progressList.stream().filter(p -> p.getLevelStatus() == LevelProgress.LevelOverallStatus.COMPLETED).count();
                 builder.completedLevels((int) completed)
                         .progressPercent(publishedLevels > 0 ? (int) Math.round((double) completed / publishedLevels * 100) : 0);
@@ -144,9 +157,18 @@ public class StudentLevelController {
         List<CourseWithLevelsResponse> response = new ArrayList<>();
         for (CourseEnrollment enrollment : enrollments) {
             Course course = enrollment.getCourse();
-            List<CourseLevel> levels = courseLevelRepository.findByCourse_CourseIdOrderByLevelNumberAsc(course.getCourseId());
+            List<CourseLevel> levels = courseLevelRepository.findByCourse_CourseIdOrderByLevelNumberAsc(course.getCourseId()).stream()
+                    .filter(level -> level.getStatus() == CourseLevel.LevelStatus.PUBLISHED)
+                    .toList();
             int totalLevels = levels.size();
-            List<LevelProgress> progressList = levelProgressionService.getStudentCourseProgress(student.getUserId(), course.getCourseId());
+            Set<Long> publishedLevelIds = levels.stream()
+                    .map(CourseLevel::getLevelId)
+                    .collect(Collectors.toSet());
+            levelProgressionService.ensureCourseProgress(course.getCourseId(), student.getUserId());
+            List<LevelProgress> progressList = levelProgressionService.getStudentCourseProgress(student.getUserId(), course.getCourseId())
+                    .stream()
+                    .filter(progress -> publishedLevelIds.contains(progress.getLevel().getLevelId()))
+                    .toList();
 
             long completedCount = progressList.stream()
                     .filter(p -> p.getLevelStatus() == LevelProgress.LevelOverallStatus.COMPLETED)

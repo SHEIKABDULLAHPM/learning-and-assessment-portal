@@ -7,6 +7,49 @@ export const getAdminCourses = async () => {
   return response.data;
 };
 
+// ─── Individual booking management ────────────────────────
+
+export const getAdminBookings = async (params = {}) => {
+  const response = await api.get('/admin/bookings', { params });
+  return response.data;
+};
+
+export const createAdminBooking = async (data) => {
+  if (
+    data?.assessmentId == null || data.assessmentId === ''
+    || data?.slotId == null || data.slotId === ''
+  ) {
+    throw new Error('assessmentId and slotId are required');
+  }
+  const response = await api.post('/admin/bookings', data);
+  return response.data;
+};
+
+export const getAdminBooking = async (bookingId) => {
+  const response = await api.get(`/admin/bookings/${bookingId}`);
+  return response.data;
+};
+
+export const getAdminBookingSlot = async (slotId) => {
+  const response = await api.get(`/admin/booking-slots/${slotId}`);
+  return response.data;
+};
+
+export const moveAdminBooking = async (bookingId, slotId) => {
+  const response = await api.put(`/admin/bookings/${bookingId}`, { slotId });
+  return response.data;
+};
+
+export const cancelAdminBooking = async (bookingId) => {
+  const response = await api.post(`/admin/bookings/${bookingId}/cancel`);
+  return response.data;
+};
+
+export const removeAdminBooking = async (bookingId) => {
+  const response = await api.delete(`/admin/bookings/${bookingId}`);
+  return response.data;
+};
+
 export const getAdminCourse = async (courseId) => {
   const response = await api.get(`/courses/${courseId}`);
   return response.data;

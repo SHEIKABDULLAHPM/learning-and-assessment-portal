@@ -11,7 +11,10 @@ import java.time.LocalDateTime;
 @JsonIgnoreProperties({"hibernateLazyInitializer", "handler"})
 public class Course {
     @Id
-    @GeneratedValue
+    // IDENTITY matches every other entity and the AUTO_INCREMENT primary key in
+    // MySQL. The previous bare @GeneratedValue (AUTO) made Hibernate emulate a
+    // sequence through the courses_seq table, which handed out negative IDs.
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Integer courseId;
 
     @Column(nullable = false)

@@ -158,8 +158,10 @@ class LevelProgressionIntegrityTest {
                 .thenReturn(Optional.of(progress));
         when(courseEnrollmentRepository.existsByCourse_CourseIdAndStudent_UserId(any(), any()))
                 .thenReturn(true);
-        when(courseLevelRepository.findByCourse_CourseIdAndLevelNumber(1, 2))
-                .thenReturn(Optional.of(level(2, 3)));
+        CourseLevel nextPublished = level(2, 3);
+        nextPublished.setStatus(CourseLevel.LevelStatus.PUBLISHED);
+        when(courseLevelRepository.findByCourse_CourseIdOrderByLevelNumberAsc(1))
+                .thenReturn(java.util.List.of(level, nextPublished));
         when(levelProgressRepository.save(any(LevelProgress.class)))
                 .thenAnswer(inv -> inv.getArgument(0));
 
@@ -186,7 +188,9 @@ class LevelProgressionIntegrityTest {
                 .thenReturn(Optional.of(progress));
         when(courseEnrollmentRepository.existsByCourse_CourseIdAndStudent_UserId(any(), any()))
                 .thenReturn(true);
-        when(courseLevelRepository.findByCourse_CourseIdAndLevelNumber(1, 4)).thenReturn(Optional.empty());
+        level.setStatus(CourseLevel.LevelStatus.PUBLISHED);
+        when(courseLevelRepository.findByCourse_CourseIdOrderByLevelNumberAsc(1))
+                .thenReturn(java.util.List.of(level));
         when(courseEnrollmentRepository.findByCourse_CourseIdAndStudent_UserId(1, STUDENT_ID))
                 .thenReturn(Optional.of(enrollment));
         when(levelProgressRepository.save(any(LevelProgress.class)))

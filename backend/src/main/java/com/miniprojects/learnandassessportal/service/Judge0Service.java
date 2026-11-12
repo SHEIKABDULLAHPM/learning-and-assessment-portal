@@ -28,6 +28,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Semaphore;
 
 /**
  * Executes user code against a self-hosted Judge0 instance.
@@ -82,10 +83,28 @@ public class Judge0Service {
             log.warn("judge0.auth-token is not configured — Judge0 requests will be "
                     + "rejected with HTTP 401. Set JUDGE0_AUTH_TOKEN in the environment.");
         }
+        int permits = playgroundMaxConcurrent > 0 ? playgroundMaxConcurrent : 8;
+        this.playgroundCapacity = new Semaphore(permits, true);
+        log.info("Playground code execution capped at {} concurrent run(s)", permits);
     }
 
     /** Sliding-window per-user execution tracking to bound resource burn / DoS. */
     private final Map<String, Deque<Long>> recentExecutions = new ConcurrentHashMap<>();
+
+    /**
+     * Process-wide ceiling on concurrently running playground executions.
+     *
+     * <p>{@code /api/code/execute} is a general-purpose code runner reachable by every
+     * authenticated account, so without a global bound a burst of users (or one user on
+     * many connections, past the per-user rate window) can queue unbounded work inside
+     * Judge0 and starve assessment submissions — the exact resource the exam depends on.
+     * The per-user limit alone cannot express that: it bounds one caller, not the system.
+     * A saturated pool answers 429 immediately rather than piling onto the queue.</p>
+     */
+    @Value("${judge0.playground-max-concurrent:8}")
+    private int playgroundMaxConcurrent;
+
+    private Semaphore playgroundCapacity = new Semaphore(8, true);
 
     /** languageKey -> Judge0 language id. */
     private static final Map<String, Integer> LANGUAGE_MAP = Map.of(
@@ -255,9 +274,36 @@ public class Judge0Service {
     }
 
     /**
+     * The playground entry point behind {@code POST /api/code/execute}: bounded by the
+     * process-wide concurrency ceiling (see {@link #playgroundCapacity}).
+     *
+     * <p>Only the free-form playground goes through here. Assessment and practice
+     * submissions call {@link #executeCode} directly, so this ceiling can never delay or
+     * refuse a student's exam code — the playground yields to the exam, never the reverse.</p>
+     */
+    public CodeExecutionResponse executePlaygroundCode(CodeExecutionRequest request, Integer userId) {
+        if (!playgroundCapacity.tryAcquire()) {
+            throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS,
+                    "Code execution is at capacity right now. Please retry in a moment.");
+        }
+        try {
+            return executeCodeWithinCapacity(request, userId);
+        } finally {
+            playgroundCapacity.release();
+        }
+    }
+
+    /**
      * Execute code via Judge0 and persist the result.
+     *
+     * <p>Used by the assessment and practice grading paths, which are already bounded by
+     * the execution scheduler and must never be throttled by the playground's ceiling.</p>
      */
     public CodeExecutionResponse executeCode(CodeExecutionRequest request, Integer userId) {
+        return executeCodeWithinCapacity(request, userId);
+    }
+
+    private CodeExecutionResponse executeCodeWithinCapacity(CodeExecutionRequest request, Integer userId) {
         if (request == null || request.getSourceCode() == null || request.getSourceCode().isBlank()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "sourceCode is required");
         }

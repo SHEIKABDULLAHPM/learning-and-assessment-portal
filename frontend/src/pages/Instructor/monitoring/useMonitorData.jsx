@@ -482,7 +482,19 @@ export default function useMonitorData(initialTab = "live") {
 
   // ── Stats ────────────────────────────────────────────────
   const totalActive = mergedLiveSessions.length;
-  const inProgress = mergedLiveSessions.filter((s) => s.status === "IN_PROGRESS").length;
+  // A RECONNECTED session is just as live as an IN_PROGRESS one — counting only the
+  // latter hid students from the header stat for the rest of the exam after a blip.
+  const inProgress = mergedLiveSessions.filter((s) =>
+    ACTIVE_MONITOR_STATUSES.has(String(s.status || "").toUpperCase()),
+  ).length;
+  // Alive but silent: the heartbeat has gone stale and the backend will terminate it
+  // at the policy timeout if the student does not come back. Shown separately so a
+  // temporary network drop is never mistaken for an exit.
+  const disconnected = mergedLiveSessions.filter(
+    (s) =>
+      String(s.lifecycleState || "").toUpperCase() === "TEMPORARILY_DISCONNECTED" ||
+      String(s.connectionState || "").toUpperCase() === "DISCONNECTED",
+  ).length;
   const highRisk = mergedLiveSessions.filter((s) => normalizeRiskValue(s.riskScore, 0) > 70).length;
   const totalViolations = mergedLiveSessions.reduce(
     (sum, s) => sum + normalizeCountValue(s.totalViolations, 0), 0,
@@ -522,6 +534,7 @@ export default function useMonitorData(initialTab = "live") {
     // Stats
     totalActive,
     inProgress,
+    disconnected,
     highRisk,
     totalViolations,
     totalWarnings,

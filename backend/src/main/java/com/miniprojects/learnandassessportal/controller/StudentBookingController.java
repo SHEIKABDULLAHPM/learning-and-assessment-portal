@@ -1,6 +1,7 @@
 package com.miniprojects.learnandassessportal.controller;
 
 import com.miniprojects.learnandassessportal.dto.BookingSlotResponse;
+import com.miniprojects.learnandassessportal.dto.StudentBookingRequest;
 import com.miniprojects.learnandassessportal.dto.StudentBookingResponse;
 import com.miniprojects.learnandassessportal.model.User;
 import com.miniprojects.learnandassessportal.repository.UserRepository;
@@ -12,6 +13,7 @@ import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
+import jakarta.validation.Valid;
 
 import java.util.List;
 import java.util.Map;
@@ -77,18 +79,12 @@ public class StudentBookingController {
      */
     @PostMapping
     public ResponseEntity<StudentBookingResponse> bookSlot(
-            @RequestBody Map<String, Long> body,
+            @Valid @RequestBody StudentBookingRequest request,
             @AuthenticationPrincipal UserDetails userDetails) {
         User student = requireStudent(userDetails);
-        Long slotId = body.get("slotId");
-        Long assessmentId = body.get("assessmentId");
-
-        if (slotId == null || assessmentId == null) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "slotId and assessmentId are required");
-        }
 
         StudentBookingResponse response = bookingEngine.bookSlot(
-                student.getUserId(), slotId, assessmentId);
+                student.getUserId(), request.getSlotId(), request.getAssessmentId());
         return ResponseEntity.status(HttpStatus.CREATED).body(response);
     }
 

@@ -274,6 +274,25 @@ function SecureAssessmentPage() {
 
   const [showFinishConfirm, setShowFinishConfirm] = useState(false);
   const [finishConfirmText, setFinishConfirmText] = useState("");
+  const [showExitConfirm, setShowExitConfirm] = useState(false);
+  const [exitPending, setExitPending] = useState(false);
+  const exitInFlightRef = useRef(false);
+  const pendingExitActionRef = useRef(null);
+
+  /**
+   * Opens the exit confirmation for a student-initiated way out of the exam (the
+   * back button, the Exit control).
+   *
+   * Cancelling is a REAL cancel: nothing is sent to the server, no violation is
+   * recorded and the session keeps running untouched — only a confirmed exit does
+   * anything.
+   */
+  const requestExit = useCallback((onConfirmed) => {
+    if (exitInFlightRef.current) return;
+    pendingExitActionRef.current =
+      typeof onConfirmed === "function" ? onConfirmed : null;
+    setShowExitConfirm(true);
+  }, []);
   const [mediaWarning, setMediaWarning] = useState(null);
   const [violationBanner, setViolationBanner] = useState(null);
   const forcedExitHandledRef = useRef(false);
@@ -985,8 +1004,12 @@ function SecureAssessmentPage() {
     );
   }, [questions]);
 
+  // Back/forward navigation while the exam is live. The history entry is re-locked
+  // first, so a stray Back can never leave silently, and what happens next follows
+  // the paper's own rules: `noBackNavigation` refuses outright (existing policy),
+  // anything else asks the student to confirm with Stay / Exit.
   useEffect(() => {
-    if (!noBackNavigation) return;
+    if (!examStarted) return;
     const push = () =>
       window.history.pushState(
         { secureExamLock: true },
@@ -997,14 +1020,23 @@ function SecureAssessmentPage() {
     const onPop = () => {
       push();
       const now = Date.now();
-      if (now - backNavBlockedToastAtRef.current > 1500) {
+      if (noBackNavigation) {
+        if (now - backNavBlockedToastAtRef.current > 1500) {
+          backNavBlockedToastAtRef.current = now;
+          toast.error("Back navigation disabled.");
+        }
+        return;
+      }
+      // One popup per attempt: browsers fire popstate once per traversal, but a
+      // held-down Back key must not stack dialogs (or duplicate exit requests).
+      if (now - backNavBlockedToastAtRef.current > 800) {
         backNavBlockedToastAtRef.current = now;
-        toast.error("Back navigation disabled.");
+        requestExit(null);
       }
     };
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
-  }, [noBackNavigation]);
+  }, [examStarted, noBackNavigation, requestExit]);
 
   const canNavigateToQuestion = useCallback(
     (targetIdx) => {
@@ -1152,7 +1184,9 @@ function SecureAssessmentPage() {
   const finishMutation = useMutation({
     mutationFn: () => finishAssessment(assessmentId, user.userId, [...bookmarkSet]),
     onSuccess: async () => {
-      await endProctoringSession();
+      // A finish is a SUBMISSION, not an exit: the reason keeps the two flows apart
+      // server-side so a normal submit can never be graded as a mid-exam departure.
+      await endProctoringSession("SUBMITTED");
       // Exam is over — now the Linux container can be torn down (finishAssessment
       // already graded against it server-side; the backend sweep handles stragglers).
       if (usesLinuxEnvironment(assessment) && assessmentId) {
@@ -1594,6 +1628,47 @@ function SecureAssessmentPage() {
     enterSection({ sectionId: questionSectionId });
   }, [questionSectionId, activeSectionId, questionSectionName, leaveSection, enterSection]);
 
+  /**
+   * The CONFIRMED exit.
+   *
+   * Stops billing the active section's clock, records the exit server-side as
+   * MANUAL_EXIT — which closes the attempt and applies the configured
+   * auto-submit/rejoin rules instead of pretending the assessment completed —
+   * releases the camera and screen-share, clears the local draft and leaves.
+   *
+   * The forced-exit latch is claimed FIRST so the terminal WebSocket event this
+   * very call triggers cannot navigate a second time (duplicate exit handling).
+   * If the request itself fails the student still gets out — the heartbeat timeout
+   * closes the session — but they are told, rather than shown a dead exam screen.
+   */
+  const performExit = useCallback(async () => {
+    if (exitInFlightRef.current) return;
+    exitInFlightRef.current = true;
+    setExitPending(true);
+    setShowExitConfirm(false);
+    forcedExitHandledRef.current = true;
+    try {
+      if (activeSectionId != null) leaveSection({ sectionId: activeSectionId });
+      try {
+        await endProctoringSession("MANUAL_EXIT");
+      } catch {
+        toast.error(
+          "Your exit could not be recorded. The session will be closed automatically.",
+        );
+      }
+      try {
+        localStorage.removeItem(draftKey);
+      } catch { /* nothing to clear */ }
+      const onConfirmed = pendingExitActionRef.current;
+      pendingExitActionRef.current = null;
+      if (onConfirmed) onConfirmed();
+      else navigate("/student/my-courses", { replace: true });
+    } finally {
+      exitInFlightRef.current = false;
+      setExitPending(false);
+    }
+  }, [activeSectionId, leaveSection, draftKey, navigate, endProctoringSession]);
+
   // Only the compilers the instructor/admin permitted are shown to the student.
   const permittedLanguages = useMemo(() => {
     const raw = assessment?.allowedCompilers;
@@ -1965,6 +2040,15 @@ function SecureAssessmentPage() {
           >
             <Grid3x3 className="h-3.5 w-3.5" />
             <span className="hidden sm:inline">Questions</span>
+          </button>
+
+          <button
+            onClick={() => requestExit(null)}
+            disabled={exitPending}
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-gray-600 bg-white hover:bg-gray-100 border border-gray-200 rounded-lg disabled:opacity-50"
+            title="Leave the assessment"
+          >
+            <XCircle className="h-3.5 w-3.5" /> Exit
           </button>
 
           <button
@@ -2461,6 +2545,50 @@ function SecureAssessmentPage() {
         reviewSet={reviewSet}
         statusByQuestion={isLinuxAssessment ? linuxStatusByQuestion : null}
       />
+
+      <Modal
+        isOpen={showExitConfirm}
+        onClose={() => {
+          if (!exitPending) setShowExitConfirm(false);
+        }}
+        title="Leave the assessment?"
+        subtitle="Confirm before you go"
+        icon={AlertTriangle}
+        size="lg"
+      >
+        <div className="space-y-4">
+          <div className="flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 p-3.5">
+            <AlertTriangle className="h-5 w-5 text-amber-600 shrink-0 mt-0.5" />
+            <p className="text-sm leading-relaxed text-amber-900">
+              Leaving now may <span className="font-semibold">terminate this assessment</span> or
+              record your attempt as <span className="font-semibold">interrupted</span>, according
+              to this assessment's rules. Your saved answers may be auto-submitted for grading,
+              and you may not be able to return to this attempt unless your instructor grants a
+              reattempt.
+            </p>
+          </div>
+          <p className="text-xs text-gray-500">
+            Refreshing or closing the tab is handled the same way. If you only wanted to
+            check something else, stay — your session and timer keep running.
+          </p>
+        </div>
+        <div className="flex justify-end gap-3 mt-6 pt-5 border-t border-gray-100">
+          <button
+            onClick={() => setShowExitConfirm(false)}
+            disabled={exitPending}
+            className="px-4 py-2 text-sm font-semibold rounded-lg text-gray-700 bg-white border border-gray-300 hover:bg-gray-50 disabled:opacity-50"
+          >
+            Stay in Assessment
+          </button>
+          <button
+            onClick={performExit}
+            disabled={exitPending}
+            className="px-4 py-2 text-sm font-semibold rounded-lg text-white bg-red-600 hover:bg-red-700 disabled:opacity-50"
+          >
+            {exitPending ? "Exiting..." : "Exit Assessment"}
+          </button>
+        </div>
+      </Modal>
 
       <Modal
         isOpen={showFinishConfirm}

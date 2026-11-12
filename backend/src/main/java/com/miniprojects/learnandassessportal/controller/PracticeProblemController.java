@@ -274,13 +274,50 @@ public class PracticeProblemController {
         return problems;
     }
 
-    /** Strips answer-bearing fields unless the caller is instructor/admin. */
-    private PracticeProblem maskAnswers(PracticeProblem problem, boolean priviliged) {
+    /**
+     * Projects a problem down to the fields a STUDENT may see.
+     *
+     * <p>This is an allowlist on purpose. The previous implementation returned the entity
+     * unchanged under a javadoc that claimed it stripped answer-bearing fields — a dead
+     * control. Hidden test cases live in the separate {@code test_cases} table and were
+     * never exposed here, but anything answer-bearing added to {@code PracticeProblem}
+     * later (a reference solution, an answer key, reviewer notes) would have been served
+     * to every student automatically, with a comment asserting the opposite.</p>
+     *
+     * <p>The allowlist below is exactly the field set the practice UI renders. Adding a
+     * column to the entity therefore requires an explicit decision here, and the unit
+     * test in {@code PracticeProblemMaskingTest} fails if a newly added field is silently
+     * copied through.</p>
+     */
+    PracticeProblem maskAnswers(PracticeProblem problem, boolean priviliged) {
         if (problem == null || priviliged) {
             return problem;
         }
-        // Preserve starterCode so student sees required method signature.
-        // Test cases are safely stored server-side in the separate test_cases table.
-        return problem;
+        return PracticeProblem.builder()
+                .problemId(problem.getProblemId())
+                .title(problem.getTitle())
+                .description(problem.getDescription())
+                .difficulty(problem.getDifficulty())
+                .platform(problem.getPlatform())
+                .platformUrl(problem.getPlatformUrl())
+                .starterCode(problem.getStarterCode())
+                .examples(problem.getExamples())
+                .constraints(problem.getConstraints())
+                .sampleInput(problem.getSampleInput())
+                .expectedOutput(problem.getExpectedOutput())
+                .tags(problem.getTags())
+                .problemOrder(problem.getProblemOrder())
+                .category(problem.getCategory())
+                .slug(problem.getSlug())
+                .methodName(problem.getMethodName())
+                .returnType(problem.getReturnType())
+                .parameterDef(problem.getParameterDef())
+                .inputFormat(problem.getInputFormat())
+                .outputFormat(problem.getOutputFormat())
+                .explanation(problem.getExplanation())
+                .timeLimit(problem.getTimeLimit())
+                .memoryLimit(problem.getMemoryLimit())
+                .isPublished(problem.getIsPublished())
+                .build();
     }
 }

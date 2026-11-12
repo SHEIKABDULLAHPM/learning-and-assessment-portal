@@ -1,6 +1,7 @@
 package com.miniprojects.learnandassessportal.controller;
 
 import com.miniprojects.learnandassessportal.dto.ModuleRequest;
+import com.miniprojects.learnandassessportal.model.CourseLevel;
 import com.miniprojects.learnandassessportal.model.Module;
 import com.miniprojects.learnandassessportal.model.User;
 import com.miniprojects.learnandassessportal.service.LevelProgressionService;
@@ -45,13 +46,27 @@ public class ModuleController {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
         }
         authorizationPolicyService.assertCourseAccess(courseId, userDetails.getUsername());
+        User currentUser = authorizationPolicyService.requireUser(userDetails.getUsername());
+        if (currentUser.getRole() == User.Role.STUDENT) {
+            // Repair progress rows for levels added after the student enrolled.
+            // Without this reconciliation, the access filter would correctly
+            // treat the new level as inaccessible and return an empty lesson list.
+            levelProgressionService.ensureCourseProgress(courseId, currentUser.getUserId());
+        }
         List<Module> modules = moduleService.getModulesByCourseId(courseId);
+        if (currentUser.getRole() == User.Role.STUDENT) {
+            // Draft and archived levels are instructor workflow states and must
+            // not leak into the student curriculum. Published status is the
+            // source of truth for when level-linked modules become visible.
+            modules.removeIf(module -> module.getLevel() != null
+                    && module.getLevel().getStatus() != CourseLevel.LevelStatus.PUBLISHED);
+        }
         // Hide lesson content of locked modules from students (server-side unlock).
         // Level-linked modules are gated by level progression; legacy (level == null)
         // modules keep the old module-level sequential lock. Instructors/admins always
         // see all lessons.
-        if (authorizationPolicyService.requireUser(userDetails.getUsername()).getRole() == User.Role.STUDENT) {
-            Integer studentId = authorizationPolicyService.requireUser(userDetails.getUsername()).getUserId();
+        if (currentUser.getRole() == User.Role.STUDENT) {
+            Integer studentId = currentUser.getUserId();
             for (Module module : modules) {
                 if (module.getLevel() != null) {
                     if (!levelProgressionService.isLevelContentAccessible(studentId, module.getLevel().getLevelId())) {

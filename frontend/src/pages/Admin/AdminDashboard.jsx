@@ -53,6 +53,7 @@ export default function AdminDashboard() {
             { to: '/admin/student-management', icon: GraduationCap, title: 'Student Management', description: 'Manage student enrollments and records', chip: 'bg-amber-50 group-hover:bg-amber-100', iconColor: 'text-amber-600', arrowHover: 'group-hover:text-amber-600' },
             { to: '/admin/assessment-categories', icon: Layers, title: 'Assessment Categories', description: 'Configure assessment types and categories', chip: 'bg-emerald-50 group-hover:bg-emerald-100', iconColor: 'text-emerald-600', arrowHover: 'group-hover:text-emerald-600' },
             { to: '/admin/booking-slots', icon: Calendar, title: 'Booking Slots', description: 'Create and manage shared capacity slots', chip: 'bg-sky-50 group-hover:bg-sky-100', iconColor: 'text-sky-600', arrowHover: 'group-hover:text-sky-600' },
+            { to: '/admin/bookings', icon: CalendarRange, title: 'Student Bookings', description: 'Review and manage individual bookings', chip: 'bg-indigo-50 group-hover:bg-indigo-100', iconColor: 'text-indigo-600', arrowHover: 'group-hover:text-indigo-600' },
             { to: '/admin/venues', icon: CalendarRange, title: 'Venues & Allocations', description: 'Configure venues, capacity, and schedules', chip: 'bg-orange-50 group-hover:bg-orange-100', iconColor: 'text-orange-600', arrowHover: 'group-hover:text-orange-600' },
             { to: '/admin/settings', icon: Settings, title: 'Settings', description: 'System configuration and preferences', chip: 'bg-gray-100 group-hover:bg-gray-200', iconColor: 'text-gray-600', arrowHover: 'group-hover:text-gray-600' },
             { to: '/admin/profile', icon: UserCog, title: 'Profile', description: 'View and edit your account details', chip: 'bg-rose-50 group-hover:bg-rose-100', iconColor: 'text-rose-600', arrowHover: 'group-hover:text-rose-600' },
@@ -77,4 +78,3 @@ export default function AdminDashboard() {
     </div>
   );
 }
-

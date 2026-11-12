@@ -36,6 +36,39 @@ function fmtSlot(value) {
   });
 }
 
+// Server-derived session lifecycle for a seat (see SessionLifecycle on the backend).
+// Labels and tones live here so a card reads the same states the Live Streams panel
+// does — one derivation, several views.
+const SESSION_STATE_LABELS = {
+  SCHEDULED: 'Scheduled',
+  AWAITING_ATTENDANCE: 'Waiting to be marked',
+  READY_TO_START: 'Cleared to start',
+  IN_PROGRESS: 'Exam in progress',
+  TEMPORARILY_DISCONNECTED: 'Temporarily disconnected',
+  RECONNECTED: 'Reconnected',
+  EXITED: 'Student exited',
+  TERMINATED: 'Terminated',
+  COMPLETED: 'Completed',
+  ENDED: 'Session ended',
+  REJECTED: 'Rejected',
+  INVALIDATED: 'Invalidated',
+  EXPIRED: 'Slot expired',
+};
+
+const SESSION_STATE_TONE = {
+  AWAITING_ATTENDANCE: 'text-amber-700',
+  READY_TO_START: 'text-emerald-700',
+  IN_PROGRESS: 'text-indigo-600',
+  TEMPORARILY_DISCONNECTED: 'text-amber-700',
+  RECONNECTED: 'text-emerald-700',
+  EXITED: 'text-orange-700',
+  TERMINATED: 'text-red-600',
+  REJECTED: 'text-red-600',
+  INVALIDATED: 'text-red-700',
+  COMPLETED: 'text-slate-600',
+  EXPIRED: 'text-slate-500',
+};
+
 function Avatar({ src, name, className }) {
   if (src) {
     return (
@@ -363,11 +396,29 @@ export default function AttendanceRollCall() {
                     )}
                   </div>
 
-                  {row.sessionStarted && (
-                    <p className="mt-1.5 inline-flex items-center gap-1 text-[11px] font-semibold text-indigo-600">
+                  {row.sessionState ? (
+                    // Server-derived lifecycle: the SAME value Live Streams renders for
+                    // this student, so the roll-call and the monitor cannot disagree
+                    // about whether a seat is waiting, running, disconnected or gone.
+                    <p
+                      className={cn(
+                        'mt-1.5 inline-flex items-center gap-1 text-[11px] font-semibold',
+                        SESSION_STATE_TONE[row.sessionState] || 'text-indigo-600',
+                      )}
+                    >
                       <PlayCircle className="h-3 w-3" />
-                      Already started the exam
+                      {SESSION_STATE_LABELS[row.sessionState] || row.sessionState}
+                      {row.connectionState === 'DISCONNECTED' &&
+                        row.sessionState !== 'TEMPORARILY_DISCONNECTED' &&
+                        ' (no signal)'}
                     </p>
+                  ) : (
+                    row.sessionStarted && (
+                      <p className="mt-1.5 inline-flex items-center gap-1 text-[11px] font-semibold text-indigo-600">
+                        <PlayCircle className="h-3 w-3" />
+                        Already started the exam
+                      </p>
+                    )
                   )}
 
                   {isPresent && row.markedByName && (

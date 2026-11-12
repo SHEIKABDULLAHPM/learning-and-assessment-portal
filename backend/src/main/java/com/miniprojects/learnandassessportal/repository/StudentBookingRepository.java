@@ -34,6 +34,27 @@ import java.util.Optional;
 public interface StudentBookingRepository extends JpaRepository<StudentBooking, Long> {
 
     /**
+     * Admin booking view. Filters are optional, while the joins keep the response
+     * mapping inside the transaction and avoid lazy-loading failures.
+     */
+    @Query("SELECT b FROM StudentBooking b " +
+           "JOIN FETCH b.student " +
+           "JOIN FETCH b.assessment a " +
+           "JOIN FETCH b.course " +
+           "LEFT JOIN FETCH b.level " +
+           "LEFT JOIN FETCH b.slot s " +
+           "WHERE (:assessmentId IS NULL OR a.assessmentId = :assessmentId) " +
+           "AND (:slotId IS NULL OR s.slotId = :slotId) " +
+           "AND (:studentId IS NULL OR b.student.userId = :studentId) " +
+           "AND (:status IS NULL OR b.status = :status) " +
+           "ORDER BY b.bookedAt DESC")
+    List<StudentBooking> findForAdmin(
+            @Param("assessmentId") Long assessmentId,
+            @Param("slotId") Long slotId,
+            @Param("studentId") Integer studentId,
+            @Param("status") StudentBooking.BookingStatus status);
+
+    /**
      * Loads a booking under an exclusive row lock.
      *
      * <p>Used to serialise default-attendance materialisation for one seat. The attendance

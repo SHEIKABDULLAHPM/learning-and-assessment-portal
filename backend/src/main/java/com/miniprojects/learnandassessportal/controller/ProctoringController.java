@@ -127,14 +127,27 @@ public class ProctoringController {
                 .ok(proctoringService.heartbeat(sessionId, sessionToken, request, userDetails.getUsername()));
     }
 
+    /**
+     * Student-initiated end of a session.
+     *
+     * <p>The optional {@code reason} is what makes the difference between the three
+     * flows that all used to share one code path: {@code SUBMITTED} (normal finish,
+     * session COMPLETED), {@code MANUAL_EXIT} (the student confirmed the exit popup —
+     * the configured rules apply) and an absent reason (legacy callers, unchanged
+     * behaviour). The body is optional, so an older client that posts nothing keeps
+     * working.</p>
+     */
     @PostMapping("/sessions/{sessionId}/end")
     public ResponseEntity<EndProctoringSessionResponse> endSession(
             @PathVariable String sessionId,
+            @RequestBody(required = false) Map<String, String> body,
             @AuthenticationPrincipal UserDetails userDetails) {
         if (userDetails == null) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
         }
-        return ResponseEntity.ok(proctoringService.endSessionByStudent(sessionId, userDetails.getUsername()));
+        String reason = body == null ? null : body.get("reason");
+        return ResponseEntity.ok(
+                proctoringService.endSessionByStudent(sessionId, userDetails.getUsername(), reason));
     }
 
     // ─── Candidate rejection (live monitoring) ────────────────────
@@ -172,7 +185,7 @@ public class ProctoringController {
     }
 
     @GetMapping("/sessions/monitor")
-    @PreAuthorize("hasAnyRole('INSTRUCTOR','ADMIN')")
+    @PreAuthorize("hasRole('INSTRUCTOR')")
     public ResponseEntity<List<Map<String, Object>>> getMonitorSessions(
             @RequestParam(required = false) Long assessmentId,
             @RequestParam(required = false) Integer courseId,
@@ -268,7 +281,10 @@ public class ProctoringController {
     }
 
     @GetMapping("/sessions/{sessionId}/logs")
-    @PreAuthorize("hasAnyRole('INSTRUCTOR','ADMIN')")
+    // INSTRUCTOR-only: the owner gate inside the service rejects every other role, so
+    // advertising ADMIN here produced a bare 403 from a surface the annotation allowed.
+    // The role model is unchanged — only the two layers now agree.
+    @PreAuthorize("hasRole('INSTRUCTOR')")
     public ResponseEntity<ProctoringSessionLogsResponse> getSessionLogs(
             @PathVariable String sessionId,
             @AuthenticationPrincipal UserDetails userDetails) {
@@ -279,6 +295,7 @@ public class ProctoringController {
     }
 
     @GetMapping("/assessments/{assessmentId}/logs")
+    @PreAuthorize("hasRole('INSTRUCTOR')")
     public ResponseEntity<List<ProctoringViolationDto>> getAssessmentLogs(
             @PathVariable Long assessmentId,
             @AuthenticationPrincipal UserDetails userDetails) {
@@ -289,6 +306,7 @@ public class ProctoringController {
     }
 
     @GetMapping("/assessments/{assessmentId}/summary")
+    @PreAuthorize("hasRole('INSTRUCTOR')")
     public ResponseEntity<Map<String, Object>> getAssessmentSummary(
             @PathVariable Long assessmentId,
             @RequestParam(required = false, defaultValue = "false") boolean resumableOnly,
@@ -300,7 +318,7 @@ public class ProctoringController {
     }
 
     @GetMapping("/assessments/all/logs")
-    @PreAuthorize("hasAnyRole('INSTRUCTOR','ADMIN')")
+    @PreAuthorize("hasRole('INSTRUCTOR')")
     public ResponseEntity<List<ProctoringViolationDto>> getAllAssessmentLogs(
             @RequestParam(required = false) Integer courseId,
             @RequestParam(required = false) Long levelId,
@@ -317,7 +335,7 @@ public class ProctoringController {
     }
 
     @GetMapping("/assessments/all/summary")
-    @PreAuthorize("hasAnyRole('INSTRUCTOR','ADMIN')")
+    @PreAuthorize("hasRole('INSTRUCTOR')")
     public ResponseEntity<Map<String, Object>> getAllAssessmentSummary(
             @RequestParam(required = false) Integer courseId,
             @RequestParam(required = false) Long levelId,

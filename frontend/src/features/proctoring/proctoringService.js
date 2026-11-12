@@ -47,8 +47,19 @@ export const startProctoringExam = async (sessionId) => {
   return response.data;
 };
 
-export const endProctoringSession = async (sessionId) => {
-  const response = await api.post(`/proctoring/sessions/${sessionId}/end`);
+/**
+ * Ends a proctoring session from the student's own client.
+ *
+ * `reason` is what tells the backend WHICH of the three end flows this is:
+ * - `SUBMITTED` — the normal finish, the attempt is graded (session COMPLETED);
+ * - `MANUAL_EXIT` — the student confirmed the exit popup mid-exam, so the
+ *   configured assessment rules apply (attempt closed, auto-submit when enabled);
+ * - omitted — legacy callers, unchanged behaviour.
+ */
+export const endProctoringSession = async (sessionId, reason) => {
+  const response = await api.post(`/proctoring/sessions/${sessionId}/end`, reason
+    ? { reason }
+    : {});
   return response.data;
 };
 

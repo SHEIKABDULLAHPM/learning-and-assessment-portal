@@ -34,6 +34,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -520,5 +521,116 @@ class AssessmentAttendanceServiceTest {
         service.markAttendance(ASSESSMENT_ID, req, INSTRUCTOR_EMAIL);
 
         verify(proctoringSessionRepository, never()).save(any(ProctoringSession.class));
+    }
+
+    // ─── History guard ─────────────────────────────────────────
+
+    @Test
+    void attendanceForAnEndedSessionCanNoLongerBeFlipped() {
+        // The seat was marked PRESENT and the exam has since ended (terminated). The
+        // roll-call row is now part of the record of that exam — flipping it would
+        // desynchronise attendance from the attempt, the result and the violation
+        // history that all describe the same event.
+        when(attendanceRepository.findByBooking_BookingId(BOOKING_ID))
+                .thenReturn(Optional.of(attendanceWith(AssessmentAttendance.Status.PRESENT)));
+        ProctoringSession ended = ProctoringSession.builder()
+                .sessionId("sess-ended")
+                .status(ProctoringSession.SessionStatus.TERMINATED)
+                .build();
+        when(proctoringSessionRepository.findByAssessment_AssessmentIdAndStudent_UserIdAndStatusInOrderByStartedAtDesc(
+                        eq(ASSESSMENT_ID), eq(STUDENT_ID), anyList()))
+                .thenAnswer(inv -> {
+                    List<ProctoringSession.SessionStatus> wanted = inv.getArgument(2);
+                    return wanted.contains(ProctoringSession.SessionStatus.TERMINATED)
+                            ? List.of(ended) : List.of();
+                });
+
+        MarkAttendanceRequest req = MarkAttendanceRequest.builder()
+                .entries(List.of(MarkAttendanceRequest.Entry.builder()
+                        .bookingId(BOOKING_ID).status("ABSENT").build()))
+                .build();
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> service.markAttendance(ASSESSMENT_ID, req, INSTRUCTOR_EMAIL));
+
+        assertEquals(409, ex.getStatusCode().value());
+        // Nothing at all is written: not the row, not the session.
+        verify(attendanceRepository, never()).save(any(AssessmentAttendance.class));
+        verify(proctoringSessionRepository, never()).save(any(ProctoringSession.class));
+    }
+
+    @Test
+    void aLiveSessionIsStillMarkable() {
+        // The guard must not freeze the roll call while the exam is running: the
+        // instructor's PRESENT/ABSENT pendulum on a LIVE seat is unchanged behaviour.
+        when(attendanceRepository.findByBooking_BookingId(BOOKING_ID))
+                .thenReturn(Optional.of(attendanceWith(AssessmentAttendance.Status.PRESENT)));
+        ProctoringSession live = ProctoringSession.builder()
+                .sessionId("sess-live-2")
+                .status(ProctoringSession.SessionStatus.IN_PROGRESS)
+                .build();
+        when(proctoringSessionRepository.findByAssessment_AssessmentIdAndStudent_UserIdAndStatusInOrderByStartedAtDesc(
+                        eq(ASSESSMENT_ID), eq(STUDENT_ID), anyList()))
+                .thenAnswer(inv -> {
+                    List<ProctoringSession.SessionStatus> wanted = inv.getArgument(2);
+                    // The repository honours the status set it is asked for: a live
+                    // session is "started" evidence but never an ENDED one, which is
+                    // exactly why the guard lets this mark through.
+                    return wanted.contains(ProctoringSession.SessionStatus.IN_PROGRESS)
+                            ? List.of(live) : List.of();
+                });
+
+        MarkAttendanceRequest req = MarkAttendanceRequest.builder()
+                .entries(List.of(MarkAttendanceRequest.Entry.builder()
+                        .bookingId(BOOKING_ID).status("ABSENT").build()))
+                .build();
+
+        service.markAttendance(ASSESSMENT_ID, req, INSTRUCTOR_EMAIL);
+
+        verify(attendanceRepository).save(any(AssessmentAttendance.class));
+        assertEquals(ProctoringSession.SessionStatus.IN_PROGRESS, live.getStatus());
+    }
+
+    // ─── Derived session state on the sheet ───────────────────────
+
+    @Test
+    void aWaitingSeatReadsAsAwaitingAttendanceUntilItIsMarked() {
+        when(attendanceRepository.findByBooking_BookingId(BOOKING_ID)).thenReturn(Optional.empty());
+        when(attendanceRepository.save(any(AssessmentAttendance.class)))
+                .thenAnswer(inv -> inv.getArgument(0));
+
+        InstructorAttendanceResponse.Row row = service.getAttendanceForAssessment(ASSESSMENT_ID, INSTRUCTOR_EMAIL)
+                .getRows().get(0);
+
+        assertEquals("AWAITING_ATTENDANCE", row.getSessionState());
+        assertNull(row.getConnectionState());
+    }
+
+    @Test
+    void aRunningSeatReportsTheSameStateTheLiveMonitorShows() {
+        when(attendanceRepository.findByBooking_BookingId(BOOKING_ID)).thenReturn(Optional.empty());
+        when(attendanceRepository.save(any(AssessmentAttendance.class)))
+                .thenAnswer(inv -> inv.getArgument(0));
+        ProctoringSession live = ProctoringSession.builder()
+                .sessionId("sess-live-3")
+                .status(ProctoringSession.SessionStatus.IN_PROGRESS)
+                .build();
+        when(proctoringSessionRepository.findByAssessment_AssessmentIdAndStudent_UserIdOrderByStartedAtDesc(
+                        ASSESSMENT_ID, STUDENT_ID))
+                .thenReturn(List.of(live));
+        when(proctoringSessionRepository.findByAssessment_AssessmentIdAndStudent_UserIdAndStatusInOrderByStartedAtDesc(
+                        eq(ASSESSMENT_ID), eq(STUDENT_ID), anyList()))
+                .thenAnswer(inv -> {
+                    List<ProctoringSession.SessionStatus> wanted = inv.getArgument(2);
+                    return wanted.contains(ProctoringSession.SessionStatus.IN_PROGRESS)
+                            ? List.of(live) : List.of();
+                });
+
+        InstructorAttendanceResponse.Row row = service.getAttendanceForAssessment(ASSESSMENT_ID, INSTRUCTOR_EMAIL)
+                .getRows().get(0);
+
+        assertEquals("IN_PROGRESS", row.getSessionState());
+        assertEquals("CONNECTED", row.getConnectionState());
+        assertTrue(row.getSessionStarted(), "a running session still flags the seat as started");
     }
 }

@@ -665,7 +665,18 @@ export const getBookableSlots = async (assessmentId, courseId, levelId) => {
 };
 
 export const bookBookingSlot = async (slotId, assessmentId) => {
-  const response = await api.post('/student/bookings', { slotId, assessmentId });
+  if (
+    !Number.isFinite(Number(slotId))
+    || !Number.isFinite(Number(assessmentId))
+    || Number(slotId) <= 0
+    || Number(assessmentId) <= 0
+  ) {
+    throw new Error('slotId and assessmentId are required');
+  }
+  const response = await api.post('/student/bookings', {
+    slotId: Number(slotId),
+    assessmentId: Number(assessmentId),
+  });
   return response.data;
 };
 

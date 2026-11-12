@@ -262,6 +262,18 @@ public class CourseController {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Already enrolled");
         }
         Course course = courseService.getCourseById(courseId);
+
+        // Only offer a course that has at least one PUBLISHED level. Draft levels are
+        // instructor workflow states and their modules/lessons are not visible to
+        // students, so enrolling into a course with none published only produced an
+        // empty curriculum with no way to progress.
+        boolean hasPublishedLevel = courseLevelRepository
+                .findByCourse_CourseIdOrderByLevelNumberAsc(courseId).stream()
+                .anyMatch(level -> level.getStatus() == com.miniprojects.learnandassessportal.model.CourseLevel.LevelStatus.PUBLISHED);
+        if (!hasPublishedLevel) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "This course does not have any published content yet. Please check back later.");
+        }
         CourseEnrollment enrollment = CourseEnrollment.builder()
                 .course(course)
                 .student(student)

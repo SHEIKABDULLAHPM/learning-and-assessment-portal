@@ -67,6 +67,8 @@ public class LinuxEnvironmentService {
 
     public static final String IMAGE = "linux-assessment-systemd:latest";
     static final String CONTAINER_PREFIX = "lap-linux-";
+    /** Per-environment network prefix; see {@link #networkName(String)}. */
+    static final String NETWORK_PREFIX = "lap-linux-net-";
 
     private static final int COMMAND_TIMEOUT_SECONDS = 60;
     /** Bound for the {@code timeout} wrapper applied to finish-time marked-sheet evaluation. */
@@ -94,16 +96,20 @@ public class LinuxEnvironmentService {
     /** Container name -> last activity instant (used by the sweep). */
     private final Map<String, Instant> lastActivity = new ConcurrentHashMap<>();
 
+    private final AssessmentAttendanceService assessmentAttendanceService;
+
     public LinuxEnvironmentService(AssessmentRepository assessmentRepository,
                                    CourseEnrollmentRepository courseEnrollmentRepository,
                                    StudentBookingRepository studentBookingRepository,
                                    UserRepository userRepository,
-                                   AssessmentSectionRepository sectionRepository) {
+                                   AssessmentSectionRepository sectionRepository,
+                                   AssessmentAttendanceService assessmentAttendanceService) {
         this.assessmentRepository = assessmentRepository;
         this.courseEnrollmentRepository = courseEnrollmentRepository;
         this.studentBookingRepository = studentBookingRepository;
         this.userRepository = userRepository;
         this.sectionRepository = sectionRepository;
+        this.assessmentAttendanceService = assessmentAttendanceService;
     }
 
     // ─── Public API ───────────────────────────────────────────────
@@ -286,6 +292,7 @@ public class LinuxEnvironmentService {
         } catch (Exception e) {
             log.warn("Failed to remove Linux environment {}: {}", name, e.getMessage());
         }
+        removeNetwork(name);
     }
 
     /**
@@ -337,6 +344,7 @@ public class LinuxEnvironmentService {
                 } catch (Exception e) {
                     log.warn("Sweep failed to remove {}: {}", name, e.getMessage());
                 }
+                removeNetwork(name);
             }
         }
     }
@@ -362,10 +370,21 @@ public class LinuxEnvironmentService {
                 assessment.getCourse().getCourseId(), userId)) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Not enrolled in this course");
         }
-        enforceSlotTime(assessment, userId);
+        StudentBooking booking = enforceSlotTime(assessment, userId);
+        // The Linux terminal is part of the assessment, so it must obey the same launch
+        // gate as every other exam resource: instructor attendance is the single source of
+        // truth. Without this, a booked student who is ABSENT (or not yet rolled call)
+        // could open a root shell in the exam environment before being cleared to sit.
+        // Deliberately gated on the SAME booking the slot window was validated against,
+        // so a concurrent re-booking cannot slip a different seat between the two checks.
+        assessmentAttendanceService.assertPresentForLaunch(booking);
     }
 
-    private void enforceSlotTime(Assessment assessment, Integer userId) {
+    /**
+     * Enforces the active-booking + slot-window rule and returns the booking it validated,
+     * so callers can gate further decisions on the same row instead of re-querying.
+     */
+    private StudentBooking enforceSlotTime(Assessment assessment, Integer userId) {
         StudentBooking booking = studentBookingRepository
                 .findActiveBooking(userId, assessment.getAssessmentId())
                 .stream().findFirst().orElse(null);
@@ -386,6 +405,7 @@ public class LinuxEnvironmentService {
             studentBookingRepository.save(booking);
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Exam slot has ended. Submission is closed.");
         }
+        return booking;
     }
     /**
      * The container is a per-(assessment, student) resource, so the gate is "does this
@@ -415,19 +435,113 @@ public class LinuxEnvironmentService {
         // Isolated per-(assessment, student) container with CPU/memory/process
         // limits. Exec-time is bounded per command by the `timeout` wrapper in
         // executeCommand(). Fails fast (bounded `docker run`) instead of hanging.
-        Map<String, String> run = docker(List.of("docker", "run", "-d", "--name", name,
-                "--privileged", "--cgroupns=host",
-                "-v", "/sys/fs/cgroup:/sys/fs/cgroup:rw",
-                "--memory", "512m",
-                "--cpus", "1.0",
-                "--pids-limit", "512",
-                IMAGE), DOCKER_RUN_TIMEOUT_SECONDS);
+        // The flag set lives in containerRunArgs() so the security posture is
+        // unit-tested (see LinuxEnvironmentServiceTest).
+        ensureNetwork(name);
+        Map<String, String> run = docker(containerRunArgs(name), DOCKER_RUN_TIMEOUT_SECONDS);
         if (!"0".equals(run.get("exit"))) {
             log.warn("Could not start Linux environment container {}: {}", name, run.get("out"));
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
                     "Could not start the Linux environment: " + firstLine(run.get("out")));
         }
         log.info("Started Linux environment container {}", name);
+    }
+
+    /**
+     * Docker arguments for a student's assessment container.
+     *
+     * <p><b>Security posture.</b> This container runs code the student fully
+     * controls as a passwordless-root user inside it, so the host privilege it
+     * carries IS the student's privilege. It is deliberately NOT
+     * {@code --privileged}: a privileged container is handed every capability
+     * plus the host's {@code /dev}, which let a student read the host's block
+     * devices (verified: {@code /dev/nvme0n1} visible, ext4 superblock readable)
+     * and therefore the host filesystem, the Docker volumes and every other
+     * student's data. The capability set below is the minimum systemd needs to
+     * boot in this image ({@code --privileged} is not required for that) and the
+     * dangerous ones are dropped explicitly:
+     * <ul>
+     *   <li>{@code MKNOD} — without it a student cannot recreate the host block
+     *       device nodes that are no longer exposed.</li>
+     *   <li>{@code SYS_RAWIO} / {@code SYS_MODULE} / {@code SYS_BOOT} — no raw
+     *       device I/O, no kernel module loading, no reboot.</li>
+     * </ul>
+     * <p><b>Network posture.</b> Each environment is attached to its OWN
+     * user-defined network ({@link #networkName(String)}) instead of the shared
+     * default bridge. Two consequences matter:
+     * <ul>
+     *   <li>Students cannot reach each other. On the default bridge every
+     *       student container could connect to every other one — and each of
+     *       them runs systemd plus sshd as passwordless root — so one candidate
+     *       could log into a classmate's environment and read or alter their
+     *       work mid-exam. A dedicated network has exactly one member.</li>
+     *   <li>The platform's own services stay unreachable. The backend, MySQL and
+     *       Judge0 live on the compose network (and publish on loopback only),
+     *       and nothing joins this network, so a student shell has no route to
+     *       them by name or address.</li>
+     * </ul>
+     * Internet egress is preserved (a user-defined bridge still masquerades),
+     * because networking assessments need it. That egress is the documented
+     * residual exposure, not this: the container keeps network egress so
+     * networking assessments work, and the host cgroup tree is still mounted
+     * read-write because this image's systemd refuses to start otherwise (a
+     * denial-of-service surface, not a root escalation on cgroup v2). See the
+     * audit report.
+     */
+    static List<String> containerRunArgs(String name) {
+        return List.of("docker", "run", "-d", "--name", name,
+                "--network", networkName(name),
+                "--cgroupns=host",
+                "--cap-add=SYS_ADMIN",
+                "--cap-add=NET_ADMIN",
+                "--cap-add=SYS_TIME",
+                "--cap-add=CHOWN",
+                "--cap-add=DAC_OVERRIDE",
+                "--cap-add=SETUID",
+                "--cap-add=SETGID",
+                "--cap-add=KILL",
+                "--cap-add=AUDIT_WRITE",
+                "--cap-drop=MKNOD",
+                "--cap-drop=SYS_RAWIO",
+                "--cap-drop=SYS_MODULE",
+                "--cap-drop=SYS_BOOT",
+                "-v", "/sys/fs/cgroup:/sys/fs/cgroup:rw",
+                "--tmpfs", "/run",
+                "--tmpfs", "/run/lock",
+                "--memory", "512m",
+                "--cpus", "1.0",
+                "--pids-limit", "512",
+                IMAGE);
+    }
+
+    /**
+     * Creates the environment's private network if it does not exist yet.
+     * Best-effort: an existing network is the normal case after a restart, and a
+     * failure here is reported by {@code docker run} itself rather than guessed at.
+     */
+    private void ensureNetwork(String containerName) {
+        String network = networkName(containerName);
+        try {
+            Map<String, String> r = docker(List.of("docker", "network", "create", network),
+                    DOCKER_OP_TIMEOUT_SECONDS);
+            if (!"0".equals(r.get("exit"))
+                    && !r.get("out").toLowerCase(java.util.Locale.ROOT).contains("already exists")) {
+                log.warn("Could not create network {} for {}: {}", network, containerName,
+                        firstLine(r.get("out")));
+            }
+        } catch (Exception e) {
+            log.warn("Could not create network {} for {}: {}", network, containerName, e.getMessage());
+        }
+    }
+
+    /** Removes an environment's private network (best-effort; the container is already gone). */
+    private void removeNetwork(String containerName) {
+        String network = networkName(containerName);
+        try {
+            docker(List.of("docker", "network", "rm", network), DOCKER_OP_TIMEOUT_SECONDS);
+        } catch (Exception e) {
+            log.debug("Could not remove network {}: {}", network, e.getMessage());
+        }
     }
 
     private boolean containerExists(String name) {
@@ -755,6 +869,15 @@ public class LinuxEnvironmentService {
 
     static String containerName(Long assessmentId, Integer userId) {
         return CONTAINER_PREFIX + assessmentId + "-" + userId;
+    }
+
+    /**
+     * The dedicated network for one environment. Derived from the container name
+     * so it is deterministic (an environment is re-created with the same network)
+     * and unique per (assessment, student) pair.
+     */
+    static String networkName(String containerName) {
+        return NETWORK_PREFIX + containerName.substring(CONTAINER_PREFIX.length());
     }
 
     private static String sessionKey(Long assessmentId, Integer userId) {

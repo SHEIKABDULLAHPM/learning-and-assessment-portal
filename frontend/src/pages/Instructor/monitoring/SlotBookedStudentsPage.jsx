@@ -41,6 +41,27 @@ const STATUS_BADGE = {
   INVALIDATED: { variant: 'red', label: 'Invalidated' },
 };
 
+// Server-derived session lifecycle — the SAME derivation Live Streams and the
+// Assessment Attendance roll call render (see SessionLifecycle on the backend), so
+// this roster can never claim "In progress" for a student who has already exited,
+// been terminated or gone silent. The booking badge above it stays the booking's own
+// lifecycle; this one is what the candidate's proctoring session is actually doing.
+const SESSION_STATE_BADGE = {
+  SCHEDULED: { variant: 'gray', label: 'Scheduled' },
+  AWAITING_ATTENDANCE: { variant: 'amber', label: 'Awaiting attendance' },
+  READY_TO_START: { variant: 'green', label: 'Ready to start' },
+  IN_PROGRESS: { variant: 'blue', label: 'In progress' },
+  TEMPORARILY_DISCONNECTED: { variant: 'amber', label: 'Temporarily disconnected' },
+  RECONNECTED: { variant: 'green', label: 'Reconnected' },
+  EXITED: { variant: 'red', label: 'Student exited' },
+  TERMINATED: { variant: 'red', label: 'Terminated' },
+  REJECTED: { variant: 'red', label: 'Rejected' },
+  COMPLETED: { variant: 'green', label: 'Completed' },
+  ENDED: { variant: 'gray', label: 'Ended' },
+  INVALIDATED: { variant: 'red', label: 'Invalidated' },
+  EXPIRED: { variant: 'gray', label: 'Slot expired' },
+};
+
 function fmtDate(value) {
   if (!value) return '—';
   const [y, m, day] = String(value).split('T')[0].split('-');
@@ -574,6 +595,13 @@ export default function SlotBookedStudentsPage() {
                       </td>
                       <td className="px-5 py-3.5">
                         <Badge variant={st.variant}>{st.label}</Badge>
+                        {SESSION_STATE_BADGE[b.sessionState] && (
+                          <span className="mt-1 block" title="Candidate session state">
+                            <Badge variant={SESSION_STATE_BADGE[b.sessionState].variant}>
+                              {SESSION_STATE_BADGE[b.sessionState].label}
+                            </Badge>
+                          </span>
+                        )}
                       </td>
                       <td className="px-5 py-3.5 text-right text-xs text-gray-500 whitespace-nowrap">
                         {b.bookedAt ? parseISTDate(b.bookedAt).toLocaleString('en-GB', { timeZone: 'Asia/Kolkata' }) : '—'}

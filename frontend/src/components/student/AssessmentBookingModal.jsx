@@ -83,8 +83,10 @@ export default function AssessmentBookingModal({ isOpen, onClose, courseId, leve
     refetchInterval: isOpen ? 3000 : false, // Poll every 3s so newly created/edited slots appear in real-time
   });
 
+  const bookingAssessmentId = assessmentData?.assessmentId;
+
   const bookMutation = useMutation({
-    mutationFn: (slotId) => bookBookingSlot(slotId, assessmentData?.assessmentId),
+    mutationFn: (slotId) => bookBookingSlot(slotId, bookingAssessmentId),
     onSuccess: () => {
       toast.success('Assessment slot booked successfully!');
       queryClient.invalidateQueries({ queryKey: ['level-assessment'] });
@@ -100,7 +102,11 @@ export default function AssessmentBookingModal({ isOpen, onClose, courseId, leve
       onClose();
     },
     onError: (err) => {
-      toast.error(err.response?.data?.message || 'Failed to book slot');
+      const message = err.response?.data?.message
+        || err.response?.data?.error
+        || err.message
+        || 'Failed to book slot';
+      toast.error(message);
     },
   });
 
@@ -355,7 +361,7 @@ export default function AssessmentBookingModal({ isOpen, onClose, courseId, leve
                   <Button
                     variant="primary"
                     className="w-full justify-center bg-indigo-600 hover:bg-indigo-700 py-2.5 font-bold text-xs shadow-md"
-                    disabled={!selectedSlotId || bookMutation.isPending}
+                    disabled={!selectedSlotId || bookingAssessmentId == null || bookMutation.isPending}
                     loading={bookMutation.isPending}
                     onClick={() => bookMutation.mutate(Number(selectedSlotId))}
                   >
@@ -364,7 +370,10 @@ export default function AssessmentBookingModal({ isOpen, onClose, courseId, leve
 
                   {bookMutation.isError && (
                     <p className="text-xs text-rose-600 text-center font-medium">
-                      {bookMutation.error?.response?.data?.message || 'Failed to book slot'}
+                      {bookMutation.error?.response?.data?.message
+                        || bookMutation.error?.response?.data?.error
+                        || bookMutation.error?.message
+                        || 'Failed to book slot'}
                     </p>
                   )}
                 </div>

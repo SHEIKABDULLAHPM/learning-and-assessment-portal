@@ -16,6 +16,30 @@ public interface AssessmentAttendanceRepository extends JpaRepository<Assessment
     Optional<AssessmentAttendance> findByBooking_BookingId(Long bookingId);
 
     /**
+     * Attendance rows hold NO ACTION foreign keys on BOTH sides: {@code student_id} is the
+     * subject and {@code marked_by} is the instructor. Deleting a user therefore failed for
+     * any student who had ever been rolled call (every student who sat an exam) and for any
+     * instructor who had marked somebody. These two operations make account deletion work
+     * without destroying another user's attendance history.
+     */
+    void deleteByStudent_UserId(Integer userId);
+
+    @org.springframework.data.jpa.repository.Modifying(clearAutomatically = true, flushAutomatically = true)
+    @org.springframework.data.jpa.repository.Query(
+            "update AssessmentAttendance a set a.markedBy = null where a.markedBy.userId = :userId")
+    int clearMarkerByUserId(@Param("userId") Integer userId);
+
+    /**
+     * Every roll-call row of an assessment.
+     *
+     * <p>The row references the assessment (and its slot) with a NO ACTION key, so an
+     * assessment that was ever rolled call could not be deleted: the parent delete was
+     * refused with FK 1451 for exactly the assessments that had actually run an exam.
+     * The cascade calls this before its parent rows are removed.</p>
+     */
+    void deleteByAssessment_AssessmentId(Long assessmentId);
+
+    /**
      * Re-reads the row for a booking under a CURRENT read (a locking read), so the caller
      * observes the newest committed state even inside a REPEATATE READ transaction.
      *

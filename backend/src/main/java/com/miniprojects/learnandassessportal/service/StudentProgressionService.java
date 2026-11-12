@@ -158,8 +158,12 @@ public class StudentProgressionService {
 
     /**
      * Whether a level is currently accessible to the student (derived access state).
-     * A level is LOCKED unless the previous level is CLEARED (first level → always open).
-     * A BLOCKED level is never accessible regardless of the preceding level.
+     *
+     * <p>The progression chain is the ordered list of PUBLISHED levels — draft and
+     * archived levels are not student content, so they can neither hold the first
+     * slot nor block a later published level. Within that chain a level is reachable
+     * only when the previous published level is CLEARED; the first published level is
+     * always open. A BLOCKED level is never accessible regardless of its predecessors.</p>
      */
     @Transactional(readOnly = true)
     public boolean isLevelAccessible(Integer studentId, Long levelId) {
@@ -172,14 +176,36 @@ public class StudentProgressionService {
         if (level == null || level.getCourse() == null) return true;
         Integer courseId = level.getCourse().getCourseId();
 
-        // First level (or a course with no levels) → open.
-        if (level.getLevelNumber() == null || level.getLevelNumber() <= 1) return true;
+        List<CourseLevel> published = courseLevelRepository
+                .findByCourse_CourseIdOrderByLevelNumberAsc(courseId).stream()
+                .filter(candidate -> candidate.getStatus() == CourseLevel.LevelStatus.PUBLISHED)
+                .toList();
 
-        Optional<CourseLevel> prev = courseLevelRepository
-                .findByCourse_CourseIdAndLevelNumber(courseId, level.getLevelNumber() - 1);
-        if (prev.isEmpty()) return true;
+        int index = -1;
+        for (int i = 0; i < published.size(); i++) {
+            if (published.get(i).getLevelId().equals(level.getLevelId())) {
+                index = i;
+                break;
+            }
+        }
 
-        return levelProgressRepository.findByLevel_LevelIdAndStudent_UserId(prev.get().getLevelId(), studentId)
+        if (index < 0) {
+            // The level itself is not published (admin/instructor view): keep the legacy
+            // numeric-predecessor rule so those surfaces still render a stable state.
+            if (level.getLevelNumber() == null || level.getLevelNumber() <= 1) return true;
+            Optional<CourseLevel> prev = courseLevelRepository
+                    .findByCourse_CourseIdAndLevelNumber(courseId, level.getLevelNumber() - 1);
+            if (prev.isEmpty()) return true;
+            return levelProgressRepository.findByLevel_LevelIdAndStudent_UserId(prev.get().getLevelId(), studentId)
+                    .map(p -> p.getProgressStatus() == LevelProgress.ProgressStatus.CLEARED)
+                    .orElse(false);
+        }
+
+        // First published level (or a course with no levels) → open.
+        if (index == 0) return true;
+
+        CourseLevel previousPublished = published.get(index - 1);
+        return levelProgressRepository.findByLevel_LevelIdAndStudent_UserId(previousPublished.getLevelId(), studentId)
                 .map(p -> p.getProgressStatus() == LevelProgress.ProgressStatus.CLEARED)
                 .orElse(false);
     }
@@ -196,15 +222,26 @@ public class StudentProgressionService {
     }
 
     /**
-     * Whether the student has cleared ALL levels of the course (course completion
-     * is derived exclusively from level progression).
+     * Whether the student has cleared ALL PUBLISHED levels of the course (course
+     * completion is derived exclusively from level progression). Draft/archived
+     * levels are not student content, so they neither block nor complete a course.
      */
     @Transactional(readOnly = true)
     public boolean isCourseCompleted(Integer studentId, Integer courseId) {
         List<CourseLevel> levels = courseLevelRepository.findByCourse_CourseIdOrderByLevelNumberAsc(courseId);
         if (levels.isEmpty()) return false;
-        long cleared = countClearedLevels(studentId, courseId);
-        return cleared == levels.size();
+        List<Long> publishedLevelIds = levels.stream()
+                .filter(level -> level.getStatus() == CourseLevel.LevelStatus.PUBLISHED)
+                .map(CourseLevel::getLevelId)
+                .toList();
+        if (publishedLevelIds.isEmpty()) return false;
+        long cleared = levelProgressRepository
+                .findByStudent_UserIdAndCourse_CourseIdOrderByLevel_LevelNumberAsc(studentId, courseId).stream()
+                .filter(p -> p.getProgressStatus() == LevelProgress.ProgressStatus.CLEARED)
+                .filter(p -> p.getLevel() != null
+                        && publishedLevelIds.contains(p.getLevel().getLevelId()))
+                .count();
+        return cleared == publishedLevelIds.size();
     }
 
     /**
@@ -301,12 +338,17 @@ public class StudentProgressionService {
     /**
      * Unlock the next level (derive its access state) when a level is CLEARED.
      * The next level's canonical status is unchanged — only its derived lock is lifted.
+     * Draft/archived levels are invisible to students, so the chain skips them.
      */
     private void unlockNextLevel(Integer studentId, Long clearedLevelId) {
         CourseLevel clearedLevel = courseLevelRepository.findById(clearedLevelId).orElse(null);
         if (clearedLevel == null || clearedLevel.getCourse() == null) return;
-        Optional<CourseLevel> next = courseLevelRepository.findByCourse_CourseIdAndLevelNumber(
-                clearedLevel.getCourse().getCourseId(), clearedLevel.getLevelNumber() + 1);
+        Optional<CourseLevel> next = courseLevelRepository
+                .findByCourse_CourseIdOrderByLevelNumberAsc(clearedLevel.getCourse().getCourseId()).stream()
+                .filter(candidate -> candidate.getLevelNumber() != null
+                        && candidate.getLevelNumber() > clearedLevel.getLevelNumber()
+                        && candidate.getStatus() == CourseLevel.LevelStatus.PUBLISHED)
+                .findFirst();
         if (next.isEmpty()) return;
         levelProgressRepository.findByLevel_LevelIdAndStudent_UserId(next.get().getLevelId(), studentId)
                 .ifPresent(nextProgress -> {

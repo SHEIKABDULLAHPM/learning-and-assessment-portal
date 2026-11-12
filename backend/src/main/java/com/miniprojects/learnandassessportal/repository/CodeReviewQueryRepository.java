@@ -10,6 +10,10 @@ import java.util.List;
 
 public interface CodeReviewQueryRepository extends JpaRepository<CodeReviewQuery, Long> {
 
+    /** Code-review queries reference both parties with NO ACTION keys. */
+    void deleteByStudent_UserId(Integer userId);
+    void deleteByInstructor_UserId(Integer userId);
+
     List<CodeReviewQuery> findByStudent_EmailOrderByCreatedAtDesc(String studentEmail);
 
     List<CodeReviewQuery> findByStudent_UserIdOrderByCreatedAtDesc(Integer studentId);

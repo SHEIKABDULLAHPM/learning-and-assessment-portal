@@ -95,4 +95,7 @@ public interface ExecutionJobRepository extends JpaRepository<ExecutionJob, Long
 
     /** Remove execution jobs for a specific (assessment, student) before their submissions are deleted. */
     void deleteBySubmission_Assessment_AssessmentIdAndSubmission_Student_UserId(Long assessmentId, Integer userId);
+
+    /** Execution jobs reference their student with a NO ACTION key; account deletion must clear them. */
+    void deleteByStudent_UserId(Integer userId);
 }

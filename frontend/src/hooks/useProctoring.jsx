@@ -931,11 +931,26 @@ track.addEventListener('unmute', () => {
     return true;
   }, [existingSessionId, session, sessionToken, startSession, aiProctoringEnabled, policy, screenReady, initWebcam, initScreenShare, handleScreenTrackEnded, startAnalysisLoop, startHeartbeat, webcamMonitoringEnabled]);
 
-  const endSession = useCallback(async () => {
+  // One end request at a time: the confirmation modal, a forced-exit WS event and
+  // the heartbeat poll can all decide to end the same session simultaneously.
+  const endInFlightRef = useRef(false);
+
+  const endSession = useCallback(async (reason) => {
+    // Duplicate-exit guard: the confirmation modal, a forced-exit WS event and the
+    // heartbeat poll can all decide to end the same session at once. The backend is
+    // idempotent too, but only one request should ever leave this client.
+    if (endInFlightRef.current) return;
+    endInFlightRef.current = true;
     stopAnalysisLoop();
     releaseAllMediaStreams();
-    if (session?.sessionId) {
-      try { await endProctoringSession(session.sessionId); } catch { /* ignore */ }
+    try {
+      if (session?.sessionId) {
+        try { await endProctoringSession(session.sessionId, reason); } catch { /* ignore */ }
+      }
+    } finally {
+      // Released once the request has settled (success or failure), so a genuine
+      // retry after a network error still works while concurrent duplicates stay out.
+      endInFlightRef.current = false;
     }
     try {
       sessionStorage.removeItem("proctoring_session");

@@ -49,6 +49,14 @@ public interface ProctoringSessionRepository extends JpaRepository<ProctoringSes
 
     List<ProctoringSession> findByStudent_UserIdOrderByStartedAtDesc(Integer studentId);
 
+    /**
+     * Every session a student has had on one assessment, newest first, whatever its
+     * status. The attendance roll-call derives both its "started" flag and its live
+     * lifecycle chip from this one list, so the two can never disagree.
+     */
+    List<ProctoringSession> findByAssessment_AssessmentIdAndStudent_UserIdOrderByStartedAtDesc(
+            Long assessmentId, Integer studentId);
+
     Optional<ProctoringSession> findTopByAssessment_AssessmentIdAndStudent_UserIdOrderByStartedAtDesc(
             Long assessmentId, Integer studentId);
 
@@ -104,4 +112,20 @@ public interface ProctoringSessionRepository extends JpaRepository<ProctoringSes
             + "s.riskScore = 0.0, s.thresholdReached = false "
             + "WHERE s.id IN :sessionIds")
     int resetViolationCounters(@Param("sessionIds") java.util.Collection<Long> sessionIds);
+
+    /**
+     * Detaches a staff member from sessions they acted on. The rejected/flagged actor
+     * columns are NO ACTION keys to users, so deleting an instructor who reviewed a
+     * candidate failed until these were cleared. The sessions themselves (and their
+     * evidence) belong to the student and must survive.
+     */
+    @Transactional
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("UPDATE ProctoringSession s SET s.rejectedBy = null WHERE s.rejectedBy.userId = :userId")
+    int clearRejecterByUserId(@Param("userId") Integer userId);
+
+    @Transactional
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("UPDATE ProctoringSession s SET s.flaggedBy = null WHERE s.flaggedBy.userId = :userId")
+    int clearFlaggerByUserId(@Param("userId") Integer userId);
 }

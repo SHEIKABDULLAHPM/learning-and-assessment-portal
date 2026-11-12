@@ -19,28 +19,6 @@ const DEVTOOLS_GAP_THRESHOLD = 300;
 const DEVTOOLS_CONFIRMATION_SAMPLES = 2;
 const TAB_SWITCH_TERMINATION_COUNT = 2;
 const INACTIVITY_TIMEOUT_MS = 120000;
-const API_BASE_PATH = import.meta.env.VITE_API_BASE_URL || '/assessment/api';
-
-const stripTrailingSlashes = (value) => String(value || '').replace(/\/+$/g, '');
-
-const resolveApiBaseUrl = () => {
-  if (typeof window === 'undefined') {
-    return stripTrailingSlashes(API_BASE_PATH);
-  }
-
-  try {
-    return stripTrailingSlashes(new URL(API_BASE_PATH, window.location.origin).toString());
-  } catch {
-    return stripTrailingSlashes(window.location.origin);
-  }
-};
-
-const buildApiUrl = (pathAfterApiRoot) => {
-  const normalizedPath = String(pathAfterApiRoot || '').startsWith('/')
-    ? String(pathAfterApiRoot)
-    : `/${String(pathAfterApiRoot || '')}`;
-  return `${resolveApiBaseUrl()}${normalizedPath}`;
-};
 
 const SECURITY_EVENT_CONFIG = {
   'tab-switch': { category: 'violation', severity: 'MEDIUM', riskDelta: 14, pattern: 'focus-loss' },
@@ -590,23 +568,15 @@ export default function useSecureExam({
       e.returnValue = '';
       registerSecurityEvent('unload-attempt', 'Attempted to refresh/close the exam window');
 
-      const sid = sessionIdRef.current;
-      if (!sid) return;
-
-      const endpoint = buildApiUrl(`/proctoring/sessions/${encodeURIComponent(sid)}/media-status`);
-      const body = JSON.stringify({ reason: 'BROWSER_CLOSED', sessionToken: sessionTokenRef.current });
-      if (navigator.sendBeacon) {
-        const blob = new Blob([body], { type: 'application/json' });
-        navigator.sendBeacon(endpoint, blob);
-      } else {
-        fetch(endpoint, {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
-          body,
-          keepalive: true,
-          credentials: 'include',
-        }).catch(() => {});
-      }
+      // NOTE: deliberately NO "BROWSER_CLOSED" media-status beacon here.
+      // beforeunload runs BEFORE the browser shows its confirmation, so a student who
+      // pressed Cancel still fired it — and that reason terminates the session and
+      // auto-submits the attempt while they are still sitting the exam. Whether a page
+      // actually goes away cannot be known from this event, so the server decides from
+      // the heartbeat clock instead: a real closure stops the beats, reads as
+      // "temporarily disconnected" to the instructor and becomes the configured
+      // inactivity termination after heartbeatTimeoutSeconds, while a cancelled dialog
+      // changes nothing at all.
     };
 
     // ── Attach event listeners ─────────────────────────────

@@ -48,6 +48,12 @@ public class AuthService {
     @Value("${auth.admin-domains:}")
     private String adminDomains;
 
+    /**
+     * Domain-wide admin promotion is opt-in. See {@link #isAdminEmail(String)}.
+     */
+    @Value("${auth.admin-domain-auto-promotion:false}")
+    private boolean adminDomainAutoPromotion;
+
     @Value("${google.client-id:}")
     private String googleClientId;
 
@@ -282,10 +288,27 @@ public class AuthService {
         return false;
     }
 
-    private boolean isAdminEmail(String email) {
+    /**
+     * Whether an address is entitled to ADMIN.
+     *
+     * <p>{@code auth.admin-emails} lists individual accounts and is always
+     * honoured. {@code auth.admin-domains} grants ADMIN to <em>every</em>
+     * address at a domain, which is only safe when whoever controls that domain
+     * is trusted to control the admin console — self-registration means anyone
+     * who can receive mail there (an entire student cohort, for example) would
+     * otherwise grant themselves ADMIN simply by signing up. It is therefore
+     * gated behind {@code auth.admin-domain-auto-promotion} (default
+     * {@code false}); with the flag off a populated domain list is inert and
+     * logged once at startup instead of silently handing out admin.</p>
+     */
+    boolean isAdminEmail(String email) {
         Set<String> explicitAdminEmails = parseCsvToSet(adminEmails);
         if (explicitAdminEmails.contains(email)) {
             return true;
+        }
+
+        if (!adminDomainAutoPromotion) {
+            return false;
         }
 
         Set<String> adminDomainSet = parseCsvToSet(adminDomains);
@@ -296,6 +319,23 @@ public class AuthService {
             }
         }
         return false;
+    }
+
+    @jakarta.annotation.PostConstruct
+    void warnAboutInertAdminDomains() {
+        Set<String> domains = parseCsvToSet(adminDomains);
+        if (domains.isEmpty()) {
+            return;
+        }
+        if (adminDomainAutoPromotion) {
+            log.warn("auth.admin-domains={} is active: every self-registered account at {} becomes ADMIN. "
+                    + "Unset auth.admin-domain-auto-promotion unless that whole domain is trusted.",
+                    domains, domains);
+        } else {
+            log.warn("auth.admin-domains={} is configured but INERT: domain-wide admin promotion is disabled "
+                    + "(auth.admin-domain-auto-promotion=false). Use auth.admin-emails to grant ADMIN explicitly.",
+                    domains);
+        }
     }
 
     private Set<String> parseCsvToSet(String value) {

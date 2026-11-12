@@ -47,6 +47,7 @@ import com.miniprojects.learnandassessportal.repository.AssessmentQuestionReposi
 import com.miniprojects.learnandassessportal.repository.AssessmentRepository;
 import com.miniprojects.learnandassessportal.repository.AssessmentResultRepository;
 import com.miniprojects.learnandassessportal.repository.AssessmentSectionRepository;
+import com.miniprojects.learnandassessportal.repository.AssessmentSectionProgressRepository;
 import com.miniprojects.learnandassessportal.repository.BookingSlotEligibilityRepository;
 import com.miniprojects.learnandassessportal.repository.LevelProgressRepository;
 import com.miniprojects.learnandassessportal.model.AssessmentSection;
@@ -93,7 +94,6 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Random;
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -120,8 +120,31 @@ public class AssessmentService {
     private static final String QUESTION_NOT_FOUND = "Question not found";
     private static final String STUDENT_NOT_FOUND = "Student not found";
     private static final String RESULT_NOT_FOUND = "Result not found";
-    private static final ConcurrentHashMap<String, Object> FINISH_LOCKS = new ConcurrentHashMap<>();
-    private static final ConcurrentHashMap<String, Object> SUBMIT_LOCKS = new ConcurrentHashMap<>();
+    /**
+     * Per-(student, assessment[, question]) mutual exclusion for the finish/submit
+     * paths. These are STRIPED, not a keyed map: a {@code ConcurrentHashMap} that
+     * only ever {@code computeIfAbsent}es grows for the lifetime of the JVM (one
+     * entry per student × assessment × question, never removed, because removing a
+     * key another thread is waiting on would break the mutual exclusion it exists
+     * for). A fixed stripe array gives the same exclusion guarantee with a hard
+     * memory ceiling.
+     */
+    static final int LOCK_STRIPES = 256;
+    static final Object[] FINISH_LOCKS = createLockStripes();
+    static final Object[] SUBMIT_LOCKS = createLockStripes();
+
+    static Object[] createLockStripes() {
+        Object[] stripes = new Object[LOCK_STRIPES];
+        for (int i = 0; i < stripes.length; i++) {
+            stripes[i] = new Object();
+        }
+        return stripes;
+    }
+
+    /** Stable stripe for a lock key: equal keys always get the same monitor. */
+    static Object lockFor(Object[] stripes, String key) {
+        return stripes[Math.floorMod(key.hashCode(), stripes.length)];
+    }
     /**
      * Grace (seconds) past the slot end during which the final submission is still
      * accepted. The client's timer-based auto-submit fires the moment the countdown
@@ -208,6 +231,9 @@ public class AssessmentService {
     private final AssessmentSubmissionRepository submissionRepository;
     private final AssessmentResultRepository resultRepository;
     private final AssessmentAttemptRepository attemptRepository;
+    private final AssessmentSectionProgressRepository sectionProgressRepository;
+    private final com.miniprojects.learnandassessportal.repository.AssessmentAttendanceRepository attendanceRepository;
+    private final com.miniprojects.learnandassessportal.repository.LegacyTableCleanupRepository legacyTableCleanupRepository;
     private final TimeExtensionRepository timeExtensionRepository;
     private final CourseRepository courseRepository;
     private final UserRepository userRepository;
@@ -823,8 +849,21 @@ public class AssessmentService {
         this.getAssessmentById(assessmentId);
         // Delete children in FK-safe order so no parent-row constraint blocks the
         // assessment delete (all referenced tables use NO ACTION without cascade).
+        //
+        // The legacy tables come first: code_reviews holds NO ACTION keys onto the
+        // assessment AND the assessment_results row, so a single code-review request used
+        // to block both the result delete and the assessment delete with FK 1451.
+        this.legacyTableCleanupRepository.deleteForAssessment(assessmentId);
         this.executionJobRepository.deleteByAssessment_AssessmentId(assessmentId);
         this.timeExtensionRepository.deleteByAttempt_Assessment_AssessmentId(assessmentId);
+        // Section clocks point at BOTH the attempt and the section with NO ACTION keys,
+        // so they must go before either of those parents is bulk-deleted.
+        this.sectionProgressRepository.deleteByAttempt_Assessment_AssessmentId(assessmentId);
+        // The roll-call rows reference the assessment and its slot with NO ACTION keys, so
+        // they must go before the assessment and before the bookings they describe. Without
+        // this, deleting an assessment that had actually been sat (i.e. one with attendance)
+        // failed with FK 1451 while an assessment that was merely created deleted fine.
+        this.attendanceRepository.deleteByAssessment_AssessmentId(assessmentId);
         this.proctoringViolationRepository.deleteBySession_Assessment_AssessmentId(assessmentId);
         this.proctoringSessionRepository.deleteByAssessment_AssessmentId(assessmentId);
         this.testCaseRepository.deleteByQuestion_Assessment_AssessmentId(assessmentId);
@@ -843,6 +882,9 @@ public class AssessmentService {
         // has not been applied yet.
         this.resultRepository.clearAttemptPointerByAssessmentId(assessmentId);
         this.attemptRepository.clearResultBackPointerByAssessmentId(assessmentId);
+        // Retake chains are a self-referencing NO ACTION key; detach them first so the
+        // bulk attempt delete does not depend on InnoDB's row-check order.
+        this.attemptRepository.clearParentPointerByAssessmentId(assessmentId);
         this.resultRepository.deleteByAssessment_AssessmentId(assessmentId);
         // Assessment attempts reference the assessment row (DB cascade) but are pointed
         // back to by results, submissions, execution_jobs and time_extensions (all NO
@@ -3790,7 +3832,8 @@ public class AssessmentService {
 
     @Transactional
     public AssessmentCodeRunResponse submitCode(AssessmentCodeSubmitRequest request) {
-        Object object = SUBMIT_LOCKS.computeIfAbsent(request.getAssessmentId() + ":" + request.getQuestionId() + ":" + request.getUserId(), k -> new Object());
+        Object object = lockFor(SUBMIT_LOCKS,
+                request.getAssessmentId() + ":" + request.getQuestionId() + ":" + request.getUserId());
         synchronized (object) {
             Assessment assessment = this.getAssessmentById(request.getAssessmentId());
             AssessmentQuestion question = (AssessmentQuestion)this.questionRepository.findById(request.getQuestionId()).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, QUESTION_NOT_FOUND));
@@ -3967,7 +4010,7 @@ public class AssessmentService {
                                                       boolean gradeTerminatedAttempt) {
         Assessment assessment = this.getAssessmentById(assessmentId);
         User student = (User)this.userRepository.findById(userId).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, STUDENT_NOT_FOUND));
-        Object finishLock = FINISH_LOCKS.computeIfAbsent(assessmentId + ":" + userId, k -> new Object());
+        Object finishLock = lockFor(FINISH_LOCKS, assessmentId + ":" + userId);
         synchronized (finishLock) {
             AssessmentResult existingResult = (AssessmentResult)this.resultRepository.findTopByAssessment_AssessmentIdAndStudent_UserIdOrderByAttemptNumberDesc(assessmentId, userId).orElse(null);
 // Double-finish guard, keyed on the ATTEMPT (not the booking): the same
@@ -4069,6 +4112,20 @@ public class AssessmentService {
                 // pending attempt up through the same ELIGIBLE transition.
                 attempt.setStatus(AssessmentAttempt.AttemptStatus.ELIGIBLE);
                 this.attemptRepository.save(attempt);
+            }
+            // A finish with neither an attempt nor a single recorded answer is not a
+            // submission — it is a stray client call: a stale tab, a retried request, or a
+            // student who was never admitted and never opened the paper. Grading it used to
+            // publish a 0% result AND flip the booking to COMPLETED, which dropped the
+            // student out of the instructor's roll-call (so they could no longer be marked
+            // PRESENT) and locked them out of an exam they never sat. Refuse it loudly and
+            // touch nothing. The legacy pre-V035 shape (no attempt row but real answers) is
+            // preserved because those submissions are non-empty.
+            if (!gradeTerminatedAttempt && attempt == null && lockedAttempt == null
+                    && this.submissionsForAttempt(assessmentId, userId, null).isEmpty()) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "There is nothing to submit for this assessment: no attempt was started "
+                                + "for your booking. Start the assessment before submitting it.");
             }
             // STU-024: the attempt-limit gate must run BEFORE the attempt is marked
             // SUBMITTED. The phases below are long (Linux marked-sheet eval up to 120s)
@@ -5459,7 +5516,14 @@ public class AssessmentService {
             this.authorizationPolicyService.assertAssessmentOwner(assessmentId, instructorEmail);
             scope = List.of(this.getAssessmentById(assessmentId));
         } else {
-            scope = this.getAllAssessmentsFor(instructorEmail);
+            // This endpoint only needs assessment identity, course and level. Do not
+            // route through the student-facing assessment mapper here: it hydrates
+            // questions/sections and a legacy zero-date section can make an otherwise
+            // unrelated booking roster fail with HTTP 500.
+            User caller = this.authorizationPolicyService.requireUser(instructorEmail);
+            scope = caller.getRole() == User.Role.ADMIN
+                    ? this.assessmentRepository.findAllByOrderByScheduledAtDesc()
+                    : this.assessmentRepository.findByInstructor_EmailOrderByScheduledAtDesc(instructorEmail);
         }
 
         List<Assessment> assessments = new ArrayList<>();
@@ -5595,6 +5659,8 @@ public class AssessmentService {
         entry.put("venueName", booking.getAllocatedVenueName());
         entry.put("status", booking.getStatus());
         entry.put("bookedAt", booking.getBookedAt());
+        putSessionState(entry, assessment, booking, booking.getStudent(),
+                booking.getSlot() != null ? booking.getSlot().getEndDateTime() : null);
         return entry;
     }
 
@@ -5619,7 +5685,73 @@ public class AssessmentService {
                 : assessment.getDurationMinutes());
         entry.put("status", attempt.getStatus());
         entry.put("bookedAt", attempt.getBookedAt());
+        putSessionState(entry, assessment, null, attempt.getStudent(), window[1]);
         return entry;
+    }
+
+    /**
+     * Adds the server-derived session lifecycle to a booked-students row.
+     *
+     * <p>Slot Booked Students used to show ONLY the booking's own status, so a student
+     * who had exited (or whose session had been terminated, or who was silently
+     * disconnected) still read as "In progress" until the slot ended. Deriving the same
+     * {@code sessionState} / {@code connectionState} the roll-call and Live Streams use
+     * is what makes the three monitoring views agree about one student.</p>
+     *
+     * <p>With no session at all the state comes from the booking's own facts: the
+     * instructor's mark and whether the seat's slot is already over.</p>
+     */
+    private void putSessionState(Map<String, Object> entry, Assessment assessment, StudentBooking booking,
+            User student, LocalDateTime slotEnd) {
+        if (assessment == null || student == null) {
+            entry.put("sessionState", null);
+            entry.put("connectionState", null);
+            return;
+        }
+        LocalDateTime now = AssessmentSlotTimeUtil.nowDateTime();
+        try {
+            List<ProctoringSession> sessions = proctoringSessionRepository
+                    .findByAssessment_AssessmentIdAndStudent_UserIdOrderByStartedAtDesc(
+                            assessment.getAssessmentId(), student.getUserId());
+            if (!sessions.isEmpty()) {
+                ProctoringSession latest = sessions.get(0);
+                int timeout = heartbeatTimeoutSecondsFor(assessment);
+                entry.put("sessionState", com.miniprojects.learnandassessportal.util.SessionLifecycle
+                        .lifecycleState(latest.getStatus(), latest.getRejectionReason(),
+                                latest.getLastHeartbeatAt(), timeout, now));
+                entry.put("connectionState", com.miniprojects.learnandassessportal.util.SessionLifecycle
+                        .connectionState(latest.getStatus(), latest.getLastHeartbeatAt(), timeout, now));
+                return;
+            }
+            boolean markedPresent = false;
+            if (booking != null) {
+                markedPresent = attendanceRepository.findByBooking_BookingId(booking.getBookingId())
+                        .map(com.miniprojects.learnandassessportal.model.AssessmentAttendance::isPresent)
+                        .orElse(false);
+            }
+            entry.put("sessionState", com.miniprojects.learnandassessportal.util.SessionLifecycle
+                    .preSessionState(markedPresent, slotEnd != null && now.isAfter(slotEnd)));
+            entry.put("connectionState", null);
+        } catch (RuntimeException ex) {
+            log.warn("Could not derive session state for assessment {} / student {}: {}",
+                    assessment.getAssessmentId(), student.getUserId(), ex.getMessage());
+            entry.put("sessionState", null);
+            entry.put("connectionState", null);
+        }
+    }
+
+    /** This paper's own heartbeat window, defaulting to the platform default of 45s. */
+    private int heartbeatTimeoutSecondsFor(Assessment assessment) {
+        try {
+            if (assessment.getProctoringPolicy() != null
+                    && assessment.getProctoringPolicy().getHeartbeatTimeoutSeconds() != null) {
+                return assessment.getProctoringPolicy().getHeartbeatTimeoutSeconds();
+            }
+        } catch (RuntimeException ex) {
+            log.debug("Could not read the proctoring policy of assessment {}: {}",
+                    assessment.getAssessmentId(), ex.getMessage());
+        }
+        return 45;
     }
 
     private void putStudent(Map<String, Object> entry, User student) {

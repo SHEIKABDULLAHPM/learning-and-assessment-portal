@@ -9,4 +9,5 @@ public interface PracticeProgressRepository extends JpaRepository<PracticeProgre
     List<PracticeProgress> findByUser_UserId(Integer userId);
     Optional<PracticeProgress> findByUser_UserIdAndProblem_ProblemId(Integer userId, Long problemId);
     void deleteByProblem_ProblemId(Long problemId);
+    void deleteByUser_UserId(Integer userId);
 }
