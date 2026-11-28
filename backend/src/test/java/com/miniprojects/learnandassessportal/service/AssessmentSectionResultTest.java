@@ -409,4 +409,69 @@ class AssessmentSectionResultTest {
         assertNotNull(status.getSectionResults());
         assertEquals(2, status.getSectionResults().size(), "section marks return with publication");
     }
+
+    /**
+     * When student passes one section (e.g. Coding 75% >= 20%) but fails another (e.g. MCQ 20% < 50%),
+     * the overall assessment result must be Fail even if total score is above overall pass marks.
+     */
+    @Test
+    void whenOneSectionPassesAndAnotherFails_overallAssessmentFails() {
+        assessment.setPassMarks(30); // lenient overall pass mark: 40/90 = 44.4% >= 30%
+        AssessmentResult result = AssessmentResult.builder()
+                .resultId(10L).assessment(assessment).attempt(attempt)
+                .totalScore(40.0d).maxScore(90.0d).percentage(44.44d)
+                .finalStatus(AssessmentResult.FinalStatus.NOT_CLEARED)
+                .published(true)
+                .build();
+        stubResult(result);
+        when(submissionRepository
+                .findByAssessment_AssessmentIdAndStudent_UserIdOrderBySubmittedAtDesc(ASSESSMENT_ID, 5))
+                .thenReturn(List.of(
+                        submission(1L, 100d), // C1 100%
+                        submission(2L, 50d),  // C2 50% -> 30/40 = 75% (pass 20)
+                        submission(11L, 20d), // M1 20%
+                        submission(12L, 20d)  // M2 20% -> 10/50 = 20% (fail 50)
+                ));
+
+        StudentResultStatusResponse status = service.getStudentResultStatus(ASSESSMENT_ID, 5);
+
+        assertNotNull(status.getSectionResults());
+        assertEquals(2, status.getSectionResults().size());
+        assertTrue(status.getSectionResults().get(0).getPassed(), "Coding section passed");
+        assertFalse(status.getSectionResults().get(1).getPassed(), "MCQ section failed");
+        assertFalse(status.isPassed(), "Overall paper must be FAILED because MCQ section failed");
+        assertEquals("FAILED", status.getDerivedStatus());
+    }
+
+    /**
+     * When student passes all mandatory sections, overall assessment passes.
+     */
+    @Test
+    void whenAllMandatorySectionsPass_overallAssessmentPasses() {
+        assessment.setPassMarks(50);
+        AssessmentResult result = AssessmentResult.builder()
+                .resultId(11L).assessment(assessment).attempt(attempt)
+                .totalScore(60.0d).maxScore(90.0d).percentage(66.67d)
+                .finalStatus(AssessmentResult.FinalStatus.CLEARED)
+                .published(true)
+                .build();
+        stubResult(result);
+        when(submissionRepository
+                .findByAssessment_AssessmentIdAndStudent_UserIdOrderBySubmittedAtDesc(ASSESSMENT_ID, 5))
+                .thenReturn(List.of(
+                        submission(1L, 100d), // C1 100%
+                        submission(2L, 50d),  // C2 50% -> 30/40 = 75% (pass 20)
+                        submission(11L, 60d), // M1 60%
+                        submission(12L, 60d)  // M2 60% -> 30/50 = 60% (pass 50)
+                ));
+
+        StudentResultStatusResponse status = service.getStudentResultStatus(ASSESSMENT_ID, 5);
+
+        assertNotNull(status.getSectionResults());
+        assertEquals(2, status.getSectionResults().size());
+        assertTrue(status.getSectionResults().get(0).getPassed(), "Coding section passed");
+        assertTrue(status.getSectionResults().get(1).getPassed(), "MCQ section passed");
+        assertTrue(status.isPassed(), "Overall paper passed");
+        assertEquals("PASSED", status.getDerivedStatus());
+    }
 }

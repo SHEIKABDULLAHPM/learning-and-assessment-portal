@@ -58,6 +58,7 @@ class ProctoringScopeFilterTest {
     @Mock private ProctoringViolationRepository violationRepository;
     @Mock private StudentBookingRepository studentBookingRepository;
     @Mock private AssessmentRepository assessmentRepository;
+    @Mock private com.miniprojects.learnandassessportal.repository.BookingSlotRepository bookingSlotRepository;
     @Mock private com.miniprojects.learnandassessportal.repository.UserRepository userRepository;
     @Mock private com.fasterxml.jackson.databind.ObjectMapper objectMapper;
     @Mock private SimpMessagingTemplate messagingTemplate;

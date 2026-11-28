@@ -99,6 +99,8 @@ class AssessmentStaffBookingTest {
     @Mock private AuditLogService auditLogService;
     @Mock private AssessmentSubmissionRepository submissionRepository;
     @Mock private AssessmentResultRepository resultRepository;
+    @Mock private com.miniprojects.learnandassessportal.repository.AssessmentAttendanceRepository attendanceRepository;
+    @Mock private NotificationService notificationService;
     @Mock private org.springframework.beans.factory.ObjectProvider<TransactionTemplate> transactionTemplateProvider;
     @Mock private PlatformTransactionManager transactionManager;
 

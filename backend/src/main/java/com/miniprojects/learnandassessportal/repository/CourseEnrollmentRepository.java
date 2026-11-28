@@ -11,6 +11,28 @@ public interface CourseEnrollmentRepository extends JpaRepository<CourseEnrollme
     Optional<CourseEnrollment> findByCourse_CourseIdAndStudent_UserId(Integer courseId, Integer userId);
     boolean existsByCourse_CourseIdAndStudent_UserId(Integer courseId, Integer userId);
     long countByCourse_CourseId(Integer courseId);
+
+    /**
+     * Dashboard stat: enrollments across a set of courses, without loading a row per
+     * enrollment (the previous implementation streamed every enrollment and de-duplicated
+     * students in memory).
+     */
+    @org.springframework.data.jpa.repository.Query(
+            "SELECT COUNT(e) FROM CourseEnrollment e WHERE e.course.courseId IN :courseIds")
+    long countByCourseIds(@org.springframework.data.repository.query.Param("courseIds") java.util.Collection<Integer> courseIds);
+
+    /**
+     * Distinct students enrolled across a set of courses. One student enrolled in three of
+     * the instructor's courses counts once, which is what "Students" on the dashboard means.
+     */
+    @org.springframework.data.jpa.repository.Query(
+            "SELECT COUNT(DISTINCT e.student.userId) FROM CourseEnrollment e "
+                    + "WHERE e.course.courseId IN :courseIds")
+    long countDistinctStudentsByCourseIds(
+            @org.springframework.data.repository.query.Param("courseIds") java.util.Collection<Integer> courseIds);
+
+    /** Enrollments completed end-to-end (dashboard completion metric, ADM-12). */
+    long countByCompletedTrue();
     void deleteByStudent_UserId(Integer userId);
     void deleteByCourse_CourseId(Integer courseId);
 }

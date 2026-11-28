@@ -18,4 +18,9 @@ public class AnalyzeFrameResponse {
     private Boolean identityVerified;
     private Boolean identityMatch;
     private Double identityConfidence;
+    // Dynamic sample-rate governor parameters: adapts the frontend capture interval
+    // based on engine load, active lease count, and in-flight queue depth.
+    private Long nextIntervalMs;
+    private Integer queueLength;
+    private String governorState;
 }

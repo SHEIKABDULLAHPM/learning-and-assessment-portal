@@ -147,6 +147,9 @@ public class AdminStudentManagementService {
                 view.put("levelStatus", LevelProgress.LevelOverallStatus.LOCKED.name());
                 view.put("locked", level.getLevelNumber() != null && level.getLevelNumber() > 1);
                 view.put("completedAt", null);
+                view.put("totalAttemptCount", 0);
+                view.put("currentCycleAttemptCount", 0);
+                view.put("attemptCount", 0);
             } else {
                 view.put("progressStatus", progress.getProgressStatus().name());
                 view.put("learningStatus", progress.getLearningStatus().name());
@@ -156,6 +159,9 @@ public class AdminStudentManagementService {
                 view.put("locked", !progressionService.isLevelAccessible(studentId, level.getLevelId()));
                 view.put("completedAt", progress.getCompletedAt());
                 view.put("updatedAt", progress.getUpdatedAt());
+                view.put("totalAttemptCount", progress.getTotalAttemptCount() != null ? progress.getTotalAttemptCount() : 0);
+                view.put("currentCycleAttemptCount", progress.getCurrentCycleAttemptCount() != null ? progress.getCurrentCycleAttemptCount() : 0);
+                view.put("attemptCount", progress.getTotalAttemptCount() != null ? progress.getTotalAttemptCount() : 0);
             }
             result.add(view);
         }

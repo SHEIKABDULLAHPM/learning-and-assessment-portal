@@ -9,6 +9,7 @@ import com.miniprojects.learnandassessportal.security.ActiveSessionRegistry;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
@@ -35,6 +36,16 @@ public class RefreshTokenService {
     @Value("${jwt.refresh-days:14}")
     private long refreshDays;
 
+    /**
+     * Maximum gap allowed between two refreshes. Each rotation stamps a fresh
+     * `issuedAt`, so this measures genuine inactivity rather than session age –
+     * a tab that keeps working (or an exam being proctored) refreshes well
+     * inside the window, while an abandoned session is cut off. `0` disables
+     * the check.
+     */
+    @Value("${jwt.session-idle-minutes:60}")
+    private long sessionIdleMinutes;
+
     private static final SecureRandom SECURE_RANDOM = new SecureRandom();
 
     @lombok.Value
@@ -57,6 +68,7 @@ public class RefreshTokenService {
         int revoked = 0;
         for (RefreshToken existing : activeTokens) {
             existing.setRevokedAt(now);
+            existing.setRevoked(true);
             refreshTokenRepository.save(existing);
             revoked += 1;
         }
@@ -91,7 +103,30 @@ public class RefreshTokenService {
         return new IssueRefreshTokenResult(rawToken, revoked > 0, revoked);
     }
 
-    @Transactional
+    /**
+     * Thrown when a refresh token has been unused for longer than
+     * {@code jwt.session-idle-minutes}. Extends {@link ResponseStatusException} so
+     * clients still receive the usual 401 JSON body, but it is declared as
+     * {@code noRollbackFor} on {@link #rotateAndIssue} – the point of an idle
+     * timeout is to END the session, so the revoke + audit row written just before
+     * the refusal MUST commit. (Without that, the revocation was silently rolled
+     * back and the token stayed replayable.)
+     */
+    public static class SessionIdleExpiredException extends ResponseStatusException {
+        public SessionIdleExpiredException(String reason) {
+            super(HttpStatus.UNAUTHORIZED, reason);
+        }
+    }
+
+    /**
+     * Rotates a refresh token and mints a fresh access token.
+     *
+     * <p>{@code noRollbackFor} covers exactly one case: the inactivity cutoff. Every
+     * other failure in this method throws before writing anything, so rolling back is
+     * correct there; the idle branch writes the revocation (and bumps the session epoch)
+     * and then rejects, which must survive.
+     */
+    @Transactional(noRollbackFor = SessionIdleExpiredException.class)
     public AuthTokens rotateAndIssue(String rawToken, String ip, String userAgent) {
         if (rawToken == null || rawToken.isBlank()) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Refresh token missing");
@@ -109,7 +144,42 @@ public class RefreshTokenService {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Refresh token expired");
         }
 
+        // Idle-session cutoff: a refresh token that has not been used for
+        // `jwt.session-idle-minutes` is treated as an abandoned session.
+        if (sessionIdleMinutes > 0 && existing.getIssuedAt() != null) {
+            LocalDateTime idleCutoff = LocalDateTime.now().minusMinutes(sessionIdleMinutes);
+            if (existing.getIssuedAt().isBefore(idleCutoff)) {
+                existing.setRevokedAt(LocalDateTime.now());
+                existing.setRevoked(true);
+                refreshTokenRepository.save(existing);
+                User idleUser = existing.getUser();
+                if (idleUser != null) {
+                    // Invalidate the access token that is still alive in the browser:
+                    // advancing the session epoch makes JwtAuthenticationFilter reject it
+                    // immediately instead of letting an abandoned session keep calling the
+                    // API for the rest of the 15-minute access-token lifetime.
+                    activeSessionRegistry.mint(idleUser.getUserId().longValue());
+                    auditLogService.logEvent(
+                            idleUser.getEmail(),
+                            idleUser.getRole() == null ? null : idleUser.getRole().name(),
+                            "SESSION",
+                            String.valueOf(idleUser.getUserId()),
+                            "REFRESH_IDLE_EXPIRED",
+                            null,
+                            Map.of("issuedAt", existing.getIssuedAt().toString(),
+                                    "idleMinutes", sessionIdleMinutes),
+                            ip,
+                            userAgent,
+                            "Session idle timeout"
+                    );
+                }
+                throw new SessionIdleExpiredException(
+                        "Session expired due to inactivity. Please sign in again.");
+            }
+        }
+
         existing.setRevokedAt(LocalDateTime.now());
+        existing.setRevoked(true);
         refreshTokenRepository.save(existing);
 
         User user = existing.getUser();
@@ -140,6 +210,7 @@ public class RefreshTokenService {
         refreshTokenRepository.findByTokenHash(hash)
                 .ifPresent(token -> {
                     token.setRevokedAt(LocalDateTime.now());
+                    token.setRevoked(true);
                     refreshTokenRepository.save(token);
                     User user = token.getUser();
                     if (user != null) {
@@ -189,9 +260,46 @@ public class RefreshTokenService {
                 .findByUser_UserIdAndRevokedAtIsNullAndExpiresAtAfter(userId, now);
         for (RefreshToken token : active) {
             token.setRevokedAt(now);
+            token.setRevoked(true);
             refreshTokenRepository.save(token);
         }
         return active.size();
+    }
+
+    @Scheduled(fixedDelay = 60000)
+    @Transactional
+    public void purgeExpiredAndIdleSessions() {
+        LocalDateTime now = LocalDateTime.now();
+        List<RefreshToken> toRevoke = new java.util.ArrayList<>();
+
+        // 1. Mark expired tokens as revoked
+        List<RefreshToken> expired = refreshTokenRepository.findByRevokedAtIsNullAndExpiresAtBefore(now);
+        for (RefreshToken t : expired) {
+            t.setRevokedAt(now);
+            t.setRevoked(true);
+            toRevoke.add(t);
+        }
+
+        // 2. Invalidate idle sessions
+        if (sessionIdleMinutes > 0) {
+            LocalDateTime idleCutoff = now.minusMinutes(sessionIdleMinutes);
+            List<RefreshToken> idleTokens = refreshTokenRepository.findByRevokedAtIsNullAndIssuedAtBefore(idleCutoff);
+            for (RefreshToken t : idleTokens) {
+                t.setRevokedAt(now);
+                t.setRevoked(true);
+                if (t.getUser() != null) {
+                    activeSessionRegistry.mint(t.getUser().getUserId().longValue());
+                }
+                toRevoke.add(t);
+            }
+        }
+
+        if (!toRevoke.isEmpty()) {
+            refreshTokenRepository.saveAll(toRevoke);
+        }
+
+        // 3. Purge tokens expired more than 7 days ago to prevent unbounded table growth
+        refreshTokenRepository.deleteByExpiresAtBefore(now.minusDays(7));
     }
 
     private String hashToken(String rawToken) {

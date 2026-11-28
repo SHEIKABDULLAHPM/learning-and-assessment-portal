@@ -39,6 +39,8 @@ class LessonProgressServiceTest {
     private LessonRepository lessonRepository;
     @Mock
     private AuthorizationPolicyService authorizationPolicyService;
+    @Mock
+    private LevelProgressionService levelProgressionService;
 
     @InjectMocks
     private LessonProgressService lessonProgressService;
@@ -121,6 +123,63 @@ class LessonProgressServiceTest {
 
         assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
         verify(authorizationPolicyService, never()).assertCourseAccess(any(), any());
+    }
+
+    /**
+     * A LOCKED level's lessons must not be markable as complete.
+     *
+     * <p>Regression guard: only course enrolment was checked, so a student could POST
+     * {@code completed=true} for every lesson of a level whose content the app refuses to
+     * open; reconcileLevelLearningProgress then published a COMPLETED learning phase for a
+     * level the student had never unlocked.</p>
+     */
+    @Test
+    void setCompletedShouldRefuseALockedLevelsLesson() {
+        User user = user();
+        Lesson locked = levelLesson(21L, 40L);
+
+        when(authorizationPolicyService.requireUser(EMAIL)).thenReturn(user);
+        when(lessonRepository.findById(21L)).thenReturn(Optional.of(locked));
+        org.mockito.Mockito.doThrow(new ResponseStatusException(HttpStatus.FORBIDDEN,
+                        "This level is currently locked. Complete the previous level first."))
+                .when(levelProgressionService)
+                .assertLevelContentAccessible(USER_ID, 40L);
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> lessonProgressService.setCompleted(21L, true, EMAIL));
+
+        assertEquals(HttpStatus.FORBIDDEN, ex.getStatusCode());
+        verify(lessonProgressRepository, never()).save(any(LessonProgress.class));
+        verify(levelProgressionService, never()).reconcileLevelLearningProgress(any(), any());
+    }
+
+    /** A legacy module the student has not reached yet stays closed for the same reason. */
+    @Test
+    void setCompletedShouldRefuseALockedLegacyModulesLesson() {
+        User user = user();
+        Lesson lesson = lesson(22L);
+        lesson.getModule().setModuleId(5);
+
+        when(authorizationPolicyService.requireUser(EMAIL)).thenReturn(user);
+        when(lessonRepository.findById(22L)).thenReturn(Optional.of(lesson));
+        org.mockito.Mockito.doThrow(new ResponseStatusException(HttpStatus.FORBIDDEN,
+                        "Pass the previous module's quiz to unlock this module"))
+                .when(authorizationPolicyService).assertModuleUnlocked(5, EMAIL);
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> lessonProgressService.setCompleted(22L, true, EMAIL));
+
+        assertEquals(HttpStatus.FORBIDDEN, ex.getStatusCode());
+        verify(lessonProgressRepository, never()).save(any(LessonProgress.class));
+    }
+
+    private static Lesson levelLesson(Long lessonId, Long levelId) {
+        Lesson lesson = lesson(lessonId);
+        com.miniprojects.learnandassessportal.model.CourseLevel level =
+                new com.miniprojects.learnandassessportal.model.CourseLevel();
+        level.setLevelId(levelId);
+        lesson.getModule().setLevel(level);
+        return lesson;
     }
 
     private static User user() {

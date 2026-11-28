@@ -129,8 +129,14 @@ public class AssessmentController {
     }
 
     @GetMapping("/available")
-    public ResponseEntity<List<Assessment>> getAvailableAssessments() {
-        return ResponseEntity.ok(assessmentService.getAvailableAssessments());
+    public ResponseEntity<List<Assessment>> getAvailableAssessments(
+            @AuthenticationPrincipal UserDetails userDetails) {
+        if (userDetails == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        }
+        // Scoped to the caller: a student sees the assessments of their own enrolled
+        // courses only, staff keep the platform-wide operational view.
+        return ResponseEntity.ok(assessmentService.getAvailableAssessments(userDetails.getUsername()));
     }
 
     @GetMapping("/{assessmentId}/unlock-status")
@@ -186,8 +192,13 @@ public class AssessmentController {
         if (assessment == null) {
             return ResponseEntity.ok(Map.of("exists", false));
         }
-        // Verify the caller has access to the course this assessment belongs to
-        assessmentService.assertReadCourseAccess(assessment.getCourse().getCourseId(), userDetails.getUsername());
+        // Verify the caller has access to the course this assessment belongs to.
+        // A course-less assessment has no course to scope by — skip only the course
+        // assertion, keeping the level gate below intact, instead of dereferencing a
+        // null course (which surfaced to the client as a bare 500).
+        if (assessment.getCourse() != null) {
+            assessmentService.assertReadCourseAccess(assessment.getCourse().getCourseId(), userDetails.getUsername());
+        }
         // Level-wise isolation: students may only read this level's assessment when
         // the level is content-accessible (unlocked). Instructors/admins pass through
         // for management.
@@ -534,11 +545,38 @@ public class AssessmentController {
     }
 
     @PostMapping("/submit")
-    public ResponseEntity<AssessmentCodeRunResponse> submitCode(
+    public ResponseEntity<?> submitCode(
+            @RequestBody AssessmentCodeSubmitRequest request,
+            @RequestParam(required = false, defaultValue = "false") boolean async,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        request.setUserId(resolveStudentId(userDetails, request.getUserId()));
+        if (async) {
+            Map<String, Object> asyncResult = assessmentService.submitCodeAsync(request);
+            return ResponseEntity.status(HttpStatus.ACCEPTED).body(asyncResult);
+        }
+        return ResponseEntity.ok(assessmentService.submitCode(request));
+    }
+
+    @PostMapping("/submit-async")
+    public ResponseEntity<Map<String, Object>> submitCodeAsync(
             @RequestBody AssessmentCodeSubmitRequest request,
             @AuthenticationPrincipal UserDetails userDetails) {
         request.setUserId(resolveStudentId(userDetails, request.getUserId()));
-        return ResponseEntity.ok(assessmentService.submitCode(request));
+        Map<String, Object> asyncResult = assessmentService.submitCodeAsync(request);
+        return ResponseEntity.status(HttpStatus.ACCEPTED).body(asyncResult);
+    }
+
+    @GetMapping("/{assessmentId}/submissions/{submissionId}/status")
+    public ResponseEntity<Map<String, Object>> getSubmissionStatus(
+            @PathVariable Long assessmentId,
+            @PathVariable Long submissionId,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        if (userDetails == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        }
+        User user = userRepository.findByEmail(userDetails.getUsername())
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "User not found"));
+        return ResponseEntity.ok(assessmentService.getSubmissionStatus(assessmentId, submissionId, user));
     }
 
     // ─── Execution Job Status (Student/Instructor) ────────────────
@@ -910,6 +948,24 @@ public class AssessmentController {
             @AuthenticationPrincipal UserDetails userDetails) {
         if (userDetails == null) throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
         return ResponseEntity.ok(assessmentService.updateResultSettings(
+                assessmentId, request, userDetails.getUsername()));
+    }
+
+    @GetMapping("/{assessmentId}/category-criteria")
+    public ResponseEntity<CategoryCriteriaResponse> getCategoryCriteria(
+            @PathVariable Long assessmentId,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        if (userDetails == null) throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        return ResponseEntity.ok(assessmentService.getCategoryCriteria(assessmentId, userDetails.getUsername()));
+    }
+
+    @PutMapping("/{assessmentId}/category-criteria")
+    public ResponseEntity<CategoryCriteriaResponse> updateCategoryCriteria(
+            @PathVariable Long assessmentId,
+            @RequestBody CategoryCriteriaRequest request,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        if (userDetails == null) throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        return ResponseEntity.ok(assessmentService.updateCategoryCriteria(
                 assessmentId, request, userDetails.getUsername()));
     }
 

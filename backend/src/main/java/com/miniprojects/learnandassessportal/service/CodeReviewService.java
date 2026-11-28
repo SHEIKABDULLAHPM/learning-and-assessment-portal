@@ -3,6 +3,7 @@ package com.miniprojects.learnandassessportal.service;
 import com.miniprojects.learnandassessportal.dto.*;
 import com.miniprojects.learnandassessportal.model.*;
 import com.miniprojects.learnandassessportal.repository.*;
+import com.miniprojects.learnandassessportal.security.AuthorizationPolicyService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
@@ -34,6 +35,13 @@ public class CodeReviewService {
     private final AssessmentResultRepository assessmentResultRepository;
     private final AssessmentSubmissionRepository assessmentSubmissionRepository;
     private final StudentBookingRepository studentBookingRepository;
+    private final AuthorizationPolicyService authorizationPolicyService;
+    /**
+     * In-app inbox (STU-A09). A reply from the instructor is exactly the event a
+     * student had no way of learning about before; the emit is best-effort so a
+     * failed notification can never fail the reply itself.
+     */
+    private final NotificationService notificationService;
 
     @Transactional
     public CodeReviewResponse createReviewQuery(CreateCodeReviewRequest request, String studentEmail) {
@@ -50,9 +58,23 @@ public class CodeReviewService {
 
         if (request.getResultId() != null) {
             assessmentResult = assessmentResultRepository.findById(request.getResultId()).orElse(null);
-            if (assessmentResult != null) {
-                assessment = assessmentResult.getAssessment();
+            // The client supplies this id, so it must be proved to be the caller's OWN
+            // result. Without the check a student could name any result in the system: the
+            // request then copied that student's score into this review (disclosing another
+            // student's marks) and — worse — stamped REVIEW_REQUESTED plus the requester's
+            // comment onto the VICTIM's result row before saving it, i.e. a cross-student
+            // write to an evaluation record. The sibling path
+            // AssessmentService#submitCodeReviewRequest already refuses a foreign result;
+            // this one now uses the same ownership predicate.
+            if (assessmentResult == null) {
+                throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Result not found");
             }
+            if (assessmentResult.getStudent() == null
+                    || !student.getUserId().equals(assessmentResult.getStudent().getUserId())) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                        "You can only request a review of your own result");
+            }
+            assessment = assessmentResult.getAssessment();
         } else if (request.getAssessmentId() != null) {
             assessment = assessmentRepository.findById(request.getAssessmentId()).orElse(null);
             if (assessment != null) {
@@ -63,22 +85,36 @@ public class CodeReviewService {
             }
         }
 
+        // A review names an assessment, and an assessment belongs to a course. Require the
+        // same course access every other student read requires, so an arbitrary assessment
+        // id cannot be used to pull a foreign paper's metadata into the review.
+        if (assessment != null && assessment.getCourse() != null) {
+            authorizationPolicyService.assertCourseAccess(assessment.getCourse().getCourseId(), studentEmail);
+        }
+
         // Criteria validation: If instructor has configured criteria for this assessment, ensure student satisfies it
         if (assessment != null && assessmentResult != null) {
+            double studentScorePct = assessmentResult.getPercentage() != null ? assessmentResult.getPercentage() : 0.0;
             boolean criteriaEnabled = Boolean.TRUE.equals(assessment.getCodeReviewCriteriaEnabled());
-            if (criteriaEnabled) {
-                double studentScorePct = assessmentResult.getPercentage() != null ? assessmentResult.getPercentage() : 0.0;
-                double minScore = assessment.getCodeReviewMinPercentage() != null
-                        ? assessment.getCodeReviewMinPercentage()
-                        : (assessment.getPassMarks() != null ? assessment.getPassMarks() : 50.0);
-                double maxScore = assessment.getCodeReviewMaxPercentage() != null
-                        ? assessment.getCodeReviewMaxPercentage()
-                        : 100.0;
-                boolean minSatisfied = studentScorePct >= minScore;
-                boolean maxSatisfied = studentScorePct <= maxScore;
-                if (!minSatisfied || !maxSatisfied) {
-                    throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                            "Submitted score (" + Math.round(studentScorePct) + "%) does not satisfy the instructor-defined code review criteria (" + (int) minScore + "% - " + (int) maxScore + "%).");
+            boolean manual = assessment.getResultVisibility() == Assessment.ResultVisibility.MANUAL;
+            if (!manual) {
+                if (criteriaEnabled) {
+                    double minScore = assessment.getCodeReviewMinPercentage() != null
+                            ? assessment.getCodeReviewMinPercentage()
+                            : (assessment.getPassMarks() != null ? assessment.getPassMarks() : 50.0);
+                    double maxScore = assessment.getCodeReviewMaxPercentage() != null
+                            ? assessment.getCodeReviewMaxPercentage()
+                            : 100.0;
+                    if (studentScorePct < minScore || studentScorePct > maxScore) {
+                        throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                                "Submitted score (" + Math.round(studentScorePct) + "%) does not satisfy the instructor-defined code review criteria (" + (int) minScore + "% - " + (int) maxScore + "%).");
+                    }
+                } else {
+                    double passMarks = assessment.getPassMarks() != null ? assessment.getPassMarks() : 50.0;
+                    if (studentScorePct < passMarks) {
+                        throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                                "Code review is available for this assessment once you meet its pass mark (" + (int) passMarks + "%).");
+                    }
                 }
             }
         }
@@ -88,6 +124,10 @@ public class CodeReviewService {
             course = assessment.getCourse();
         } else if (request.getCourseId() != null) {
             course = courseRepository.findById(request.getCourseId()).orElse(null);
+            // Same boundary for the course leg (used when no assessment is named).
+            if (course != null) {
+                authorizationPolicyService.assertCourseAccess(course.getCourseId(), studentEmail);
+            }
         }
 
         // Query must be received by the instructor assigned to that specific course
@@ -280,13 +320,9 @@ public class CodeReviewService {
         CodeReviewQuery query = reviewQueryRepository.findById(reviewId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Code review query not found"));
 
-        User user = userRepository.findByEmail(userEmail)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found"));
-
-        // Auth check: Author student or any instructor/admin can view
-        if (user.getRole() == User.Role.STUDENT && !query.getStudent().getEmail().equalsIgnoreCase(userEmail)) {
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "You are not authorized to view this review query");
-        }
+        // Authorise the resource, not just the role: the querying student or a
+        // participant instructor (the same predicate the queue uses). ADMIN bypasses.
+        authorizationPolicyService.assertReviewParticipant(query, userEmail, true);
 
         return toDetailResponse(query);
     }
@@ -321,10 +357,18 @@ public class CodeReviewService {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Code review query not found");
         }
 
+        // Only a participant instructor may answer this review (ADMIN bypasses). Without
+        // this, any instructor could overwrite a peer's solution and become its author.
+        authorizationPolicyService.assertReviewParticipant(query, instructorEmail, false);
+
         String comments = request.getComments() != null ? request.getComments().trim() : "";
         String solution = request.getSolution() != null ? request.getSolution().trim() : "";
 
-        query.setInstructor(instructor);
+        // Attribution is the audit trail: never reassign it unless the caller is ADMIN
+        // (or the review is still unassigned).
+        if (instructor.getRole() == User.Role.ADMIN || query.getInstructor() == null) {
+            query.setInstructor(instructor);
+        }
         query.setInstructorComments(comments);
         query.setInstructorSolution(solution);
         query.setStatus(CodeReviewStatus.RESOLVED);
@@ -370,6 +414,8 @@ public class CodeReviewService {
         if (!isInstructorOrAdmin) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Student reply is not permitted. Only instructors can provide code review solutions and feedback.");
         }
+        // ...and the sender must be a participant on THIS review (ADMIN bypasses).
+        authorizationPolicyService.assertReviewParticipant(query, senderEmail, false);
 
         CodeReviewMessage message = CodeReviewMessage.builder()
                 .reviewQuery(query)
@@ -392,16 +438,33 @@ public class CodeReviewService {
         if (request.getMessage() != null && !request.getMessage().trim().isEmpty()) {
             query.setInstructorComments(request.getMessage().trim());
         }
-        query.setStatus(CodeReviewStatus.RESOLVED);
+        // A message no longer resolves the review implicitly — resolution is an explicit
+        // decision through PATCH /api/code-reviews/{id}/status. Forcing RESOLVED here made
+        // a comment indistinguishable from a completed review.
 
         // If linked to an assessment result, sync feedback
         if (query.getAssessmentResult() != null) {
             AssessmentResult ar = query.getAssessmentResult();
-            ar.setReviewStatus(AssessmentResult.ReviewStatus.REVIEWED);
+            if (query.getStatus() == CodeReviewStatus.RESOLVED) {
+                ar.setReviewStatus(AssessmentResult.ReviewStatus.REVIEWED);
+            }
             ar.setInstructorFeedback(request.getMessage().trim());
             assessmentResultRepository.save(ar);
         }
         reviewQueryRepository.save(query);
+
+        // STU-A09: tell the student the instructor replied. Only instructor/admin can
+        // reach this path (checked above), so the recipient is always the review's own
+        // student — never the sender.
+        try {
+            Integer recipient = query.getStudent() != null ? query.getStudent().getUserId() : null;
+            this.notificationService.notifyUser(recipient, "CODE_REVIEW_REPLY",
+                    "New reply on your code review",
+                    "An instructor replied to your code review query.",
+                    "/student/code-reviews/" + reviewId);
+        } catch (RuntimeException ex) {
+            log.warn("Code-review reply notification could not be emitted for review {}: {}", reviewId, ex.toString());
+        }
 
         return toMessageDTO(savedMessage);
     }
@@ -423,6 +486,8 @@ public class CodeReviewService {
         if (!isInstructorOrAdmin) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Not authorized to update status");
         }
+        // ...and only a participant instructor (or ADMIN) may change this review's status.
+        authorizationPolicyService.assertReviewParticipant(query, userEmail, false);
 
         query.setStatus(status);
         query.setUpdatedAt(LocalDateTime.now());
@@ -541,8 +606,8 @@ public class CodeReviewService {
             DateTimeFormatter dateFormatter = DateTimeFormatter.ofPattern("dd MMM yyyy", Locale.ENGLISH);
             DateTimeFormatter timeFormatter = DateTimeFormatter.ofPattern("hh:mm a", Locale.ENGLISH);
             String dateStr = start.format(dateFormatter);
-            String startTimeStr = start.format(timeFormatter).toLowerCase(Locale.ENGLISH);
-            String endTimeStr = (end != null ? end : start.plusMinutes(90)).format(timeFormatter).toLowerCase(Locale.ENGLISH);
+            String startTimeStr = start.format(timeFormatter);
+            String endTimeStr = (end != null ? end : start.plusMinutes(90)).format(timeFormatter);
             return String.format("%s (%s - %s)", dateStr, startTimeStr, endTimeStr);
         } catch (Exception e) {
             return start.toString();
@@ -628,6 +693,28 @@ public class CodeReviewService {
         String studentSemester = student != null ? student.getSemester() : null;
         String studentPhone = student != null ? student.getPhone() : null;
 
+        boolean isEligible = true;
+        String eligibilityFeedback = "Eligible for code review";
+        if (query.getAssessment() != null && query.getTestPercentage() != null) {
+            Assessment ass = query.getAssessment();
+            double pct = query.getTestPercentage();
+            boolean manual = ass.getResultVisibility() == Assessment.ResultVisibility.MANUAL;
+            if (!manual) {
+                if (Boolean.TRUE.equals(ass.getCodeReviewCriteriaEnabled())) {
+                    double min = ass.getCodeReviewMinPercentage() != null ? ass.getCodeReviewMinPercentage() : (ass.getPassMarks() != null ? ass.getPassMarks() : 50.0);
+                    double max = ass.getCodeReviewMaxPercentage() != null ? ass.getCodeReviewMaxPercentage() : 100.0;
+                    isEligible = pct >= min && pct <= max;
+                    eligibilityFeedback = isEligible
+                            ? "Satisfies criteria range (" + (int) min + "% - " + (int) max + "%)"
+                            : "Score (" + Math.round(pct) + "%) does not satisfy criteria range (" + (int) min + "% - " + (int) max + "%)";
+                } else {
+                    double pass = ass.getPassMarks() != null ? ass.getPassMarks() : 50.0;
+                    isEligible = pct >= pass;
+                    eligibilityFeedback = isEligible ? "Passed minimum score requirement" : "Below passing threshold (" + (int) pass + "%)";
+                }
+            }
+        }
+
         return CodeReviewResponse.builder()
                 .id(query.getId())
                 .courseName(courseName)
@@ -665,6 +752,8 @@ public class CodeReviewService {
                 .testMaxScore(query.getTestMaxScore())
                 .testPercentage(query.getTestPercentage())
                 .testPassed(query.getTestPassed())
+                .isEligible(isEligible)
+                .eligibilityFeedback(eligibilityFeedback)
                 .createdAt(query.getCreatedAt())
                 .updatedAt(query.getUpdatedAt())
                 .messageCount(count)

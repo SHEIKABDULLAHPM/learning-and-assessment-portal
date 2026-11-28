@@ -182,11 +182,16 @@ export default function SystemSettingsPage() {
     onError: (err) => toast.error(err.response?.data?.message || 'Cleanup run failed'),
   });
 
-  const handleSave = () =>
-    saveMutation.mutate({
-      ...settings,
-      proctoringEvidenceCleanupBatch: Math.min(Math.max(settings.proctoringEvidenceCleanupBatch || 1, 1), 5000),
-    });
+  /**
+   * ADM-06: the payload is sent exactly as the operator typed it.
+   *
+   * <p>This used to clamp the batch size (`Math.min(Math.max(v, 1), 5000)`) before
+   * sending, so an out-of-range value was silently rewritten and the operator saw
+   * "Settings saved" for a number they had not asked for. The server now answers 400
+   * with the accepted range and nothing is written — the client must not disguise
+   * that by repairing the input.</p>
+   */
+  const handleSave = () => saveMutation.mutate({ ...settings });
 
   if (isLoading) return <LoadingSpinner message="Loading settings..." className="h-64" />;
 
@@ -233,8 +238,9 @@ export default function SystemSettingsPage() {
               label="Expired Booking Slot Cleanup Period (hours)"
               hint="Expired booking slots are automatically removed this many hours after their end time, along with their stale student bookings. Set to 0 to keep expired slots (disabled)."
               min={0}
+              max={8760}
               value={settings.bookingSlotCleanupHours}
-              onChange={(v) => setSettings((s) => ({ ...s, bookingSlotCleanupHours: Math.max(0, v) }))}
+              onChange={(v) => setSettings((s) => ({ ...s, bookingSlotCleanupHours: v }))}
             />
 
             <div className="border-t border-gray-100 pt-5">
@@ -262,18 +268,20 @@ export default function SystemSettingsPage() {
             <NumberField
               id="evidence-retention-days"
               label="Evidence Retention (days)"
-              hint="Screenshots and per-event details are removed this many days after the event. At that age a violation row may also be deleted entirely once its session is over."
+              hint="Screenshots and per-event details are removed this many days after the event. At that age a violation row may also be deleted entirely once its session is over. Range 1–3650."
               min={1}
+              max={3650}
               value={settings.proctoringEvidenceRetentionDays}
-              onChange={(v) => setSettings((s) => ({ ...s, proctoringEvidenceRetentionDays: Math.max(1, v) }))}
+              onChange={(v) => setSettings((s) => ({ ...s, proctoringEvidenceRetentionDays: v }))}
             />
             <NumberField
               id="log-retention-days"
               label="Event Log Retention (days)"
-              hint="How long stripped event rows stay readable in reports before they are deleted. 0 keeps log rows forever (evidence is still removed on the schedule above)."
+              hint="How long stripped event rows stay readable in reports before they are deleted. 0 keeps log rows forever (evidence is still removed on the schedule above). Range 0–3650."
               min={0}
+              max={3650}
               value={settings.proctoringLogRetentionDays}
-              onChange={(v) => setSettings((s) => ({ ...s, proctoringLogRetentionDays: Math.max(0, v) }))}
+              onChange={(v) => setSettings((s) => ({ ...s, proctoringLogRetentionDays: v }))}
             />
             <NumberField
               id="evidence-cleanup-batch"
@@ -282,9 +290,7 @@ export default function SystemSettingsPage() {
               min={1}
               max={5000}
               value={settings.proctoringEvidenceCleanupBatch}
-              onChange={(v) =>
-                setSettings((s) => ({ ...s, proctoringEvidenceCleanupBatch: Math.min(Math.max(v || 1, 1), 5000) }))
-              }
+              onChange={(v) => setSettings((s) => ({ ...s, proctoringEvidenceCleanupBatch: v }))}
             />
             <ToggleRow
               id="evidence-cleanup-enabled"

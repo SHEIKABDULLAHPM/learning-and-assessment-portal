@@ -5,6 +5,8 @@ import { Code2, Menu, LayoutGrid, ArrowLeft, Maximize2, Minimize2, AlertTriangle
 import {
   getPracticeProblems,
   getPracticeProgress,
+  getPracticeSession,
+  endPracticeSession,
   runPracticeSolution,
 } from '../../features/coding/practice';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
@@ -31,13 +33,22 @@ export default function PracticePage() {
   const [exitDestination, setExitDestination] = useState('/student/practice');
   const isExitingRef = useRef(false);
 
-  // Enforce: only show Practice Page after clicking "Start Practice"
+  // Entrance gate is the SERVER's practice session (STU-A10), not a browser flag.
+  // `run`/`submit` refuse without a live session, so a direct URL visit is routed back
+  // to the start screen instead of into an editor that cannot execute anything.
+  const { data: practiceSession, isLoading: sessionLoading } = useQuery({
+    queryKey: ['practice-session'],
+    queryFn: getPracticeSession,
+    staleTime: 30000,
+    retry: false,
+  });
+
   useEffect(() => {
-    const isStarted = sessionStorage.getItem('practice_started') === 'true';
-    if (!isStarted && !isExitingRef.current) {
+    if (sessionLoading || isExitingRef.current) return;
+    if (!practiceSession) {
       navigate('/student/practice', { replace: true });
     }
-  }, [navigate]);
+  }, [sessionLoading, practiceSession, navigate]);
 
   // Exit trigger request (shows warning popup with exit confirmation)
   const handleRequestExit = useCallback((destination = '/student/practice') => {
@@ -50,6 +61,9 @@ export default function PracticePage() {
     isExitingRef.current = true;
     setShowExitModal(false);
     sessionStorage.removeItem('practice_started');
+    // Close the server-side session. Best-effort and not awaited for navigation: the
+    // student is leaving either way, and the server expires an abandoned session itself.
+    endPracticeSession().catch(() => {});
     await exitFullscreen();
     navigate(exitDestination, { replace: true });
   }, [exitDestination, navigate]);
@@ -222,6 +236,14 @@ export default function PracticePage() {
     window.addEventListener('mousemove', handleMouseMove);
     window.addEventListener('mouseup', handleMouseUp);
   };
+
+  if (sessionLoading || !practiceSession) {
+    return (
+      <div className="h-screen w-full flex items-center justify-center bg-slate-50 animate-fadeIn">
+        <LoadingSpinner message="Preparing your practice session..." icon={Code2} />
+      </div>
+    );
+  }
 
   if (loadingProblems) {
     return (

@@ -1,7 +1,7 @@
 import { useState, useEffect, useEffectEvent, useMemo, useCallback, useRef } from 'react';
 import { useParams, useOutletContext } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { BookOpen, Menu, ChevronLeft, ChevronRight, FileText, PanelLeft } from 'lucide-react';
+import { BookOpen, Menu, ChevronLeft, ChevronRight, FileText, PanelLeft, Clock } from 'lucide-react';
 import api from '../../lib/axios';
 import { getCompletedLessonsKey, cn } from '../../lib/utils';
 import { useAuth } from '../../hooks/useAuth';
@@ -129,11 +129,18 @@ export default function CoursePlayerPage() {
     enabled: !!targetLevelId,
     refetchInterval: (query) => {
       const data = query.state.data;
-      if (!data?.isBookingCooldownActive) return false;
-      const remaining = Number(
-        data.noticeRemainingSeconds ?? data.cooldownRemainingSeconds ?? 0
-      );
-      return remaining > 0 && remaining <= 60 ? 5000 : 30000;
+      if (data?.isBookingCooldownActive) {
+        const remaining = Number(
+          data.noticeRemainingSeconds ?? data.cooldownRemainingSeconds ?? 0
+        );
+        return remaining > 0 && remaining <= 60 ? 5000 : 30000;
+      }
+      if (data?.assessmentStatus === 'BOOKED') {
+        // While booked, poll periodically so staff removals, cancellations,
+        // or slot updates reflect live without a page refresh.
+        return 15000;
+      }
+      return false;
     },
     refetchIntervalInBackground: false,
   });
@@ -152,14 +159,31 @@ export default function CoursePlayerPage() {
       : courseLevelsData?.levels?.some((l) => l.assessmentStatus === 'BOOKED')) &&
     !isBookingCooldownActive;
 
+  const isAttendedPreviousAssessment = Boolean(
+    assessmentData?.hasAttendedPreviousAssessment ||
+    assessmentData?.cooldownReason === 'FAILED'
+  );
+
+  // Previous Slot Details: Display Previous Slot Details ONLY if the student did not attend
+  // the previously booked assessment. If the student attended (regardless of pass/fail), do not display.
   const showPastSlot =
     isBookingCooldownActive &&
+    assessmentData?.cooldownReason === 'NOT_ATTENDED' &&
+    !isAttendedPreviousAssessment &&
     Boolean(
       assessmentData?.pastBookingStartDateTime ||
       assessmentData?.bookingStartDateTime
     );
 
   const shouldShowSlotPanel = isAssessmentBooked || showPastSlot;
+
+  // Notification informing the student that they cannot book the same course again for 12 hours
+  // if they attended the assessment (regardless of whether they passed or failed).
+  const showAttended12hCooldownNotice = Boolean(
+    (isBookingCooldownActive && assessmentData?.cooldownReason === 'FAILED') ||
+    assessmentData?.attendedCooldownActive ||
+    (isAttendedPreviousAssessment && isBookingCooldownActive)
+  );
 
   const [showSlotDetailsPanel, setShowSlotDetailsPanel] = useState(false);
   const [isBookingModalOpen, setIsBookingModalOpen] = useState(false);
@@ -364,7 +388,7 @@ export default function CoursePlayerPage() {
   }
 
   return (
-    <div className="flex h-full w-full bg-slate-50 overflow-hidden min-h-0">
+    <div className="flex flex-1 h-full w-full bg-slate-50 overflow-hidden min-h-0">
       {/* Mobile backdrop for CourseSidebar */}
       {sidebarOpen && (
         <div
@@ -395,7 +419,21 @@ export default function CoursePlayerPage() {
       />
 
       {/* Main Content (Video Area - dynamically reduces width when right panel is open) */}
-      <main className="flex-1 flex flex-col h-full relative min-w-0 min-h-0 overflow-hidden transition-all duration-300 ease-in-out">
+      <main className="flex-1 flex flex-col relative min-w-0 min-h-0 overflow-hidden transition-all duration-300 ease-in-out">
+        {/* 12-Hour Cooldown Notification for Attended Assessment */}
+        {showAttended12hCooldownNotice && (
+          <div className="bg-amber-50 border-b border-amber-200/90 px-4 sm:px-6 py-2.5 flex items-center justify-between gap-3 shrink-0 z-10 animate-fadeIn">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="h-6 w-6 rounded-lg bg-amber-100 flex items-center justify-center text-amber-700 shrink-0">
+                <Clock className="h-3.5 w-3.5" />
+              </div>
+              <p className="text-xs font-semibold text-amber-900 leading-tight">
+                You attended the assessment. You cannot book the same course again for the next 12 hours.
+              </p>
+            </div>
+          </div>
+        )}
+
         {/* Content area */}
         <div className="flex-1 overflow-hidden bg-slate-900 min-h-0 relative flex items-center justify-center">
           {activeLesson ? (
@@ -412,20 +450,20 @@ export default function CoursePlayerPage() {
 
         {/* Bottom bar: lesson info + navigation */}
         {activeLesson && (
-          <div className="bg-white border-t border-gray-200 px-4 sm:px-6 py-3 sm:py-3.5 flex items-center justify-between gap-3 shrink-0 z-10">
-            <div className="min-w-0">
+          <div className="bg-white border-t border-gray-200 px-4 sm:px-6 py-3 flex flex-wrap sm:flex-nowrap items-center justify-between gap-3 min-h-[64px] shrink-0 z-10">
+            <div className="min-w-0 flex-1">
               <h2 className="text-sm sm:text-base font-semibold text-gray-900 truncate leading-tight">{activeLesson.title}</h2>
               <p className="text-xs text-gray-400 truncate mt-0.5">{activeLesson.moduleName}</p>
             </div>
 
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex items-center gap-2 shrink-0 whitespace-nowrap">
               {(activeLesson.contentType === 'TEXT' || activeLesson.contentType === 'PDF') && (
                 <Button
                   variant="secondary"
                   size="sm"
                   onClick={() => setNotesModalOpen(true)}
                 >
-                  <FileText className="h-4 w-4 mr-1.5" />
+                  <FileText className="h-4 w-4" />
                   <span className="hidden sm:inline">{activeLesson.contentType === 'PDF' ? 'View PDF' : 'View Notes'}</span>
                   <span className="sm:hidden">{activeLesson.contentType === 'PDF' ? 'PDF' : 'Notes'}</span>
                 </Button>
@@ -436,14 +474,14 @@ export default function CoursePlayerPage() {
                 onClick={() => navigateLesson(-1)}
                 disabled={currentIndex <= 0 || isNextLessonLocked(-1)}
               >
-                <ChevronLeft className="h-4 w-4 mr-1" /> Prev
+                <ChevronLeft className="h-4 w-4" /> Prev
               </Button>
               <Button
                 size="sm"
                 onClick={() => navigateLesson(1)}
                 disabled={currentIndex >= allLessons.length - 1 || isNextLessonLocked(1)}
               >
-                Next <ChevronRight className="h-4 w-4 ml-1" />
+                Next <ChevronRight className="h-4 w-4" />
               </Button>
             </div>
           </div>

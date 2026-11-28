@@ -1,7 +1,8 @@
+import { useEffect, useCallback } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { Mail, Lock, ArrowRight, Loader2 } from 'lucide-react';
+import { Mail, Lock, ArrowRight, Loader2, AlertCircle } from 'lucide-react';
 import { loginSchema } from '../../features/auth/schemas';
 import AuthLayout from '../../features/auth/AuthLayout';
 import Input from '../../components/ui/Input';
@@ -17,7 +18,7 @@ const GOOGLE_ONE_TAP_ENABLED = String(import.meta.env.VITE_GOOGLE_ONE_TAP || '')
 
 export default function LoginPage() {
   const navigate = useNavigate();
-  const { login } = useAuth();
+  const { user, login, sessionNotice, clearSessionNotice } = useAuth();
   const {
     register,
     handleSubmit,
@@ -26,15 +27,29 @@ export default function LoginPage() {
     resolver: zodResolver(loginSchema),
   });
 
-  const redirectByRole = (role) => {
+  const redirectByRole = useCallback(async (role) => {
     if (role === 'ADMIN') {
       navigate('/admin/dashboard');
     } else if (role === 'INSTRUCTOR') {
       navigate('/instructor/dashboard');
     } else {
+      try {
+        const res = await api.get('/proctoring/sessions/my-exit-redirect').then(r => r.data);
+        if (res?.shouldRedirectToLearn && res?.courseId) {
+          toast('Previous assessment session was closed. Instructor approval is required to reattempt.');
+          navigate(`/student/my-courses/${res.courseId}/learn`, { replace: true });
+          return;
+        }
+      } catch { /* fallback to default student landing */ }
       navigate('/student/courses');
     }
-  };
+  }, [navigate]);
+
+  useEffect(() => {
+    if (user?.role) {
+      redirectByRole(user.role);
+    }
+  }, [user, redirectByRole]);
 
   const onSubmit = async (data) => {
     try {
@@ -45,6 +60,7 @@ export default function LoginPage() {
 
       const { role, message, userId, authId } = response.data || {};
       login({ role, userId, email: data.identifier, authId });
+      clearSessionNotice();
 
       if (role) {
         toast.success(message || 'Welcome back!');
@@ -67,6 +83,7 @@ export default function LoginPage() {
 
       const { role, userId, authId, message } = res.data || {};
       login({ role, userId, authId });
+      clearSessionNotice();
 
       if (role) {
         redirectByRole(role);
@@ -90,6 +107,16 @@ export default function LoginPage() {
       }
     >
       <form className="space-y-6" onSubmit={handleSubmit(onSubmit)}>
+        {sessionNotice && (
+          <div
+            role="alert"
+            className="flex items-start gap-3 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800"
+          >
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-500" aria-hidden="true" />
+            <p>{sessionNotice}</p>
+          </div>
+        )}
+
         <Input
           label="Username or Email"
           type="text"

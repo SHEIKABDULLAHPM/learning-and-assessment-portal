@@ -310,60 +310,45 @@ class LevelProgressionIntegrityTest {
     }
 
     @Test
-    void cooldownHonoursAShortConfiguredNoticePeriod() {
-        // Admin sets 6h: a failure 10h ago must NOT block booking. The old hardcoded
-        // 24h rule would still report a cooldown here and contradict the panel, which
-        // re-opens after the configured notice period.
-        when(bookingNoticeService.noticeHours()).thenReturn(6);
+    void cooldownUses12HoursFromSlotStartTime() {
+        // 12h cooldown from slot start: 11h ago still blocks, 12h+1m ago is clear.
         coolDownStubs(coolDownAssessment());
+
+        com.miniprojects.learnandassessportal.model.AssessmentAttempt recentAttempt =
+                new com.miniprojects.learnandassessportal.model.AssessmentAttempt();
+        recentAttempt.setSlotStartAt(AssessmentSlotTimeUtil.nowDateTime().minusHours(11));
+        AssessmentResult recentFailure = coolDownFailure(AssessmentSlotTimeUtil.nowDateTime().minusHours(10));
+        recentFailure.setAttempt(recentAttempt);
         when(assessmentResultRepository.findTopByAssessment_AssessmentIdAndStudent_UserIdOrderByAttemptNumberDesc(
                         any(), any()))
-                .thenReturn(Optional.of(coolDownFailure(AssessmentSlotTimeUtil.nowDateTime().minusHours(10))));
+                .thenReturn(Optional.of(recentFailure));
+        assertTrue(levelProgressionService.isAssessmentCooldownActive(STUDENT_ID, LEVEL_ID));
 
+        com.miniprojects.learnandassessportal.model.AssessmentAttempt expiredAttempt =
+                new com.miniprojects.learnandassessportal.model.AssessmentAttempt();
+        expiredAttempt.setSlotStartAt(AssessmentSlotTimeUtil.nowDateTime().minusHours(12).minusMinutes(1));
+        AssessmentResult expiredFailure = coolDownFailure(AssessmentSlotTimeUtil.nowDateTime().minusHours(11));
+        expiredFailure.setAttempt(expiredAttempt);
+        when(assessmentResultRepository.findTopByAssessment_AssessmentIdAndStudent_UserIdOrderByAttemptNumberDesc(
+                        any(), any()))
+                .thenReturn(Optional.of(expiredFailure));
         assertFalse(levelProgressionService.isAssessmentCooldownActive(STUDENT_ID, LEVEL_ID));
     }
 
     @Test
-    void cooldownHonoursALongConfiguredNoticePeriod() {
-        // Admin sets 48h: a failure 30h ago must still block booking. The old
-        // hardcoded 24h rule would have reopened booking while the panel still
-        // shows the cooldown notice.
-        when(bookingNoticeService.noticeHours()).thenReturn(48);
-        coolDownStubs(coolDownAssessment());
-        when(assessmentResultRepository.findTopByAssessment_AssessmentIdAndStudent_UserIdOrderByAttemptNumberDesc(
-                        any(), any()))
-                .thenReturn(Optional.of(coolDownFailure(AssessmentSlotTimeUtil.nowDateTime().minusHours(30))));
-
-        assertTrue(levelProgressionService.isAssessmentCooldownActive(STUDENT_ID, LEVEL_ID));
-    }
-
-    @Test
-    void cooldownEndsExactlyWhenTheConfiguredNoticeExpires() {
-        // Default 24h: a failure 25h ago is clear, one 23h ago still blocks — the same
-        // instant the student panel flips, so gate and display agree.
-        when(bookingNoticeService.noticeHours()).thenReturn(24);
-        coolDownStubs(coolDownAssessment());
-        when(assessmentResultRepository.findTopByAssessment_AssessmentIdAndStudent_UserIdOrderByAttemptNumberDesc(
-                        any(), any()))
-                .thenReturn(Optional.of(coolDownFailure(AssessmentSlotTimeUtil.nowDateTime().minusHours(25))));
-        assertFalse(levelProgressionService.isAssessmentCooldownActive(STUDENT_ID, LEVEL_ID));
-
-        when(assessmentResultRepository.findTopByAssessment_AssessmentIdAndStudent_UserIdOrderByAttemptNumberDesc(
-                        any(), any()))
-                .thenReturn(Optional.of(coolDownFailure(AssessmentSlotTimeUtil.nowDateTime().minusHours(23))));
-        assertTrue(levelProgressionService.isAssessmentCooldownActive(STUDENT_ID, LEVEL_ID));
-    }
-
-    @Test
-    void unattendedBookingCooldownHonoursTheConfiguredNoticePeriod() {
-        // EXPIRED booking, slot ended 10h ago, never passed: 6h notice means clear.
-        when(bookingNoticeService.noticeHours()).thenReturn(6);
+    void unattendedBookingCooldownUses12HoursFromSlotStartTime() {
+        // EXPIRED booking whose slot started 13h ago: 12h cooldown has expired.
         coolDownStubs(coolDownAssessment());
         when(assessmentResultRepository.findTopByAssessment_AssessmentIdAndStudent_UserIdOrderByAttemptNumberDesc(
                         any(), any())).thenReturn(Optional.empty());
+        com.miniprojects.learnandassessportal.model.BookingSlot slot =
+                new com.miniprojects.learnandassessportal.model.BookingSlot();
+        slot.setStartDateTime(AssessmentSlotTimeUtil.nowDateTime().minusHours(13));
+        slot.setEndDateTime(AssessmentSlotTimeUtil.nowDateTime().minusHours(12));
         StudentBooking booking = new StudentBooking();
         booking.setStatus(StudentBooking.BookingStatus.EXPIRED);
-        booking.setUpdatedAt(AssessmentSlotTimeUtil.nowDateTime().minusHours(10));
+        booking.setSlot(slot);
+        booking.setUpdatedAt(AssessmentSlotTimeUtil.nowDateTime().minusHours(11));
         when(studentBookingRepository.findTopByStudent_UserIdAndAssessment_AssessmentIdOrderByBookedAtDesc(
                         any(), any())).thenReturn(Optional.of(booking));
 
@@ -378,7 +363,6 @@ class LevelProgressionIntegrityTest {
         // result is unpublished until the instructor decides. That is NOT a failure —
         // blocking rebooking now would punish a student for the instructor's queue.
         // (The old rule "finalStatus != CLEARED && percentage < passMarks" counted it.)
-        when(bookingNoticeService.noticeHours()).thenReturn(24);
         coolDownStubs(coolDownAssessment());
         AssessmentResult pending = new AssessmentResult();
         pending.setFinalStatus(AssessmentResult.FinalStatus.PENDING);
@@ -397,7 +381,6 @@ class LevelProgressionIntegrityTest {
         // says "so they can re-book"). It is not the student missing a slot, so it
         // must never start the 24h clock. (The old rule counted CANCELLED and any
         // booking whose slot merely ended.)
-        when(bookingNoticeService.noticeHours()).thenReturn(24);
         coolDownStubs(coolDownAssessment());
         when(assessmentResultRepository.findTopByAssessment_AssessmentIdAndStudent_UserIdOrderByAttemptNumberDesc(
                         any(), any())).thenReturn(Optional.empty());
@@ -415,7 +398,6 @@ class LevelProgressionIntegrityTest {
         // The seat was swept to EXPIRED, but the student was marked PRESENT (or
         // entered the exam) — attending and then having the booking expire is not a
         // no-show. (The old rule fired on EXPIRED regardless of attendance.)
-        when(bookingNoticeService.noticeHours()).thenReturn(24);
         coolDownStubs(coolDownAssessment());
         when(assessmentResultRepository.findTopByAssessment_AssessmentIdAndStudent_UserIdOrderByAttemptNumberDesc(
                         any(), any())).thenReturn(Optional.empty());
@@ -437,7 +419,6 @@ class LevelProgressionIntegrityTest {
     void aGenuineNoShowInsideTheWindowStartsTheCooldown() {
         // The complement: EXPIRED, no PRESENT row, no started attempt, not passed —
         // the slot ended 1h ago and the 24h clock must be running.
-        when(bookingNoticeService.noticeHours()).thenReturn(24);
         coolDownStubs(coolDownAssessment());
         when(assessmentResultRepository.findTopByAssessment_AssessmentIdAndStudent_UserIdOrderByAttemptNumberDesc(
                         any(), any())).thenReturn(Optional.empty());

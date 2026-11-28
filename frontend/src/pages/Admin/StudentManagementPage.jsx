@@ -428,6 +428,7 @@ function CourseLevels({ studentId, studentName, courseId, onBack }) {
                 <tr>
                   <th className="text-left px-6 py-3 text-xs font-semibold text-gray-500 uppercase tracking-wider">Level</th>
                   <th className="text-left px-6 py-3 text-xs font-semibold text-gray-500 uppercase tracking-wider">Status</th>
+                  <th className="text-left px-6 py-3 text-xs font-semibold text-gray-500 uppercase tracking-wider">Attempts</th>
                   <th className="text-left px-6 py-3 text-xs font-semibold text-gray-500 uppercase tracking-wider">Completed At</th>
                   <th className="text-right px-6 py-3 text-xs font-semibold text-gray-500 uppercase tracking-wider">Override</th>
                 </tr>
@@ -452,6 +453,11 @@ function CourseLevels({ studentId, studentName, courseId, onBack }) {
                         levelStatus={level.levelStatus}
                         locked={level.locked}
                       />
+                    </td>
+                    <td className="px-6 py-3.5">
+                      <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-gray-100 text-gray-800">
+                        {level.totalAttemptCount ?? level.attemptCount ?? 0}
+                      </span>
                     </td>
                     <td className="px-6 py-3.5 text-sm text-gray-500">
                       {level.completedAt ? formatISTDateTime(level.completedAt) : '—'}

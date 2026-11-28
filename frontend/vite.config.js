@@ -25,6 +25,9 @@ export default defineConfig({
   define: {
     global: 'globalThis',
   },
+  build: {
+    sourcemap: false,
+  },
   server: {
     https: httpsConfig,
     host: true,

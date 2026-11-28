@@ -29,29 +29,28 @@ public class AssessmentSectionService {
     private final UserRepository userRepository;
     private final AssessmentSectionProgressService sectionProgressService;
 
-    /** Get all sections for an assessment, ordered by display_order. */
-    @Transactional
+    /**
+     * Get all sections for an assessment, ordered by display_order.
+     *
+     * <p>Read-only and side-effect free (INS-12). This used to insert the default section
+     * when the assessment had none, which meant {@code GET} performed a write: it could not
+     * run in a read-only transaction or against a read-only replica, and the insert was
+     * invisible in any audit trail. The invariant is now established on the write path
+     * ({@link #ensureDefaultSection}, called from assessment creation) and for legacy rows
+     * by the one-off V087 backfill, so a read never has to repair data.</p>
+     */
+    @Transactional(readOnly = true)
     public List<SectionResponse> getSections(Long assessmentId, String callerEmail) {
         getOwnedAssessment(assessmentId, callerEmail);
-        // Multi-section invariant: every assessment has at least one (default) section.
-        // Existing assessments created before default sections were introduced may have
-        // none — lazily backfill the default so the UI never shows a phantom "no sections"
-        // state and the documented "a default section will be created automatically" holds.
-        if (sectionRepository.countByAssessment_AssessmentId(assessmentId) == 0) {
-            ensureDefaultSection(assessmentId);
-        }
         return sectionRepository.findByAssessment_AssessmentIdOrderByDisplayOrderAsc(assessmentId).stream()
                 .map(s -> SectionResponse.from(s, questionRepository.countBySection_SectionId(s.getSectionId())))
                 .collect(Collectors.toList());
     }
 
-    /** Get only enabled sections for an assessment. */
-    @Transactional
+    /** Get only enabled sections for an assessment. Read-only — see {@link #getSections}. */
+    @Transactional(readOnly = true)
     public List<SectionResponse> getEnabledSections(Long assessmentId, String callerEmail) {
         getOwnedAssessment(assessmentId, callerEmail);
-        if (sectionRepository.countByAssessment_AssessmentId(assessmentId) == 0) {
-            ensureDefaultSection(assessmentId);
-        }
         return sectionRepository.findByAssessment_AssessmentIdAndEnabledTrueOrderByDisplayOrderAsc(assessmentId).stream()
                 .map(s -> SectionResponse.from(s, questionRepository.countBySection_SectionId(s.getSectionId())))
                 .collect(Collectors.toList());

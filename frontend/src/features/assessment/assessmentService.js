@@ -262,8 +262,33 @@ export const runAssessmentCode = async (data) => {
   return response.data;
 };
 
-export const submitAssessmentCode = async (data) => {
+export const submitAssessmentCode = async (data, options = {}) => {
+  if (options.preferAsync) {
+    const init = await submitAssessmentCodeAsync(data);
+    if (init.status && init.status !== 'QUEUED' && init.status !== 'RUNNING') {
+      return init;
+    }
+    const deadline = Date.now() + 45000;
+    while (Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 1000));
+      const current = await getAssessmentSubmissionStatus(data.assessmentId, init.submissionId);
+      if (current.status && current.status !== 'QUEUED' && current.status !== 'RUNNING') {
+        return current;
+      }
+    }
+    throw new Error('Async code evaluation timed out');
+  }
   const response = await api.post('/assessments/submit', data);
+  return response.data;
+};
+
+export const submitAssessmentCodeAsync = async (data) => {
+  const response = await api.post('/assessments/submit-async', data);
+  return response.data;
+};
+
+export const getAssessmentSubmissionStatus = async (assessmentId, submissionId) => {
+  const response = await api.get(`/assessments/${assessmentId}/submissions/${submissionId}/status`);
   return response.data;
 };
 
@@ -417,6 +442,21 @@ export const updateAssessmentResultSettings = async (assessmentId, data) => {
   return response.data;
 };
 
+// ─── Category Passing Criteria (Instructor) ──────────────────
+// The list returned by the PUT is the COMPLETE desired set: a category omitted
+// from `criteria` has its criterion removed. The server validates the values
+// (0-100, existing category, no duplicates) and is authoritative.
+
+export const getAssessmentCategoryCriteria = async (assessmentId) => {
+  const response = await api.get(`/assessments/${assessmentId}/category-criteria`);
+  return response.data;
+};
+
+export const updateAssessmentCategoryCriteria = async (assessmentId, criteria) => {
+  const response = await api.put(`/assessments/${assessmentId}/category-criteria`, { criteria });
+  return response.data;
+};
+
 // ─── Code Review ──────────────────────────────────────────────
 
 export const submitInstructorFeedback = async ({ resultId, feedback }) => {
@@ -553,8 +593,25 @@ export const updateAssessmentCategory = async (categoryId, data) => {
   return response.data;
 };
 
-export const deleteAssessmentCategory = async (categoryId) => {
-  const response = await api.delete(`/admin/assessment-categories/${categoryId}`);
+/**
+ * ADM-13: what a category delete would destroy. Deleting a category also deletes its
+ * types, drops every instructor assignment to those types and detaches every assessment
+ * that used the category or one of them — so the confirmation must state the numbers.
+ */
+export const getAssessmentCategoryDeleteImpact = async (categoryId) => {
+  const response = await api.get(`/admin/assessment-categories/${categoryId}/delete-impact`);
+  return response.data;
+};
+
+/**
+ * @param {number} categoryId
+ * @param {boolean} [confirm] the backend refuses an unconfirmed delete with 409 and
+ *   repeats the impact in the message, so a scripted caller cannot destroy data blindly.
+ */
+export const deleteAssessmentCategory = async (categoryId, confirm = false) => {
+  const response = await api.delete(`/admin/assessment-categories/${categoryId}`, {
+    params: confirm ? { confirm: true } : undefined,
+  });
   return response.data;
 };
 
@@ -667,15 +724,14 @@ export const getBookableSlots = async (assessmentId, courseId, levelId) => {
 export const bookBookingSlot = async (slotId, assessmentId) => {
   if (
     !Number.isFinite(Number(slotId))
-    || !Number.isFinite(Number(assessmentId))
+    || !assessmentId
     || Number(slotId) <= 0
-    || Number(assessmentId) <= 0
   ) {
     throw new Error('slotId and assessmentId are required');
   }
   const response = await api.post('/student/bookings', {
     slotId: Number(slotId),
-    assessmentId: Number(assessmentId),
+    assessmentId: assessmentId,
   });
   return response.data;
 };

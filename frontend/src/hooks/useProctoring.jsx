@@ -9,6 +9,7 @@ import {
   getSessionStatus,
   heartbeat,
   updateMediaStatus,
+  getMyActiveSession,
 } from '../features/proctoring/proctoringService';
 import {
   ensureScreenPermission,
@@ -83,6 +84,10 @@ export default function useProctoring({
   });
   const [mediaErrors, setMediaErrors] = useState({ webcam: null, screen: null });
   const [remainingMinutes, setRemainingMinutes] = useState(null);
+  // Absolute server deadline (epoch ms). The exam countdown must tick from this
+  // anchor instead of re-deriving from minute-truncated `remainingMinutes`, or
+  // every status poll would silently rewind the clock by up to 59 seconds.
+  const [examDeadlineAt, setExamDeadlineAt] = useState(null);
   const [capturing, setCapturing] = useState(false);
   const [profilePhotoUrl, setProfilePhotoUrl] = useState(null);
   // Continuous identity verification status from the AI engine's per-frame
@@ -103,6 +108,8 @@ export default function useProctoring({
   const screenCaptureVideoRef = useRef(null);
   const screenCaptureCanvasRef = useRef(null);
   const analysisIntervalRef = useRef(null);
+  const analysisTimeoutRef = useRef(null);
+  const currentIntervalMsRef = useRef(CAPTURE_INTERVAL_MS);
   const heartbeatIntervalRef = useRef(null);
   const audioIntervalRef = useRef(null);
   const screenStreamingRef = useRef(null);
@@ -634,18 +641,26 @@ track.addEventListener('unmute', () => {
     }, WEBCAM_WATCHDOG_INTERVAL_MS);
   }, [handleWebcamTrackDown]);
 
-  const startAnalysisLoop = useCallback((sid, token) => {
-    if (analysisIntervalRef.current) clearInterval(analysisIntervalRef.current);
-    startHeartbeat(sid, token);
-    startWebcamWatchdog();
-    analysisIntervalRef.current = setInterval(async () => {
-      if (analysisInFlightRef.current || (!aiProctoringEnabled && !webcamMonitoringEnabled)) return;
+  const scheduleAnalysisTick = useCallback((sid, token, delayMs) => {
+    if (analysisTimeoutRef.current) clearTimeout(analysisTimeoutRef.current);
+    analysisTimeoutRef.current = setTimeout(async () => {
+      if (!analysisIntervalRef.current) return;
+      if (analysisInFlightRef.current || (!aiProctoringEnabled && !webcamMonitoringEnabled)) {
+        scheduleAnalysisTick(sid, token, currentIntervalMsRef.current);
+        return;
+      }
       const frame = captureFrame();
-      if (!frame) return;
+      if (!frame) {
+        scheduleAnalysisTick(sid, token, currentIntervalMsRef.current);
+        return;
+      }
       frameCounterRef.current += 1;
       analysisInFlightRef.current = true;
       try {
         const result = await analyzeFrame(sid, token, frame, `frame-${frameCounterRef.current}`, Date.now());
+        if (result?.nextIntervalMs && typeof result.nextIntervalMs === 'number' && result.nextIntervalMs >= 1000) {
+          currentIntervalMsRef.current = result.nextIntervalMs;
+        }
         if (typeof result?.identityVerified === 'boolean' || typeof result?.identityMatch === 'boolean') {
           const verified = result.identityVerified === true || result.identityMatch === true;
           setIdentityLive({
@@ -662,8 +677,20 @@ track.addEventListener('unmute', () => {
           );
         });
       } catch { /* ignore */ }
-      finally { analysisInFlightRef.current = false; }
-    }, CAPTURE_INTERVAL_MS);
+      finally {
+        analysisInFlightRef.current = false;
+        scheduleAnalysisTick(sid, token, currentIntervalMsRef.current);
+      }
+    }, delayMs);
+  }, [aiProctoringEnabled, webcamMonitoringEnabled, captureFrame, emitViolation]);
+
+  const startAnalysisLoop = useCallback((sid, token) => {
+    if (analysisIntervalRef.current) clearInterval(analysisIntervalRef.current);
+    if (analysisTimeoutRef.current) clearTimeout(analysisTimeoutRef.current);
+    startHeartbeat(sid, token);
+    startWebcamWatchdog();
+    analysisIntervalRef.current = true;
+    scheduleAnalysisTick(sid, token, currentIntervalMsRef.current);
 
     if (screenStreamingRef.current) clearInterval(screenStreamingRef.current);
     screenStreamingRef.current = setInterval(async () => {
@@ -686,15 +713,17 @@ track.addEventListener('unmute', () => {
     }, SCREEN_STREAM_INTERVAL_MS);
 
     if (aiProctoringEnabled && effectivePolicy.audioMonitoring) startAudioMonitor(sid, token);
-  }, [captureFrame, captureScreenFrame, emitViolation, handleScreenTrackEnded, startAudioMonitor, startHeartbeat, startWebcamWatchdog, aiProctoringEnabled, effectivePolicy.audioMonitoring, webcamMonitoringEnabled]);
+  }, [captureScreenFrame, handleScreenTrackEnded, scheduleAnalysisTick, startAudioMonitor, startHeartbeat, startWebcamWatchdog, aiProctoringEnabled, effectivePolicy.audioMonitoring]);
 
   const stopAnalysisLoop = useCallback(() => {
     if (analysisIntervalRef.current) clearInterval(analysisIntervalRef.current);
+    if (analysisTimeoutRef.current) clearTimeout(analysisTimeoutRef.current);
     if (heartbeatIntervalRef.current) clearInterval(heartbeatIntervalRef.current);
     if (screenStreamingRef.current) clearInterval(screenStreamingRef.current);
     if (webcamWatchdogRef.current) clearInterval(webcamWatchdogRef.current);
     stopAudioMonitor();
     analysisIntervalRef.current = null;
+    analysisTimeoutRef.current = null;
     heartbeatIntervalRef.current = null;
     screenStreamingRef.current = null;
     webcamWatchdogRef.current = null;
@@ -729,6 +758,11 @@ track.addEventListener('unmute', () => {
     // (including any time extensions granted mid-exam).
     if (data?.remainingMinutes != null && typeof data.remainingMinutes === 'number') {
       setRemainingMinutes(data.remainingMinutes);
+    }
+    // The absolute deadline is authoritative for the countdown (extensions,
+    // resumes and status polls all carry it).
+    if (data?.deadlineEpochMs != null && typeof data.deadlineEpochMs === 'number' && data.deadlineEpochMs > 0) {
+      setExamDeadlineAt(data.deadlineEpochMs);
     }
     if (event === 'TIME_EXTENSION_GRANTED') {
       // Surface a non-blocking notification so the student knows their time was
@@ -770,7 +804,7 @@ track.addEventListener('unmute', () => {
       : [],
   });
 
-  const startSession = useCallback(async () => {
+  const startSession = useCallback(async (options = {}) => {
     if (!assessmentId) return false;
     setStatus('STARTING');
     setSetupError(null);
@@ -781,14 +815,27 @@ track.addEventListener('unmute', () => {
         || policy?.optionalScreenSharingRequired === true;
       if (aiProctoringEnabled) {
         if (!await initWebcam()) { setStatus('WEBCAM_DENIED'); return false; }
-        if (!await initScreenShare()) { releaseAllMediaStreams(); setStatus('MEDIA_SETUP_REQUIRED'); return false; }
+        // For screen share: try to initialize if available or requested.
+        // Don't hard-abort the wizard at step 0 if user hasn't shared screen yet,
+        // because the wizard has a dedicated screen-sharing step right after camera.
+        if (options?.requireScreenShare) {
+          if (!await initScreenShare()) { releaseAllMediaStreams(); setStatus('MEDIA_SETUP_REQUIRED'); return false; }
+        } else {
+          const shared = getMediaSessionSnapshot();
+          if (shared?.screen?.stream) await initScreenShare();
+        }
       } else if (screenShareEnabled || webcamMonitoringEnabled) {
         // Non-AI mode: initialize media according to what the instructor enabled
         // (screen share and/or webcam). Webcam frames are still streamed to the
         // monitor but never AI-analyzed. Webcam init is best-effort — a non-AI
         // session must not hard-block a student who has no camera.
         if (webcamMonitoringEnabled) await initWebcam();
-        if (screenShareEnabled && !await initScreenShare()) { releaseAllMediaStreams(); setStatus('MEDIA_SETUP_REQUIRED'); return false; }
+        if (options?.requireScreenShare && screenShareEnabled) {
+          if (!await initScreenShare()) { releaseAllMediaStreams(); setStatus('MEDIA_SETUP_REQUIRED'); return false; }
+        } else if (screenShareEnabled) {
+          const shared = getMediaSessionSnapshot();
+          if (shared?.screen?.stream) await initScreenShare();
+        }
       }
 
       const data = await startProctoringSession(assessmentId, {
@@ -807,6 +854,7 @@ track.addEventListener('unmute', () => {
       try {
         const payload = {
           sessionId: data.sessionId ?? data.id,
+          assessmentId,
           sessionToken: data.sessionToken,
           remainingMinutes: data.remainingMinutes ?? null,
         };
@@ -823,6 +871,17 @@ track.addEventListener('unmute', () => {
       return true;
     } catch (err) {
       const rawMessage = err?.response?.data?.message || err?.message || '';
+      // If active session already exists, attempt recovery of our own session
+      if (rawMessage.includes('ACTIVE_ASSESSMENT_SESSION_EXISTS')) {
+        try {
+          const active = await getMyActiveSession(assessmentId);
+          if (active && active.sessionId) {
+            setSession(active);
+            setStatus(active.status || 'APPROVED');
+            return true;
+          }
+        } catch { /* fall through to error */ }
+      }
       // Single-device lock: the backend rejects a second start while an attempt is
       // already bound to another device/tab. Surface a clear message (the resume
       // path, /sessions/status with the running sessionId, transparently reopens
@@ -905,8 +964,24 @@ track.addEventListener('unmute', () => {
       const data = await startProctoringExam(targetId);
       setSession((prev) => ({ ...prev, ...data }));
       setSessionToken(data.sessionToken);
+      // Persist the minted token so a reload of the exam page can resume with it
+      // and AuthProvider keeps suppressing the inactivity sign-out while the
+      // paper is running (the token is never returned by a GET endpoint).
+      try {
+        sessionStorage.setItem("proctoring_session", JSON.stringify({
+          sessionId: targetId,
+          assessmentId,
+          sessionToken: data.sessionToken ?? null,
+          remainingMinutes: data.remainingMinutes ?? null,
+          deadlineEpochMs: data.deadlineEpochMs ?? null,
+        }));
+        if (data.sessionToken) {
+          sessionStorage.setItem("proctoring_session_token", data.sessionToken);
+        }
+      } catch { /* storage unavailable — non-fatal */ }
       setStatus(data.status || 'IN_PROGRESS');
-      if (data.remainingMinutes) setRemainingMinutes(data.remainingMinutes);
+      if (data.remainingMinutes != null) setRemainingMinutes(data.remainingMinutes);
+      if (data.deadlineEpochMs != null) setExamDeadlineAt(data.deadlineEpochMs);
       if (startAnalysis) startAnalysisLoop(targetId, data.sessionToken);
       // Always send the first heartbeat immediately so the backend's heartbeat
       // timeout cannot terminate the session during a pre-exam countdown /
@@ -929,7 +1004,7 @@ track.addEventListener('unmute', () => {
       else startHeartbeat(targetId, sessionToken);
     }
     return true;
-  }, [existingSessionId, session, sessionToken, startSession, aiProctoringEnabled, policy, screenReady, initWebcam, initScreenShare, handleScreenTrackEnded, startAnalysisLoop, startHeartbeat, webcamMonitoringEnabled]);
+  }, [assessmentId, existingSessionId, session, sessionToken, startSession, aiProctoringEnabled, policy, screenReady, initWebcam, initScreenShare, handleScreenTrackEnded, startAnalysisLoop, startHeartbeat, webcamMonitoringEnabled]);
 
   // One end request at a time: the confirmation modal, a forced-exit WS event and
   // the heartbeat poll can all decide to end the same session simultaneously.
@@ -971,7 +1046,8 @@ track.addEventListener('unmute', () => {
         const data = await getSessionStatus(existingSessionId);
         if (!cancelled) {
           setStatus(data?.status || 'APPROVED');
-          if (data?.remainingMinutes) setRemainingMinutes(data.remainingMinutes);
+          if (data?.remainingMinutes != null) setRemainingMinutes(data.remainingMinutes);
+          if (data?.deadlineEpochMs != null) setExamDeadlineAt(data.deadlineEpochMs);
         }
       } catch { if (!cancelled) setStatus('MEDIA_SETUP_REQUIRED'); }
     })();
@@ -1002,7 +1078,7 @@ track.addEventListener('unmute', () => {
       screen: typeof navigator !== 'undefined' && !!navigator.mediaDevices?.getDisplayMedia,
     }), []),
     mediaErrors, setupError, identityVerification, identityLive, retryIdentityVerification,
-    remainingMinutes, startSession, startExamSession, startAnalysisLoop, endSession, videoRef,
+    remainingMinutes, examDeadlineAt, startSession, startExamSession, startAnalysisLoop, endSession, videoRef,
     canvasRef,
     attachVideoRef, captureAndVerifyIdentity, capturing, profilePhotoUrl,
     initScreenShare,

@@ -7,15 +7,13 @@ const isFilterId = (value) =>
 // ─── Session Lifecycle ────────────────────────────────────────
 
 export const startProctoringSession = async (assessmentId, media = {}) => {
-  const parsedAssessmentId = Number(assessmentId);
-  const parsedStudentId =
-    media.studentId != null ? Number(media.studentId) : null;
-
-  if (!Number.isFinite(parsedAssessmentId) || parsedAssessmentId <= 0) {
+  if (!assessmentId) {
     throw new Error(
       "Invalid assessmentId. Please reopen the assessment and retry setup.",
     );
   }
+  const parsedStudentId =
+    media.studentId != null ? Number(media.studentId) : null;
 
   if (
     parsedStudentId != null &&
@@ -27,7 +25,7 @@ export const startProctoringSession = async (assessmentId, media = {}) => {
   }
 
   const response = await api.post("/proctoring/sessions/start", {
-    assessmentId: parsedAssessmentId,
+    assessmentId: assessmentId,
     studentId: parsedStudentId,
     webcamReady: media.webcamReady,
     screenReady: media.screenReady,

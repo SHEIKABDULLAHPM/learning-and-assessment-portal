@@ -27,6 +27,7 @@ import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -97,6 +98,10 @@ class AssessmentSectionProgressEndpointTest {
         User student = new User();
         student.setUserId(USER_ID);
         attempt = AssessmentAttempt.builder().attemptId(900L).assessment(assessment).student(student)
+                // A live attempt inside its window: the panel is only allowed to publish
+                // marks while the exam is still running (or inside the finish grace).
+                .status(AssessmentAttempt.AttemptStatus.IN_PROGRESS)
+                .deadlineAt(LocalDateTime.now().plusHours(1))
                 .questionSetJson("{\"sections\":[{\"sectionId\":1,\"questionIds\":[1,2]},"
                         + "{\"sectionId\":2,\"questionIds\":[]}]}")
                 .build();
@@ -196,5 +201,55 @@ class AssessmentSectionProgressEndpointTest {
                 .save(org.mockito.ArgumentMatchers.any(AssessmentResult.class));
         org.mockito.Mockito.verify(attemptRepository, org.mockito.Mockito.never())
                 .save(org.mockito.ArgumentMatchers.any(AssessmentAttempt.class));
+    }
+
+    /**
+     * Once the attempt is graded, the live panel must publish no figures at all — the
+     * graded numbers belong to the result page, which enforces the assessment's own
+     * publish/visibility gate. Handing them out here would bypass that gate.
+     */
+    @Test
+    void aGradedAttemptPublishesNoMarks() {
+        doReturn(AssessmentAttempt.builder().attemptId(900L).assessment(assessment)
+                .status(AssessmentAttempt.AttemptStatus.COMPLETED)
+                .deadlineAt(LocalDateTime.now().plusHours(1))
+                .questionSetJson("{\"sections\":[{\"sectionId\":1,\"questionIds\":[1,2]}]}")
+                .build()).when(service).resolveCurrentAttempt(ASSESSMENT_ID, USER_ID);
+        when(submissionRepository.findByAssessment_AssessmentIdAndStudent_UserIdOrderBySubmittedAtDesc(
+                eq(ASSESSMENT_ID), eq(USER_ID)))
+                .thenReturn(List.of(submission(1L, 100.0d, AssessmentSubmission.SubmissionStatus.PASSED)));
+
+        SectionProgressResponse progress = service.getSectionProgress(ASSESSMENT_ID, USER_ID);
+
+        assertEquals(900L, progress.getAttemptId(), "the attempt is still identified");
+        assertTrue(progress.getSections().isEmpty(), "a graded paper shows no live section cards");
+        assertEquals(0.0d, progress.getOverall().getObtainedMarks(), 0.001d);
+        assertEquals(0.0d, progress.getOverall().getMaxMarks(), 0.001d);
+        assertNull(progress.getOverall().getPercentage(), "no marks means no percentage to quote");
+        assertNull(progress.getOverall().getPassed());
+    }
+
+    /**
+     * A submitted attempt whose window closed beyond the finish grace is also outside the
+     * live window, so a later poll cannot keep reading running totals for an exam that has
+     * already ended.
+     */
+    @Test
+    void aSubmittedAttemptPastTheFinishGracePublishesNoMarks() {
+        doReturn(AssessmentAttempt.builder().attemptId(900L).assessment(assessment)
+                .status(AssessmentAttempt.AttemptStatus.SUBMITTED)
+                .deadlineAt(LocalDateTime.now().minusMinutes(30))
+                .questionSetJson("{\"sections\":[{\"sectionId\":1,\"questionIds\":[1,2]}]}")
+                .build()).when(service).resolveCurrentAttempt(ASSESSMENT_ID, USER_ID);
+        when(submissionRepository.findByAssessment_AssessmentIdAndStudent_UserIdOrderBySubmittedAtDesc(
+                eq(ASSESSMENT_ID), eq(USER_ID)))
+                .thenReturn(List.of(submission(1L, 100.0d, AssessmentSubmission.SubmissionStatus.PASSED)));
+
+        SectionProgressResponse progress = service.getSectionProgress(ASSESSMENT_ID, USER_ID);
+
+        assertTrue(Boolean.TRUE.equals(progress.getSubmitted()), "the payload still reports it was submitted");
+        assertTrue(progress.getSections().isEmpty(), "the live window is closed");
+        assertEquals(0.0d, progress.getOverall().getMaxMarks(), 0.001d);
+        assertNull(progress.getOverall().getPercentage());
     }
 }

@@ -1,6 +1,11 @@
 import { useParams, Link } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { Code2, Trash2, PlusCircle, Eye, EyeOff, Edit2, TerminalSquare, Save, RotateCcw, Copy, Hash, CheckCircle2, XCircle, ChevronRight, Layers, Lock, CodeXml, ListChecks, Terminal, ShieldAlert, RefreshCw } from 'lucide-react';
+import { Code2, Trash2, PlusCircle, Eye, EyeOff, Edit2, TerminalSquare, Save, RotateCcw, Copy, Hash, CheckCircle2, XCircle, ChevronRight, Layers, Lock, CodeXml, ListChecks, Terminal, ShieldAlert, RefreshCw, Target } from 'lucide-react';
+import {
+  getCourseObeSnapshot,
+  listAssessmentQuestionObjectives,
+  replaceQuestionObjectives,
+} from '../../features/obe/obeService';
 import {
   getAssessmentQuestions,
   getAssessment,
@@ -34,6 +39,8 @@ export default function ManageAssessmentQuestionsPage() {
   const [modalState, setModalState] = useState(null); // { section, question }
   const [confirmDeleteQuestionId, setConfirmDeleteQuestionId] = useState(null);
   const [confirmDeleteAll, setConfirmDeleteAll] = useState(false);
+  const [taggingQuestion, setTaggingQuestion] = useState(null);
+  const [selectedObjectiveIds, setSelectedObjectiveIds] = useState([]);
 
   const { data: assessment, isLoading: loadingAssessment } = useQuery({
     queryKey: ['assessment', assessmentId],
@@ -104,6 +111,30 @@ export default function ManageAssessmentQuestionsPage() {
 
   const refreshSections = () =>
     queryClient.invalidateQueries({ queryKey: ['assessment-sections', assessmentId] });
+
+  const courseId = assessment?.course?.courseId;
+
+  const { data: courseObe } = useQuery({
+    queryKey: ['course-obe-snapshot', courseId],
+    queryFn: () => getCourseObeSnapshot(courseId),
+    enabled: !!courseId && !!taggingQuestion,
+  });
+
+  const { data: questionTags = [] } = useQuery({
+    queryKey: ['assessment-question-objectives', assessmentId],
+    queryFn: () => listAssessmentQuestionObjectives(assessmentId),
+    enabled: !!assessmentId,
+  });
+
+  const saveTagsMutation = useMutation({
+    mutationFn: () => replaceQuestionObjectives(assessmentId, taggingQuestion.questionId, selectedObjectiveIds),
+    onSuccess: () => {
+      toast.success('Objective tags updated');
+      setTaggingQuestion(null);
+      queryClient.invalidateQueries({ queryKey: ['assessment-question-objectives', assessmentId] });
+    },
+    onError: (err) => toast.error(err.response?.data?.message || 'Failed to save tags'),
+  });
 
   const deleteMutation = useMutation({
     mutationFn: (questionId) => deleteAssessmentQuestion(questionId),
@@ -377,6 +408,19 @@ export default function ManageAssessmentQuestionsPage() {
           </div>
           <div className="flex items-center gap-1 shrink-0">
             <button
+              onClick={() => {
+                const existing = questionTags
+                  .filter((t) => t.questionId === q.questionId)
+                  .map((t) => t.objectiveId);
+                setSelectedObjectiveIds(existing);
+                setTaggingQuestion(q);
+              }}
+              title="Tag Learning Objectives"
+              className="p-1.5 text-gray-400 hover:text-emerald-600 hover:bg-emerald-50 rounded-lg"
+            >
+              <Target className="h-4 w-4" />
+            </button>
+            <button
               onClick={() => duplicateMutation.mutate(q)}
               disabled={duplicateMutation.isPending}
               title="Duplicate question"
@@ -530,16 +574,24 @@ export default function ManageAssessmentQuestionsPage() {
         backLabel="Back to Assessments"
         subtitle={`${questionStats.questionCount} question${questionStats.questionCount === 1 ? '' : 's'} across ${assessmentSections.length} section${assessmentSections.length === 1 ? '' : 's'} · ${assessmentStatus}`}
         actions={
-          questions.length > 0 ? (
-            <button
-              onClick={() => setConfirmDeleteAll(true)}
-              disabled={deleteAllMutation.isPending}
-              className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium text-red-600 border border-red-200 rounded-lg hover:bg-red-50 disabled:opacity-50 transition-colors"
+          <div className="flex flex-wrap items-center gap-2">
+            <Link
+              to={`/instructor/assessments/${assessmentId}/blueprint`}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-lg hover:bg-gray-50"
             >
-              <Trash2 className="h-4 w-4" />
-              {deleteAllMutation.isPending ? 'Deleting...' : 'Delete All'}
-            </button>
-          ) : null
+              Blueprint
+            </Link>
+            {questions.length > 0 && (
+              <button
+                onClick={() => setConfirmDeleteAll(true)}
+                disabled={deleteAllMutation.isPending}
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium text-red-600 border border-red-200 rounded-lg hover:bg-red-50 disabled:opacity-50 transition-colors"
+              >
+                <Trash2 className="h-4 w-4" />
+                {deleteAllMutation.isPending ? 'Deleting...' : 'Delete All'}
+              </button>
+            )}
+          </div>
         }
       />
 
@@ -796,6 +848,43 @@ export default function ManageAssessmentQuestionsPage() {
         confirmLabel="Delete All"
         variant="danger"
       />
+
+      {/* Tag Learning Objectives Modal */}
+      {taggingQuestion && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <div className="w-full max-w-lg rounded-xl bg-white p-6 shadow-xl space-y-4">
+            <h3 className="text-lg font-semibold text-gray-900">Tag Learning Objectives — {taggingQuestion.title}</h3>
+            <div className="max-h-72 overflow-y-auto space-y-2">
+              {(courseObe?.objectives || []).map((obj) => {
+                const checked = selectedObjectiveIds.includes(obj.objectiveId);
+                return (
+                  <label key={obj.objectiveId} className="flex items-center gap-2 rounded-lg border p-2.5 text-sm cursor-pointer hover:bg-gray-50">
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={() =>
+                        setSelectedObjectiveIds((prev) =>
+                          checked ? prev.filter((id) => id !== obj.objectiveId) : [...prev, obj.objectiveId]
+                        )
+                      }
+                    />
+                    <span>{obj.code ? `${obj.code}: ` : ''}{obj.title}</span>
+                  </label>
+                );
+              })}
+              {(courseObe?.objectives || []).length === 0 && (
+                <p className="text-sm text-gray-500">No learning objectives defined for this course yet.</p>
+              )}
+            </div>
+            <div className="flex justify-end gap-2">
+              <Button variant="secondary" onClick={() => setTaggingQuestion(null)}>Cancel</Button>
+              <Button onClick={() => saveTagsMutation.mutate()} disabled={saveTagsMutation.isPending}>
+                Save Tags
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

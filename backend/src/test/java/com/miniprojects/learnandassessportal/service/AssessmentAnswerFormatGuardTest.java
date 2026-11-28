@@ -3,8 +3,10 @@ package com.miniprojects.learnandassessportal.service;
 import com.miniprojects.learnandassessportal.model.Assessment;
 import com.miniprojects.learnandassessportal.model.AssessmentQuestion;
 import com.miniprojects.learnandassessportal.model.Course;
+import com.miniprojects.learnandassessportal.repository.AssessmentAttemptRepository;
 import com.miniprojects.learnandassessportal.repository.AssessmentRepository;
 import com.miniprojects.learnandassessportal.repository.AssessmentQuestionRepository;
+import com.miniprojects.learnandassessportal.repository.AssessmentSectionRepository;
 import com.miniprojects.learnandassessportal.repository.CourseEnrollmentRepository;
 import com.miniprojects.learnandassessportal.repository.UserRepository;
 import org.junit.jupiter.api.Test;
@@ -42,6 +44,8 @@ class AssessmentAnswerFormatGuardTest {
 
     @Mock private AssessmentRepository assessmentRepository;
     @Mock private AssessmentQuestionRepository questionRepository;
+    @Mock private AssessmentAttemptRepository attemptRepository;
+    @Mock private AssessmentSectionRepository assessmentSectionRepository;
     @Mock private UserRepository userRepository;
     @Mock private CourseEnrollmentRepository courseEnrollmentRepository;
 

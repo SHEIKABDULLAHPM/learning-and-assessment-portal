@@ -67,6 +67,7 @@ import {
   ensureScreenPermission,
   getMediaStreams,
 } from "../../features/proctoring/mediaSessionManager";
+import { getMyActiveSession } from "../../features/proctoring/proctoringService";
 import LoadingSpinner from "../../components/common/LoadingSpinner";
 import Modal from "../../components/ui/Modal";
 import ExamTimer from "../../components/assessment/ExamTimer";
@@ -75,7 +76,6 @@ import AssessmentOutputPanel from "../../components/assessment/AssessmentOutputP
 import QuestionNavigator from "../../components/assessment/QuestionNavigator";
 import McqAnswerPanel from "../../components/assessment/McqAnswerPanel";
 import ScriptAnswerPanel from "../../components/assessment/ScriptAnswerPanel";
-import SectionBreakdown from "../../components/assessment/SectionBreakdown";
 import LinuxTerminalPanel from "../../components/assessment/LinuxTerminalPanel";
 import {
   LinuxProgressSummary,
@@ -116,6 +116,11 @@ const VIOLATION_TYPE_MAP = {
 };
 
 const EDITOR_THEME_KEY = "assessment-editor-theme";
+
+// Brief pre-exam overview: the student sees the rules summary for a few seconds
+// before the exam shell appears. Kept in one place so the timer, the reset and
+// the SVG progress ring can never disagree.
+const PRE_EXAM_COUNTDOWN_SECONDS = 5;
 
 // Mirrors AssessmentService.determineAssessmentKind — the exam shell must know
 // whether this is a Linux assessment before hooks run (used for live progress).
@@ -196,56 +201,10 @@ function formatClock(seconds) {
   return h > 0 ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
 }
 
-/**
- * Live section-wise marks, straight from the server.
- *
- * Renders the same `SectionBreakdown` cards the result page uses, so what a student sees
- * mid-exam is structurally identical to what they are shown afterwards. Every number is
- * computed by the backend from persisted answers — nothing is estimated in the browser.
- */
-function LiveSectionMarks({ progress }) {
-  const [open, setOpen] = useState(false);
-  const sections = progress?.sections || [];
-  const overall = progress?.overall;
-  if (sections.length === 0) return null;
-
-  return (
-    <div className="mx-4 mb-3 rounded-2xl border border-gray-200 bg-white shadow-sm">
-      <button
-        type="button"
-        onClick={() => setOpen((v) => !v)}
-        className="w-full flex items-center justify-between gap-3 px-4 py-2.5 text-left"
-      >
-        <span className="flex items-center gap-2 text-sm font-semibold text-gray-900">
-          <BarChart3 className="h-4 w-4 text-indigo-600" />
-          Section-wise marks
-          <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-indigo-700">
-            Live
-          </span>
-        </span>
-        <span className="flex items-center gap-3">
-          {overall && (
-            <span className="text-xs tabular-nums text-gray-600">
-              {round2(overall.obtainedMarks)} / {round2(overall.maxMarks)}
-              {overall.percentage != null ? ` \u00b7 ${Math.round(overall.percentage)}%` : ''}
-            </span>
-          )}
-          <ChevronDown className={cn("h-4 w-4 text-gray-400 transition-transform", open && "rotate-180")} />
-        </span>
-      </button>
-      {open && (
-        <div className="border-t border-gray-100 px-4 py-3">
-          <p className="mb-3 text-xs text-gray-500">
-            Running marks for this attempt. Your result is decided after you submit.
-          </p>
-          <SectionBreakdown sections={sections} />
-        </div>
-      )}
-    </div>
-  );
+// Key for codeMap entries
+function codeKey(qid, lang) {
+  return `${qid}:${lang?.id || "java"}`;
 }
-
-const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 
 function SecureAssessmentPage() {
   const { assessmentId } = useParams();
@@ -253,14 +212,75 @@ function SecureAssessmentPage() {
   const location = useLocation();
   const { user } = useAuth();
 
-  const [sessionId] = useState(() => {
+  const [sessionId, setSessionId] = useState(() => {
     if (location.state?.sessionId) return location.state.sessionId;
     try {
       const saved = sessionStorage.getItem("proctoring_session");
-      if (saved) return JSON.parse(saved).sessionId;
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (!parsed.assessmentId || String(parsed.assessmentId) === String(assessmentId)) {
+          return parsed.sessionId;
+        }
+      }
     } catch { /* no saved session — start fresh */ }
     return null;
   });
+  const [recoveredRemainingMinutes, setRecoveredRemainingMinutes] = useState(null);
+  const [recoveredDeadlineAt, setRecoveredDeadlineAt] = useState(null);
+  // True once the async "is there an active session?" recovery has concluded.
+  // The redirect guard below must wait for it, otherwise a reload/fresh window
+  // is bounced to the proctoring setup page before the recovery can restore the
+  // in-flight exam session.
+  const [recoveryChecked, setRecoveryChecked] = useState(() => Boolean(sessionId));
+
+  // Recovery effect: if sessionId was not in location.state or sessionStorage (e.g. reload or fresh window),
+  // query the server for an active session before deciding to kick the user out.
+  useEffect(() => {
+    if (sessionId) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const active = await getMyActiveSession(assessmentId);
+        if (cancelled) return;
+        if (active && active.sessionId) {
+          const status = String(active.status || "").toUpperCase();
+          if (status === "IN_PROGRESS" || status === "INTERRUPTED" || status === "RECONNECTED" || status === "APPROVED") {
+            setSessionId(active.sessionId);
+            if (active.remainingMinutes != null) {
+              setRecoveredRemainingMinutes(active.remainingMinutes);
+            }
+            // Carry the absolute deadline so the restored countdown resumes from
+            // the server's real remaining time instead of restarting the clock.
+            if (active.deadlineEpochMs != null) {
+              setRecoveredDeadlineAt(active.deadlineEpochMs);
+            }
+            return;
+          }
+        }
+        // If no active session, check if paper is already finished
+        try {
+          const res = await getAssessmentResult(assessmentId);
+          if (!cancelled && res && res.resultId) {
+            navigate(`/student/assessment/${assessmentId}/result`, { replace: true });
+            return;
+          }
+        } catch { /* ignored */ }
+        if (!cancelled) {
+          navigate(`/student/assessment/${assessmentId}/guidelines`, { replace: true });
+        }
+      } catch {
+        if (!cancelled) {
+          navigate(`/student/assessment/${assessmentId}/guidelines`, { replace: true });
+        }
+      } finally {
+        if (!cancelled) setRecoveryChecked(true);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [assessmentId, sessionId, navigate]);
+
   const sessionTokenFromState =
     location.state?.sessionToken ||
     (() => {
@@ -270,29 +290,10 @@ function SecureAssessmentPage() {
         return null;
       }
     })();
-  const remainingMinutesFromState = location.state?.remainingMinutes;
+  const remainingMinutesFromState = location.state?.remainingMinutes ?? recoveredRemainingMinutes;
 
   const [showFinishConfirm, setShowFinishConfirm] = useState(false);
   const [finishConfirmText, setFinishConfirmText] = useState("");
-  const [showExitConfirm, setShowExitConfirm] = useState(false);
-  const [exitPending, setExitPending] = useState(false);
-  const exitInFlightRef = useRef(false);
-  const pendingExitActionRef = useRef(null);
-
-  /**
-   * Opens the exit confirmation for a student-initiated way out of the exam (the
-   * back button, the Exit control).
-   *
-   * Cancelling is a REAL cancel: nothing is sent to the server, no violation is
-   * recorded and the session keeps running untouched — only a confirmed exit does
-   * anything.
-   */
-  const requestExit = useCallback((onConfirmed) => {
-    if (exitInFlightRef.current) return;
-    pendingExitActionRef.current =
-      typeof onConfirmed === "function" ? onConfirmed : null;
-    setShowExitConfirm(true);
-  }, []);
   const [mediaWarning, setMediaWarning] = useState(null);
   const [violationBanner, setViolationBanner] = useState(null);
   const forcedExitHandledRef = useRef(false);
@@ -323,8 +324,10 @@ function SecureAssessmentPage() {
   const lastActionRef = useRef("run"); // 'run' | 'submit' — decides output panel mode
   const [examStarted, setExamStarted] = useState(false);
 
-  // ─── Pre-exam 30s overview countdown (after setup, before exam UI) ──
-  const [preExamCountdown, setPreExamCountdown] = useState(30);
+  // ─── Pre-exam overview countdown (after setup, before exam UI) ──
+  const [preExamCountdown, setPreExamCountdown] = useState(
+    PRE_EXAM_COUNTDOWN_SECONDS,
+  );
   const [showPreExamOverview, setShowPreExamOverview] = useState(true);
 
   const toggleEditorTheme = () => {
@@ -335,17 +338,6 @@ function SecureAssessmentPage() {
       } catch { /* storage unavailable (private mode) — theme just won't persist */ }
       return next;
     });
-  };
-
-  const toggleFullscreen = async () => {
-    if (fullscreenRequired) return; // enforced — cannot exit
-    try {
-      if (!document.fullscreenElement) {
-        await document.documentElement.requestFullscreen?.();
-      } else {
-        await document.exitFullscreen?.();
-      }
-    } catch { /* fullscreen request denied — exam continues windowed */ }
   };
 
   useEffect(() => {
@@ -362,6 +354,12 @@ function SecureAssessmentPage() {
       releaseAllMediaStreams();
     };
   }, []);
+
+  const { data: assessment, isLoading: loadingAssessment } = useQuery({
+    queryKey: ["assessment", assessmentId],
+    queryFn: () => getAssessment(assessmentId),
+    enabled: !!assessmentId,
+  });
 
   const { data: proctoringPolicy, isLoading: loadingProctoringPolicy } =
     useQuery({
@@ -400,6 +398,17 @@ function SecureAssessmentPage() {
   const webcamMonitoringEnabled = proctoringPolicy?.webcamMonitoring !== false;
 
   const fullscreenRequired = proctoringPolicy?.fullscreenRequired !== false;
+
+  const toggleFullscreen = async () => {
+    if (fullscreenRequired) return; // enforced — cannot exit
+    try {
+      if (!document.fullscreenElement) {
+        await document.documentElement.requestFullscreen?.();
+      } else {
+        await document.exitFullscreen?.();
+      }
+    } catch { /* fullscreen request denied — exam continues windowed */ }
+  };
 
   useEffect(() => {
     if (!aiProctoringEnabled && !webcamMonitoringEnabled) return;
@@ -507,6 +516,7 @@ function SecureAssessmentPage() {
     startExamSession,
     startAnalysisLoop,
     remainingMinutes: hookRemainingMinutes,
+    examDeadlineAt,
     endSession: endProctoringSession,
     profilePhotoUrl,
     identityLive,
@@ -607,14 +617,29 @@ function SecureAssessmentPage() {
       );
       // Securely record the exit, then exit the session regardless of auto-submit status.
       endProctoringSession();
-      navigate(
-        autoSubmit || finishedNormally
-          ? `/student/assessment/${assessmentId}/result`
-          : "/student/my-courses",
-        { replace: true },
-      );
+      const courseRouteId =
+        assessment?.course?.encryptedId || assessment?.courseId || assessment?.course?.courseId;
+      if (finishedNormally && !autoSubmit) {
+        navigate(`/student/assessment/${assessmentId}/result`, { replace: true });
+      } else if (courseRouteId && autoSubmit) {
+        navigate(`/student/my-courses/${courseRouteId}/learn`, { replace: true });
+      } else {
+        navigate(
+          autoSubmit
+            ? `/student/assessment/${assessmentId}/result`
+            : "/student/my-courses",
+          { replace: true },
+        );
+      }
     },
   });
+
+  // Absolute deadline for the countdown: the live hook value (refreshed by
+  // status polls and time extensions) wins, then the launch response carried in
+  // route state, then the session restored after a reload. A null value keeps
+  // the legacy duration-only countdown.
+  const effectiveDeadlineAt =
+    examDeadlineAt ?? location.state?.deadlineEpochMs ?? recoveredDeadlineAt ?? null;
 
   useEffect(() => {
     if (!sessionStartedRef.current || webcamReady) {
@@ -687,16 +712,20 @@ function SecureAssessmentPage() {
 
   useEffect(() => {
     if (loadingProctoringPolicy) return;
+    // Wait for the active-session recovery to conclude: on a reload the sessionId
+    // is restored asynchronously, and redirecting before that finishes kicks a
+    // student out of an exam they are legitimately still sitting.
+    if (!recoveryChecked) return;
     if (!sessionId) {
+      if (completedResult?.resultId) {
+        toast("This assessment is already completed.");
+        navigate("/student/my-courses", { replace: true });
+        return;
+      }
       toast("Session not found. Restart setup.");
       navigate(`/student/assessment/${assessmentId}/proctoring`, {
         replace: true,
       });
-      return;
-    }
-    if (completedResult?.resultId) {
-      toast("This assessment is already completed. Opening the result.");
-      navigate(`/student/assessment/${assessmentId}/result`, { replace: true });
       return;
     }
     if (sessionStartedRef.current) return;
@@ -704,39 +733,56 @@ function SecureAssessmentPage() {
     setExamStarted(true);
     // Start the proctoring analysis loop (webcam + screen frame streaming)
     // immediately — the instructor's live monitor must see the student's feeds
-    // from the moment the session is live, not only after the 30s pre-exam
+    // from the moment the session is live, not only after the pre-exam
     // overview countdown. The countdown effect below calls startAnalysisLoop
     // again as an idempotent safety net (it clears + recreates the intervals).
     startExamSession({ startAnalysis: true });
-    setPreExamCountdown(30);
+    setPreExamCountdown(PRE_EXAM_COUNTDOWN_SECONDS);
     setShowPreExamOverview(true);
   }, [
     assessmentId,
+    assessment?.courseId,
+    assessment?.course?.courseId,
     completedResult?.resultId,
     loadingProctoringPolicy,
     navigate,
+    recoveryChecked,
     sessionId,
     startExamSession,
     startAnalysisLoop,
   ]);
 
-  // Pre-exam 30-second overview countdown. Runs only on the desktop gate once the
+  // Pre-exam overview countdown. Runs only on the desktop gate once the
   // exam session has started; hides the overview when it reaches zero and starts
   // the AI detection/proctoring analysis loop.
+  //
+  // Dependencies are limited to the three values that actually control the
+  // countdown state machine (examStarted, showPreExamOverview, preExamCountdown).
+  // Callback refs are used for startAnalysisLoop/sessionId/sessionToken so that
+  // identity changes in those values (which happen on every render because
+  // useCallback dependencies shift) do NOT cancel and restart the 1-second
+  // setTimeout — that was the bug that made the timer appear frozen: the effect
+  // re-ran faster than 1 s, clearing the pending timeout before it could fire.
+  const startAnalysisLoopRef = useRef(startAnalysisLoop);
+  const sessionIdForCountdownRef = useRef(sessionId);
+  const sessionTokenForCountdownRef = useRef(sessionToken);
+  useEffect(() => { startAnalysisLoopRef.current = startAnalysisLoop; }, [startAnalysisLoop]);
+  useEffect(() => { sessionIdForCountdownRef.current = sessionId; }, [sessionId]);
+  useEffect(() => { sessionTokenForCountdownRef.current = sessionToken; }, [sessionToken]);
+
   useEffect(() => {
     if (!examStarted || !showPreExamOverview) return;
     if (preExamCountdown === 0) {
       setShowPreExamOverview(false);
-      if (startAnalysisLoop && sessionId) {
-        startAnalysisLoop(sessionId, sessionToken);
+      if (startAnalysisLoopRef.current && sessionIdForCountdownRef.current) {
+        startAnalysisLoopRef.current(sessionIdForCountdownRef.current, sessionTokenForCountdownRef.current);
       }
       return;
     }
     const t = setTimeout(() => setPreExamCountdown((c) => c - 1), 1000);
     return () => clearTimeout(t);
-  }, [examStarted, showPreExamOverview, preExamCountdown, aiProctoringEnabled, startAnalysisLoop, sessionId, sessionToken]);
+  }, [examStarted, showPreExamOverview, preExamCountdown]);
 
-  const [activeQuestionIdx, setActiveQuestionIdx] = useState(0);
   const [maxReachedQuestionIdx, setMaxReachedQuestionIdx] = useState(0);
   const [codeMap, setCodeMap] = useState({});
   const [langMap, setLangMap] = useState({});
@@ -750,66 +796,6 @@ function SecureAssessmentPage() {
 
   // ─── Auto-save draft to localStorage (debounced) ───────────────
   const draftKey = `assessment-draft-${assessmentId}-${user?.userId}`;
-
-  useEffect(() => {
-    setSaveStatus("saving");
-    if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
-    saveTimerRef.current = setTimeout(() => {
-      try {
-        localStorage.setItem(
-          draftKey,
-          JSON.stringify({
-            codeMap,
-            langMap: Object.fromEntries(
-              Object.entries(langMap).map(([k, v]) => [k, v?.id]),
-            ),
-            bookmarkSet: [...bookmarkSet],
-            reviewSet: [...reviewSet],
-            visitedSet: [...visitedSet],
-            skippedSet: [...skippedSet],
-            activeQuestionIdx,
-            mcqAnswers,
-            scriptAnswers,
-          }),
-        );
-        setSaveStatus("saved");
-      } catch {
-        setSaveStatus("idle");
-      }
-    }, 700);
-    return () => {
-      if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [codeMap, langMap, bookmarkSet, reviewSet, visitedSet, skippedSet, activeQuestionIdx]);
-
-  // Flush the in-memory draft synchronously if the tab is closed/refreshed so
-  // the debounced auto-save never loses the last keystrokes.
-  useEffect(() => {
-    const flush = () => {
-      try {
-        localStorage.setItem(
-          draftKey,
-          JSON.stringify({
-            codeMap,
-            langMap: Object.fromEntries(
-              Object.entries(langMap).map(([k, v]) => [k, v?.id]),
-            ),
-            bookmarkSet: [...bookmarkSet],
-            reviewSet: [...reviewSet],
-            visitedSet: [...visitedSet],
-            skippedSet: [...skippedSet],
-            activeQuestionIdx,
-            mcqAnswers,
-            scriptAnswers,
-          }),
-        );
-      } catch { /* beacon failed — answers already saved via mutation */ }
-    };
-    window.addEventListener("beforeunload", flush);
-    return () => window.removeEventListener("beforeunload", flush);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [codeMap, langMap, bookmarkSet, reviewSet, visitedSet, skippedSet, activeQuestionIdx]);
 
   useEffect(() => {
     try {
@@ -835,18 +821,17 @@ function SecureAssessmentPage() {
       if (draft.scriptAnswers && typeof draft.scriptAnswers === "object") {
         setScriptAnswers(draft.scriptAnswers);
       }
-      if (typeof draft.activeQuestionIdx === "number") {
-        setActiveQuestionIdx(draft.activeQuestionIdx);
-        setMaxReachedQuestionIdx(draft.activeQuestionIdx);
+      if (typeof draft.activeQuestionIdxInSection === "number") {
+        setActiveQuestionIdxInSection(draft.activeQuestionIdxInSection);
+      }
+      if (draft.activeSection) {
+        setActiveSection(draft.activeSection);
+      }
+      if (typeof draft.maxReachedQuestionIdx === "number") {
+        setMaxReachedQuestionIdx(draft.maxReachedQuestionIdx);
       }
     } catch { /* corrupted draft — start with blank answers */ }
   }, [draftKey]);
-
-  const { data: assessment, isLoading: loadingAssessment } = useQuery({
-    queryKey: ["assessment", assessmentId],
-    queryFn: () => getAssessment(assessmentId),
-    enabled: !!assessmentId,
-  });
 
   const { data: questions = [], isLoading: loadingQuestions } = useQuery({
     queryKey: ["my-assessment-questions", assessmentId, user?.userId],
@@ -927,13 +912,13 @@ function SecureAssessmentPage() {
     refetch: refetchLinuxProgress,
   } = useQuery({
     queryKey: ["linux-progress", assessmentId, user?.userId],
-    queryFn: () => getLinuxProgress(Number(assessmentId)),
+    queryFn: () => getLinuxProgress(assessmentId),
     enabled: !!assessmentId && !!user?.userId && examStarted && isLinuxAssessment,
     refetchInterval: isLinuxAssessment ? 20000 : false,
   });
 
   const evaluateProgressMutation = useMutation({
-    mutationFn: () => evaluateLinuxProgress(Number(assessmentId)),
+    mutationFn: () => evaluateLinuxProgress(assessmentId),
     onSuccess: async (data) => {
       await refetchLinuxProgress();
       if (data?.message) toast.success(data.message);
@@ -959,19 +944,137 @@ function SecureAssessmentPage() {
   // estimate. Polled while the exam runs and re-fetched on demand after each
   // answer/evaluation so the marks move the moment an answer is graded.
   const {
-    data: sectionProgress,
+    data: _sectionProgress,
     refetch: refetchSectionProgress,
   } = useQuery({
     queryKey: ["section-progress", assessmentId, user?.userId],
-    queryFn: () => getSectionProgress(Number(assessmentId)),
+    queryFn: () => getSectionProgress(assessmentId),
     enabled: !!assessmentId && !!user?.userId && examStarted,
     refetchInterval: examStarted ? 30000 : false,
   });
 
-  const currentQuestion = questions[activeQuestionIdx];
+  const getQuestionSectionTitle = useCallback(
+    (q) => {
+      if (!q) return "Section 1";
+      if (q.sectionId != null && Array.isArray(assessment?.sections)) {
+        const s = assessment.sections.find(
+          (sec) => String(sec.sectionId) === String(q.sectionId),
+        );
+        if (s?.title) return s.title;
+      }
+      return (
+        q.sectionName ||
+        q.effectiveSectionName ||
+        assessment?.type?.name ||
+        "Section 1"
+      );
+    },
+    [assessment?.sections, assessment?.type?.name],
+  );
+
+  const sections = useMemo(() => {
+    if (assessment?.sections && assessment.sections.length > 0) {
+      return assessment.sections
+        .filter((s) => s.enabled)
+        .sort((a, b) => (a.displayOrder || 0) - (b.displayOrder || 0))
+        .map((s) => s.title);
+    }
+    const names = [];
+    questions.forEach((q) => {
+      const name = getQuestionSectionTitle(q);
+      if (!names.includes(name)) names.push(name);
+    });
+    return names.length > 0 ? names : ["Section 1"];
+  }, [questions, assessment?.sections, getQuestionSectionTitle]);
+
+  const [activeSection, setActiveSection] = useState(null);
+  const effectiveActiveSection = activeSection || sections[0] || "Section 1";
+
+  const activeSectionQuestions = useMemo(() => {
+    if (!questions.length) return [];
+    const list = questions.filter(
+      (q) => getQuestionSectionTitle(q) === effectiveActiveSection,
+    );
+    return list.length > 0 ? list : questions;
+  }, [questions, effectiveActiveSection, getQuestionSectionTitle]);
+
+  const [activeQuestionIdxInSection, setActiveQuestionIdxInSection] = useState(0);
+
+  const safeIdxInSection = Math.max(
+    0,
+    Math.min(
+      activeQuestionIdxInSection,
+      Math.max(0, activeSectionQuestions.length - 1),
+    ),
+  );
+
+  const currentQuestion = activeSectionQuestions[safeIdxInSection] || questions[0];
   const currentQuestionId = currentQuestion?.questionId;
+  const activeQuestionIdx = questions.findIndex(
+    (q) => q.questionId === currentQuestionId,
+  );
   const oneQuestionMode = !!proctoringPolicy?.oneQuestionAtATimeMode;
   const noBackNavigation = !!proctoringPolicy?.noBackNavigationEnabled;
+
+  // Auto-save draft to localStorage (debounced) + synchronous beforeunload flush.
+  // Placed after activeQuestionIdx so the dependency array never hits a TDZ ReferenceError.
+  useEffect(() => {
+    setSaveStatus("saving");
+    if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    saveTimerRef.current = setTimeout(() => {
+      try {
+        localStorage.setItem(
+          draftKey,
+          JSON.stringify({
+            codeMap,
+            langMap: Object.fromEntries(
+              Object.entries(langMap).map(([k, v]) => [k, v?.id]),
+            ),
+            bookmarkSet: [...bookmarkSet],
+            reviewSet: [...reviewSet],
+            visitedSet: [...visitedSet],
+            skippedSet: [...skippedSet],
+            activeQuestionIdx,
+            mcqAnswers,
+            scriptAnswers,
+          }),
+        );
+        setSaveStatus("saved");
+      } catch {
+        setSaveStatus("idle");
+      }
+    }, 700);
+    return () => {
+      if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [codeMap, langMap, bookmarkSet, reviewSet, visitedSet, skippedSet, activeQuestionIdx]);
+
+  useEffect(() => {
+    const flush = () => {
+      try {
+        localStorage.setItem(
+          draftKey,
+          JSON.stringify({
+            codeMap,
+            langMap: Object.fromEntries(
+              Object.entries(langMap).map(([k, v]) => [k, v?.id]),
+            ),
+            bookmarkSet: [...bookmarkSet],
+            reviewSet: [...reviewSet],
+            visitedSet: [...visitedSet],
+            skippedSet: [...skippedSet],
+            activeQuestionIdx,
+            mcqAnswers,
+            scriptAnswers,
+          }),
+        );
+      } catch { /* beacon failed — answers already saved via mutation */ }
+    };
+    window.addEventListener("beforeunload", flush);
+    return () => window.removeEventListener("beforeunload", flush);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [codeMap, langMap, bookmarkSet, reviewSet, visitedSet, skippedSet, activeQuestionIdx]);
 
   // Drop restored-draft ids that are no longer part of this attempt's question
   // set (the instructor may have changed the question bank or the per-attempt
@@ -1004,10 +1107,8 @@ function SecureAssessmentPage() {
     );
   }, [questions]);
 
-  // Back/forward navigation while the exam is live. The history entry is re-locked
-  // first, so a stray Back can never leave silently, and what happens next follows
-  // the paper's own rules: `noBackNavigation` refuses outright (existing policy),
-  // anything else asks the student to confirm with Stay / Exit.
+  // Back navigation while the exam is live. The history entry is re-locked
+  // so Back is blocked completely.
   useEffect(() => {
     if (!examStarted) return;
     const push = () =>
@@ -1020,23 +1121,18 @@ function SecureAssessmentPage() {
     const onPop = () => {
       push();
       const now = Date.now();
-      if (noBackNavigation) {
-        if (now - backNavBlockedToastAtRef.current > 1500) {
-          backNavBlockedToastAtRef.current = now;
-          toast.error("Back navigation disabled.");
-        }
-        return;
-      }
-      // One popup per attempt: browsers fire popstate once per traversal, but a
-      // held-down Back key must not stack dialogs (or duplicate exit requests).
-      if (now - backNavBlockedToastAtRef.current > 800) {
+      if (now - backNavBlockedToastAtRef.current > 1500) {
         backNavBlockedToastAtRef.current = now;
-        requestExit(null);
+        toast.warning(
+          noBackNavigation
+            ? "Back navigation is disabled for this assessment."
+            : "Back navigation is blocked during the assessment. Use the Finish button to submit.",
+        );
       }
     };
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
-  }, [examStarted, noBackNavigation, requestExit]);
+  }, [examStarted, noBackNavigation]);
 
   const canNavigateToQuestion = useCallback(
     (targetIdx) => {
@@ -1058,17 +1154,7 @@ function SecureAssessmentPage() {
     ],
   );
 
-  const navigateQuestion = useCallback(
-    (targetIdx) => {
-      if (!canNavigateToQuestion(targetIdx)) {
-        toast.error("Navigation restricted.");
-        return;
-      }
-      setMaxReachedQuestionIdx((p) => Math.max(p, targetIdx));
-      setActiveQuestionIdx(targetIdx);
-    },
-    [canNavigateToQuestion],
-  );
+
 
   const runMutation = useMutation({
     mutationFn: (data) => runAssessmentCode(data),
@@ -1082,7 +1168,7 @@ function SecureAssessmentPage() {
   });
 
   const submitMutation = useMutation({
-    mutationFn: (data) => submitAssessmentCode(data),
+    mutationFn: (data) => submitAssessmentCode(data, { preferAsync: true }),
     onSuccess: (r) => {
       lastActionRef.current = "submit";
       setTestResults((p) => ({ ...p, [currentQuestionId]: r }));
@@ -1105,7 +1191,7 @@ function SecureAssessmentPage() {
 
   const mcqAnswerMutation = useMutation({
     mutationFn: ({ questionId, selectedOption }) =>
-      saveMcqAnswer(Number(assessmentId), questionId, selectedOption),
+      saveMcqAnswer(assessmentId, questionId, selectedOption),
     onSuccess: (data, variables) => {
       setMcqAnswers((prev) => {
         const next = { ...prev };
@@ -1135,7 +1221,7 @@ function SecureAssessmentPage() {
 
   const scriptAnswerMutation = useMutation({
     mutationFn: ({ questionId, script }) =>
-      saveScriptAnswer(Number(assessmentId), questionId, script),
+      saveScriptAnswer(assessmentId, questionId, script),
     onSuccess: (data, variables) => {
       setScriptAnswers((prev) => {
         const next = { ...prev };
@@ -1190,13 +1276,13 @@ function SecureAssessmentPage() {
       // Exam is over — now the Linux container can be torn down (finishAssessment
       // already graded against it server-side; the backend sweep handles stragglers).
       if (usesLinuxEnvironment(assessment) && assessmentId) {
-        stopLinuxEnvironment(Number(assessmentId)).catch(() => {});
+        stopLinuxEnvironment(assessmentId).catch(() => {});
       }
       try {
         localStorage.removeItem(draftKey);
       } catch { /* already cleared — nothing to do */ }
       toast.success("Assessment completed!");
-      navigate(`/student/assessment/${assessmentId}/result`);
+      navigate("/student/my-courses", { replace: true });
     },
     onError: (e) => {
       // Release the one-shot finish guard so the student can retry Finish after a
@@ -1222,8 +1308,6 @@ function SecureAssessmentPage() {
     };
   }, [finishMutation]);
 
-  const codeKey = (qid, lang) => `${qid}:${lang?.id || "java"}`;
-
   const handleRun = () => {
     const key = currentQuestionId
       ? codeKey(currentQuestionId, currentLang)
@@ -1233,7 +1317,7 @@ function SecureAssessmentPage() {
       return;
     }
     runMutation.mutate({
-      assessmentId: Number(assessmentId),
+      assessmentId: assessmentId,
       questionId: currentQuestionId,
       userId: user.userId,
       sourceCode: codeMap[key],
@@ -1252,7 +1336,7 @@ function SecureAssessmentPage() {
       return;
     }
         submitMutation.mutate({
-          assessmentId: Number(assessmentId),
+          assessmentId: assessmentId,
           questionId: currentQuestionId,
           userId: user.userId,
           sourceCode: codeMap[key],
@@ -1314,6 +1398,9 @@ function SecureAssessmentPage() {
   };
 
   const handleTimeUp = () => {
+    // Never submit before the exam has actually started (the timer can mount on
+    // the pre-exam overview) or before questions have loaded.
+    if (!examStarted || !sessionId || questions.length === 0) return;
     if (autoSubmitHandledRef.current || finishMutation.isPending) return;
     autoSubmitHandledRef.current = true;
     // Submit immediately when the timer expires. A countdown delay would land the
@@ -1414,26 +1501,6 @@ function SecureAssessmentPage() {
     const id = String(qid);
     setVisitedSet((prev) => (prev.has(id) ? prev : new Set([...prev, id])));
   }, [activeQuestionIdx, questions]);
-
-  // ─── Sections: prefer assessment.sections if available, fall back to question sectionName ──────
-  const sections = useMemo(() => {
-    // If the assessment has proper sections from the API, use them.
-    if (assessment?.sections && assessment.sections.length > 0) {
-      return assessment.sections
-        .filter((s) => s.enabled)
-        .sort((a, b) => (a.displayOrder || 0) - (b.displayOrder || 0))
-        .map((s) => s.title);
-    }
-    // Legacy: group questions by section name string.
-    const names = [];
-    questions.forEach((q) => {
-      const name = q?.sectionName || assessment?.type?.name || "Section 1";
-      if (!names.includes(name)) names.push(name);
-    });
-    return names.length > 0 ? names : ["Section 1"];
-  }, [questions, assessment?.sections, assessment?.type?.name]);
-
-  const [activeSection, setActiveSection] = useState(null);
 
   // ─── Per-section clock (V070) ────────────────────────────────────────
   // The server owns the time. We keep a local mirror of its answer purely to
@@ -1592,30 +1659,22 @@ function SecureAssessmentPage() {
   const leaveSection = leaveMut.mutate;
   const handleSectionChange = useCallback(
     (name) => {
-      // Stop the clock on the section being left; the server keeps the time already spent.
       const nextId = assessment?.sections?.find((s) => s.title === name)?.sectionId ?? null;
       if (activeSectionId != null && activeSectionId !== nextId) {
         leaveSection({ sectionId: activeSectionId });
       }
       setActiveSection(name);
-      const idx = questions.findIndex(
-        (q) => (q?.sectionName || assessment?.type?.name || "Section 1") === name,
-      );
-      if (idx >= 0) navigateQuestion(idx);
+      setActiveQuestionIdxInSection(0);
+      if (nextId != null) {
+        enterSection({ sectionId: nextId });
+      }
     },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [questions, assessment, activeSectionId, leaveSection],
+    [assessment?.sections, activeSectionId, leaveSection, enterSection],
   );
 
-  // Keep the running section in step with the question actually on screen. A tab click
-  // sets both, but the question navigator and the prev/next buttons move only the
-  // question — so without this the student could answer section B while the clock kept
-  // billing (and eventually exhaust) section A, and A was never left. Converges in one
-  // pass: setting the section makes the ids agree and the next run is a no-op.
   const questionSectionName = useMemo(
-    () => currentQuestion?.sectionName || currentQuestion?.effectiveSectionName
-      || assessment?.type?.name || "Section 1",
-    [currentQuestion, assessment],
+    () => getQuestionSectionTitle(currentQuestion),
+    [currentQuestion, getQuestionSectionTitle],
   );
   const questionSectionId = useMemo(
     () => assessment?.sections?.find((s) => s.title === questionSectionName)?.sectionId ?? null,
@@ -1627,47 +1686,6 @@ function SecureAssessmentPage() {
     setActiveSection(questionSectionName);
     enterSection({ sectionId: questionSectionId });
   }, [questionSectionId, activeSectionId, questionSectionName, leaveSection, enterSection]);
-
-  /**
-   * The CONFIRMED exit.
-   *
-   * Stops billing the active section's clock, records the exit server-side as
-   * MANUAL_EXIT — which closes the attempt and applies the configured
-   * auto-submit/rejoin rules instead of pretending the assessment completed —
-   * releases the camera and screen-share, clears the local draft and leaves.
-   *
-   * The forced-exit latch is claimed FIRST so the terminal WebSocket event this
-   * very call triggers cannot navigate a second time (duplicate exit handling).
-   * If the request itself fails the student still gets out — the heartbeat timeout
-   * closes the session — but they are told, rather than shown a dead exam screen.
-   */
-  const performExit = useCallback(async () => {
-    if (exitInFlightRef.current) return;
-    exitInFlightRef.current = true;
-    setExitPending(true);
-    setShowExitConfirm(false);
-    forcedExitHandledRef.current = true;
-    try {
-      if (activeSectionId != null) leaveSection({ sectionId: activeSectionId });
-      try {
-        await endProctoringSession("MANUAL_EXIT");
-      } catch {
-        toast.error(
-          "Your exit could not be recorded. The session will be closed automatically.",
-        );
-      }
-      try {
-        localStorage.removeItem(draftKey);
-      } catch { /* nothing to clear */ }
-      const onConfirmed = pendingExitActionRef.current;
-      pendingExitActionRef.current = null;
-      if (onConfirmed) onConfirmed();
-      else navigate("/student/my-courses", { replace: true });
-    } finally {
-      exitInFlightRef.current = false;
-      setExitPending(false);
-    }
-  }, [activeSectionId, leaveSection, draftKey, navigate, endProctoringSession]);
 
   // Only the compilers the instructor/admin permitted are shown to the student.
   const permittedLanguages = useMemo(() => {
@@ -1717,13 +1735,28 @@ function SecureAssessmentPage() {
   // editor entirely — the student could not answer the question at all.
   const currentSectionFormat = questionFormatForQuestion(currentQuestion, assessment);
 
-  const questionKind = currentQuestionId
-    ? (currentQuestionOptions.length > 0 || currentQuestion?.questionType === 'FILL_BLANK' || currentQuestion?.questionType === 'SINGLE_ANSWER' || currentQuestion?.questionType === 'MULTIPLE_ANSWER')
-      ? "mcq"
-      : currentSectionFormat === "linux"
-        ? "script"
-        : "coding"
-    : "coding";
+  const hasOptions = currentQuestionOptions.length > 0;
+  const isFillBlank = currentQuestion?.questionType === "FILL_BLANK";
+  const hasTestCases = Array.isArray(currentQuestion?.testCases) && currentQuestion.testCases.length > 0;
+  const hasCodingMarkers = hasTestCases || Boolean(currentQuestion?.starterCode) || Boolean(currentQuestion?.inputFormat);
+
+  let questionKind = "coding";
+  if (currentQuestionId) {
+    if (currentSectionFormat === "linux") {
+      questionKind = "script";
+    } else if (hasCodingMarkers && !hasOptions && !isFillBlank) {
+      questionKind = "coding";
+    } else if (hasOptions || isFillBlank) {
+      questionKind = "mcq";
+    } else if (currentSectionFormat === "coding") {
+      questionKind = "coding";
+    } else if (currentSectionFormat === "mcq") {
+      questionKind = "mcq";
+    } else {
+      questionKind = "coding";
+    }
+  }
+
   const isCurrentMcq = questionKind === "mcq";
   const isCurrentScript = questionKind === "script";
   const currentMcqAnswer = currentQuestionId
@@ -1823,7 +1856,10 @@ function SecureAssessmentPage() {
                       strokeLinecap="round"
                       strokeDasharray={2 * Math.PI * 52}
                       strokeDashoffset={
-                        2 * Math.PI * 52 * (1 - preExamCountdown / 30)
+                        2 *
+                        Math.PI *
+                        52 *
+                        (1 - preExamCountdown / PRE_EXAM_COUNTDOWN_SECONDS)
                       }
                       className="transition-all duration-1000 ease-linear"
                     />
@@ -1841,6 +1877,15 @@ function SecureAssessmentPage() {
               <p className="mt-3 text-center text-xs text-indigo-200">
                 Review the assessment summary — it begins automatically.
               </p>
+              <div className="mt-3 flex justify-center">
+                <button
+                  type="button"
+                  onClick={() => setPreExamCountdown(0)}
+                  className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-white/20 hover:bg-white/30 text-xs font-semibold text-white transition-colors cursor-pointer"
+                >
+                  Start Assessment Now →
+                </button>
+              </div>
             </div>
 
             {/* Body — scrolls when the rules list is long so every applicable
@@ -1855,7 +1900,7 @@ function SecureAssessmentPage() {
                 <div className="rounded-xl bg-slate-50 border border-gray-200 p-3 text-center">
                   <Clock className="h-5 w-5 text-indigo-600 mx-auto mb-1" />
                   <p className="text-xl font-black text-gray-900">
-                    {remainingMinutesFromState ?? hookRemainingMinutes ?? assessment?.durationMinutes ?? 60}
+                    {hookRemainingMinutes ?? remainingMinutesFromState ?? assessment?.durationMinutes ?? 60}
                   </p>
                   <p className="text-[11px] text-gray-500 font-medium">Minutes</p>
                 </div>
@@ -2000,9 +2045,10 @@ function SecureAssessmentPage() {
           </div>
 
           <ExamTimer
+            deadlineAt={effectiveDeadlineAt}
             durationMinutes={
-              remainingMinutesFromState ??
               hookRemainingMinutes ??
+              remainingMinutesFromState ??
               assessment?.durationMinutes ??
               60
             }
@@ -2040,15 +2086,6 @@ function SecureAssessmentPage() {
           >
             <Grid3x3 className="h-3.5 w-3.5" />
             <span className="hidden sm:inline">Questions</span>
-          </button>
-
-          <button
-            onClick={() => requestExit(null)}
-            disabled={exitPending}
-            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-gray-600 bg-white hover:bg-gray-100 border border-gray-200 rounded-lg disabled:opacity-50"
-            title="Leave the assessment"
-          >
-            <XCircle className="h-3.5 w-3.5" /> Exit
           </button>
 
           <button
@@ -2156,12 +2193,8 @@ function SecureAssessmentPage() {
         />
       )}
 
-      {examStarted && sectionProgress?.sections?.length > 0 && (
-        <LiveSectionMarks progress={sectionProgress} />
-      )}
-
       {(aiProctoringEnabled || webcamMonitoringEnabled) && webcamReady && (
-        <div className="fixed bottom-4 right-4 z-40 w-44 rounded-xl overflow-hidden bg-white border border-gray-200 shadow-xl pointer-events-none">
+        <div className="fixed bottom-4 right-4 z-40 w-32 sm:w-44 rounded-xl overflow-hidden bg-white border border-gray-200 shadow-xl pointer-events-none">
           <video
             ref={selfViewRef}
             autoPlay
@@ -2170,14 +2203,14 @@ function SecureAssessmentPage() {
             className="w-full aspect-video object-cover bg-slate-900"
             style={{ transform: 'scaleX(-1)' }}
           />
-          <div className="flex items-center gap-2 px-2 py-1.5 bg-white/95">
+          <div className="flex items-center gap-1.5 sm:gap-2 px-2 py-1.5 bg-white/95">
             <span className={`h-2 w-2 rounded-full ${webcamReady ? "bg-emerald-400" : "bg-red-400"}`} />
-            <span className="text-[10px] text-gray-500">Cam</span>
+            <span className="text-[9px] sm:text-[10px] text-gray-500">Cam</span>
             <span className={`h-2 w-2 rounded-full ${screenReady ? "bg-emerald-400" : "bg-red-400"}`} />
-            <span className="text-[10px] text-gray-500">Screen</span>
+            <span className="text-[9px] sm:text-[10px] text-gray-500">Screen</span>
             {aiProctoringEnabled && (
               <span
-                className={`ml-1 inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[9px] font-medium ${
+                className={`ml-0.5 sm:ml-1 inline-flex items-center gap-1 rounded px-1 sm:px-1.5 py-0.5 text-[8px] sm:text-[9px] font-medium ${
                   identityLive?.verified === false
                     ? "bg-red-50 text-red-500"
                     : identityLive?.verified === true
@@ -2203,7 +2236,7 @@ function SecureAssessmentPage() {
               <img
                 src={profilePhotoUrl}
                 alt="Profile"
-                className="ml-auto h-6 w-6 rounded-full object-cover border border-gray-200"
+                className="ml-auto h-5 w-5 sm:h-6 sm:w-6 rounded-full object-cover border border-gray-200"
               />
             )}
           </div>
@@ -2218,7 +2251,7 @@ function SecureAssessmentPage() {
           {/* Question toolbar */}
           <div className="px-3 py-2 bg-white border-b border-gray-200 flex items-center justify-between shrink-0">
             <span className="text-xs font-medium text-gray-500">
-              Question <span className="font-bold text-gray-900">{activeQuestionIdx + 1}</span> of {questions.length}
+              Question <span className="font-bold text-gray-900">{safeIdxInSection + 1}</span> of {activeSectionQuestions.length}
             </span>
             <div className="flex items-center gap-1.5">
               <button
@@ -2249,22 +2282,48 @@ function SecureAssessmentPage() {
               </button>
               <div className="h-5 w-px bg-gray-200 mx-1" />
               <button
-                onClick={() => navigateQuestion(activeQuestionIdx - 1)}
-                disabled={activeQuestionIdx === 0 || noBackNavigation}
+                onClick={() => setActiveQuestionIdxInSection((p) => Math.max(0, p - 1))}
+                disabled={safeIdxInSection === 0 || noBackNavigation}
                 className="inline-flex items-center gap-1 rounded-lg bg-white border border-gray-200 px-2 py-1.5 text-[11px] font-medium text-gray-600 hover:border-gray-300 hover:bg-gray-50 disabled:opacity-40"
               >
                 <ChevronLeft className="h-3 w-3" /> Prev
               </button>
-              <button
-                onClick={() => navigateQuestion(activeQuestionIdx + 1)}
-                disabled={
-                  activeQuestionIdx >= questions.length - 1 ||
-                  !canNavigateToQuestion(activeQuestionIdx + 1)
-                }
-                className="inline-flex items-center gap-1 rounded-lg bg-white border border-gray-200 px-2 py-1.5 text-[11px] font-medium text-gray-600 hover:border-gray-300 hover:bg-gray-50 disabled:opacity-40"
-              >
-                Next <ChevronRight className="h-3 w-3" />
-              </button>
+              {safeIdxInSection < activeSectionQuestions.length - 1 ? (
+                <button
+                  onClick={() => setActiveQuestionIdxInSection((p) => p + 1)}
+                  disabled={oneQuestionMode}
+                  className="inline-flex items-center gap-1 rounded-lg bg-white border border-gray-200 px-2 py-1.5 text-[11px] font-medium text-gray-600 hover:border-gray-300 hover:bg-gray-50 disabled:opacity-40"
+                >
+                  Next <ChevronRight className="h-3 w-3" />
+                </button>
+              ) : (() => {
+                const curSecIdx = sections.indexOf(effectiveActiveSection);
+                const hasNextSec = curSecIdx >= 0 && curSecIdx < sections.length - 1;
+                const nextSecName = hasNextSec ? sections[curSecIdx + 1] : null;
+                const nextSecMeta = nextSecName ? assessment?.sections?.find((s) => s.title === nextSecName) : null;
+                const isNextSecLocked = nextSecMeta ? isSectionLocked(nextSecMeta, curSecIdx + 1) : false;
+                return hasNextSec ? (
+                  <button
+                    onClick={() => {
+                      if (!isNextSecLocked) {
+                        handleSectionChange(nextSecName);
+                      }
+                    }}
+                    disabled={isNextSecLocked}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700 shadow-sm disabled:opacity-40 transition-colors cursor-pointer"
+                    title={isNextSecLocked ? "Next section is locked" : `Proceed to ${nextSecName}`}
+                  >
+                    Next Section <ChevronRight className="h-3.5 w-3.5" />
+                  </button>
+                ) : (
+                  <button
+                    disabled
+                    className="inline-flex items-center gap-1 rounded-lg bg-white border border-gray-200 px-2 py-1.5 text-[11px] font-medium text-gray-400 opacity-40 cursor-not-allowed"
+                  >
+                    Next <ChevronRight className="h-3 w-3" />
+                  </button>
+                );
+              })()}
             </div>
           </div>
 
@@ -2282,7 +2341,7 @@ function SecureAssessmentPage() {
           <div className="flex-1 min-h-0 overflow-hidden">
             <AssessmentQuestionPanel
               question={currentQuestion}
-              index={activeQuestionIdx + 1}
+              index={safeIdxInSection + 1}
             />
           </div>
         </div>
@@ -2325,7 +2384,7 @@ function SecureAssessmentPage() {
                 </button>
               </div>
             </div>
-          ) : isCurrentMcq ? (
+          ) : isCurrentMcq && (hasOptions || isFillBlank) ? (
             <div className="flex items-center justify-between px-3 py-2 bg-white border-b border-gray-200 shrink-0">
               <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-indigo-600">
                 <ListChecks className="h-4 w-4" />
@@ -2431,7 +2490,7 @@ function SecureAssessmentPage() {
                 style={{ height: `${linuxTerminalPct}%` }}
               >
                 <LinuxTerminalPanel
-                  assessmentId={Number(assessmentId)}
+                  assessmentId={assessmentId}
                   fill
                 />
               </div>
@@ -2446,7 +2505,7 @@ function SecureAssessmentPage() {
               </div>
               <ScriptAnswerPanel
                 question={currentQuestion}
-                assessmentId={Number(assessmentId)}
+                assessmentId={assessmentId}
                 value={currentScriptAnswer}
                 isSaving={scriptAnswerMutation.isPending}
                 onSave={(questionId, script) =>
@@ -2457,7 +2516,7 @@ function SecureAssessmentPage() {
                 }
               />
             </div>
-          ) : isCurrentMcq ? (
+          ) : isCurrentMcq && (hasOptions || isFillBlank) ? (
             <McqAnswerPanel
               question={currentQuestion}
               value={currentMcqAnswer}
@@ -2533,11 +2592,25 @@ function SecureAssessmentPage() {
         questions={questions}
         activeQuestionIdx={activeQuestionIdx}
         onSelect={(idx) => {
-          if (canNavigateToQuestion(idx)) {
-            setMaxReachedQuestionIdx((p) => Math.max(p, idx));
-            setActiveQuestionIdx(idx);
-          } else {
+          if (!canNavigateToQuestion(idx)) {
             toast.error("Navigation restricted.");
+            return;
+          }
+          const targetQ = questions[idx];
+          if (targetQ) {
+            const targetSec = getQuestionSectionTitle(targetQ);
+            if (targetSec !== effectiveActiveSection) {
+              handleSectionChange(targetSec);
+            }
+            const targetSecQuestions = questions.filter(
+              (q) => getQuestionSectionTitle(q) === targetSec,
+            );
+            const idxInSec = targetSecQuestions.findIndex(
+              (q) => q.questionId === targetQ.questionId,
+            );
+            setMaxReachedQuestionIdx((p) => Math.max(p, idx));
+            setActiveQuestionIdxInSection(Math.max(0, idxInSec));
+            setNavigatorOpen(false);
           }
         }}
         answeredSet={answeredSet}
@@ -2545,50 +2618,6 @@ function SecureAssessmentPage() {
         reviewSet={reviewSet}
         statusByQuestion={isLinuxAssessment ? linuxStatusByQuestion : null}
       />
-
-      <Modal
-        isOpen={showExitConfirm}
-        onClose={() => {
-          if (!exitPending) setShowExitConfirm(false);
-        }}
-        title="Leave the assessment?"
-        subtitle="Confirm before you go"
-        icon={AlertTriangle}
-        size="lg"
-      >
-        <div className="space-y-4">
-          <div className="flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 p-3.5">
-            <AlertTriangle className="h-5 w-5 text-amber-600 shrink-0 mt-0.5" />
-            <p className="text-sm leading-relaxed text-amber-900">
-              Leaving now may <span className="font-semibold">terminate this assessment</span> or
-              record your attempt as <span className="font-semibold">interrupted</span>, according
-              to this assessment's rules. Your saved answers may be auto-submitted for grading,
-              and you may not be able to return to this attempt unless your instructor grants a
-              reattempt.
-            </p>
-          </div>
-          <p className="text-xs text-gray-500">
-            Refreshing or closing the tab is handled the same way. If you only wanted to
-            check something else, stay — your session and timer keep running.
-          </p>
-        </div>
-        <div className="flex justify-end gap-3 mt-6 pt-5 border-t border-gray-100">
-          <button
-            onClick={() => setShowExitConfirm(false)}
-            disabled={exitPending}
-            className="px-4 py-2 text-sm font-semibold rounded-lg text-gray-700 bg-white border border-gray-300 hover:bg-gray-50 disabled:opacity-50"
-          >
-            Stay in Assessment
-          </button>
-          <button
-            onClick={performExit}
-            disabled={exitPending}
-            className="px-4 py-2 text-sm font-semibold rounded-lg text-white bg-red-600 hover:bg-red-700 disabled:opacity-50"
-          >
-            {exitPending ? "Exiting..." : "Exit Assessment"}
-          </button>
-        </div>
-      </Modal>
 
       <Modal
         isOpen={showFinishConfirm}

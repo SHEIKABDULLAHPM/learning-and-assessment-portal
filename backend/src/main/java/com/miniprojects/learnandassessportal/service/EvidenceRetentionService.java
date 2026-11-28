@@ -70,6 +70,7 @@ public class EvidenceRetentionService {
     public static final Set<ProctoringSession.SessionStatus> LIVE_STATUSES = Set.of(
             ProctoringSession.SessionStatus.APPROVED,
             ProctoringSession.SessionStatus.IN_PROGRESS,
+            ProctoringSession.SessionStatus.INTERRUPTED,
             ProctoringSession.SessionStatus.RECONNECTED);
 
     /** Per phase (delete / strip) so one run can never grow unbounded. */

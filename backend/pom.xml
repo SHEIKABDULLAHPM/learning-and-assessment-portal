@@ -177,7 +177,11 @@
 						<target>21</target>
 						<!-- JDK 24+ no longer runs annotation processors found implicitly on
 						     the classpath, so Lombok must be declared explicitly here or the
-						     build silently loses all generated getters/setters/builders. -->
+						     build silently loses all generated getters/setters/builders.
+						     `proc=full` is also required: JDK 23+ defaults annotation
+						     processing off, which made a clean `mvn compile` lose every
+						     Lombok member even with the processor path declared. -->
+						<proc>full</proc>
 						<annotationProcessorPaths>
 							<path>
 								<groupId>org.projectlombok</groupId>

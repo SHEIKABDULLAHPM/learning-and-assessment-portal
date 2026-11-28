@@ -57,9 +57,12 @@ public class AssessmentSectionProgressService {
      */
     @Transactional
     public SectionTimeState enterSection(Long assessmentId, Long sectionId, Integer studentId) {
-        AssessmentSectionProgress progress = loadAndAccrue(assessmentId, sectionId, studentId);
-        progress.setLastEnteredAt(LocalDateTime.now());
-        return toState(progressRepository.save(progress), progress.getSection());
+        LoadedClock clock = loadAndAccrue(assessmentId, sectionId, studentId);
+        if (clock.settled()) {
+            return stateOf(clock);
+        }
+        clock.progress().setLastEnteredAt(LocalDateTime.now());
+        return toState(progressRepository.save(clock.progress()), clock.section());
     }
 
     /**
@@ -69,8 +72,11 @@ public class AssessmentSectionProgressService {
      */
     @Transactional
     public SectionTimeState heartbeat(Long assessmentId, Long sectionId, Integer studentId) {
-        AssessmentSectionProgress progress = loadAndAccrue(assessmentId, sectionId, studentId);
-        return toState(progressRepository.save(progress), progress.getSection());
+        LoadedClock clock = loadAndAccrue(assessmentId, sectionId, studentId);
+        if (clock.settled()) {
+            return stateOf(clock);
+        }
+        return toState(progressRepository.save(clock.progress()), clock.section());
     }
 
     /**
@@ -79,9 +85,12 @@ public class AssessmentSectionProgressService {
      */
     @Transactional
     public SectionTimeState leaveSection(Long assessmentId, Long sectionId, Integer studentId) {
-        AssessmentSectionProgress progress = loadAndAccrue(assessmentId, sectionId, studentId);
-        progress.setLastEnteredAt(null);
-        return toState(progressRepository.save(progress), progress.getSection());
+        LoadedClock clock = loadAndAccrue(assessmentId, sectionId, studentId);
+        if (clock.settled()) {
+            return stateOf(clock);
+        }
+        clock.progress().setLastEnteredAt(null);
+        return toState(progressRepository.save(clock.progress()), clock.section());
     }
 
     /**
@@ -133,6 +142,11 @@ public class AssessmentSectionProgressService {
                     if (this.isSectionTimeExhausted(a.getAttemptId(), sectionId)) {
                         return true;
                     }
+                    // Settled attempts are frozen: no live elapsed time is charged after
+                    // submission, so only the stored sticky flag can report exhaustion.
+                    if (this.isSettledAttempt(a)) {
+                        return false;
+                    }
                     AssessmentSectionProgress p = progressRepository
                             .findByAttempt_AttemptIdAndSection_SectionId(a.getAttemptId(), sectionId)
                             .orElse(null);
@@ -172,14 +186,20 @@ public class AssessmentSectionProgressService {
      */
     @Transactional
     public SectionTimeState assertSectionTimeAvailable(Long assessmentId, Long sectionId, Integer studentId) {
-        AssessmentSection section = requireSection(assessmentId, sectionId);
-        AssessmentSectionProgress progress = loadAndAccrue(assessmentId, sectionId, studentId);
-        progressRepository.save(progress);
-        if (progress.getTimeLimitExpired()) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT,
-                    "Time is up for section \"" + section.getTitle() + "\". You can no longer answer its questions.");
+        LoadedClock clock = loadAndAccrue(assessmentId, sectionId, studentId);
+        // A settled paper never gets a new section verdict: the attempt was submitted (or
+        // is evaluating), so the clock is frozen and the write path's own SUBMITTED/
+        // EVALUATING guard is the one that refuses further answers — with a message about
+        // the submission, not a misleading "section time is up" 409.
+        if (clock.settled()) {
+            return stateOf(clock);
         }
-        return toState(progress, section);
+        progressRepository.save(clock.progress());
+        if (clock.progress().getTimeLimitExpired()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "Time is up for section \"" + clock.section().getTitle() + "\". You can no longer answer its questions.");
+        }
+        return toState(clock.progress(), clock.section());
     }
 
     /**
@@ -230,14 +250,34 @@ public class AssessmentSectionProgressService {
     // ─── internals ──────────────────────────────────────────────
 
     /**
+     * A clock row plus whether the attempt it belongs to has already been settled.
+     * A settled paper is read-only: {@code progress} may be null when no row exists yet.
+     */
+    private record LoadedClock(AssessmentSectionProgress progress, AssessmentSection section, boolean settled) {
+    }
+
+    /**
      * Resolves the clock row under a pessimistic lock, accruing everything owed since
      * {@code last_entered_at} and re-evaluating expiry.
+     *
+     * <p>Once the attempt is SUBMITTED/EVALUATING the paper can no longer change, so the
+     * clock is frozen: no accrual, no {@code last_entered_at} rewrite, no completion
+     * re-derivation and no expiry flip. The stored state is returned as-is so heartbeats
+     * that arrive while the result is being graded cannot keep charging (or stop) time on
+     * a submitted attempt, and the caller's last values survive.</p>
      */
-    private AssessmentSectionProgress loadAndAccrue(Long assessmentId, Long sectionId, Integer studentId) {
+    private LoadedClock loadAndAccrue(Long assessmentId, Long sectionId, Integer studentId) {
         AssessmentSection section = requireSection(assessmentId, sectionId);
         AssessmentAttempt attempt = requireCurrentAttempt(assessmentId, studentId);
         requireSectionMatchesAssessment(section, attempt);
         Long attemptId = attempt.getAttemptId();
+
+        if (isSettledAttempt(attempt)) {
+            AssessmentSectionProgress stored = progressRepository
+                    .findByAttempt_AttemptIdAndSection_SectionId(attemptId, sectionId)
+                    .orElse(null);
+            return new LoadedClock(stored, section, true);
+        }
 
         LocalDateTime now = LocalDateTime.now();
         AssessmentSectionProgress progress = progressRepository
@@ -282,7 +322,14 @@ public class AssessmentSectionProgressService {
             }
         }
         progress.setUpdatedAt(now);
-        return progress;
+        return new LoadedClock(progress, section, false);
+    }
+
+    /** Stored-state view of a loaded clock; a settled attempt with no row reads as fresh. */
+    private SectionTimeState stateOf(LoadedClock clock) {
+        return clock.progress() == null
+                ? SectionTimeState.fresh(clock.section())
+                : toState(clock.progress(), clock.section());
     }
 
     private boolean deriveCompleted(Long sectionId, Long attemptId, Integer studentId) {
@@ -336,6 +383,16 @@ public class AssessmentSectionProgressService {
                 || st == AssessmentAttempt.AttemptStatus.STARTED
                 || st == AssessmentAttempt.AttemptStatus.IN_PROGRESS
                 || st == AssessmentAttempt.AttemptStatus.SUBMITTED
+                || st == AssessmentAttempt.AttemptStatus.EVALUATING;
+    }
+
+    /**
+     * True once the attempt has been handed in. From that point the section clocks are
+     * frozen — the paper cannot be changed, so neither accrual nor expiry may move.
+     */
+    private boolean isSettledAttempt(AssessmentAttempt a) {
+        AssessmentAttempt.AttemptStatus st = a.getStatus();
+        return st == AssessmentAttempt.AttemptStatus.SUBMITTED
                 || st == AssessmentAttempt.AttemptStatus.EVALUATING;
     }
 

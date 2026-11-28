@@ -168,6 +168,13 @@ public class StudentLevelController {
             List<LevelProgress> progressList = levelProgressionService.getStudentCourseProgress(student.getUserId(), course.getCourseId())
                     .stream()
                     .filter(progress -> publishedLevelIds.contains(progress.getLevel().getLevelId()))
+                    .map(progress -> {
+                        if (progress.getAssessmentStatus() == LevelProgress.AssessmentStatus.BOOKED) {
+                            LevelProgress reconciled = levelProgressionService.reconcileBookedAssessmentStatus(student.getUserId(), progress.getLevel().getLevelId());
+                            return reconciled != null ? reconciled : progress;
+                        }
+                        return progress;
+                    })
                     .toList();
 
             long completedCount = progressList.stream()
@@ -231,11 +238,16 @@ public class StudentLevelController {
     /**
      * GET /api/student/levels/{levelId}/quiz
      * Get quiz for a level (checks learning completion first).
+     *
+     * <p>Read-only (STU-A08). Opening the page no longer creates, closes or re-draws an
+     * attempt: it reports the attempt the student may resume (frozen subset + server
+     * deadline) or a start-screen shape when there is none. Creation stays on the write
+     * paths — {@code POST …/quiz/start} for a first attempt and {@code POST …/quiz/reattempt}
+     * for a retake — so a page fetch can never mutate exam state.</p>
      */
     @GetMapping("/levels/{levelId}/quiz")
     public ResponseEntity<Map<String, Object>> getLevelQuiz(
             @PathVariable Long levelId,
-            @RequestParam(value = "reattempt", defaultValue = "false") boolean reattempt,
             @AuthenticationPrincipal UserDetails userDetails) {
         User student = resolveStudent(userDetails);
         // CRITICAL: Block access to quiz content for locked levels
@@ -252,6 +264,12 @@ public class StudentLevelController {
 
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("levelId", levelId);
+        if (level.getCourse() != null) {
+            result.put("courseId", level.getCourse().getCourseId());
+            result.put("courseTitle", level.getCourse().getTitle());
+        }
+        result.put("levelNumber", level.getLevelNumber());
+        result.put("levelTitle", level.getTitle());
         result.put("quizStatus", progress.getQuizStatus().name());
         result.put("quizPassPercent", level.getQuizPassPercent());
         result.put("hasQuiz", !quizzes.isEmpty());
@@ -262,43 +280,59 @@ public class StudentLevelController {
         if (!quizzes.isEmpty()) {
             Quiz quiz = quizzes.get(0);
             result.put("quizId", quiz.getQuizId());
+            result.put("encryptedId", com.miniprojects.learnandassessportal.security.UrlEncryptionService.encryptQuizStatic(quiz.getQuizId()));
+            result.put("encryptedQuizId", com.miniprojects.learnandassessportal.security.UrlEncryptionService.encryptQuizStatic(quiz.getQuizId()));
             result.put("quizTitle", quiz.getTitle());
             result.put("quizDescription", quiz.getDescription());
 
-            // Server-authoritative per-attempt delivery: draw/persist a random subset
-            // (Questions-Per-Attempt) for this student's in-progress attempt. Re-entry
-            // returns the SAME frozen subset; scoring later uses exactly these questions.
-            QuizAttempt attempt = quizService.beginLevelQuizAttempt(quiz.getQuizId(), student.getUserId(), reattempt);
-            result.put("attemptId", attempt.getAttemptId());
-            result.put("totalMarks", attempt.getTotalMarks());
+            int poolSize = quiz.getQuestions() == null ? 0 : quiz.getQuestions().size();
+            // The draw this quiz would serve, computed without creating anything.
+            int plannedDrawCount = quizService.resolvePlannedDrawCount(quiz);
+            QuizAttempt attempt = quizService.findLevelQuizAttempt(quiz.getQuizId(), student.getUserId());
+
             result.put("durationMinutes", quiz.getDurationMinutes());
-            result.put("startedAt", attempt.getStartedAt());
-            result.put("deadlineAt", attempt.getDeadlineAt());
-            result.put("submitted", attempt.getSubmittedAt() != null);
+            result.put("totalMarks", plannedDrawCount
+                    * (quiz.getMarksPerQuestion() != null ? quiz.getMarksPerQuestion() : 1));
+            result.put("poolSize", poolSize);
+            result.put("questionsPerAttempt", plannedDrawCount);
 
-            // Draw count = number of questions served for this attempt (frozen subset).
-            List<QuizAttemptQuestion> drawn = quizService.getAttemptQuestions(attempt.getAttemptId());
-            int drawnCount = drawn == null ? 0 : drawn.size();
-            result.put("questionsPerAttempt", drawnCount);
-            result.put("poolSize", drawnCount);
-            result.put("questionCount", drawnCount);
-
-            // Return sanitized questions (no correctAnswer) for the student.
             List<Map<String, Object>> questionList = new ArrayList<>();
-            if (drawn != null) {
-                for (QuizAttemptQuestion qaq : drawn) {
-                    Question q = qaq.getQuestion();
-                    Map<String, Object> qInfo = new LinkedHashMap<>();
-                    qInfo.put("questionId", q.getQuestionId());
-                    qInfo.put("questionText", q.getQuestionText());
-                    qInfo.put("code", q.getCode());
-                    qInfo.put("optionA", q.getOptionA());
-                    qInfo.put("optionB", q.getOptionB());
-                    qInfo.put("optionC", q.getOptionC());
-                    qInfo.put("optionD", q.getOptionD());
-                    qInfo.put("answer", qaq.getStudentAnswer());
-                    questionList.add(qInfo);
+            if (attempt != null) {
+                result.put("attemptId", attempt.getAttemptId());
+                result.put("startedAt", attempt.getStartedAt());
+                result.put("deadlineAt", attempt.getDeadlineAt());
+                result.put("submitted", attempt.getSubmittedAt() != null);
+                result.put("totalMarks", attempt.getTotalMarks());
+
+                // Draw count = number of questions served for this attempt (frozen subset).
+                List<QuizAttemptQuestion> drawn = quizService.getAttemptQuestions(attempt.getAttemptId());
+                int drawnCount = drawn == null ? 0 : drawn.size();
+                result.put("questionCount", drawnCount);
+
+                // Return sanitized questions (no correctAnswer) for the student.
+                if (drawn != null) {
+                    for (QuizAttemptQuestion qaq : drawn) {
+                        Question q = qaq.getQuestion();
+                        Map<String, Object> qInfo = new LinkedHashMap<>();
+                        qInfo.put("questionId", q.getQuestionId());
+                        qInfo.put("questionText", q.getQuestionText());
+                        qInfo.put("code", q.getCode());
+                        qInfo.put("optionA", q.getOptionA());
+                        qInfo.put("optionB", q.getOptionB());
+                        qInfo.put("optionC", q.getOptionC());
+                        qInfo.put("optionD", q.getOptionD());
+                        qInfo.put("answer", qaq.getStudentAnswer());
+                        questionList.add(qInfo);
+                    }
                 }
+            } else {
+                // Nothing to resume: no attempt is created here, and the start screen
+                // still needs the shape it renders (no attempt id, no timer, honest count).
+                result.put("attemptId", null);
+                result.put("startedAt", null);
+                result.put("deadlineAt", null);
+                result.put("submitted", false);
+                result.put("questionCount", plannedDrawCount);
             }
             result.put("questions", questionList);
 
@@ -315,6 +349,128 @@ public class StudentLevelController {
         }
 
         return ResponseEntity.ok(result);
+    }
+
+    /**
+     * GET /api/student/quiz/{quizId}
+     *
+     * Retrieves the quiz details and active attempt using the OpenSSL-compatible
+     * encrypted quiz identifier (or numeric quiz ID for backwards compatibility).
+     */
+    @GetMapping("/quiz/{quizId}")
+    public ResponseEntity<Map<String, Object>> getQuizById(
+            @PathVariable Long quizId,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        Quiz quiz = quizRepository.findById(quizId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Quiz not found"));
+        if (quiz.getLevel() != null) {
+            return getLevelQuiz(quiz.getLevel().getLevelId(), userDetails);
+        }
+        throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Quiz is not attached to a level");
+    }
+
+    @PostMapping("/quiz/{quizId}/start")
+    public ResponseEntity<Map<String, Object>> startQuizById(
+            @PathVariable Long quizId,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        Quiz quiz = quizRepository.findById(quizId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Quiz not found"));
+        if (quiz.getLevel() != null) {
+            return startLevelQuiz(quiz.getLevel().getLevelId(), userDetails);
+        }
+        throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Quiz is not attached to a level");
+    }
+
+    @PostMapping("/quiz/{quizId}/answer")
+    public ResponseEntity<Map<String, Object>> autosaveQuizAnswerById(
+            @PathVariable Long quizId,
+            @RequestBody Map<String, Object> body,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        Quiz quiz = quizRepository.findById(quizId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Quiz not found"));
+        if (quiz.getLevel() != null) {
+            return autosaveLevelQuizAnswer(quiz.getLevel().getLevelId(), body, userDetails);
+        }
+        throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Quiz is not attached to a level");
+    }
+
+    @PostMapping("/quiz/{quizId}/submit")
+    public ResponseEntity<Map<String, Object>> submitQuizById(
+            @PathVariable Long quizId,
+            @RequestBody Map<String, Object> body,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        Quiz quiz = quizRepository.findById(quizId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Quiz not found"));
+        if (quiz.getLevel() != null) {
+            return submitLevelQuiz(quiz.getLevel().getLevelId(), body, userDetails);
+        }
+        throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Quiz is not attached to a level");
+    }
+
+    @PostMapping("/quiz/{quizId}/evaluate")
+    public ResponseEntity<Map<String, Object>> evaluateQuizById(
+            @PathVariable Long quizId,
+            @RequestBody Map<String, Object> body,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        Quiz quiz = quizRepository.findById(quizId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Quiz not found"));
+        if (quiz.getLevel() != null) {
+            return evaluateLevelQuiz(quiz.getLevel().getLevelId(), body, userDetails);
+        }
+        throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Quiz is not attached to a level");
+    }
+
+    @PostMapping("/quiz/{quizId}/reattempt")
+    public ResponseEntity<Map<String, Object>> retakeQuizById(
+            @PathVariable Long quizId,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        Quiz quiz = quizRepository.findById(quizId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Quiz not found"));
+        if (quiz.getLevel() != null) {
+            return retakeLevelQuiz(quiz.getLevel().getLevelId(), userDetails);
+        }
+        throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Quiz is not attached to a level");
+    }
+
+    /**
+     * POST /api/student/levels/{levelId}/quiz/reattempt
+     *
+     * Creates the retake attempt after a previous one has been submitted (STU-A08).
+     * Previously the Retake button asked the READ endpoint for {@code ?reattempt=true},
+     * which made a page fetch responsible for closing and re-creating attempts. The
+     * destructive half now lives on this explicit POST only, so the client still retakes
+     * in one click but the GET stays side-effect free.
+     *
+     * <p>The attempt is created unstarted: the countdown is minted by the Start click
+     * (STU-017), so choosing to retake never consumes exam time. The STU-A02 guard still
+     * applies — a LIVE attempt is refused with 409 rather than being discarded.</p>
+     */
+    @PostMapping("/levels/{levelId}/quiz/reattempt")
+    public ResponseEntity<Map<String, Object>> retakeLevelQuiz(
+            @PathVariable Long levelId,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        User student = resolveStudent(userDetails);
+        levelProgressionService.assertLevelContentAccessible(student.getUserId(), levelId);
+        LevelProgress progress = levelProgressionService.getStudentLevelProgress(student.getUserId(), levelId);
+        if (progress.getLearningStatus() != LevelProgress.LearningStatus.COMPLETED) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                "Complete the required learning content to unlock the quiz.");
+        }
+        CourseLevel level = progress.getLevel();
+        com.miniprojects.learnandassessportal.model.Module linkedModule = findLinkedModuleForLevel(level);
+        List<Quiz> quizzes = findPublishedQuizzesForLevel(levelId, linkedModule);
+        if (quizzes.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "No quiz is configured for this level.");
+        }
+        QuizAttempt attempt = quizService.beginLevelQuizAttempt(
+                quizzes.get(0).getQuizId(), student.getUserId(), true);
+
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("attemptId", attempt.getAttemptId());
+        body.put("startedAt", attempt.getStartedAt());
+        body.put("deadlineAt", attempt.getDeadlineAt());
+        body.put("submitted", attempt.getSubmittedAt() != null);
+        return ResponseEntity.ok(body);
     }
 
     /**
@@ -383,6 +539,52 @@ public class StudentLevelController {
     }
 
     /**
+     * POST /api/student/levels/{levelId}/quiz/answer
+     *
+     * Autosaves ONE answer for an in-progress level-quiz attempt (STU-A07). The server
+     * keeps its own copy so a submission arriving after the deadline can still be graded
+     * on the work the student actually did, while a client that suppresses its countdown
+     * gains nothing: past the deadline + grace the submit path ignores the payload and
+     * scores only these persisted answers.
+     *
+     * Best-effort by design — a failed save must never block answering the next question;
+     * the browser-side draft remains the offline fallback.
+     */
+    @PostMapping("/levels/{levelId}/quiz/answer")
+    public ResponseEntity<Map<String, Object>> autosaveLevelQuizAnswer(
+            @PathVariable Long levelId,
+            @RequestBody Map<String, Object> body,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        User student = resolveStudent(userDetails);
+        levelProgressionService.assertLevelContentAccessible(student.getUserId(), levelId);
+
+        Long attemptId = parseLongField(body, "attemptId");
+        if (attemptId == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "attemptId is required");
+        }
+        Long questionId = parseLongField(body, "questionId");
+        if (questionId == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "questionId is required");
+        }
+        Object rawAnswer = body.get("answer");
+
+        // The quiz is derived from the attempt server-side; a client-supplied quizId is never
+        // trusted. The service re-checks ownership, state and the deadline.
+        QuizAttempt attempt = quizAttemptRepository.findById(attemptId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Attempt not found"));
+        QuizAttempt saved = quizService.saveAttemptAnswer(
+                attemptId, attempt.getQuiz().getQuizId(), student.getUserId(), questionId,
+                rawAnswer == null ? null : rawAnswer.toString());
+
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("saved", true);
+        out.put("attemptId", attemptId);
+        out.put("questionId", questionId);
+        out.put("deadlineAt", saved.getDeadlineAt());
+        return ResponseEntity.ok(out);
+    }
+
+    /**
      * POST /api/student/levels/{levelId}/quiz/submit
      * Submit an in-progress level-quiz attempt. The attemptId binds the submission
      * to exactly the persisted question subset that was served to this student.
@@ -397,9 +599,7 @@ public class StudentLevelController {
         User student = resolveStudent(userDetails);
         levelProgressionService.assertLevelContentAccessible(student.getUserId(), levelId);
 
-        Long attemptId = body.get("attemptId") != null
-                ? ((Number) body.get("attemptId")).longValue()
-                : null;
+        Long attemptId = parseLongField(body, "attemptId");
         if (attemptId == null) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "attemptId is required");
         }
@@ -431,6 +631,41 @@ public class StudentLevelController {
         return ResponseEntity.ok(result);
     }
 
+    private static Long parseLongField(Map<String, Object> body, String field) {
+        Object val = body == null ? null : body.get(field);
+        if (val == null) return null;
+        if (val instanceof Number n) return n.longValue();
+        try {
+            String s = val.toString().trim();
+            return s.isEmpty() ? null : Long.parseLong(s);
+        } catch (NumberFormatException ex) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, field + " must be a valid integer");
+        }
+    }
+
+    private static Double parseDoubleField(Map<String, Object> body, String field) {
+        Object val = body == null ? null : body.get(field);
+        if (val == null) return null;
+        if (val instanceof Number n) {
+            double d = n.doubleValue();
+            if (!Double.isFinite(d)) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, field + " must be a finite number");
+            }
+            return d;
+        }
+        try {
+            String s = val.toString().trim();
+            if (s.isEmpty()) return null;
+            double d = Double.parseDouble(s);
+            if (!Double.isFinite(d)) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, field + " must be a finite number");
+            }
+            return d;
+        } catch (NumberFormatException ex) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, field + " must be a valid number");
+        }
+    }
+
     private Map<Long, String> parseAnswers(Map<String, Object> raw) {
         Map<Long, String> out = new LinkedHashMap<>();
         if (raw == null) return out;
@@ -456,9 +691,8 @@ public class StudentLevelController {
         }
 
         // CRITICAL: Don't trust the frontend percentage — pass quizId for server validation
-        Double percentage = body.get("percentage") != null ? ((Number) body.get("percentage")).doubleValue() : null;
-        Object quizIdObj = body.get("quizId");
-        Long quizId = quizIdObj != null ? ((Number) quizIdObj).longValue() : null;
+        Double percentage = parseDoubleField(body, "percentage");
+        Long quizId = parseLongField(body, "quizId");
 
         progress = levelProgressionService.evaluateLevelQuiz(student.getUserId(), levelId, quizId, percentage);
 
@@ -542,6 +776,7 @@ public class StudentLevelController {
         Assessment assessment = assessmentRepository.findFirstByLevel_LevelIdOrderByCreatedAtDescAssessmentIdDesc(levelId).orElse(null);
         if (assessment != null) {
             result.put("assessmentId", assessment.getAssessmentId());
+            result.put("encryptedId", com.miniprojects.learnandassessportal.security.UrlEncryptionService.encryptAssessmentStatic(assessment.getAssessmentId()));
             result.put("title", assessment.getTitle());
             result.put("description", assessment.getDescription());
             result.put("durationMinutes", assessment.getDurationMinutes());
@@ -586,9 +821,8 @@ public class StudentLevelController {
                     .findTopByStudent_UserIdAndAssessment_AssessmentIdOrderByBookedAtDesc(
                             student.getUserId(), assessment.getAssessmentId());
 
-            // Always-present, backend-authored copy: the configured length plus the
-            // expiry instants, so the panel never has to guess "1 day" or compute one.
-            result.putAll(bookingNoticeService.noticeCopy(bookingNoticeService.noticeHours()));
+            // Always-present, backend-authored copy for the 12-hour rebooking cooldown.
+            result.putAll(bookingNoticeService.noticeCopy(LevelProgressionService.REBOOKING_COOLDOWN_HOURS));
 
             if (isCooldownActive && cooldownEnd != null) {
                 isEligible = false; // Disable booking while the notice window runs
@@ -631,6 +865,26 @@ public class StudentLevelController {
                 result.put("noticeActive", false);
                 result.put("noticeEndsAt", null);
                 result.put("noticeRemainingSeconds", 0L);
+            }
+
+            boolean hasAttended = "FAILED".equals(cooldownReason) || latestResultOpt.isPresent();
+            result.put("hasAttendedPreviousAssessment", hasAttended);
+
+            if (latestResultOpt.isPresent()) {
+                AssessmentResult lr = latestResultOpt.get();
+                double passThreshold = assessment.getPassMarks() != null ? assessment.getPassMarks() : 50.0;
+                boolean passed = lr.getFinalStatus() == AssessmentResult.FinalStatus.CLEARED
+                        || (lr.getPercentage() != null && lr.getPercentage() >= passThreshold);
+                result.put("latestResultPassed", passed);
+                LocalDateTime ref = levelProgressionService.resolveSlotStartReference(lr);
+                if (ref != null) {
+                    LocalDateTime attendedEnd = ref.plusHours(LevelProgressionService.REBOOKING_COOLDOWN_HOURS);
+                    if (istNow.isBefore(attendedEnd)) {
+                        result.put("attendedCooldownActive", true);
+                        result.put("attendedEndsAt", attendedEnd.toString());
+                        result.put("attendedRemainingSeconds", bookingNoticeService.remainingSeconds(istNow, attendedEnd));
+                    }
+                }
             }
 
             // Include existing ACTIVE booking info if assessment is currently BOOKED
@@ -689,6 +943,19 @@ public class StudentLevelController {
     }
 
     private CourseWithLevelsResponse.LevelSummary toLevelSummary(LevelProgress progress) {
+        Long levelId = progress.getLevel().getLevelId();
+        boolean hasQuiz = levelProgressionService.levelHasPublishedQuiz(levelId);
+        Long quizId = null;
+        String encryptedQuizId = null;
+        if (hasQuiz) {
+            List<Quiz> quizzes = quizRepository.findByLevel_LevelId(levelId).stream()
+                    .filter(q -> Boolean.TRUE.equals(q.getPublished()))
+                    .toList();
+            if (!quizzes.isEmpty()) {
+                quizId = quizzes.get(0).getQuizId();
+                encryptedQuizId = com.miniprojects.learnandassessportal.security.UrlEncryptionService.encryptQuizStatic(quizId);
+            }
+        }
         return CourseWithLevelsResponse.LevelSummary.builder()
                 .levelId(progress.getLevel().getLevelId())
                 .levelNumber(progress.getLevel().getLevelNumber())
@@ -700,6 +967,12 @@ public class StudentLevelController {
                 .assessmentStatus(progress.getAssessmentStatus().name())
                 .nextAction(levelProgressionService.determineNextAction(progress))
                 .completedAt(progress.getCompletedAt())
+                .quizId(quizId)
+                .encryptedQuizId(encryptedQuizId)
+                .hasQuiz(hasQuiz)
+                .totalAttemptCount(progress.getTotalAttemptCount() != null ? progress.getTotalAttemptCount() : 0)
+                .currentCycleAttemptCount(progress.getCurrentCycleAttemptCount() != null ? progress.getCurrentCycleAttemptCount() : 0)
+                .attemptCount(progress.getTotalAttemptCount() != null ? progress.getTotalAttemptCount() : 0)
                 .build();
     }
 }

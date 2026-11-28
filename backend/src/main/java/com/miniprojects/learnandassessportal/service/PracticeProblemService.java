@@ -30,16 +30,22 @@ public class PracticeProblemService {
     // ── Standalone (global) endpoints ────────────────────────────────────────
 
     public List<PracticeProblem> getAllProblems() {
-        return practiceProblemRepository.findAllByOrderByProblemOrderAsc();
+        return practiceProblemRepository.findAllByArchivedFalseOrderByProblemOrderAsc();
     }
 
     public List<PracticeProblem> getPublishedProblems() {
-        return practiceProblemRepository.findByIsPublishedTrueOrderByProblemOrderAsc();
+        return practiceProblemRepository.findByIsPublishedTrueAndArchivedFalseOrderByProblemOrderAsc();
     }
 
     public PracticeProblem getProblemById(Long problemId) {
-        return practiceProblemRepository.findById(problemId)
+        PracticeProblem problem = practiceProblemRepository.findById(problemId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Problem not found"));
+        if (Boolean.TRUE.equals(problem.getArchived())) {
+            // Archived = removed from the product. Serving it (even to an instructor)
+            // would resurrect a problem the catalogue no longer contains.
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Problem not found");
+        }
+        return problem;
     }
 
     @Transactional
@@ -92,6 +98,9 @@ public class PracticeProblemService {
     public PracticeProblem updateProblem(Long problemId, PracticeProblem updatedData) {
         PracticeProblem existing = practiceProblemRepository.findById(problemId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Problem not found"));
+        if (Boolean.TRUE.equals(existing.getArchived())) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Problem not found");
+        }
 
         ensureNotDuplicate(updatedData, problemId);
 
@@ -143,39 +152,79 @@ public class PracticeProblemService {
         return saved;
     }
 
-    @Transactional
-    public void deleteProblem(Long problemId) {
-        if (!practiceProblemRepository.existsById(problemId)) {
-            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Problem not found");
-        }
-        testCaseRepository.deleteByProblem_ProblemId(problemId);
-        practiceSubmissionRepository.deleteByProblem_ProblemId(problemId);
-        practiceProblemRepository.deleteById(problemId);
+    /**
+     * Result of a soft delete. The counts exist so the caller can tell the instructor
+     * exactly what was preserved — the old code destroyed this information along with
+     * the rows.
+     */
+    public record ArchiveResult(List<Long> problemIds, int archivedCount, long preservedSubmissionCount) {
     }
 
+    /**
+     * Soft-deletes one problem.
+     *
+     * <p>The practice library is platform-global (there is no owner column), and
+     * {@code practice_submissions} stores student-owned work: their source code, score,
+     * passed/total test cases and timing. Deleting the problem used to cascade those
+     * rows away for every cohort at once. Archiving keeps the problem row, its test
+     * cases and every submission intact while removing the problem from the catalogue,
+     * and the response reports how many submissions were preserved.</p>
+     */
     @Transactional
-    public int bulkDeleteProblems(List<Long> problemIds) {
+    public ArchiveResult archiveProblem(Long problemId) {
+        PracticeProblem problem = practiceProblemRepository.findById(problemId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Problem not found"));
+        if (Boolean.TRUE.equals(problem.getArchived())) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Problem not found");
+        }
+        long submissions = practiceSubmissionRepository.countByProblem_ProblemId(problemId);
+        problem.setArchived(true);
+        problem.setIsPublished(false);
+        practiceProblemRepository.save(problem);
+        return new ArchiveResult(List.of(problemId), 1, submissions);
+    }
+
+    /**
+     * Soft-deletes a set of problems, with the same guarantees as {@link #archiveProblem}.
+     * Problems that are already archived, or that do not exist, are skipped rather than
+     * failing the whole batch; the result reports what actually changed.
+     */
+    @Transactional
+    public ArchiveResult archiveProblems(List<Long> problemIds) {
         if (problemIds == null || problemIds.isEmpty()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "No problem IDs provided");
         }
 
         Set<Long> uniqueIds = new HashSet<>(problemIds);
-        long foundCount = practiceProblemRepository.countByProblemIdIn(uniqueIds);
-        if (foundCount == 0) {
+        List<PracticeProblem> problems = practiceProblemRepository.findByProblemIdIn(uniqueIds);
+        if (problems.isEmpty()) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "No matching problems found");
         }
 
-        for (Long id : uniqueIds) {
-            testCaseRepository.deleteByProblem_ProblemId(id);
+        List<Long> archivedIds = new java.util.ArrayList<>();
+        List<PracticeProblem> toSave = new java.util.ArrayList<>();
+        for (PracticeProblem problem : problems) {
+            if (Boolean.TRUE.equals(problem.getArchived())) {
+                continue;
+            }
+            problem.setArchived(true);
+            problem.setIsPublished(false);
+            archivedIds.add(problem.getProblemId());
+            toSave.add(problem);
         }
-        practiceSubmissionRepository.deleteByProblem_ProblemIdIn(uniqueIds);
-        practiceProblemRepository.deleteAllByProblemIdIn(uniqueIds);
-        return (int) foundCount;
+        if (archivedIds.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "No matching problems found");
+        }
+        practiceProblemRepository.saveAll(toSave);
+        long submissions = practiceSubmissionRepository.countByProblem_ProblemIdIn(new HashSet<>(archivedIds));
+        return new ArchiveResult(List.copyOf(archivedIds), archivedIds.size(), submissions);
     }
 
     private void ensureNotDuplicate(PracticeProblem candidate, Long excludeProblemId) {
         String candidateSignature = buildDuplicateSignature(candidate);
-        List<PracticeProblem> allProblems = practiceProblemRepository.findAll();
+        // Compare against the ACTIVE catalogue only: an archived problem must not block
+        // re-creating an equivalent problem (that is the documented remedy for archive).
+        List<PracticeProblem> allProblems = practiceProblemRepository.findAllByArchivedFalseOrderByProblemOrderAsc();
 
         for (PracticeProblem existing : allProblems) {
             if (excludeProblemId != null && excludeProblemId.equals(existing.getProblemId())) {

@@ -10,6 +10,14 @@ public interface CourseRepository extends JpaRepository<Course, Integer> {
 
     List<Course> findByInstructor_Email(String email);
 
+    /** Courses owned by a specific user id — used to refuse deletion of a course owner (ADM-01). */
+    List<Course> findByInstructor_UserId(Integer userId);
+
+    long countByInstructor_UserId(Integer userId);
+
+    /** Dashboard stat: owned courses, without hydrating them. */
+    long countByInstructor_Email(String email);
+
     /** Courses with no instructor assigned yet. */
     List<Course> findByInstructorIsNull();
 

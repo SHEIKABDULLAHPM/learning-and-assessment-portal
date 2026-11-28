@@ -15,6 +15,9 @@ public interface BookingSlotEligibilityRepository extends JpaRepository<BookingS
      */
     List<BookingSlotEligibility> findBySlot_SlotId(Long slotId);
 
+    /** NO ACTION FK guard: booking-slot eligibilities scope a level and block its delete. */
+    long countByLevel_LevelId(Long levelId);
+
     /**
      * Resolve every slot→eligibility row that authorises {@code assessmentId} on this slot.
      *

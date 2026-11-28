@@ -1,5 +1,7 @@
 package com.miniprojects.learnandassessportal.dto;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
+import com.miniprojects.learnandassessportal.security.UrlEncryptionService;
 import lombok.Data;
 import lombok.Builder;
 import lombok.NoArgsConstructor;
@@ -19,6 +21,11 @@ import java.util.List;
 @AllArgsConstructor
 public class AssessmentReportResponse {
     private Long assessmentId;
+
+    @JsonProperty("encryptedId")
+    public String getEncryptedId() {
+        return UrlEncryptionService.encryptAssessmentStatic(this.assessmentId);
+    }
     private String assessmentTitle;
     private String assessmentDescription;
     private String courseTitle;

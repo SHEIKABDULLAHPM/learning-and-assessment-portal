@@ -9,8 +9,10 @@ import { getGoogleDriveEmbedUrl } from '../../lib/utils';
 export default function ContentRenderer({ lesson, isFullscreen = false, onToggleFullscreen }) {
   if (lesson.contentType === 'VIDEO') {
     return (
-      <div className="relative flex items-center justify-center h-full w-full bg-black group">
-        <YouTubeEmbed url={lesson.videoPath} title={lesson.title} className="w-full h-full" />
+      <div className="relative flex items-center justify-center h-full w-full bg-black group p-0 sm:p-2 overflow-hidden">
+        <div className="w-full max-w-full aspect-video max-h-full relative flex items-center justify-center">
+          <YouTubeEmbed url={lesson.videoPath} title={lesson.title} className="w-full h-full" />
+        </div>
         {onToggleFullscreen && (
           <button
             type="button"
@@ -39,8 +41,25 @@ export default function ContentRenderer({ lesson, isFullscreen = false, onToggle
     const embedUrl = getGoogleDriveEmbedUrl(lesson.pdfPath);
     if (embedUrl) {
       return (
-        <div className="relative w-full h-full bg-white group">
-          <iframe src={embedUrl} className="w-full h-full bg-white border-0" title="PDF Viewer" allow="autoplay; fullscreen" allowFullScreen />
+        <div className="relative w-full h-full bg-white group flex flex-col min-h-0 overflow-hidden">
+          <iframe
+            src={embedUrl}
+            className="w-full flex-1 min-h-0 bg-white border-0"
+            title="PDF Viewer"
+            allow="autoplay; fullscreen"
+            allowFullScreen
+          />
+          <div className="sm:hidden px-3 py-2 bg-slate-100 border-t border-slate-200 flex items-center justify-between text-xs text-slate-600 shrink-0">
+            <span>Viewing document</span>
+            <a
+              href={lesson.pdfPath}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="font-semibold text-indigo-600 hover:text-indigo-800"
+            >
+              Open in Drive &rarr;
+            </a>
+          </div>
           {onToggleFullscreen && (
             <button
               type="button"
@@ -109,8 +128,25 @@ export default function ContentRenderer({ lesson, isFullscreen = false, onToggle
 
     if (embedUrl) {
       return (
-        <div className="relative w-full h-full bg-slate-900 border-0 group">
-          <iframe src={embedUrl} className="w-full h-full bg-slate-900 border-0" title="Slide Presentation" allow="autoplay; fullscreen" allowFullScreen />
+        <div className="relative w-full h-full bg-slate-900 border-0 group flex flex-col min-h-0 overflow-hidden">
+          <iframe
+            src={embedUrl}
+            className="w-full flex-1 min-h-0 bg-slate-900 border-0"
+            title="Slide Presentation"
+            allow="autoplay; fullscreen"
+            allowFullScreen
+          />
+          <div className="sm:hidden px-3 py-2 bg-slate-800 border-t border-slate-700 flex items-center justify-between text-xs text-slate-300 shrink-0">
+            <span>Viewing presentation</span>
+            <a
+              href={slideUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="font-semibold text-amber-400 hover:text-amber-300"
+            >
+              Open in Drive &rarr;
+            </a>
+          </div>
           {onToggleFullscreen && (
             <button
               type="button"

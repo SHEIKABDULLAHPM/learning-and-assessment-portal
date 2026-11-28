@@ -19,12 +19,13 @@ import {
 import {
   getAssessment,
   getAssessmentProctoringPolicy,
+  getMyAssessmentAttendance,
 } from "../../features/assessment/assessmentService";
 import useProctoring from "../../hooks/useProctoring";
 import { useAuth } from "../../hooks/useAuth";
 import { isAiProctoringEnabled } from "../../features/proctoring/proctoringPolicy";
 import { getMediaStreams } from "../../features/proctoring/mediaSessionManager";
-import { startProctoringExam } from "../../features/proctoring/proctoringService";
+import { startProctoringExam, getMyActiveSession } from "../../features/proctoring/proctoringService";
 import DesktopOnlyGate from "../../components/common/DesktopOnlyGate";
 import AssessmentTopHeader from "../../components/student/AssessmentTopHeader";
 import toast from "react-hot-toast";
@@ -247,6 +248,8 @@ export default function ProctoringSetupPage() {
   const [browserInfo, setBrowserInfo] = useState({});
   const [fullscreenRequested, setFullscreenRequested] = useState(false);
   const [startingExam, setStartingExam] = useState(false);
+  const [autoLaunchSeconds, setAutoLaunchSeconds] = useState(null);
+  const autoLaunchTriggeredRef = useRef(false);
   const navigatedToExamRef = useRef(false);
   const startInFlight = useRef(false);
   const micCheckIntervalRef = useRef(null);
@@ -262,6 +265,23 @@ export default function ProctoringSetupPage() {
     queryFn: () => getAssessmentProctoringPolicy(assessmentId),
     enabled: !!assessmentId,
   });
+
+  const { data: attendance, isLoading: loadingAttendance, isError: attendanceError } = useQuery({
+    queryKey: ['my-assessment-attendance', assessmentId],
+    queryFn: () => getMyAssessmentAttendance(assessmentId),
+    enabled: !!assessmentId,
+    retry: false,
+  });
+
+  useEffect(() => {
+    if (loadingAttendance) return;
+    const isPresent = attendance?.canLaunch === true || attendance?.status === 'PRESENT';
+    if (attendanceError || (attendance && !isPresent)) {
+      toast.error("Instructor approval required before starting assessment.");
+      const courseId = assessment?.courseId || assessment?.course?.courseId;
+      navigate(courseId ? `/student/my-courses/${courseId}/learn` : '/student/my-courses', { replace: true });
+    }
+  }, [attendance, attendanceError, loadingAttendance, assessment, navigate]);
 
   const aiProctoringEnabled = isAiProctoringEnabled(proctoringPolicy);
 
@@ -355,6 +375,39 @@ export default function ProctoringSetupPage() {
       document.removeEventListener("fullscreenchange", onFullscreenChange);
   }, []);
 
+  // Automatic session recovery: if an exam is already running, redirect straight to the exam
+  useEffect(() => {
+    let cancelled = false;
+    if (!assessmentId) return;
+
+    (async () => {
+      try {
+        const active = await getMyActiveSession(assessmentId);
+        if (cancelled || !active || !active.sessionId) return;
+
+        const sessionState = String(active.status || "").toUpperCase();
+        if (sessionState === "IN_PROGRESS" || sessionState === "INTERRUPTED" || sessionState === "RECONNECTED") {
+          toast.success("Resuming your active assessment session...");
+          navigate(`/student/assessment/${assessmentId}/exam`, {
+            replace: true,
+            state: {
+              sessionId: active.sessionId,
+              sessionToken: active.sessionToken ?? null,
+              remainingMinutes: active.remainingMinutes,
+              deadlineEpochMs: active.deadlineEpochMs ?? null,
+            },
+          });
+        }
+      } catch {
+        // Fall back to normal setup flow
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [assessmentId, navigate]);
+
   // Check for mic in the webcam stream
   useEffect(() => {
     if (!webcamReady) {
@@ -439,6 +492,8 @@ export default function ProctoringSetupPage() {
     ready: "Ready",
   };
   const steps = stepKeys.map((key) => ({ key, label: stepLabels[key] }));
+  const findStepIndex = useCallback((key) => steps.findIndex((s) => s.key === key), [steps]);
+  const isReadyStep = currentStep === steps.length - 1;
 
   const preAssessmentChecks = {
     secureContext: { passed: secureContext, label: "HTTPS / Secure Context" },
@@ -466,11 +521,11 @@ export default function ProctoringSetupPage() {
   );
 
   const handleStartSetup = async () => {
-    if (startInFlight.current) return;
+    if (startInFlight.current) return false;
     startInFlight.current = true;
     setStartAttempted(true);
     try {
-      await startSession();
+      return await startSession();
     } finally {
       startInFlight.current = false;
     }
@@ -538,7 +593,7 @@ export default function ProctoringSetupPage() {
   };
 
   // Step 5 (AI) / Step 4 (non-AI): Ready - Start Assessment
-  const handleStartAssessment = async () => {
+  const handleStartAssessment = useCallback(async () => {
     if (startingExam) return;
     setStartingExam(true);
     try {
@@ -554,22 +609,53 @@ export default function ProctoringSetupPage() {
       // is the only gate), so there is no instructor approval to wait for.
       // Launching is the same call for both: mint the session token and enter
       // the exam.
-      if (!session?.sessionId) {
+      let sid = session?.sessionId;
+      if (!sid) {
+        try {
+          const active = await getMyActiveSession(assessmentId);
+          if (active?.sessionId) sid = active.sessionId;
+        } catch { /* ignore */ }
+      }
+      if (!sid) {
         toast.error("Session not created. Please retry setup.");
         setStartingExam(false);
         return;
       }
 
-      const data = await startProctoringExam(session.sessionId);
+      const data = await startProctoringExam(sid);
       const sessionToken = data.sessionToken;
+
+      // `start-exam` is the ONLY call that mints the session token, so it has to
+      // be persisted here: the exam page reads it back after a reload, and
+      // AuthProvider suppresses the 60-minute inactivity sign-out while that key
+      // exists. Without this a reloaded exam re-minted a token (extra state
+      // transition) and a long exam could be signed out mid-paper.
+      try {
+        sessionStorage.setItem(
+          "proctoring_session",
+          JSON.stringify({
+            sessionId: sid,
+            assessmentId,
+            sessionToken: sessionToken ?? null,
+            remainingMinutes: data.remainingMinutes ?? null,
+            deadlineEpochMs: data.deadlineEpochMs ?? null,
+          }),
+        );
+        if (sessionToken) {
+          sessionStorage.setItem("proctoring_session_token", sessionToken);
+        }
+      } catch { /* storage unavailable — non-fatal */ }
 
       toast.success("All checks passed! Starting assessment...");
       navigatedToExamRef.current = true;
       navigate(`/student/assessment/${assessmentId}/exam`, {
         state: {
-          sessionId: session.sessionId,
+          sessionId: sid,
           sessionToken,
           remainingMinutes: data.remainingMinutes,
+          // Absolute server deadline: the exam page ticks from this anchor so
+          // the countdown starts exactly when the server started the clock.
+          deadlineEpochMs: data.deadlineEpochMs ?? null,
         },
         replace: true,
       });
@@ -581,7 +667,46 @@ export default function ProctoringSetupPage() {
       );
       setStartingExam(false);
     }
-  };
+  }, [startingExam, aiProctoringEnabled, identityVerification.verified, findStepIndex, session?.sessionId, assessmentId, navigate]);
+
+  // Auto-advance from identity verification to ready step upon successful verification
+  useEffect(() => {
+    if (identityVerification.verified === true && steps[currentStep]?.key === "identity") {
+      const timer = setTimeout(() => {
+        const readyIdx = steps.findIndex((s) => s.key === "ready");
+        if (readyIdx >= 0) setCurrentStep(readyIdx);
+      }, 1200);
+      return () => clearTimeout(timer);
+    }
+  }, [identityVerification.verified, currentStep, steps]);
+
+  // Auto-launch assessment when all checks pass on the Ready step
+  useEffect(() => {
+    if (!isReadyStep) {
+      setAutoLaunchSeconds(null);
+      autoLaunchTriggeredRef.current = false;
+      return;
+    }
+    if (startingExam || navigatedToExamRef.current || autoLaunchTriggeredRef.current) return;
+    if (aiProctoringEnabled && identityVerification.verified !== true) return;
+    if (!session?.sessionId) return;
+
+    if (autoLaunchSeconds === null) {
+      setAutoLaunchSeconds(3);
+      return;
+    }
+
+    if (autoLaunchSeconds === 0) {
+      autoLaunchTriggeredRef.current = true;
+      handleStartAssessment();
+      return;
+    }
+
+    const t = setTimeout(() => {
+      setAutoLaunchSeconds((s) => (s > 0 ? s - 1 : 0));
+    }, 1000);
+    return () => clearTimeout(t);
+  }, [isReadyStep, autoLaunchSeconds, startingExam, session?.sessionId, aiProctoringEnabled, identityVerification.verified, handleStartAssessment]);
 
   const statusMessage = {
     IDLE: 'Setup is ready. Click "Begin Setup" below.',
@@ -611,7 +736,6 @@ export default function ProctoringSetupPage() {
   }
 
   const showNonAi = !aiProctoringEnabled;
-  const isReadyStep = currentStep === steps.length - 1;
 
   // Determine if current step requirements are met
   const isCameraRequired = aiProctoringEnabled;
@@ -646,15 +770,14 @@ export default function ProctoringSetupPage() {
 
   const canProceed = stepRequirementsMet();
 
-  const findStepIndex = (key) => steps.findIndex((s) => s.key === key);
-
   const handleNextStep = () => {
     const stepKey = steps[currentStep]?.key;
     switch (stepKey) {
       case "permissions":
         if (!startAttempted) {
           handleStartSetup()
-            .then(() => {
+            .then((ok) => {
+              if (!ok) return;
               const nextIdx =
                 findStepIndex("camera") >= 0
                   ? findStepIndex("camera")
@@ -1031,7 +1154,7 @@ export default function ProctoringSetupPage() {
                     </div>
                     {/* Face positioning guide overlay */}
                     <div className="absolute inset-0 pointer-events-none flex items-center justify-center">
-                      <div className="w-44 h-60 rounded-2xl border-2 border-dashed border-white/40 opacity-70" />
+                      <div className="w-32 h-40 sm:w-44 sm:h-60 max-h-[85%] rounded-2xl border-2 border-dashed border-white/40 opacity-70" />
                     </div>
                     <div className="absolute bottom-2 left-2 right-2 flex items-center gap-2 bg-black/60 rounded-lg px-3 py-2 text-[10px] text-white">
                       <div className="flex items-center gap-1.5">
@@ -1569,18 +1692,23 @@ export default function ProctoringSetupPage() {
                 <button
                   onClick={handleStartAssessment}
                   disabled={startingExam}
-                  className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-8 py-3 text-sm font-semibold text-white shadow-sm hover:bg-emerald-700 disabled:opacity-50 transition"
+                  className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-8 py-3 text-sm font-semibold text-white shadow-sm hover:bg-emerald-700 disabled:opacity-50 transition cursor-pointer"
                 >
                   {startingExam ? (
                     <Loader2 className="h-4 w-4 animate-spin" />
                   ) : (
                     <CheckCircle className="h-4 w-4" />
                   )}
-                  {startingExam ? "Starting..." : "Start Assessment"}
+                  {startingExam
+                    ? "Starting..."
+                    : autoLaunchSeconds !== null && autoLaunchSeconds > 0
+                      ? `Starting Assessment in ${autoLaunchSeconds}s... (Click to Start Now)`
+                      : "Start Assessment"}
                 </button>
                 <p className="text-[10px] text-gray-400">
-                  All verification checks passed. Click to begin your
-                  assessment.
+                  {autoLaunchSeconds !== null && autoLaunchSeconds > 0
+                    ? `All checks passed. Launching assessment panel automatically in ${autoLaunchSeconds}s...`
+                    : "All verification checks passed. Click to begin your assessment."}
                 </p>
               </div>
             )}
@@ -1592,7 +1720,8 @@ export default function ProctoringSetupPage() {
                   onClick={() => {
                     setStartAttempted(true);
                     handleStartSetup()
-                      .then(() => {
+                      .then((ok) => {
+                        if (!ok) return;
                         const nextIdx =
                           findStepIndex("camera") >= 0
                             ? findStepIndex("camera")

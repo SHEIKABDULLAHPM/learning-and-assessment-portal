@@ -38,4 +38,8 @@ public class BookingSlotResponse {
     private LocalDateTime opensAt;
     /** Booking window expiry: null = open until the slot ends. */
     private LocalDateTime closesAt;
+    /** Assigned instructor / proctor */
+    private Integer instructorId;
+    private String instructorName;
+    private String instructorEmail;
 }

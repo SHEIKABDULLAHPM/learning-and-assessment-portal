@@ -74,6 +74,14 @@ public class AssessmentAttempt {
     @Column(name = "question_set_json", columnDefinition = "LONGTEXT")
     private String questionSetJson;
 
+    /** Examination form identifier (e.g. FORM_A, FORM_B) assigned when the paper is drawn. */
+    @Column(name = "form_code", length = 20)
+    private String formCode;
+
+    /** Deterministic seed for MCQ option randomization on this attempt. */
+    @Column(name = "option_seed")
+    private Long optionSeed;
+
     /** Device hash captured at start — enforces the single-device attempt lock. */
     @Column(name = "device_hash", length = 128)
     private String deviceHash;

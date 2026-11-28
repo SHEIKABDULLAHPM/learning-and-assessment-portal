@@ -17,6 +17,19 @@ public class CachedBodyHttpServletRequest extends HttpServletRequestWrapper {
         this.cachedBody = request.getInputStream().readAllBytes();
     }
 
+    /**
+     * Reuses a body that a preceding filter has already read (and bounded).
+     *
+     * <p>{@link ProctoringBodySizeFilter} must inspect the stream before anything else
+     * consumes it, so it reads the body once under its size cap and hands the bytes here.
+     * Wrapping with this constructor keeps the later readers (the AI-ingest HMAC filter and
+     * the controller) working from the same bytes instead of an exhausted stream.</p>
+     */
+    public CachedBodyHttpServletRequest(HttpServletRequest request, byte[] cachedBody) {
+        super(request);
+        this.cachedBody = cachedBody != null ? cachedBody : new byte[0];
+    }
+
     @Override
     public ServletInputStream getInputStream() {
         return new ServletInputStream() {

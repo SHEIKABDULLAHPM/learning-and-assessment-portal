@@ -5,7 +5,6 @@
 DELETE m FROM code_review_messages m JOIN code_reviews r ON m.review_id = r.id
   WHERE r.assessment_id IN (9001,9002) OR r.title LIKE 'Audit %';
 DELETE FROM code_reviews WHERE assessment_id IN (9001,9002) OR title LIKE 'Audit %';
-DELETE FROM assessment_slots WHERE assessment_id IN (9001,9002);
 
 DELETE FROM assessment_attendance WHERE assessment_id IN (9001,9002);
 DELETE FROM assessment_section_progress WHERE section_id IN (9001,9002);
@@ -66,7 +65,7 @@ INSERT INTO assessments
    code_review_require_clean_code)
 VALUES
   (9002, NOW(), 'Audit fixture - Linux terminal gate', 60, NOW() - INTERVAL 5 MINUTE, 'SCHEDULED',
-   'AUDIT-LINUX-FIXTURE', 'LAB-1', 1, 2, 3, 1, 'IMMEDIATE', NULL, 3, 8, NULL, 0, 1, 1, 0, NULL,
+   'AUDIT-LINUX-FIXTURE', 'LAB-1', 1, 2, 3, 1, 'IMMEDIATE', NULL, 3, 7, NULL, 0, 1, 1, 0, NULL,
    0, NULL, NULL, NULL, 0, 0);
 
 INSERT INTO assessment_sections
@@ -74,7 +73,7 @@ INSERT INTO assessment_sections
    category_id, type_id, marks_per_question, questions_per_attempt, max_marks, pass_marks,
    created_at, updated_at)
 VALUES
-  (9002, 9002, 'Linux Section', 'audit fixture', 1, 1, 'FREE', 3, 8, 1, 1, 1, 1, NOW(), NOW());
+  (9002, 9002, 'Linux Section', 'audit fixture', 1, 1, 'FREE', 3, 7, 1, 1, 1, 1, NOW(), NOW());
 
 -- One open slot (live now, so the roll-call window and the slot window are both open).
 INSERT INTO booking_slots

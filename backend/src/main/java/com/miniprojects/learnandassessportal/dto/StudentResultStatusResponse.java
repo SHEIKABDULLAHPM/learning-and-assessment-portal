@@ -1,5 +1,7 @@
 package com.miniprojects.learnandassessportal.dto;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
+import com.miniprojects.learnandassessportal.security.UrlEncryptionService;
 import lombok.Data;
 import lombok.Builder;
 import lombok.NoArgsConstructor;
@@ -25,8 +27,19 @@ import java.util.List;
 public class StudentResultStatusResponse {
     private boolean hasResult;
     private Long assessmentId;
+
+    @JsonProperty("encryptedId")
+    public String getEncryptedId() {
+        return UrlEncryptionService.encryptAssessmentStatic(this.assessmentId);
+    }
+
     private String assessmentTitle;
     private Integer courseId;
+
+    @JsonProperty("encryptedCourseId")
+    public String getEncryptedCourseId() {
+        return UrlEncryptionService.encryptCourseStatic(this.courseId);
+    }
     private Long levelId;
     private Integer levelNumber;
     private String resultVisibility;   // IMMEDIATE | MANUAL
@@ -34,6 +47,8 @@ public class StudentResultStatusResponse {
     private String verdictReason;      // instructor reason for a manual verdict
     private boolean published;
     private Double percentage;
+    private Double totalScore;
+    private Double maxScore;
     private boolean passed;
     private Integer passMarks;
     private boolean codeReviewEligible;
@@ -81,6 +96,22 @@ public class StudentResultStatusResponse {
      * attempt can no longer be resolved.
      */
     private List<AssessmentResultResponse.SectionResult> sectionResults;
+
+    /**
+     * Per-CATEGORY marks, required percentage and status (PASSED / FAILED / PENDING /
+     * NOT_ATTEMPTED / NOT_APPLICABLE / NOT_REQUIRED), so the completion page can show what
+     * each category required and how the student did in it. Redacted (empty) while a Manual
+     * Correction result is unpublished — the same gate as the section cards and the
+     * percentage.
+     */
+    private List<CategoryResult> categoryResults;
+    /**
+     * Derived overall grading status (PASSED / FAILED / PENDING / NOT_ATTEMPTED). Null while
+     * an unpublished Manual Correction result must not reveal a verdict.
+     */
+    private String derivedStatus;
+    /** True when at least one REQUIRED category criterion applies to a category in use. */
+    private Boolean categoryGatingEnabled;
 
     /**
      * The questions attended by the student in this assessment attempt, with their submitted code.

@@ -1,5 +1,6 @@
 package com.miniprojects.learnandassessportal.controller;
 
+import com.miniprojects.learnandassessportal.service.AdminAuditRecorder;
 import com.miniprojects.learnandassessportal.service.BookingSlotAdminService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
@@ -25,6 +26,7 @@ import java.util.Map;
 public class BookingSlotController {
 
     private final BookingSlotAdminService bookingSlotAdminService;
+    private final AdminAuditRecorder adminAuditRecorder;
 
     /**
      * GET /api/admin/booking-slots
@@ -59,8 +61,10 @@ public class BookingSlotController {
     @PreAuthorize("hasRole('ADMIN')")
     @PostMapping
     public ResponseEntity<Map<String, Object>> createSlot(@RequestBody Map<String, Object> request) {
-        return ResponseEntity.status(HttpStatus.CREATED)
-                .body(bookingSlotAdminService.createSlot(request));
+        Map<String, Object> created = bookingSlotAdminService.createSlot(request);
+        adminAuditRecorder.record("BOOKING_SLOT", created.get("slotId"), "BOOKING_SLOT_CREATED",
+                null, slotAuditView(created));
+        return ResponseEntity.status(HttpStatus.CREATED).body(created);
     }
 
     /**
@@ -73,7 +77,32 @@ public class BookingSlotController {
     public ResponseEntity<Map<String, Object>> updateSlot(
             @PathVariable Long id,
             @RequestBody Map<String, Object> request) {
-        return ResponseEntity.ok(bookingSlotAdminService.updateSlot(id, request));
+        Map<String, Object> before = slotAuditView(bookingSlotAdminService.getSlotDetails(id));
+        Map<String, Object> updated = bookingSlotAdminService.updateSlot(id, request);
+        adminAuditRecorder.record("BOOKING_SLOT", id, "BOOKING_SLOT_UPDATED", before,
+                slotAuditView(updated));
+        return ResponseEntity.ok(updated);
+    }
+
+    /**
+     * PATCH /api/admin/booking-slots/{id}/instructor
+     * Assign or reassign an instructor to a booking slot.
+     */
+    @PreAuthorize("hasRole('ADMIN')")
+    @PatchMapping("/{id}/instructor")
+    public ResponseEntity<Map<String, Object>> assignInstructor(
+            @PathVariable Long id,
+            @RequestBody Map<String, Object> request) {
+        Integer instructorId = request.containsKey("instructorId") && request.get("instructorId") != null
+                ? (request.get("instructorId") instanceof Number
+                        ? ((Number) request.get("instructorId")).intValue()
+                        : Integer.parseInt(request.get("instructorId").toString().trim()))
+                : null;
+        Map<String, Object> before = slotAuditView(bookingSlotAdminService.getSlotDetails(id));
+        Map<String, Object> updated = bookingSlotAdminService.assignInstructor(id, instructorId);
+        adminAuditRecorder.record("BOOKING_SLOT", id, "BOOKING_SLOT_INSTRUCTOR_ASSIGNED", before,
+                slotAuditView(updated), "Assigned instructor ID: " + instructorId);
+        return ResponseEntity.ok(updated);
     }
 
     /**
@@ -83,8 +112,25 @@ public class BookingSlotController {
     @PreAuthorize("hasRole('ADMIN')")
     @DeleteMapping("/{id}")
     public ResponseEntity<Map<String, String>> deleteSlot(@PathVariable Long id) {
+        Map<String, Object> before = slotAuditView(bookingSlotAdminService.getSlotDetails(id));
         bookingSlotAdminService.deleteSlot(id);
+        adminAuditRecorder.record("BOOKING_SLOT", id, "BOOKING_SLOT_DELETED", before, null,
+                "Slot removed; seat counters were reconciled");
         return ResponseEntity.ok(Map.of("message", "Booking slot deleted successfully"));
+    }
+
+    /**
+     * POST /api/admin/booking-slots/bulk-delete
+     * Bulk delete booking slots by status (EXPIRED, ACTIVE, CLOSED, ARCHIVED, ALL) or list of slot IDs.
+     */
+    @PreAuthorize("hasRole('ADMIN')")
+    @PostMapping("/bulk-delete")
+    public ResponseEntity<Map<String, Object>> bulkDeleteSlots(
+            @RequestBody Map<String, Object> request) {
+        Map<String, Object> result = bookingSlotAdminService.bulkDeleteSlots(request);
+        adminAuditRecorder.record("BOOKING_SLOT", "bulk", "BOOKING_SLOTS_BULK_DELETED",
+                null, result, "Bulk deleted booking slots");
+        return ResponseEntity.ok(result);
     }
 
     /**
@@ -109,7 +155,47 @@ public class BookingSlotController {
                     .map(java.time.LocalDate::parse)
                     .collect(java.util.stream.Collectors.toList());
         }
-        return ResponseEntity.ok(bookingSlotAdminService.bulkGenerateSlots(allocationId, selectedDates));
+        java.time.LocalDateTime opensAt = parseOptionalDateTime(body, "opensAt");
+        java.time.LocalDateTime closesAt = parseOptionalDateTime(body, "closesAt");
+        Map<String, Object> generated = bookingSlotAdminService.bulkGenerateSlots(allocationId, selectedDates, opensAt, closesAt);
+        Map<String, Object> auditDetails = new java.util.LinkedHashMap<>();
+        auditDetails.put("totalGenerated", generated.getOrDefault("totalGenerated", 0));
+        auditDetails.put("totalSynced", generated.getOrDefault("totalSynced", 0));
+        auditDetails.put("totalSkipped", generated.getOrDefault("totalSkipped", 0));
+        if (opensAt != null) {
+            auditDetails.put("opensAt", opensAt.toString());
+        }
+        if (closesAt != null) {
+            auditDetails.put("closesAt", closesAt.toString());
+        }
+        adminAuditRecorder.record("BOOKING_SLOT", allocationId == null ? "all" : allocationId,
+                "BOOKING_SLOTS_GENERATED", null, auditDetails,
+                "Bulk generation from allocation schedules");
+        return ResponseEntity.ok(generated);
+    }
+
+    private static java.time.LocalDateTime parseOptionalDateTime(Map<String, Object> map, String key) {
+        Object val = map.get(key);
+        if (val == null || val.toString().trim().isEmpty()) return null;
+        String s = val.toString().trim();
+        try {
+            return java.time.LocalDateTime.parse(s);
+        } catch (Exception e) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                    org.springframework.http.HttpStatus.BAD_REQUEST,
+                    key + " must be a valid date & time (yyyy-MM-ddTHH:mm)");
+        }
+    }
+
+    /** Stable, small audit view — never the whole enriched payload. */
+    private static Map<String, Object> slotAuditView(Map<String, Object> slot) {
+        Map<String, Object> view = new java.util.LinkedHashMap<>();
+        view.put("slotId", slot.get("slotId"));
+        view.put("startDateTime", slot.get("startDateTime"));
+        view.put("endDateTime", slot.get("endDateTime"));
+        view.put("maxCapacity", slot.get("maxCapacity"));
+        view.put("status", slot.get("status"));
+        return view;
     }
 
     /**

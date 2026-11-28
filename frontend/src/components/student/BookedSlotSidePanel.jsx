@@ -1,5 +1,5 @@
 import { CheckCircle2, History, Clock } from 'lucide-react';
-import { cn } from '../../lib/utils';
+import { cn, formatISTDateTime, formatISTTimeRange } from '../../lib/utils';
 
 export default function BookedSlotSidePanel({
   assessmentData,
@@ -11,38 +11,36 @@ export default function BookedSlotSidePanel({
 
   const isCooldown = Boolean(assessmentData?.isBookingCooldownActive);
 
+  // Only display Previous Slot Details if student did NOT attend the assessment.
+  // If the student attended (regardless of pass/fail), do not display Previous Slot Details.
+  if (isCooldown && (assessmentData?.cooldownReason !== 'NOT_ATTENDED' || assessmentData?.hasAttendedPreviousAssessment)) {
+    return null;
+  }
+
   // 1. Course Details Title
   const courseDetailsText =
     course?.title ||
     assessmentData?.title ||
     'Data Structures and Algorithms';
 
-  // 2. Assessment Date (YYYY-MM-DD)
+  // 2. Assessment Date (DD/MM/YYYY, IST)
   let assessmentDateText = '—';
   const startDt = isCooldown
     ? (assessmentData?.pastBookingStartDateTime || assessmentData?.bookingStartDateTime || assessmentData?.scheduledAt)
     : (assessmentData?.bookingStartDateTime || assessmentData?.scheduledAt);
 
   if (startDt) {
-    assessmentDateText = String(startDt).split('T')[0];
+    assessmentDateText = formatISTDateTime(startDt, { dateOnly: true });
   }
 
-  // 3. Assessment Timing (HH:mm:ss TO HH:mm:ss)
+  // 3. Assessment timing — always a 12-hour AM/PM window ("9:00 AM – 10:00 AM")
   let assessmentTimingsText = '—';
   const endDt = isCooldown
     ? (assessmentData?.pastBookingEndDateTime || assessmentData?.bookingEndDateTime)
     : assessmentData?.bookingEndDateTime;
 
-  if (startDt && endDt) {
-    const rawStart = String(startDt).includes('T') ? String(startDt).split('T')[1].substring(0, 8) : String(startDt);
-    const rawEnd = String(endDt).includes('T') ? String(endDt).split('T')[1].substring(0, 8) : String(endDt);
-    const fullStart = rawStart.length === 5 ? `${rawStart}:00` : rawStart;
-    const fullEnd = rawEnd.length === 5 ? `${rawEnd}:00` : rawEnd;
-    assessmentTimingsText = `${fullStart} TO ${fullEnd}`;
-  } else if (startDt) {
-    const rawStart = String(startDt).includes('T') ? String(startDt).split('T')[1].substring(0, 8) : String(startDt);
-    const fullStart = rawStart.length === 5 ? `${rawStart}:00` : rawStart;
-    assessmentTimingsText = fullStart;
+  if (startDt) {
+    assessmentTimingsText = formatISTTimeRange(startDt, endDt);
   }
 
   // 4. Assessment Venue
@@ -70,7 +68,7 @@ export default function BookedSlotSidePanel({
             </h3>
             <p className="text-[10px] text-slate-500">
               {isCooldown
-                ? (assessmentData?.noticeSubtitle || 'Displayed for 1 day after attempt')
+                ? (assessmentData?.noticeSubtitle || 'Displayed for 12 hours after attempt')
                 : 'Your scheduled assessment'}
             </p>
           </div>
@@ -84,11 +82,11 @@ export default function BookedSlotSidePanel({
             <Clock className="h-4 w-4 text-amber-600 shrink-0 mt-0.5" />
             <div>
               <p className="text-xs font-bold text-amber-900">
-                {assessmentData?.noticeTitle || '1-Day Notice Period'}
+                {assessmentData?.noticeTitle || '12-Hour Notice Period'}
               </p>
               <p className="text-[11px] text-amber-700 mt-0.5 leading-relaxed">
                 {assessmentData?.noticeMessage ||
-                  'Past slot details are shown for 24 hours. After 1 day, this panel will be cleared and the Slot Booking option will be re-enabled.'}
+                  'Past slot details are shown for 12 hours. After 12 hours, this panel will be cleared and the Slot Booking option will be re-enabled.'}
               </p>
             </div>
           </div>

@@ -5,9 +5,13 @@ import com.miniprojects.learnandassessportal.dto.ProfileResponse;
 import com.miniprojects.learnandassessportal.dto.ProfileUpdateRequest;
 import com.miniprojects.learnandassessportal.model.*;
 import com.miniprojects.learnandassessportal.repository.*;
+import com.miniprojects.learnandassessportal.security.ActiveSessionRegistry;
 import com.miniprojects.learnandassessportal.service.CodingProfileService;
+import com.miniprojects.learnandassessportal.service.RefreshTokenService;
 import com.miniprojects.learnandassessportal.utils.JwtUtils;
+import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
@@ -45,18 +49,81 @@ public class ProfileController {
     private final CodingProfileService codingProfileService;
     private final StudentBookingRepository studentBookingRepository;
     private final ProctoringSessionRepository proctoringSessionRepository;
+    private final ActiveSessionRegistry activeSessionRegistry;
+    private final RefreshTokenService refreshTokenService;
 
     @Value("${app.upload-dir:uploads}")
     private String uploadDir;
 
+    @Value("${jwt.access-minutes:15}")
+    private long accessMinutes;
+
+    @Value("${jwt.refresh-days:14}")
+    private long refreshDays;
+
+    @Value("${security.cookie.secure:false}")
+    private boolean cookieSecure;
+
+    @Value("${security.cookie.same-site:Lax}")
+    private String cookieSameSite;
+
+    @Value("${security.cookie.domain:}")
+    private String cookieDomain;
+
     private User authenticate(HttpServletRequest request) {
-        String token = extractTokenFromCookies(request);
+        String token = extractBearerToken(request);
+        if (token == null) {
+            token = extractTokenFromCookies(request);
+        }
         if (token == null || !jwtUtils.validateToken(token)) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Not authenticated");
         }
         Integer userId = jwtUtils.getUserIdFromToken(token);
-        return userRepository.findById(userId)
+        Long sessionEpoch = jwtUtils.getSessionEpochFromToken(token);
+        if (!activeSessionRegistry.isValid(userId.longValue(), sessionEpoch)) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Session invalidated by a newer login or logout");
+        }
+        User user = userRepository.findById(userId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found"));
+        if (user.getAccountStatus() != User.AccountStatus.ACTIVE) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Account is inactive or suspended");
+        }
+        return user;
+    }
+
+    private String extractBearerToken(HttpServletRequest request) {
+        String header = request.getHeader("Authorization");
+        if (header != null && header.startsWith("Bearer ")) {
+            String raw = header.substring(7).trim();
+            return raw.isEmpty() ? null : raw;
+        }
+        return null;
+    }
+
+    private Cookie buildAccessCookie(String token) {
+        Cookie cookie = new Cookie("access_token", token);
+        cookie.setHttpOnly(true);
+        cookie.setSecure(cookieSecure);
+        cookie.setPath("/");
+        cookie.setMaxAge((int) (accessMinutes * 60));
+        if (cookieDomain != null && !cookieDomain.isBlank()) {
+            cookie.setDomain(cookieDomain);
+        }
+        cookie.setAttribute("SameSite", cookieSameSite);
+        return cookie;
+    }
+
+    private Cookie buildRefreshCookie(String token) {
+        Cookie cookie = new Cookie("refresh_token", token);
+        cookie.setHttpOnly(true);
+        cookie.setSecure(cookieSecure);
+        cookie.setPath("/assessment/api/auth");
+        cookie.setMaxAge((int) (refreshDays * 24 * 60 * 60));
+        if (cookieDomain != null && !cookieDomain.isBlank()) {
+            cookie.setDomain(cookieDomain);
+        }
+        cookie.setAttribute("SameSite", cookieSameSite);
+        return cookie;
     }
 
     @GetMapping("/me")
@@ -139,7 +206,8 @@ public class ProfileController {
 
     @PutMapping("/me/password")
     public ResponseEntity<?> changePassword(@RequestBody ChangePasswordRequest request,
-                                             HttpServletRequest httpRequest) {
+                                            HttpServletRequest httpRequest,
+                                            HttpServletResponse httpResponse) {
         if (request.getCurrentPassword() == null || request.getCurrentPassword().isBlank()) {
             return ResponseEntity.badRequest().body(Map.of("message", "Current password is required"));
         }
@@ -157,6 +225,19 @@ public class ProfileController {
 
         user.setPasswordHash(passwordEncoder.encode(request.getNewPassword()));
         userRepository.save(user);
+
+        // Invalidate all prior refresh tokens & active JWT sessions, then mint a fresh session for this caller.
+        refreshTokenService.revokeAllSessions(user.getUserId());
+        long newEpoch = activeSessionRegistry.mint(user.getUserId().longValue());
+        String newAccessToken = jwtUtils.generateAccessToken(user, newEpoch);
+        String clientIp = httpRequest.getHeader("X-Forwarded-For");
+        if (clientIp == null || clientIp.isBlank()) {
+            clientIp = httpRequest.getRemoteAddr();
+        }
+        String newRefreshToken = refreshTokenService.issueRefreshToken(
+                user, clientIp, httpRequest.getHeader("User-Agent"));
+        httpResponse.addCookie(buildAccessCookie(newAccessToken));
+        httpResponse.addCookie(buildRefreshCookie(newRefreshToken));
 
         return ResponseEntity.ok(Map.of("message", "Password changed successfully"));
     }

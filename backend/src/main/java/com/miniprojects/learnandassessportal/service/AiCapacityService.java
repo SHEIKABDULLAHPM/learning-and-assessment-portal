@@ -149,6 +149,19 @@ public class AiCapacityService {
     }
 
     /**
+     * Returns the current number of active AI capacity leases.
+     */
+    public int getActiveLeaseCount() {
+        try {
+            Integer count = jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM ai_capacity_leases", Integer.class);
+            return count != null ? count : 0;
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
+    /**
      * Reconcile sweep — the safety net that guarantees no lease can permanently leak:
      *  1. Hard-expired leases (exam abandoned pre-approval regression) are dropped.
      *  2. Leases whose database proctoring session is no longer active are dropped

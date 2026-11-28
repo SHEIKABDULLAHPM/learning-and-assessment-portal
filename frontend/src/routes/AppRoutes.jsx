@@ -161,6 +161,7 @@ export default function AppRoutes() {
             <Route path="practice" element={<PracticeStartPage />} />
           </Route>
           {/* Full-screen pages — NO sidebar (intentionally immersive) */}
+          <Route path="/student/quiz/:quizId" element={<LevelQuizPage />} />
           <Route path="/student/assessment/:assessmentId/guidelines" element={<AssessmentGuidelinesPage />} />
           <Route path="/student/assessment/:assessmentId/proctoring" element={<ProctoringSetupPage />} />
           <Route path="/student/assessment/:assessmentId/exam" element={<SecureAssessmentPage />} />

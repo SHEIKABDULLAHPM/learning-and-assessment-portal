@@ -39,7 +39,10 @@ export default function CourseOverviewPage() {
     queryFn: () => api.get('/courses/my-enrollments').then(r => r.data),
   });
 
-  const enrolled = Array.isArray(enrollments) && enrollments.some(e => (e.course?.courseId || e.courseId) === Number(courseId));
+  const enrolled = dash?.isEnrolled ?? (Array.isArray(enrollments) && enrollments.some(e =>
+    String(e.course?.encryptedId || e.course?.courseId || e.courseId) === String(courseId) ||
+    (e.course?.courseId != null && String(e.course.courseId) === String(courseId))
+  ));
 
   const register = useMutation({
     mutationFn: () => api.post(`/courses/${courseId}/enroll`),
@@ -170,7 +173,7 @@ export default function CourseOverviewPage() {
 
             return (
               <div key={lv.levelId} className="bg-white rounded-2xl p-6 transition-all border border-gray-100 shadow-sm hover:shadow-md">
-                
+
                 {/* Header Section */}
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
                   <div className="flex items-center gap-4">
@@ -179,34 +182,32 @@ export default function CourseOverviewPage() {
                     </div>
                     <h3 className="text-base font-semibold text-gray-900">{lv.title}</h3>
                   </div>
-                  
+
                   <div className="flex flex-wrap items-center gap-2 pl-14 sm:pl-0">
+                    {enrolled && (
+                      <span className="px-3 py-1 rounded-full text-xs font-medium bg-indigo-50 text-indigo-500 border border-indigo-100">
+                        Attempts: {lv.totalAttemptCount ?? lv.attemptCount ?? lv.attemptsUsed ?? 0}
+                      </span>
+                    )}
                     {locked ? (
                       <span className="p-1.5 text-gray-400 flex items-center justify-center" title="Locked">
                         <Lock className="h-5 w-5" />
                       </span>
                     ) : (
-                      <>
-                        {enrolled && (
-                          <span className="px-3 py-1 rounded-full text-xs font-medium bg-indigo-50 text-indigo-500 border border-indigo-100">
-                            Attempts: {lv.attemptsUsed || 0}
-                          </span>
-                        )}
-                        <span className={cn("px-3 py-1 rounded-full text-xs font-medium", 
-                          completed ? "bg-emerald-100 text-emerald-700" : 
-                          current ? "bg-blue-50 text-blue-600" : 
-                          "bg-indigo-50 text-indigo-600"
-                        )}>
-                          {completed ? 'Completed' : current ? 'Ongoing' : 'Available'}
-                        </span>
-                      </>
+                      <span className={cn("px-3 py-1 rounded-full text-xs font-medium",
+                        completed ? "bg-emerald-100 text-emerald-700" :
+                        current ? "bg-blue-50 text-blue-600" :
+                        "bg-indigo-50 text-indigo-600"
+                      )}>
+                        {completed ? 'Completed' : current ? 'Ongoing' : 'Available'}
+                      </span>
                     )}
                   </div>
                 </div>
 
                 {/* Body Section */}
                 <div className="flex flex-col md:flex-row gap-8 pl-0 sm:pl-14">
-                  
+
                   {/* Left Column: Concepts or default sub-items */}
                   <div className="flex-1 space-y-2.5">
                     {conceptsList.length > 0 ? (
@@ -236,6 +237,14 @@ export default function CourseOverviewPage() {
                           Programming / MCQ
                         </p>
                       </div>
+                      {enrolled && (
+                        <div>
+                          <p className="text-xs font-semibold text-gray-900 mb-0.5">Attempt Count</p>
+                          <p className="text-xs text-gray-500 font-medium">
+                            {lv.totalAttemptCount ?? lv.attemptCount ?? lv.attemptsUsed ?? 0}
+                          </p>
+                        </div>
+                      )}
                     </div>
 
                     {/* Actions: No locked button shown for locked levels; sequential register/view buttons */}
@@ -243,22 +252,22 @@ export default function CourseOverviewPage() {
                       <div className="mt-auto pt-4">
                         {!enrolled ? (
                           // Unenrolled student on Level 1
-                          <Button 
-                            variant="primary" 
-                            onClick={() => register.mutate()} 
-                            loading={register.isPending} 
+                          <Button
+                            variant="primary"
+                            onClick={() => register.mutate()}
+                            loading={register.isPending}
                             className="w-full justify-center bg-indigo-600 hover:bg-indigo-700 shadow-sm"
                           >
                             Register
                           </Button>
                         ) : isAvailable && !isFirstLevel ? (
                           // Student completed previous level -> Register button enabled for this level
-                          <Link 
-                            to={`/student/my-courses/${courseId}/learn`} 
+                          <Link
+                            to={`/student/my-courses/${courseId}/learn`}
                             className="block"
                           >
-                            <Button 
-                              variant="primary" 
+                            <Button
+                              variant="primary"
                               className="w-full justify-center bg-indigo-600 hover:bg-indigo-700 shadow-sm"
                             >
                               Register
@@ -267,8 +276,8 @@ export default function CourseOverviewPage() {
                         ) : (
                           // Ongoing/completed levels
                           <Link to={`/student/my-courses/${courseId}/learn`} className="block">
-                            <Button 
-                              variant="primary" 
+                            <Button
+                              variant="primary"
                               className="w-full justify-center bg-indigo-600 hover:bg-indigo-700 shadow-sm"
                             >
                               View Course
@@ -278,7 +287,7 @@ export default function CourseOverviewPage() {
                       </div>
                     )}
                   </div>
-                  
+
                 </div>
               </div>
             );

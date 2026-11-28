@@ -179,7 +179,15 @@ public class AssessmentSectionController {
         if (userDetails == null) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
         }
-        return userRepository.findByEmail(userDetails.getUsername())
+        User user = userRepository.findByEmail(userDetails.getUsername())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "User not found"));
+        // Defence in depth: every caller of this helper is a student-facing section
+        // endpoint (availability + per-section clock). The URL layer restricts those to
+        // STUDENT, but an instructor/admin principal must never be treated as the
+        // student whose clock is being charged, so the role is re-checked (F-7).
+        if (user.getRole() != User.Role.STUDENT) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Only students can access section timing");
+        }
+        return user;
     }
 }

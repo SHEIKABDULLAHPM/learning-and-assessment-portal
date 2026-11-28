@@ -5,6 +5,7 @@ import com.miniprojects.learnandassessportal.dto.InstructorAttendanceResponse;
 import com.miniprojects.learnandassessportal.dto.MarkAttendanceRequest;
 import com.miniprojects.learnandassessportal.dto.StudentAttendanceResponse;
 import com.miniprojects.learnandassessportal.model.*;
+import com.miniprojects.learnandassessportal.repository.AssessmentAttemptRepository;
 import com.miniprojects.learnandassessportal.repository.AssessmentAttendanceRepository;
 import com.miniprojects.learnandassessportal.repository.AssessmentRepository;
 import com.miniprojects.learnandassessportal.repository.ProctoringSessionRepository;
@@ -13,11 +14,9 @@ import com.miniprojects.learnandassessportal.repository.UserRepository;
 import com.miniprojects.learnandassessportal.security.AuthorizationPolicyService;
 import com.miniprojects.learnandassessportal.util.AssessmentSlotTimeUtil;
 import com.miniprojects.learnandassessportal.util.SessionLifecycle;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
-import org.springframework.data.domain.PageRequest;
-import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -55,7 +54,6 @@ import java.util.Set;
  * </ol>
  */
 @Service
-@RequiredArgsConstructor
 @Slf4j
 public class AssessmentAttendanceService {
 
@@ -97,8 +95,11 @@ public class AssessmentAttendanceService {
      */
     private static final List<ProctoringSession.SessionStatus> STARTED_SESSION_STATUSES = List.of(
             ProctoringSession.SessionStatus.IN_PROGRESS,
+            ProctoringSession.SessionStatus.INTERRUPTED,
             ProctoringSession.SessionStatus.RECONNECTED,
             ProctoringSession.SessionStatus.COMPLETED,
+            ProctoringSession.SessionStatus.EXPIRED,
+            ProctoringSession.SessionStatus.ABANDONED,
             ProctoringSession.SessionStatus.ENDED,
             ProctoringSession.SessionStatus.TERMINATED,
             ProctoringSession.SessionStatus.INVALIDATED);
@@ -110,10 +111,28 @@ public class AssessmentAttendanceService {
      */
     private static final List<ProctoringSession.SessionStatus> ENDED_SESSION_STATUSES = List.of(
             ProctoringSession.SessionStatus.COMPLETED,
+            ProctoringSession.SessionStatus.EXPIRED,
+            ProctoringSession.SessionStatus.ABANDONED,
             ProctoringSession.SessionStatus.ENDED,
             ProctoringSession.SessionStatus.TERMINATED,
             ProctoringSession.SessionStatus.REJECTED,
             ProctoringSession.SessionStatus.INVALIDATED);
+
+    private static final Set<AssessmentAttempt.AttemptStatus> ENDED_ATTEMPT_STATUSES = EnumSet.of(
+            AssessmentAttempt.AttemptStatus.SUBMITTED,
+            AssessmentAttempt.AttemptStatus.EVALUATING,
+            AssessmentAttempt.AttemptStatus.COMPLETED,
+            AssessmentAttempt.AttemptStatus.TERMINATED,
+            AssessmentAttempt.AttemptStatus.INVALIDATED);
+
+    private static final Set<AssessmentAttempt.AttemptStatus> STARTED_ATTEMPT_STATUSES = EnumSet.of(
+            AssessmentAttempt.AttemptStatus.STARTED,
+            AssessmentAttempt.AttemptStatus.IN_PROGRESS,
+            AssessmentAttempt.AttemptStatus.SUBMITTED,
+            AssessmentAttempt.AttemptStatus.EVALUATING,
+            AssessmentAttempt.AttemptStatus.COMPLETED,
+            AssessmentAttempt.AttemptStatus.TERMINATED,
+            AssessmentAttempt.AttemptStatus.INVALIDATED);
 
     private final AssessmentAttendanceRepository attendanceRepository;
     private final StudentBookingRepository studentBookingRepository;
@@ -121,18 +140,41 @@ public class AssessmentAttendanceService {
     private final ProctoringSessionRepository proctoringSessionRepository;
     private final UserRepository userRepository;
     private final AuthorizationPolicyService authorizationPolicyService;
-
-    /**
-     * The single reader of {@code system_settings.booking_slot_cleanup_hours}.
-     *
-     * <p>Injected so the roll-call's removal deadline and the retention sweep that deletes
-     * the slot can never disagree about what "the admin's cleanup period" means. Read
-     * through a null guard because unit tests construct this service with a fixed
-     * constructor set that predates it: an unavailable bean is treated as "retention
-     * unknown, remove nothing" — a roll-call must fail visible (keep showing a seat), not
-     * fail closed (hide a student who is standing in front of the instructor).</p>
-     */
     private final BookingNoticeService bookingNoticeService;
+    private final AssessmentAttemptRepository attemptRepository;
+
+    @Autowired
+    public AssessmentAttendanceService(
+            AssessmentAttendanceRepository attendanceRepository,
+            StudentBookingRepository studentBookingRepository,
+            AssessmentRepository assessmentRepository,
+            ProctoringSessionRepository proctoringSessionRepository,
+            UserRepository userRepository,
+            AuthorizationPolicyService authorizationPolicyService,
+            BookingNoticeService bookingNoticeService,
+            AssessmentAttemptRepository attemptRepository) {
+        this.attendanceRepository = attendanceRepository;
+        this.studentBookingRepository = studentBookingRepository;
+        this.assessmentRepository = assessmentRepository;
+        this.proctoringSessionRepository = proctoringSessionRepository;
+        this.userRepository = userRepository;
+        this.authorizationPolicyService = authorizationPolicyService;
+        this.bookingNoticeService = bookingNoticeService;
+        this.attemptRepository = attemptRepository;
+    }
+
+    public AssessmentAttendanceService(
+            AssessmentAttendanceRepository attendanceRepository,
+            StudentBookingRepository studentBookingRepository,
+            AssessmentRepository assessmentRepository,
+            ProctoringSessionRepository proctoringSessionRepository,
+            UserRepository userRepository,
+            AuthorizationPolicyService authorizationPolicyService,
+            BookingNoticeService bookingNoticeService) {
+        this(attendanceRepository, studentBookingRepository, assessmentRepository,
+                proctoringSessionRepository, userRepository, authorizationPolicyService,
+                bookingNoticeService, null);
+    }
 
     // ─── Gate ──────────────────────────────────────────────────────
 
@@ -227,28 +269,15 @@ public class AssessmentAttendanceService {
 
         List<StudentBooking> activeBookings = resolveBookingsForAssessment(assessmentId);
 
-        // The sheet is the PENDING QUEUE: seats still waiting to be marked.
-        // A student the instructor has already marked Present has left it (they
-        // are cleared to launch), and a seat whose slot has ended has left it.
-        // `total`/`present` still describe every seat in the roll-call scope, so
-        // the instructor can see "6 of 8 arrived" even though only the 2 who
-        // have not been marked are listed.
-        LocalDateTime now = AssessmentSlotTimeUtil.nowDateTime();
         List<InstructorAttendanceResponse.Row> rows = new ArrayList<>();
-        long total = 0;
         long present = 0;
         for (StudentBooking booking : activeBookings) {
             AssessmentAttendance attendance = byBooking.get(booking.getBookingId());
             if (attendance == null) {
                 attendance = resolveOrCreateForBooking(booking);
             }
-            total++;
-            if (attendance.isPresent()) {
-                present++;
-            }
-            if (!isActiveRollCallSeat(booking, attendance, now)) {
-                continue;
-            }
+            if (attendance.isPresent()) present++;
+
             rows.add(buildRow(assessment, booking, attendance));
         }
 
@@ -259,9 +288,9 @@ public class AssessmentAttendanceService {
                 .courseId(course != null ? course.getCourseId() : null)
                 .courseTitle(course != null ? course.getTitle() : null)
                 .summary(InstructorAttendanceResponse.Summary.builder()
-                        .total((int) total)
-                        .present((int) present)
-                        .absent((int) (total - present))
+                        .total(rows.size())
+                        .present(present)
+                        .absent(rows.size() - present)
                         .build())
                 .rows(rows)
                 .build();
@@ -317,7 +346,6 @@ public class AssessmentAttendanceService {
         }
 
         List<InstructorAttendanceResponse.Row> rows = new ArrayList<>();
-        long presentCount = 0;
         if (!visible.isEmpty()) {
             List<Long> assessmentIds = visible.stream()
                     .map(a -> a.getAssessmentId())
@@ -331,24 +359,12 @@ public class AssessmentAttendanceService {
             List<StudentBooking> bookings = inRollCallWindow(studentBookingRepository
                     .findActiveBookingsForAssessments(assessmentIds, ROLL_CALL_BOOKING_STATUSES));
 
-            LocalDateTime now = AssessmentSlotTimeUtil.nowDateTime();
             for (StudentBooking booking : bookings) {
                 Assessment assessment = booking.getAssessment();
                 if (assessment == null || !byAssessment.containsKey(assessment.getAssessmentId())) {
                     continue;
                 }
                 AssessmentAttendance attendance = resolveOrCreateForBooking(booking);
-                if (attendance.isPresent()) {
-                    // Already marked: the student has left the queue and is
-                    // cleared to launch, but the seat still counts in the scope.
-                    presentCount++;
-                    continue;
-                }
-                // Same queue rule as the per-assessment sheet: a seat whose
-                // slot has ended is not listed either.
-                if (!isActiveRollCallSeat(booking, attendance, now)) {
-                    continue;
-                }
                 rows.add(buildRow(assessment, booking, attendance));
             }
 
@@ -362,105 +378,18 @@ public class AssessmentAttendanceService {
             log.debug("Attendance overview for {}: {} rows", instructorEmail, rows.size());
         }
 
-        // `rows` are the PENDING seats (a marked student has left the queue),
-        // so the summary counts the whole scope separately: total = every seat in
-        // the roll call, present = already marked, absent = still waiting.
-        long total = rows.size() + presentCount;
+        long presentCount = rows.stream()
+                .filter(r -> "PRESENT".equals(r.getStatus()))
+                .count();
 
         return InstructorAttendanceOverviewResponse.builder()
                 .summary(InstructorAttendanceResponse.Summary.builder()
-                        .total((int) total)
-                        .present((int) presentCount)
-                        .absent((int) (total - presentCount))
+                        .total(rows.size())
+                        .present(presentCount)
+                        .absent(rows.size() - presentCount)
                         .build())
                 .rows(rows)
                 .build();
-    }
-
-    // ─── Scheduled expiry ───────────────────────────────────────────
-
-    /**
-     * Retires the roll-call entries whose seat has ended.
-     *
-     * <p>The active list is derived (a marked student and an ended seat are
-     * filtered out on every read), so this sweep is not what makes the list
-     * correct — it is what makes the retirement EXPLICIT and durable. An entry
-     * whose slot has ended is stamped {@code expired_at}, so it can never come
-     * back onto the active list, whatever a later read, a re-booked seat or a
-     * restored booking does.</p>
-     *
-     * <p>The ROW is never deleted: it is the historical record of who was
-     * booked, who was marked and when. The sweep only stamps the expiry, using
-     * the SAME slot end the roll-call window uses (the slot's {@code endDateTime},
-     * or its start plus its duration) and the configured
-     * {@code booking_slot_cleanup_hours} for the seat's own retention.</p>
-     */
-    @Scheduled(cron = "0 */10 * * * *")
-    @Transactional
-    public int retireExpiredAttendanceEntries() {
-        LocalDateTime now = AssessmentSlotTimeUtil.nowDateTime();
-        int retired = 0;
-
-        // Paged so a large table is walked in bounded steps.
-        int page = 0;
-        while (page < 20) {
-            List<AssessmentAttendance> candidates = attendanceRepository
-                    .findByExpiredAtIsNull(PageRequest.of(page, 200));
-            if (candidates.isEmpty()) {
-                break;
-            }
-            for (AssessmentAttendance attendance : candidates) {
-                if (attendance.getExpiredAt() != null) {
-                    continue;
-                }
-                if (!isSeatEnded(attendance, now)) {
-                    continue;
-                }
-                attendance.setExpiredAt(now);
-                attendance.setUpdatedAt(now);
-                attendanceRepository.save(attendance);
-                retired++;
-            }
-            if (candidates.size() < 200) {
-                break;
-            }
-            page++;
-        }
-        if (retired > 0) {
-            log.info("Retired {} expired assessment-attendance entr(ies) from the active roll call", retired);
-        }
-        return retired;
-    }
-
-    /**
-     * True when this entry's seat has ended AND its configured cleanup period has
-     * passed.
-     *
-     * <p>Two deadlines, both derived from the slot and the configured rules:</p>
-     * <ul>
-     *   <li>the slot's own end (its {@code endDateTime}, or its start plus its
-     *       duration) is when the seat stops being ACTIVE — the instructor's list
-     *       drops it then, immediately;</li>
-     *   <li>the admin's {@code booking_slot_cleanup_hours} added to that end is
-     *       when the seat is formally RETIRED and the entry is stamped. That is
-     *       the same deadline the retention sweep uses to delete the slot, so the
-     *       entry and its seat are retired together.</li>
-     * </ul>
-     *
-     * <p>An entry whose slot is gone has no schedule left; the seat is then
-     * finished by definition (the slot was cleaned up), so it counts as ended.</p>
-     */
-    private boolean isSeatEnded(AssessmentAttendance attendance, LocalDateTime now) {
-        BookingSlot slot = attendance.getSlot();
-        if (slot == null) {
-            // The slot was cleaned up: the seat it belonged to is gone.
-            return true;
-        }
-        LocalDateTime removalAt = retentionRemovalAt(slot);
-        // A slot with no end and no duration (or an unwired retention reader)
-        // has no schedule to expire on, so it is NOT retired (fail visible —
-        // never silently drop a real student).
-        return removalAt != null && !now.isBefore(removalAt);
     }
 
     // ─── Instructor write ──────────────────────────────────────────
@@ -517,7 +446,7 @@ public class AssessmentAttendanceService {
                     throw new ResponseStatusException(HttpStatus.CONFLICT,
                             "Booking " + entry.getBookingId() + " is outside the attendance window for this "
                                     + "assessment — it appears " + ATTENDANCE_CARD_LEAD_MINUTES
-                                    + " minutes before its slot starts and is retired when the slot ends.");
+                                    + " minutes before its slot starts and stays until the cleanup period ends.");
                 }
                 throw new ResponseStatusException(HttpStatus.NOT_FOUND,
                         "Booking " + entry.getBookingId() + " does not belong to this assessment");
@@ -543,7 +472,7 @@ public class AssessmentAttendanceService {
             // PRESENT/ABSENT pendulum and the approval process are unchanged.
             if (existingRow.isPresent()
                     && existingRow.get().getStatus() != status
-                    && hasEndedSession(assessmentId, booking.getStudent())) {
+                    && hasEndedSession(booking)) {
                 throw new ResponseStatusException(HttpStatus.CONFLICT,
                         "Attendance for this seat can no longer be changed: the student's session for this "
                                 + "assessment has already ended, and its status is part of the assessment record.");
@@ -584,16 +513,13 @@ public class AssessmentAttendanceService {
         var level = assessment != null ? assessment.getLevel() : null;
 
         LocalDateTime now = AssessmentSlotTimeUtil.nowDateTime();
-        // Two reads, two questions. The "started" flag keeps its own status-filtered
-        // query (it deliberately excludes REJECTED and pre-start states, and that set is
-        // asserted directly by the tests); the lifecycle chip needs the NEWEST session
-        // whatever its status, so it can say "exited" / "terminated" / "reconnected".
-        List<ProctoringSession> sessions = (assessment != null && student != null)
-                ? proctoringSessionRepository.findByAssessment_AssessmentIdAndStudent_UserIdOrderByStartedAtDesc(
-                        assessment.getAssessmentId(), student.getUserId())
+        // The lifecycle chip and started flag are strictly scoped to THIS seat (booking),
+        // preventing a student's prior attempts on the same assessment from displaying
+        // stale COMPLETED/TERMINATED states on a brand new booking.
+        List<ProctoringSession> sessions = (booking != null && booking.getBookingId() != null)
+                ? proctoringSessionRepository.findByBookingIdOrderByStartedAtDesc(booking.getBookingId())
                 : List.of();
-        boolean sessionStarted = assessment != null
-                && hasStartedSession(assessment.getAssessmentId(), student);
+        boolean sessionStarted = booking != null && hasStartedSession(booking);
         ProctoringSession latest = sessions.isEmpty() ? null : sessions.get(0);
         int heartbeatTimeout = heartbeatTimeoutFor(assessment);
         String sessionState;
@@ -604,9 +530,13 @@ public class AssessmentAttendanceService {
             connectionState = SessionLifecycle.connectionState(latest.getStatus(), latest.getLastHeartbeatAt(),
                     heartbeatTimeout, now);
         } else {
-            // No session yet: the seat can only be scheduled, waiting to be marked,
-            // cleared to launch, or over — never "in progress".
-            sessionState = SessionLifecycle.preSessionState(attendance.isPresent(), isSlotOver(attendance, now));
+            // Check if there is an ended attempt for this booking
+            AssessmentAttempt endedAttempt = findEndedAttemptForBooking(booking);
+            if (endedAttempt != null && endedAttempt.getStatus() != null) {
+                sessionState = endedAttempt.getStatus().name();
+            } else {
+                sessionState = SessionLifecycle.preSessionState(attendance.isPresent(), isSlotOver(attendance, now));
+            }
         }
 
         return InstructorAttendanceResponse.Row.builder()
@@ -784,59 +714,16 @@ public class AssessmentAttendanceService {
 
         LocalDateTime start = slot.getStartDateTime();
         if (start != null && now.isBefore(start.minusMinutes(ATTENDANCE_CARD_LEAD_MINUTES))) {
-            // The roll call has not opened yet for this seat.
             return false;
         }
 
-        // The seat leaves the ACTIVE list when its SLOT ends. The admin's
-        // booking_slot_cleanup_hours governs how long the slot/booking (and the
-        // seat's history) is kept afterwards — it is the retention of the seat,
-        // not the life of the roll-call entry, and using it here kept
-        // never-marked students on the list for a whole extra day.
-        LocalDateTime end = resolveSlotEnd(slot);
-        if (end == null) {
-            // No end time and no duration: the slot has no schedule to expire
-            // on, so the seat stays visible (fail visible, never fail closed).
-            return true;
-        }
-        return now.isBefore(end);
+        LocalDateTime removalAt = retentionRemovalAt(slot);
+        return removalAt == null || now.isBefore(removalAt);
     }
 
     /**
-     * True when this seat still belongs on the ACTIVE roll-call.
-     *
-     * <p>The active list is a QUEUE of students still waiting to be marked:
-     * <ul>
-     *   <li>a student already marked PRESENT has left it — they are cleared to
-     *       launch, so keeping them on the list would only ask the instructor to
-     *       mark the same person twice;</li>
-     *   <li>an entry the expiry sweep has retired has left it;</li>
-     *   <li>everything else must still be inside the slot's roll-call window.</li>
-     * </ul>
-     *
-     * <p>Derived, never stored: a student who was marked present (or whose slot
-     * ended) therefore cannot reappear on the list after a refresh, a
-     * navigation or any later API call.</p>
-     */
-    private boolean isActiveRollCallSeat(StudentBooking booking,
-                                          AssessmentAttendance attendance,
-                                          LocalDateTime now) {
-        if (attendance != null && (attendance.isPresent() || attendance.isExpired())) {
-            return false;
-        }
-        return isWithinRollCallWindow(booking, now);
-    }
-
-    /**
-     * The slot's real end.
-     *
-     * <p>Three sources, in order of authority: the slot's own {@code endDateTime};
-     * otherwise its start plus its {@code durationMinutes} (a slot can be stored
-     * without an explicit end, and the duration is then the only schedule there
-     * is); otherwise {@code null}, meaning the slot has no schedule to gate on.</p>
-     *
-     * <p>Used for BOTH the roll-call window and the expiry sweep, so the two can
-     * never disagree about when a seat ended.</p>
+     * The instant this slot's seat stops being live, falling back to start + duration when
+     * the stored end time is missing so a partially-populated slot still closes.
      */
     private LocalDateTime resolveSlotEnd(BookingSlot slot) {
         if (slot == null) {
@@ -861,28 +748,32 @@ public class AssessmentAttendanceService {
      * disabled" value and must not silently hide seats while the sweep is switched off.</p>
      */
     private LocalDateTime retentionRemovalAt(BookingSlot slot) {
-        LocalDateTime end = resolveSlotEnd(slot);
-        if (end == null || bookingNoticeService == null) {
+        if (slot.getEndDateTime() == null || bookingNoticeService == null) {
             return null;
         }
         Integer hours = bookingNoticeService.retentionHours();
         if (hours == null || hours <= 0) {
             return null;
         }
-        return end.plusHours(hours);
+        return slot.getEndDateTime().plusHours(hours);
     }
 
     /**
-     * True once the student has actually got past the launch gate, judged against the
-     * exact status set the roll-call documents — REJECTED and pre-start states are
-     * deliberately not evidence that the exam began.
+     * True once the student has actually got past the launch gate for this specific seat/booking.
      */
-    private boolean hasStartedSession(Long assessmentId, User student) {
-        if (student == null) return false;
-        return !proctoringSessionRepository
-                .findByAssessment_AssessmentIdAndStudent_UserIdAndStatusInOrderByStartedAtDesc(
-                        assessmentId, student.getUserId(), STARTED_SESSION_STATUSES)
-                .isEmpty();
+    private boolean hasStartedSession(StudentBooking booking) {
+        if (booking == null || booking.getBookingId() == null) {
+            return false;
+        }
+        if (attemptRepository != null) {
+            List<AssessmentAttempt> attempts = attemptRepository.findByBooking_BookingId(booking.getBookingId());
+            if (attempts != null && attempts.stream().anyMatch(a -> a.getStatus() != null && STARTED_ATTEMPT_STATUSES.contains(a.getStatus()))) {
+                return true;
+            }
+        }
+        List<ProctoringSession> startedSessions = proctoringSessionRepository
+                .findByBookingIdAndStatusInOrderByStartedAtDesc(booking.getBookingId(), STARTED_SESSION_STATUSES);
+        return startedSessions != null && !startedSessions.isEmpty();
     }
 
     /** True when this seat's slot has already finished (its schedule is over). */
@@ -911,17 +802,36 @@ public class AssessmentAttendanceService {
     }
 
     /**
-     * True when this student's session on this assessment has already finished, which
-     * makes the attendance row part of history rather than a live roll-call decision.
+     * Finds an ended attempt for this specific booking, or null.
      */
-    private boolean hasEndedSession(Long assessmentId, User student) {
-        if (assessmentId == null || student == null) {
+    private AssessmentAttempt findEndedAttemptForBooking(StudentBooking booking) {
+        if (attemptRepository == null || booking == null || booking.getBookingId() == null) {
+            return null;
+        }
+        List<AssessmentAttempt> attempts = attemptRepository.findByBooking_BookingId(booking.getBookingId());
+        if (attempts == null || attempts.isEmpty()) {
+            return null;
+        }
+        return attempts.stream()
+                .filter(a -> a.getStatus() != null && ENDED_ATTEMPT_STATUSES.contains(a.getStatus()))
+                .findFirst()
+                .orElse(null);
+    }
+
+    /**
+     * True when this specific seat's session or attempt on this assessment has already finished,
+     * which makes the attendance row part of history rather than a live roll-call decision.
+     */
+    private boolean hasEndedSession(StudentBooking booking) {
+        if (booking == null || booking.getBookingId() == null) {
             return false;
         }
-        return !proctoringSessionRepository
-                .findByAssessment_AssessmentIdAndStudent_UserIdAndStatusInOrderByStartedAtDesc(
-                        assessmentId, student.getUserId(), ENDED_SESSION_STATUSES)
-                .isEmpty();
+        if (findEndedAttemptForBooking(booking) != null) {
+            return true;
+        }
+        List<ProctoringSession> endedSessions = proctoringSessionRepository
+                .findByBookingIdAndStatusInOrderByStartedAtDesc(booking.getBookingId(), ENDED_SESSION_STATUSES);
+        return endedSessions != null && !endedSessions.isEmpty();
     }
 
     private AssessmentAttendance.Status parseStatus(String raw) {

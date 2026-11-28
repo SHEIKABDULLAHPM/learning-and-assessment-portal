@@ -1,9 +1,7 @@
 package com.miniprojects.learnandassessportal.controller;
 
 import com.miniprojects.learnandassessportal.model.Lesson;
-import com.miniprojects.learnandassessportal.model.User;
 import com.miniprojects.learnandassessportal.service.LessonService;
-import com.miniprojects.learnandassessportal.service.LevelProgressionService;
 import com.miniprojects.learnandassessportal.security.AuthorizationPolicyService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
@@ -22,7 +20,6 @@ public class LessonController {
 
     private final LessonService lessonService;
     private final AuthorizationPolicyService authorizationPolicyService;
-    private final LevelProgressionService levelProgressionService;
 
     @PostMapping
     public ResponseEntity<Lesson> addLesson(
@@ -47,23 +44,14 @@ public class LessonController {
         if (userDetails == null) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
         }
-        Lesson first = lessonService.getLessonsByModule(moduleId).stream().findFirst().orElse(null);
-        Integer courseId = first != null && first.getModule() != null && first.getModule().getCourse() != null
-                ? first.getModule().getCourse().getCourseId()
-                : null;
-        // Level-linked modules are gated by level progression; only students are
-        // restricted. Instructors/admins may always read lesson content.
-        if (first != null && first.getModule() != null && first.getModule().getLevel() != null
-                && authorizationPolicyService.requireUser(userDetails.getUsername()).getRole() == User.Role.STUDENT) {
-            levelProgressionService.assertLevelContentAccessible(
-                    authorizationPolicyService.requireUser(userDetails.getUsername()).getUserId(),
-                    first.getModule().getLevel().getLevelId());
-        }
-        if (courseId == null) {
-            authorizationPolicyService.assertModuleAccess(moduleId, userDetails.getUsername());
-        } else {
-            authorizationPolicyService.assertCourseAccess(courseId, userDetails.getUsername());
-        }
+        // ONE gate for both module shapes. This used to branch on whether the module had
+        // a level AND at least one lesson: a legacy (level-less) module fell back to a
+        // plain course-access check, which skipped the sequential unlock
+        // (assertModuleUnlocked) the module listing and every other content read enforce —
+        // so a direct moduleId GET returned the lessons of a module the student had not
+        // reached yet. assertModuleAccess applies course enrolment, level publication +
+        // progression, and the legacy sequential unlock; staff keep full access.
+        authorizationPolicyService.assertModuleAccess(moduleId, userDetails.getUsername());
         return ResponseEntity.ok(lessonService.getLessonsByModule(moduleId));
     }
 

@@ -1,13 +1,16 @@
 package com.miniprojects.learnandassessportal.controller;
 
 import com.miniprojects.learnandassessportal.dto.practice.BulkDeletePracticeProblemsRequest;
+import com.miniprojects.learnandassessportal.dto.practice.PracticeSessionResponse;
 import com.miniprojects.learnandassessportal.model.PracticeProblem;
 import com.miniprojects.learnandassessportal.model.PracticeSubmission;
 import com.miniprojects.learnandassessportal.model.User;
 import com.miniprojects.learnandassessportal.repository.UserRepository;
+import com.miniprojects.learnandassessportal.service.AuditLogService;
 import com.miniprojects.learnandassessportal.service.PracticeExecutionService;
 import com.miniprojects.learnandassessportal.service.PracticeProblemService;
 import com.miniprojects.learnandassessportal.service.PracticeProblemUploadService;
+import com.miniprojects.learnandassessportal.service.PracticeSessionService;
 import com.miniprojects.learnandassessportal.service.PracticeSubmissionService;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
@@ -35,6 +38,9 @@ public class PracticeProblemController {
     private final PracticeExecutionService practiceExecutionService;
     private final com.miniprojects.learnandassessportal.repository.PracticeProgressRepository practiceProgressRepository;
     private final UserRepository userRepository;
+    private final AuditLogService auditLogService;
+    /** Server-side practice sessions (STU-A10) — the entry gate the browser used to own. */
+    private final PracticeSessionService practiceSessionService;
 
     public PracticeProblemController(
             PracticeProblemService practiceProblemService,
@@ -42,13 +48,57 @@ public class PracticeProblemController {
             PracticeSubmissionService practiceSubmissionService,
             PracticeExecutionService practiceExecutionService,
             com.miniprojects.learnandassessportal.repository.PracticeProgressRepository practiceProgressRepository,
-            UserRepository userRepository) {
+            UserRepository userRepository,
+            AuditLogService auditLogService,
+            PracticeSessionService practiceSessionService) {
         this.practiceProblemService = practiceProblemService;
         this.practiceProblemUploadService = practiceProblemUploadService;
         this.practiceSubmissionService = practiceSubmissionService;
         this.practiceExecutionService = practiceExecutionService;
         this.practiceProgressRepository = practiceProgressRepository;
         this.userRepository = userRepository;
+        this.auditLogService = auditLogService;
+        this.practiceSessionService = practiceSessionService;
+    }
+
+    /* ---------------------------------------------------------------------- */
+    /* Practice sessions (STU-A10)                                            */
+    /* ---------------------------------------------------------------------- */
+
+    /**
+     * Opens — or reuses — the caller's server-side practice session.
+     *
+     * <p>Called by the "Start Practice" button. Idempotent so a reload, a second tab or
+     * a double click cannot fork a session or reset its clock.</p>
+     */
+    @PostMapping("/session/start")
+    public ResponseEntity<PracticeSessionResponse> startPracticeSession(
+            @AuthenticationPrincipal UserDetails userDetails) {
+        User user = requireUser(userDetails);
+        return ResponseEntity.ok(practiceSessionService.startSession(user.getUserId()));
+    }
+
+    /**
+     * The caller's live practice session.
+     *
+     * <p>Answers 404 when none is open, which is the truthful answer for a first visit or
+     * a session that has ended or expired. The practice page treats 404 as "not started"
+     * and routes the student back to the start screen.</p>
+     */
+    @GetMapping("/session")
+    public ResponseEntity<PracticeSessionResponse> getPracticeSession(
+            @AuthenticationPrincipal UserDetails userDetails) {
+        User user = requireUser(userDetails);
+        return ResponseEntity.of(practiceSessionService.currentSession(user.getUserId()));
+    }
+
+    /** Ends the caller's practice session. Idempotent — a second call closes nothing. */
+    @PostMapping("/session/end")
+    public ResponseEntity<Map<String, Object>> endPracticeSession(
+            @AuthenticationPrincipal UserDetails userDetails) {
+        User user = requireUser(userDetails);
+        int ended = practiceSessionService.endSession(user.getUserId());
+        return ResponseEntity.ok(Map.of("ended", ended));
     }
 
     @GetMapping
@@ -86,6 +136,7 @@ public class PracticeProblemController {
         }
         User user = userRepository.findByEmail(userDetails.getUsername())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "User not found"));
+        requirePracticeSessionForStudents(user);
         String sourceCode = body != null ? (body.get("sourceCode") != null ? body.get("sourceCode") : body.get("code")) : null;
         String stdin = body != null ? body.get("stdin") : null;
         String language = body != null && body.get("language") != null ? body.get("language") : "java";
@@ -113,6 +164,7 @@ public class PracticeProblemController {
         }
         User user = userRepository.findByEmail(userDetails.getUsername())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "User not found"));
+        requirePracticeSessionForStudents(user);
         String sourceCode = body != null ? (body.get("sourceCode") != null ? body.get("sourceCode") : body.get("code")) : null;
         String language = body != null && body.get("language") != null ? body.get("language") : "java";
         com.miniprojects.learnandassessportal.dto.practice.PracticeSubmitResponse result =
@@ -190,25 +242,41 @@ public class PracticeProblemController {
         return ResponseEntity.ok(practiceProblemService.togglePublishStatus(problemId));
     }
 
+    /**
+     * Removes a problem from the catalogue.
+     *
+     * <p>This is a SOFT delete. The practice library is platform-global and student
+     * submissions are student-owned work, so the problem row, its test cases and every
+     * {@code practice_submissions} record survive; the response reports how many were
+     * preserved and the action is audited.</p>
+     */
     @DeleteMapping("/{problemId}")
     public ResponseEntity<?> deleteProblem(
             @PathVariable Long problemId,
             @AuthenticationPrincipal UserDetails userDetails) {
-        assertInstructorOrAdmin(userDetails);
-        practiceProblemService.deleteProblem(problemId);
-        return ResponseEntity.ok("Problem deleted successfully");
+        User actor = assertInstructorOrAdmin(userDetails);
+        PracticeProblemService.ArchiveResult result = practiceProblemService.archiveProblem(problemId);
+        auditArchive(actor, result, "practice problem");
+        return ResponseEntity.ok(Map.of(
+                "message", "Problem archived successfully",
+                "archivedCount", result.archivedCount(),
+                "preservedSubmissionCount", result.preservedSubmissionCount(),
+                "problemIds", result.problemIds()));
     }
 
     @PostMapping("/bulk-delete")
     public ResponseEntity<?> bulkDeleteProblems(
             @RequestBody BulkDeletePracticeProblemsRequest request,
             @AuthenticationPrincipal UserDetails userDetails) {
-        assertInstructorOrAdmin(userDetails);
-        int deletedCount = practiceProblemService.bulkDeleteProblems(
+        User actor = assertInstructorOrAdmin(userDetails);
+        PracticeProblemService.ArchiveResult result = practiceProblemService.archiveProblems(
                 request != null ? request.getProblemIds() : null);
+        auditArchive(actor, result, "practice problem");
         return ResponseEntity.ok(Map.of(
-                "message", "Selected problems deleted successfully",
-                "deletedCount", deletedCount));
+                "message", "Selected problems archived successfully",
+                "archivedCount", result.archivedCount(),
+                "preservedSubmissionCount", result.preservedSubmissionCount(),
+                "problemIds", result.problemIds()));
     }
 
     // Backward-compatible route if any client still issues DELETE with raw array
@@ -217,11 +285,39 @@ public class PracticeProblemController {
     public ResponseEntity<?> bulkDeleteProblemsLegacy(
             @RequestBody(required = false) List<Long> problemIds,
             @AuthenticationPrincipal UserDetails userDetails) {
-        assertInstructorOrAdmin(userDetails);
-        int deletedCount = practiceProblemService.bulkDeleteProblems(problemIds);
+        User actor = assertInstructorOrAdmin(userDetails);
+        PracticeProblemService.ArchiveResult result = practiceProblemService.archiveProblems(problemIds);
+        auditArchive(actor, result, "practice problem");
         return ResponseEntity.ok(Map.of(
-                "message", "Selected problems deleted successfully",
-                "deletedCount", deletedCount));
+                "message", "Selected problems archived successfully",
+                "archivedCount", result.archivedCount(),
+                "preservedSubmissionCount", result.preservedSubmissionCount(),
+                "problemIds", result.problemIds()));
+    }
+
+    /** Records who archived what, and how much student work the archive preserved. */
+    private void auditArchive(User actor, PracticeProblemService.ArchiveResult result, String label) {
+        try {
+            auditLogService.logEvent(
+                    actor.getEmail(),
+                    actor.getRole().name(),
+                    "PRACTICE_PROBLEM",
+                    result.problemIds().toString(),
+                    "PRACTICE_PROBLEM_ARCHIVED",
+                    Map.of("archived", false),
+                    Map.of("archived", true,
+                            "problemIds", result.problemIds(),
+                            "preservedSubmissionCount", result.preservedSubmissionCount()),
+                    null,
+                    null,
+                    "Soft-deleted " + result.archivedCount() + " " + label + "(s); "
+                            + result.preservedSubmissionCount() + " student submission(s) preserved");
+        } catch (Exception ex) {
+            // Auditing is best-effort: never fail a completed archive because the audit
+            // write failed.
+            org.slf4j.LoggerFactory.getLogger(PracticeProblemController.class)
+                    .warn("Could not write practice-problem archive audit event: {}", ex.getMessage());
+        }
     }
 
     @PostMapping("/upload-csv")
@@ -249,7 +345,31 @@ public class PracticeProblemController {
                 .body(csv);
     }
 
-    private void assertInstructorOrAdmin(UserDetails userDetails) {
+    /**
+     * STUDENT code execution must come from a live practice session (STU-A10).
+     *
+     * <p>This closes the gap the browser flag left open: {@code run}/{@code submit} are
+     * the only endpoints that spend execution capacity and record student work, and they
+     * used to accept it from any authenticated student. Instructors and admins are
+     * deliberately exempt — they execute reference solutions against the same bank and
+     * are not practicing.</p>
+     */
+    private void requirePracticeSessionForStudents(User user) {
+        if (user.getRole() == User.Role.STUDENT) {
+            practiceSessionService.requireActiveSession(user.getUserId());
+        }
+    }
+
+    /** Resolves the authenticated caller, or 401 when the principal is unknown. */
+    private User requireUser(UserDetails userDetails) {
+        if (userDetails == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        }
+        return userRepository.findByEmail(userDetails.getUsername())
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "User not found"));
+    }
+
+    private User assertInstructorOrAdmin(UserDetails userDetails) {
         if (userDetails == null) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
         }
@@ -258,6 +378,7 @@ public class PracticeProblemController {
         if (user.getRole() != User.Role.INSTRUCTOR && user.getRole() != User.Role.ADMIN) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Instructor or admin role required");
         }
+        return user;
     }
 
     /** True only for instructor/admin so student callers never see answer-bearing fields. */

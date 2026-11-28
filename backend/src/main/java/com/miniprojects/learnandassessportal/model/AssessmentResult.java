@@ -91,6 +91,28 @@ public class AssessmentResult {
     @Column(name = "verdict_reason", length = 1000)
     private String verdictReason;
 
+    /**
+     * Immutable grading snapshot taken at finish time: the overall totals, the derived
+     * overall status, every category's marks/thresholds/status and the scoring
+     * configuration fingerprint that produced them. Written once, never rewritten, and
+     * read in preference to live configuration so that later edits to the assessment's
+     * scoring settings cannot retroactively alter a finalized result.
+     *
+     * <p>Null for results graded before this feature existed — those keep their historical
+     * live-derived rendering and are deliberately not backfilled.
+     */
+    @Column(name = "grading_snapshot_json", columnDefinition = "LONGTEXT")
+    private String gradingSnapshotJson;
+
+    /**
+     * FORMAT version of {@link #gradingSnapshotJson} (currently {@code 1}), so a future
+     * change to the snapshot shape can be detected and read defensively. This is not the
+     * scoring-configuration version — that is the deterministic fingerprint stored inside
+     * the JSON.
+     */
+    @Column(name = "snapshot_version")
+    private Integer snapshotVersion;
+
     @Builder.Default
     private LocalDateTime completedAt = LocalDateTime.now();
 

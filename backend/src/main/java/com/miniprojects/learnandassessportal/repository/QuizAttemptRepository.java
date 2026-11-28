@@ -51,6 +51,9 @@ public interface QuizAttemptRepository extends JpaRepository<QuizAttempt, Long> 
                            @Param("totalMarks") int totalMarks,
                            @Param("percentage") double percentage);
 
+    /** NO ACTION FK guard: student quiz attempts are history and block a level delete. */
+    long countByLevel_LevelId(Long levelId);
+
     void deleteByQuiz_Module_ModuleId(Integer moduleId);
     void deleteByQuiz_QuizId(Long quizId);
     void deleteByQuiz_Module_Course_CourseId(Integer courseId);

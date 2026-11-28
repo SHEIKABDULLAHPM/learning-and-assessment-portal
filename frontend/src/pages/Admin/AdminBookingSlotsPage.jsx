@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useRef, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
@@ -9,7 +9,7 @@ import {
 import {
   getAdminBookingSlots, createBookingSlot, updateBookingSlot, deleteBookingSlot,
   bulkGenerateBookingSlots, getBookingSlotStats, getAdminCourses,
-  getAllocations, getCourseLevels,
+  getAllocations, getCourseLevels, bulkDeleteBookingSlots, getInstructors,
 } from '../../features/admin/adminService';
 import { getAllAssessments } from '../../features/assessment/assessmentService';
 import PageHeader from '../../components/common/PageHeader';
@@ -27,10 +27,31 @@ const INPUT_CLS = 'w-full rounded-lg border border-gray-300 bg-white py-2 px-3 t
 
 function fmtDateTime(iso) {
   if (!iso) return '—';
-  return formatISTDateTime(iso, {
-    day: '2-digit', month: '2-digit', year: 'numeric',
-    hour: '2-digit', minute: '2-digit', hour12: true,
-  });
+  // Always 12-hour AM/PM: a slot is never shown as "14:30".
+  return formatISTDateTime(iso, { hour12: true, hour: 'numeric' });
+}
+
+function fmtDate(iso) {
+  if (!iso) return '—';
+  return formatISTDateTime(iso, { dateOnly: true });
+}
+
+function fmtTime(iso) {
+  if (!iso) return '—';
+  return formatISTDateTime(iso, { timeOnly: true, hour12: true, hour: 'numeric' });
+}
+
+/** "06/10/2026 · 9:00 AM – 10:00 AM" — the slot date is printed once. */
+function fmtWindow(start, end) {
+  if (!start) return '—';
+  const date = fmtDate(start);
+  const from = fmtTime(start);
+  if (!end) return `${date} · ${from}`;
+  const endDate = fmtDate(end);
+  const to = fmtTime(end);
+  return endDate === date
+    ? `${date} · ${from} – ${to}`
+    : `${date} ${from} – ${endDate} ${to}`;
 }
 
 
@@ -95,7 +116,7 @@ function StatsCard({ icon, label, value, color }) {
 }
 
 // ─── Slot Card ────────────────────────────────────────────────
-function SlotCard({ slot, onEdit, onDelete }) {
+function SlotCard({ slot, onEdit, onDelete, isSelected, onToggleSelect }) {
   const navigate = useNavigate();
   const eligibilities = slot.eligibilities || [];
   const venueAllocations = slot.venueAllocations || [];
@@ -104,27 +125,36 @@ function SlotCard({ slot, onEdit, onDelete }) {
 
   return (
     <div className={`bg-white rounded-xl border shadow-sm overflow-hidden transition-all hover:shadow-md ${
-      isFull ? 'border-red-200' : 'border-gray-200'
+      isSelected
+        ? 'border-indigo-400 bg-indigo-50/20 ring-1 ring-indigo-400'
+        : isFull ? 'border-red-200' : 'border-gray-200'
     }`}>
       <div className="p-4">
         {/* Header */}
-        <div className="flex items-start justify-between mb-3">
-          <div className="flex items-center gap-3">
-            <div className={`h-10 w-10 rounded-xl flex items-center justify-center ${
+        <div className="flex items-start justify-between mb-3 gap-2">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <input
+              type="checkbox"
+              checked={isSelected}
+              onChange={() => onToggleSelect(slot.slotId)}
+              aria-label={`Select slot ${slot.slotId}`}
+              className="rounded border-gray-300 text-indigo-600 focus:ring-indigo-500 h-4 w-4 cursor-pointer shrink-0"
+            />
+            <div className={`h-10 w-10 rounded-xl flex items-center justify-center shrink-0 ${
               isFull ? 'bg-red-50' : 'bg-indigo-50'
             }`}>
               <Calendar className={`h-5 w-5 ${isFull ? 'text-red-500' : 'text-indigo-600'}`} />
             </div>
-            <div>
-              <h3 className="text-sm font-semibold text-gray-900">
+            <div className="min-w-0">
+              <h3 className="text-sm font-semibold text-gray-900 truncate">
                 {slot.durationMinutes} min Slot
               </h3>
-              <p className="text-xs text-gray-500">
-                {fmtDateTime(slot.startDateTime)} → {fmtDateTime(slot.endDateTime)}
+              <p className="text-xs text-gray-500 truncate">
+                {fmtWindow(slot.startDateTime, slot.endDateTime)}
               </p>
             </div>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 shrink-0">
             <SlotStatusBadge status={slot.status} />
             <Button variant="secondary" size="sm" onClick={() => onEdit(slot)}>
               <Pencil className="h-3 w-3" />
@@ -197,6 +227,20 @@ function SlotCard({ slot, onEdit, onDelete }) {
             <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-gray-50 text-gray-500 rounded-full">
               <Clock className="h-3.5 w-3.5" /> Booking open until the slot ends
             </span>
+          )}
+        </div>
+
+        {/* Assigned Instructor */}
+        <div className="mt-2.5 pt-2 border-t border-gray-100 flex items-center justify-between text-xs">
+          <span className="text-gray-500 font-medium flex items-center gap-1">
+            <Users className="h-3.5 w-3.5 text-indigo-500" /> Assigned Instructor:
+          </span>
+          {slot.instructorName ? (
+            <span className="font-semibold text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded-md truncate max-w-[200px]" title={slot.instructorEmail}>
+              {slot.instructorName}
+            </span>
+          ) : (
+            <span className="text-gray-400 italic">Unassigned</span>
           )}
         </div>
         <Button
@@ -323,15 +367,44 @@ export default function AdminBookingSlotsPage() {
     closesAt: '',
     allocationIds: [],
     eligibilities: [],
+    instructorId: '',
   });
+
+  // Bulk delete by status or selection
+  const [selectedSlotIds, setSelectedSlotIds] = useState([]);
+  const [showDeleteDropdown, setShowDeleteDropdown] = useState(false);
+  const [bulkDeleteModal, setBulkDeleteModal] = useState(false);
+  const [deleteOption, setDeleteOption] = useState('EXPIRED'); // 'EXPIRED' | 'ACTIVE' | 'CLOSED' | 'ARCHIVED' | 'ALL' | 'SELECTED'
+  const deleteDropdownRef = useRef(null);
+
+  useEffect(() => {
+    function handleClickOutside(event) {
+      if (deleteDropdownRef.current && !deleteDropdownRef.current.contains(event.target)) {
+        setShowDeleteDropdown(false);
+      }
+    }
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
 
   // Bulk generate modal
   const [bulkModal, setBulkModal] = useState(false);
   const [bulkSelectedDates, setBulkSelectedDates] = useState([]);
   const [bulkDateInput, setBulkDateInput] = useState('');
+  const [bulkOpensAt, setBulkOpensAt] = useState('');
+  const [bulkClosesAt, setBulkClosesAt] = useState('');
   // Last bulk-generate outcome: per-Slot-Date counts + Open At warnings (spec §5).
   const [bulkResult, setBulkResult] = useState(null);
   const [confirmDeleteSlot, setConfirmDeleteSlot] = useState(null);
+
+  const resetBulkModal = () => {
+    setBulkModal(false);
+    setBulkResult(null);
+    setBulkSelectedDates([]);
+    setBulkDateInput('');
+    setBulkOpensAt('');
+    setBulkClosesAt('');
+  };
 
   // ─── Queries ────────────────────────────────────────────────
   const { data: slots = [], isLoading } = useQuery({
@@ -341,6 +414,37 @@ export default function AdminBookingSlotsPage() {
       status: filterStatus || undefined,
     }),
   });
+
+  const statusCounts = useMemo(() => {
+    const counts = { EXPIRED: 0, ACTIVE: 0, CLOSED: 0, ARCHIVED: 0, ALL: slots.length };
+    for (const slot of slots) {
+      const st = (slot.status || 'ACTIVE').toUpperCase();
+      if (counts[st] !== undefined) counts[st]++;
+    }
+    return counts;
+  }, [slots]);
+
+  const handleToggleSelect = (slotId) => {
+    setSelectedSlotIds((prev) =>
+      prev.includes(slotId) ? prev.filter((id) => id !== slotId) : [...prev, slotId]
+    );
+  };
+
+  const handleSelectAllVisible = () => {
+    const visibleIds = slots.map((s) => s.slotId);
+    const allSelected = visibleIds.length > 0 && visibleIds.every((id) => selectedSlotIds.includes(id));
+    if (allSelected) {
+      setSelectedSlotIds([]);
+    } else {
+      setSelectedSlotIds(visibleIds);
+    }
+  };
+
+  const openDeleteConfirmModal = (option) => {
+    setDeleteOption(option);
+    setShowDeleteDropdown(false);
+    setBulkDeleteModal(true);
+  };
 
   const { data: coursesRaw } = useQuery({
     queryKey: ['admin-courses'],
@@ -360,10 +464,18 @@ export default function AdminBookingSlotsPage() {
     queryFn: getBookingSlotStats,
   });
 
+  const { data: instructorsRaw = [] } = useQuery({
+    queryKey: ['admin-instructors'],
+    queryFn: getInstructors,
+  });
+  const instructors = Array.isArray(instructorsRaw) ? instructorsRaw : [];
+
   // ─── Mutations ──────────────────────────────────────────────
   const invalidateSlots = () => {
     queryClient.invalidateQueries({ queryKey: ['admin-booking-slots'] });
     queryClient.invalidateQueries({ queryKey: ['admin-booking-stats'] });
+    queryClient.invalidateQueries({ queryKey: ['slot-booked-students'] });
+    queryClient.invalidateQueries({ queryKey: ['booking-available-slots'] });
     // Invalidate student-facing bookable slots & assessments so any slot changes reflect immediately
     queryClient.invalidateQueries({ queryKey: ['bookable-slots'] });
     queryClient.invalidateQueries({ queryKey: ['level-assessment'] });
@@ -447,8 +559,45 @@ export default function AdminBookingSlotsPage() {
     onError: (err) => toast.error(err.response?.data?.message || 'Failed to delete slot'),
   });
 
+  const bulkDeleteMutation = useMutation({
+    mutationFn: (payload) => bulkDeleteBookingSlots(payload),
+    onSuccess: (res) => {
+      const { deletedCount = 0, skippedCount = 0, message } = res || {};
+      if (deletedCount > 0) {
+        toast.success(message || `Successfully deleted ${deletedCount} booking slot(s)`);
+        setSelectedSlotIds((prev) => prev.filter((id) => !res.deletedSlotIds?.includes(id)));
+        invalidateSlots();
+      } else if (skippedCount > 0) {
+        toast.error(message || 'No slots could be deleted due to active bookings', { duration: 6000 });
+      } else {
+        toast.info(message || 'No slots matched for deletion');
+      }
+      setBulkDeleteModal(false);
+    },
+    onError: (err) => {
+      toast.error(err.response?.data?.message || 'Failed to delete booking slots', { duration: 6000 });
+    },
+  });
+
+  const handleConfirmBulkDelete = () => {
+    if (deleteOption === 'SELECTED') {
+      if (selectedSlotIds.length === 0) {
+        toast.error('No slots selected');
+        return;
+      }
+      bulkDeleteMutation.mutate({ slotIds: selectedSlotIds });
+    } else {
+      bulkDeleteMutation.mutate({ status: deleteOption });
+    }
+  };
+
   const bulkGenerateMutation = useMutation({
-    mutationFn: (selectedDates) => bulkGenerateBookingSlots(null, selectedDates.length > 0 ? selectedDates : null),
+    mutationFn: ({ selectedDates, opensAt, closesAt }) =>
+      bulkGenerateBookingSlots(
+        null,
+        selectedDates && selectedDates.length > 0 ? selectedDates : null,
+        { opensAt: opensAt || undefined, closesAt: closesAt || undefined }
+      ),
     onSuccess: (result) => {
       const warnings = result.warnings || [];
       if (warnings.length > 0) {
@@ -461,14 +610,35 @@ export default function AdminBookingSlotsPage() {
       setBulkResult(result);
       setBulkSelectedDates([]);
       setBulkDateInput('');
+      setBulkOpensAt('');
+      setBulkClosesAt('');
       invalidateSlots();
     },
     onError: (err) => toast.error(err.response?.data?.message || 'Failed to generate slots'),
   });
 
+  const handleBulkSubmit = () => {
+    const pending = bulkDateInput && !bulkSelectedDates.includes(bulkDateInput) ? [bulkDateInput] : [];
+    const allDates = [...bulkSelectedDates, ...pending];
+
+    const opensAt = (bulkOpensAt || '').trim();
+    const closesAt = (bulkClosesAt || '').trim();
+
+    if (opensAt && closesAt && closesAt <= opensAt) {
+      toast.error('Booking Closes At must be after Open At.');
+      return;
+    }
+
+    bulkGenerateMutation.mutate({
+      selectedDates: allDates,
+      opensAt: opensAt || null,
+      closesAt: closesAt || null,
+    });
+  };
+
   // ─── Handlers ───────────────────────────────────────────────
   const openCreateModal = () => {
-    setSlotForm({ slotDate: '', slotTime: '', durationMinutes: 60, maxCapacity: 100, opensAt: '', closesAt: '', allocationIds: [], eligibilities: [] });
+    setSlotForm({ slotDate: '', slotTime: '', durationMinutes: 60, maxCapacity: 100, opensAt: '', closesAt: '', allocationIds: [], eligibilities: [], instructorId: '' });
     setCreateModal(true);
   };
 
@@ -482,6 +652,7 @@ export default function AdminBookingSlotsPage() {
       maxCapacity: slot.maxCapacity || 100,
       opensAt: slot.opensAt ? slot.opensAt.slice(0, 16) : '',
       closesAt: slot.closesAt ? slot.closesAt.slice(0, 16) : '',
+      instructorId: slot.instructorId || '',
       allocationIds: (slot.venueAllocations || []).map((a) => a.allocationId),
       eligibilities: (slot.eligibilities || []).map((e) => ({
         courseId: e.courseId != null ? String(e.courseId) : '',
@@ -506,8 +677,12 @@ export default function AdminBookingSlotsPage() {
         subtitle="Manage booking slots as the primary booking entity. Students select eligible time windows, and the system automatically allocates venues."
         actions={
           <div className="flex items-center gap-2">
-            <Button variant="secondary" onClick={() => { setBulkResult(null); setBulkModal(true); }}>
-              <Zap className="h-4 w-4" /> Bulk Generate
+            <Button
+              variant="secondary"
+              onClick={() => { setBulkResult(null); setBulkModal(true); }}
+              title="Bulk Generate Slots with Booking Availability"
+            >
+              <Zap className="h-4 w-4" /> Bulk Generate &amp; Booking Availability
             </Button>
             <Button variant="primary" onClick={openCreateModal}>
               <Plus className="h-4 w-4" /> New Slot
@@ -528,34 +703,165 @@ export default function AdminBookingSlotsPage() {
 
       {/* Filters */}
       <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-4 mb-6">
-        <div className="flex items-center gap-4">
-          <div className="flex items-center gap-2">
-            <Filter className="h-4 w-4 text-gray-400" />
-            <span className="text-sm font-medium text-gray-700">Filters:</span>
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+          <div className="flex flex-wrap items-center gap-4">
+            <div className="flex items-center gap-2">
+              <Filter className="h-4 w-4 text-gray-400" />
+              <span className="text-sm font-medium text-gray-700">Filters:</span>
+            </div>
+            <select
+              value={filterCourse}
+              onChange={(e) => setFilterCourse(e.target.value)}
+              className="rounded-lg border border-gray-300 bg-white py-2 px-3 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
+            >
+              <option value="">All Courses</option>
+              {courses.map(c => (
+                <option key={c.courseId} value={c.courseId}>{c.title}</option>
+              ))}
+            </select>
+            <select
+              value={filterStatus}
+              onChange={(e) => setFilterStatus(e.target.value)}
+              className="rounded-lg border border-gray-300 bg-white py-2 px-3 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
+            >
+              <option value="">All Statuses</option>
+              <option value="ACTIVE">Active</option>
+              <option value="CLOSED">Closed</option>
+              <option value="EXPIRED">Expired</option>
+              <option value="ARCHIVED">Archived</option>
+            </select>
           </div>
-          <select
-            value={filterCourse}
-            onChange={(e) => setFilterCourse(e.target.value)}
-            className="rounded-lg border border-gray-300 bg-white py-2 px-3 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
-          >
-            <option value="">All Courses</option>
-            {courses.map(c => (
-              <option key={c.courseId} value={c.courseId}>{c.title}</option>
-            ))}
-          </select>
-          <select
-            value={filterStatus}
-            onChange={(e) => setFilterStatus(e.target.value)}
-            className="rounded-lg border border-gray-300 bg-white py-2 px-3 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
-          >
-            <option value="">All Statuses</option>
-            <option value="ACTIVE">Active</option>
-            <option value="CLOSED">Closed</option>
-            <option value="EXPIRED">Expired</option>
-            <option value="ARCHIVED">Archived</option>
-          </select>
+
+          {/* Delete All Dropdown in Filter Section */}
+          <div className="relative self-start sm:self-auto" ref={deleteDropdownRef}>
+            <Button
+              variant="secondary"
+              onClick={() => setShowDeleteDropdown((prev) => !prev)}
+              className="text-red-600 hover:text-red-700 hover:bg-red-50 border-red-200"
+              title="Delete booking slots by status or selection"
+            >
+              <Trash2 className="h-4 w-4" /> Delete All <ChevronDown className="h-3.5 w-3.5 ml-1" />
+            </Button>
+
+            {showDeleteDropdown && (
+              <div className="absolute right-0 mt-2 w-60 bg-white rounded-xl shadow-lg border border-gray-200 py-1.5 z-30 animate-in fade-in duration-100">
+                <div className="px-3 py-1.5 text-xs font-semibold text-gray-500 uppercase tracking-wider border-b border-gray-100">
+                  Delete Option
+                </div>
+                {selectedSlotIds.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => openDeleteConfirmModal('SELECTED')}
+                    className="w-full text-left px-3 py-2 text-sm text-red-600 hover:bg-red-50 flex items-center justify-between font-medium"
+                  >
+                    <span className="flex items-center gap-2">
+                      <Trash2 className="h-4 w-4" /> Selected Slots
+                    </span>
+                    <span className="text-xs px-2 py-0.5 rounded-full bg-red-100 text-red-700 font-semibold">
+                      {selectedSlotIds.length}
+                    </span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => openDeleteConfirmModal('EXPIRED')}
+                  className="w-full text-left px-3 py-2 text-sm text-gray-700 hover:bg-red-50 hover:text-red-600 flex items-center justify-between"
+                >
+                  <span className="flex items-center gap-2">
+                    <AlertCircle className="h-4 w-4 text-red-500" /> Expired Slots
+                  </span>
+                  <span className="text-xs px-2 py-0.5 rounded-full bg-gray-100 text-gray-600 font-medium">
+                    {statusCounts.EXPIRED}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openDeleteConfirmModal('ACTIVE')}
+                  className="w-full text-left px-3 py-2 text-sm text-gray-700 hover:bg-red-50 hover:text-red-600 flex items-center justify-between"
+                >
+                  <span className="flex items-center gap-2">
+                    <CheckCircle2 className="h-4 w-4 text-emerald-500" /> Active Slots
+                  </span>
+                  <span className="text-xs px-2 py-0.5 rounded-full bg-gray-100 text-gray-600 font-medium">
+                    {statusCounts.ACTIVE}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openDeleteConfirmModal('CLOSED')}
+                  className="w-full text-left px-3 py-2 text-sm text-gray-700 hover:bg-red-50 hover:text-red-600 flex items-center justify-between"
+                >
+                  <span className="flex items-center gap-2">
+                    <AlertCircle className="h-4 w-4 text-gray-400" /> Closed Slots
+                  </span>
+                  <span className="text-xs px-2 py-0.5 rounded-full bg-gray-100 text-gray-600 font-medium">
+                    {statusCounts.CLOSED}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openDeleteConfirmModal('ARCHIVED')}
+                  className="w-full text-left px-3 py-2 text-sm text-gray-700 hover:bg-red-50 hover:text-red-600 flex items-center justify-between"
+                >
+                  <span className="flex items-center gap-2">
+                    <Layers className="h-4 w-4 text-gray-400" /> Archived Slots
+                  </span>
+                  <span className="text-xs px-2 py-0.5 rounded-full bg-gray-100 text-gray-600 font-medium">
+                    {statusCounts.ARCHIVED}
+                  </span>
+                </button>
+                <div className="my-1 border-t border-gray-100" />
+                <button
+                  type="button"
+                  onClick={() => openDeleteConfirmModal('ALL')}
+                  className="w-full text-left px-3 py-2 text-sm text-red-600 hover:bg-red-50 flex items-center justify-between font-semibold"
+                >
+                  <span className="flex items-center gap-2">
+                    <Trash2 className="h-4 w-4" /> All Slots
+                  </span>
+                  <span className="text-xs px-2 py-0.5 rounded-full bg-red-100 text-red-700 font-semibold">
+                    {statusCounts.ALL}
+                  </span>
+                </button>
+              </div>
+            )}
+          </div>
         </div>
       </div>
+
+      {/* Bulk Selection Bar */}
+      {selectedSlotIds.length > 0 && (
+        <div className="bg-indigo-50 border border-indigo-200 rounded-xl px-4 py-3 mb-6 flex flex-wrap items-center justify-between gap-3 shadow-sm animate-in fade-in duration-150">
+          <div className="flex items-center gap-3">
+            <span className="text-sm font-semibold text-indigo-900">
+              {selectedSlotIds.length} slot{selectedSlotIds.length === 1 ? '' : 's'} selected
+            </span>
+            <button
+              type="button"
+              onClick={handleSelectAllVisible}
+              className="text-xs text-indigo-600 hover:text-indigo-800 font-medium underline"
+            >
+              {slots.length > 0 && slots.every((s) => selectedSlotIds.includes(s.slotId))
+                ? 'Deselect all visible slots'
+                : `Select all ${slots.length} visible slots`}
+            </button>
+            <button
+              type="button"
+              onClick={() => setSelectedSlotIds([])}
+              className="text-xs text-gray-500 hover:text-gray-700 font-medium underline"
+            >
+              Deselect all
+            </button>
+          </div>
+          <Button
+            variant="danger"
+            size="sm"
+            onClick={() => openDeleteConfirmModal('SELECTED')}
+          >
+            <Trash2 className="h-4 w-4 mr-1.5" /> Delete Selected ({selectedSlotIds.length})
+          </Button>
+        </div>
+      )}
 
       {/* Slots Grid */}
       {slots.length === 0 ? (
@@ -565,8 +871,12 @@ export default function AdminBookingSlotsPage() {
           description="Create booking slots or use Bulk Generate to create slots from allocation schedules."
           action={
             <div className="flex gap-2 mt-4">
-              <Button variant="secondary" onClick={() => { setBulkResult(null); setBulkModal(true); }}>
-                <Zap className="h-4 w-4" /> Bulk Generate
+              <Button
+                variant="secondary"
+                onClick={() => { setBulkResult(null); setBulkModal(true); }}
+                title="Bulk Generate Slots with Booking Availability"
+              >
+                <Zap className="h-4 w-4" /> Bulk Generate &amp; Booking Availability
               </Button>
               <Button variant="primary" onClick={openCreateModal}>
                 <Plus className="h-4 w-4" /> Create Slot
@@ -580,6 +890,8 @@ export default function AdminBookingSlotsPage() {
             <SlotCard
               key={slot.slotId}
               slot={slot}
+              isSelected={selectedSlotIds.includes(slot.slotId)}
+              onToggleSelect={handleToggleSelect}
               onEdit={openEditModal}
               onDelete={handleDelete}
             />
@@ -767,6 +1079,32 @@ export default function AdminBookingSlotsPage() {
               If left empty entirely, eligibility is derived from the selected allocations.
             </p>
           </div>
+
+          <FormSection
+            icon={Users}
+            title="Instructor Assignment"
+            hint="Assign an instructor to supervise and monitor students attending this slot."
+            accent="text-purple-600 bg-purple-50"
+          >
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">Assign Instructor</label>
+              <select
+                value={slotForm.instructorId || ''}
+                onChange={(e) => setSlotForm({ ...slotForm, instructorId: e.target.value ? Number(e.target.value) : '' })}
+                className={INPUT_CLS}
+              >
+                <option value="">-- No Instructor Assigned --</option>
+                {(instructors || []).map((inst) => (
+                  <option key={inst.userId} value={inst.userId}>
+                    {inst.fullName || inst.email} ({inst.email})
+                  </option>
+                ))}
+              </select>
+              <p className="text-xs text-gray-500 mt-1">
+                Only the assigned instructor will be able to monitor live student activity and proctoring events for this slot.
+              </p>
+            </div>
+          </FormSection>
 
           <div className="flex justify-end gap-2 pt-2">
             <Button variant="secondary" type="button" onClick={() => setCreateModal(false)}>Cancel</Button>
@@ -972,6 +1310,32 @@ export default function AdminBookingSlotsPage() {
             </div>
           )}
 
+          <FormSection
+            icon={Users}
+            title="Instructor Assignment"
+            hint="Assign or reassign an instructor to supervise and monitor students attending this slot."
+            accent="text-purple-600 bg-purple-50"
+          >
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">Assigned Instructor</label>
+              <select
+                value={slotForm.instructorId || ''}
+                onChange={(e) => setSlotForm({ ...slotForm, instructorId: e.target.value ? Number(e.target.value) : '' })}
+                className={INPUT_CLS}
+              >
+                <option value="">-- No Instructor Assigned --</option>
+                {(instructors || []).map((inst) => (
+                  <option key={inst.userId} value={inst.userId}>
+                    {inst.fullName || inst.email} ({inst.email})
+                  </option>
+                ))}
+              </select>
+              <p className="text-xs text-gray-500 mt-1">
+                Admins can assign, update, or reassign instructors. Only the assigned instructor can monitor this slot.
+              </p>
+            </div>
+          </FormSection>
+
           <div className="flex justify-end gap-2 pt-2">
             <Button variant="secondary" type="button" onClick={() => { setEditModal(false); setEditingSlot(null); }}>Cancel</Button>
             <Button variant="primary" type="submit" loading={updateSlotMutation.isPending}>
@@ -983,9 +1347,9 @@ export default function AdminBookingSlotsPage() {
       {/* ─── Bulk Generate Modal ─── */}
       <Modal
         isOpen={bulkModal}
-        onClose={() => { setBulkModal(false); setBulkResult(null); setBulkSelectedDates([]); setBulkDateInput(''); }}
-        title="Bulk Generate Slots"
-        subtitle="Generate booking slots from allocation schedules for selected dates."
+        onClose={resetBulkModal}
+        title="Bulk Generate Slots & Booking Availability"
+        subtitle="Generate booking slots from allocation schedules with configurable Booking Availability for selected dates."
         size="lg"
         icon={Zap}
       >
@@ -1002,7 +1366,9 @@ export default function AdminBookingSlotsPage() {
                     {bulkResult.totalSkipped ? ` • ${bulkResult.totalSkipped} skipped` : ''}
                   </div>
                   <p className="text-xs text-emerald-700 mt-1">
-                    Every new window received its Booking Availability (Open At) from the schedule covering its Slot Date.
+                    {bulkResult.opensAt
+                      ? `Every new window received custom Booking Availability (Open At: ${fmtDateTime(bulkResult.opensAt)}${bulkResult.closesAt ? `, Closes At: ${fmtDateTime(bulkResult.closesAt)}` : ''}).`
+                      : 'Every new window received its Booking Availability (Open At) from the schedule covering its Slot Date.'}
                     Existing windows keep the Open At they already had.
                   </p>
                 </div>
@@ -1056,7 +1422,7 @@ export default function AdminBookingSlotsPage() {
 
               <div className="flex justify-end gap-2">
                 <Button variant="secondary" onClick={() => setBulkResult(null)}>Generate more</Button>
-                <Button variant="primary" onClick={() => { setBulkModal(false); setBulkResult(null); }}>Done</Button>
+                <Button variant="primary" onClick={resetBulkModal}>Done</Button>
               </div>
             </div>
           ) : (
@@ -1064,7 +1430,7 @@ export default function AdminBookingSlotsPage() {
               <div className="bg-amber-50 border border-amber-200 rounded-lg p-3">
                 <p className="text-sm text-amber-800">
                   <AlertCircle className="h-4 w-4 inline mr-1" />
-                  Select one or more Slot Dates below, then Generate Slots. Schedules without a fixed date
+                  Select one or more Slot Dates below and optionally configure Booking Availability. Schedules without a fixed date
                   range only generate for the dates you pick — an empty list produces nothing.
                   Existing slots will not be duplicated and keep their Open At.
                 </p>
@@ -1120,30 +1486,122 @@ export default function AdminBookingSlotsPage() {
                     ))}
                   </div>
                 )}
-
-                <p className="text-xs text-gray-500 mt-1">
-                  Each generated window gets its Booking Availability (Open At) from the schedule covering that date.
-                  Blank Open At schedules open immediately when the window starts.
-                </p>
               </div>
 
+              <FormSection
+                icon={Clock}
+                title="Booking Availability"
+                hint="When students may book these generated windows — kept strictly separate from the assessment dates and venue hours."
+                accent="text-emerald-600 bg-emerald-50"
+              >
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700 mb-1">Open At (date &amp; time)</label>
+                    <input
+                      type="datetime-local"
+                      value={bulkOpensAt}
+                      onChange={(e) => setBulkOpensAt(e.target.value)}
+                      className={INPUT_CLS}
+                    />
+                    <p className="text-xs text-gray-500 mt-1">When students can start booking. Leave empty to derive from schedule.</p>
+                  </div>
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700 mb-1">Booking Closes At (date &amp; time)</label>
+                    <input
+                      type="datetime-local"
+                      value={bulkClosesAt}
+                      onChange={(e) => setBulkClosesAt(e.target.value)}
+                      className={INPUT_CLS}
+                    />
+                    <p className="text-xs text-gray-500 mt-1">Optional. Leave empty to keep booking open until each slot ends.</p>
+                  </div>
+                </div>
+                <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-2 mt-3 flex items-start gap-1.5">
+                  <AlertCircle className="h-3.5 w-3.5 mt-0.5 shrink-0" />
+                  Open At must be earlier than the slot start. Generated slots starting at or before Open At will be skipped.
+                </p>
+              </FormSection>
+
               <div className="flex justify-end gap-2">
-                <Button variant="secondary" onClick={() => { setBulkModal(false); setBulkResult(null); setBulkSelectedDates([]); setBulkDateInput(''); }}>Cancel</Button>
+                <Button variant="secondary" onClick={resetBulkModal}>Cancel</Button>
                 <Button
                   variant="primary"
                   loading={bulkGenerateMutation.isPending}
-                  onClick={() => {
-                    // Include a date that is typed but not yet chip-added so a
-                    // picked date is never silently dropped from the request.
-                    const pending = bulkDateInput && !bulkSelectedDates.includes(bulkDateInput) ? [bulkDateInput] : [];
-                    bulkGenerateMutation.mutate([...bulkSelectedDates, ...pending]);
-                  }}
+                  onClick={handleBulkSubmit}
                 >
                   <RefreshCw className="h-4 w-4" /> Generate Slots
                 </Button>
               </div>
             </>
           )}
+        </div>
+      </Modal>
+
+      {/* ─── Bulk Delete Modal ────────────────────────────── */}
+      <Modal
+        isOpen={bulkDeleteModal}
+        onClose={() => setBulkDeleteModal(false)}
+        title="Delete Booking Slots"
+        subtitle="Delete slots by status or selection"
+        icon={Trash2}
+        size="md"
+      >
+        <div className="space-y-4">
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-1.5">
+              Selection Option
+            </label>
+            <select
+              value={deleteOption}
+              onChange={(e) => setDeleteOption(e.target.value)}
+              className={INPUT_CLS}
+            >
+              <option value="EXPIRED">Expired Slots ({statusCounts.EXPIRED})</option>
+              <option value="ACTIVE">Active Slots ({statusCounts.ACTIVE})</option>
+              <option value="CLOSED">Closed Slots ({statusCounts.CLOSED})</option>
+              <option value="ARCHIVED">Archived Slots ({statusCounts.ARCHIVED})</option>
+              <option value="ALL">All Slots ({statusCounts.ALL})</option>
+              {selectedSlotIds.length > 0 && (
+                <option value="SELECTED">Selected Slots ({selectedSlotIds.length})</option>
+              )}
+            </select>
+          </div>
+
+          <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-800 leading-relaxed">
+            <p className="font-semibold text-amber-900 mb-1 flex items-center gap-1.5">
+              <AlertCircle className="h-4 w-4 text-amber-600 shrink-0" />
+              {deleteOption === 'EXPIRED' && `Deleting ${statusCounts.EXPIRED} Expired Slot(s)`}
+              {deleteOption === 'ACTIVE' && `Deleting ${statusCounts.ACTIVE} Active Slot(s)`}
+              {deleteOption === 'CLOSED' && `Deleting ${statusCounts.CLOSED} Closed Slot(s)`}
+              {deleteOption === 'ARCHIVED' && `Deleting ${statusCounts.ARCHIVED} Archived Slot(s)`}
+              {deleteOption === 'ALL' && `Deleting All ${statusCounts.ALL} Slot(s)`}
+              {deleteOption === 'SELECTED' && `Deleting ${selectedSlotIds.length} Selected Slot(s)`}
+            </p>
+            <p>
+              {deleteOption === 'EXPIRED'
+                ? 'All expired slots and their stale booking records will be removed, and affected student level progress will be reconciled. This cannot be undone.'
+                : 'Any slots with active student bookings cannot be deleted and will be safely preserved. This action cannot be undone.'}
+            </p>
+          </div>
+
+          <div className="flex justify-end gap-2 pt-2">
+            <Button variant="secondary" onClick={() => setBulkDeleteModal(false)}>
+              Cancel
+            </Button>
+            <Button
+              variant="danger"
+              loading={bulkDeleteMutation.isPending}
+              disabled={
+                (deleteOption === 'SELECTED' ? selectedSlotIds.length : (statusCounts[deleteOption] || 0)) === 0
+              }
+              onClick={handleConfirmBulkDelete}
+            >
+              <Trash2 className="h-4 w-4 mr-1.5" />
+              {deleteOption === 'SELECTED'
+                ? `Delete ${selectedSlotIds.length} Selected`
+                : `Delete ${deleteOption.charAt(0) + deleteOption.slice(1).toLowerCase()} Slots`}
+            </Button>
+          </div>
         </div>
       </Modal>
 

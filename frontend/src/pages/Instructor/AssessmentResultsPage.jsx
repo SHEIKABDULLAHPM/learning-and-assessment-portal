@@ -1,7 +1,8 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { useParams, useSearchParams, Link } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
-import { Trophy, Users, Star, BarChart3, FileText, Download, Clock, CheckCircle2, ShieldAlert, RefreshCw, Layers, ArrowLeft } from 'lucide-react';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { Trophy, Users, Star, BarChart3, FileText, Download, Clock, CheckCircle2, ShieldAlert, RefreshCw, Layers, ArrowLeft, Edit3 } from 'lucide-react';
+import { correctResultScore } from '../../features/obe/obeService';
 import {
   getAssessmentResults, getAssessmentResultSettings,
   downloadAssessmentResultsCsv, getQuestionAnalysis,
@@ -25,6 +26,25 @@ export default function AssessmentResultsPage() {
   // distinct destinations rather than two buttons pointing at one identical screen.
   const [searchParams] = useSearchParams();
   const view = searchParams.get('view') === 'reports' ? 'reports' : 'sections';
+  const qc = useQueryClient();
+  const [correctionTarget, setCorrectionTarget] = useState(null);
+  const [newScoreInput, setNewScoreInput] = useState('');
+  const [correctionReason, setCorrectionReason] = useState('');
+
+  const correctionMutation = useMutation({
+    mutationFn: () => correctResultScore(assessmentId, correctionTarget.resultId, {
+      newScore: Number(newScoreInput),
+      reason: correctionReason,
+    }),
+    onSuccess: () => {
+      toast.success('Score corrected & audit logged');
+      setCorrectionTarget(null);
+      setNewScoreInput('');
+      setCorrectionReason('');
+      qc.invalidateQueries({ queryKey: ['assessment-results', assessmentId] });
+    },
+    onError: (err) => toast.error(err.response?.data?.message || 'Score correction failed'),
+  });
 
   const handleDownload = async () => {
     try {
@@ -736,16 +756,29 @@ export default function AssessmentResultsPage() {
                       </span>
                     </td>
                     <td className="px-5 py-3">
-                      {r.studentId ? (
-                        <Link
-                          to={reportPath(r.studentId)}
-                          className="inline-flex items-center gap-1 text-xs font-medium text-indigo-600 hover:text-indigo-800"
+                      <div className="flex items-center gap-3">
+                        {r.studentId ? (
+                          <Link
+                            to={reportPath(r.studentId)}
+                            className="inline-flex items-center gap-1 text-xs font-medium text-indigo-600 hover:text-indigo-800"
+                          >
+                            <FileText className="h-3.5 w-3.5" /> View Report
+                          </Link>
+                        ) : (
+                          <span className="text-xs text-gray-400">—</span>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCorrectionTarget(r);
+                            setNewScoreInput(String(r.totalScore ?? 0));
+                            setCorrectionReason('');
+                          }}
+                          className="inline-flex items-center gap-1 text-xs font-medium text-amber-600 hover:text-amber-800"
                         >
-                          <FileText className="h-3.5 w-3.5" /> View Report
-                        </Link>
-                      ) : (
-                        <span className="text-xs text-gray-400">—</span>
-                      )}
+                          <Edit3 className="h-3.5 w-3.5" /> Correct
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -753,6 +786,41 @@ export default function AssessmentResultsPage() {
           </table>
         </div>
       ))}
+
+      {correctionTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <div className="w-full max-w-md rounded-xl bg-white p-6 shadow-xl space-y-4">
+            <h3 className="text-lg font-semibold text-gray-900">Audited Score Correction</h3>
+            <p className="text-xs text-gray-500">
+              Current score: {correctionTarget.totalScore} / {correctionTarget.maxScore}. Every correction requires a reason and is permanently audited.
+            </p>
+            <input
+              type="number"
+              step="0.5"
+              value={newScoreInput}
+              onChange={(e) => setNewScoreInput(e.target.value)}
+              className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm"
+              placeholder="New Score"
+            />
+            <textarea
+              value={correctionReason}
+              onChange={(e) => setCorrectionReason(e.target.value)}
+              className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm"
+              rows={3}
+              placeholder="Reason for correction (required)"
+            />
+            <div className="flex justify-end gap-2">
+              <Button variant="secondary" onClick={() => setCorrectionTarget(null)}>Cancel</Button>
+              <Button
+                onClick={() => correctionMutation.mutate()}
+                disabled={!correctionReason.trim() || correctionMutation.isPending}
+              >
+                Save Correction
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

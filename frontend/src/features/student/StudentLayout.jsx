@@ -1,5 +1,5 @@
 import { useNavigate } from 'react-router-dom';
-import { LayoutGrid, PlaySquare, Code2, MessageSquareCode } from 'lucide-react';
+import { LayoutDashboard, LayoutGrid, PlaySquare, Code2, MessageSquareCode } from 'lucide-react';
 import { useAuth } from '../../hooks/useAuth';
 import AppLayout from '../../components/layout/AppLayout';
 

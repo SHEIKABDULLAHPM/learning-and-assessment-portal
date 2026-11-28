@@ -170,8 +170,8 @@ export default function CourseListPage() {
             <CourseCard
               key={course.courseId}
               course={course}
-              onEnroll={() => enroll.mutate(course.courseId)}
-              enrolling={enroll.isPending && enroll.variables === course.courseId}
+              onEnroll={() => enroll.mutate(course.encryptedId || course.courseId)}
+              enrolling={enroll.isPending && enroll.variables === (course.encryptedId || course.courseId)}
             />
           ))}
         </div>
@@ -260,7 +260,7 @@ function CourseCard({ course, onEnroll, enrolling }) {
       {/* Whole-card navigation — a sibling overlay so the Enroll button below can
           sit above it (a button nested inside the card link would be invalid HTML). */}
       <Link
-        to={`/student/courses/${course.courseId}`}
+        to={`/student/courses/${course.encryptedId || course.courseId}`}
         aria-label={`View course ${course.title}`}
         className="absolute inset-0 rounded-2xl focus-visible:outline focus-visible:outline-2 focus-visible:outline-indigo-500"
       />

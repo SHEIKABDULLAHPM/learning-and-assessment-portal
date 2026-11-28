@@ -6,8 +6,11 @@ import com.miniprojects.learnandassessportal.model.Assessment;
 import com.miniprojects.learnandassessportal.model.ProctoringSession;
 import com.miniprojects.learnandassessportal.model.ProctoringViolation;
 import com.miniprojects.learnandassessportal.model.User;
+import com.miniprojects.learnandassessportal.repository.AssessmentRepository;
+import com.miniprojects.learnandassessportal.repository.BookingSlotRepository;
 import com.miniprojects.learnandassessportal.repository.ProctoringSessionRepository;
 import com.miniprojects.learnandassessportal.repository.ProctoringViolationRepository;
+import com.miniprojects.learnandassessportal.repository.StudentBookingRepository;
 import com.miniprojects.learnandassessportal.repository.UserRepository;
 import com.miniprojects.learnandassessportal.security.AuthorizationPolicyService;
 import org.junit.jupiter.api.Test;
@@ -50,6 +53,9 @@ class ProctoringEvidenceReportTest {
 
     @Mock private ProctoringSessionRepository sessionRepository;
     @Mock private ProctoringViolationRepository violationRepository;
+    @Mock private StudentBookingRepository studentBookingRepository;
+    @Mock private BookingSlotRepository bookingSlotRepository;
+    @Mock private AssessmentRepository assessmentRepository;
     @Mock private AuditLogService auditLogService;
     @Mock private UserRepository userRepository;
     @Mock private AuthorizationPolicyService authorizationPolicyService;

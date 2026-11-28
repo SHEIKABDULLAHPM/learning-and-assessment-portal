@@ -63,14 +63,15 @@ export function formatISTDateTime(dateStr, opts = {}) {
   const d = parseISTDate(dateStr);
   if (isNaN(d.getTime())) return '—';
 
+  const use12Hour = opts.hour12 !== false;
   const parts = new Intl.DateTimeFormat('en-GB', {
     timeZone: IST_TIMEZONE,
     year: 'numeric',
     month: '2-digit',
     day: '2-digit',
-    hour: '2-digit',
+    hour: use12Hour ? 'numeric' : '2-digit',
     minute: '2-digit',
-    hour12: false,
+    hour12: use12Hour,
     ...opts,
   }).formatToParts(d);
 
@@ -80,10 +81,13 @@ export function formatISTDateTime(dateStr, opts = {}) {
   const yyyy = get('year');
   const hh = get('hour');
   const min = get('minute');
+  // en-GB renders the day period as "am"/"pm"; the product copy uses capitals.
+  const period = (get('dayPeriod') || '').toUpperCase();
+  const clock = use12Hour ? `${hh}:${min} ${period}`.trim() : `${hh}:${min}`;
 
   if (opts.dateOnly) return `${dd}/${mm}/${yyyy}`;
-  if (opts.timeOnly) return `${hh}:${min}`;
-  return `${dd}/${mm}/${yyyy} ${hh}:${min}`;
+  if (opts.timeOnly) return clock;
+  return `${dd}/${mm}/${yyyy} ${clock}`;
 }
 
 /** Format a date string to IST with date only.
@@ -127,6 +131,42 @@ export function formatISTTime(timeStr) {
     minute: '2-digit',
     timeZone: IST_TIMEZONE,
   });
+}
+
+/** Format an IST wall-clock time ("HH:mm", "HH:mm:ss" or a full ISO string) as a
+ * 12-hour AM/PM label. Booking windows are always shown this way — the product
+ * never renders a slot as "14:30".
+ * @param {string} value - e.g. "14:30", "14:30:00" or "2026-10-06T14:30:00"
+ * @returns {string} e.g. "2:30 PM"
+ */
+export function formatISTTime12(value) {
+  if (!value) return '—';
+  const str = String(value).trim();
+  const ampmMatch = str.match(/(AM|PM)/i);
+  const match = str.match(/(\d{1,2}):(\d{2})/);
+  if (!match) return str;
+  const totalHours = Number(match[1]);
+  if (isNaN(totalHours)) return str;
+  const minutes = match[2];
+  if (ampmMatch) {
+    const period = ampmMatch[1].toUpperCase();
+    const hours = totalHours % 12 || 12;
+    return `${hours}:${minutes} ${period}`;
+  }
+  const period = totalHours >= 12 ? 'PM' : 'AM';
+  const hours = totalHours % 12 || 12;
+  return `${hours}:${minutes} ${period}`;
+}
+
+/** Format a booking window from two IST wall-clock values as "9:00 AM – 10:00 AM".
+ * @param {string} start - "HH:mm[:ss]" (or an ISO string)
+ * @param {string} [end]
+ * @returns {string}
+ */
+export function formatISTTimeRange(start, end) {
+  if (!start) return '—';
+  const from = formatISTTime12(start);
+  return end ? `${from} – ${formatISTTime12(end)}` : from;
 }
 
 /** Format a timestamp to IST short time (e.g. "2:30 PM").

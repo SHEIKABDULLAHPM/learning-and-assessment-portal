@@ -15,28 +15,39 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
 @RestController
-@RequiredArgsConstructor
+// @RequiredArgsConstructor
+
 @RequestMapping("/api/auth")
 public class AuthController {
 
-    private final AuthService authService;
-    private final RefreshTokenService refreshTokenService;
-    private final ProctoringService proctoringService;
-    private final JwtUtils jwtUtils;
-    private final AuditLogService auditLogService;
-    private final RateLimiterService rateLimiterService;
-    private final PasswordResetService passwordResetService;
-
-    private final ActiveSessionRegistry activeSessionRegistry;
+    @Autowired
+    private  AuthService authService;
+    @Autowired
+    private  RefreshTokenService refreshTokenService;
+    @Autowired
+    private  ProctoringService proctoringService;
+    @Autowired
+    private  JwtUtils jwtUtils;
+    @Autowired
+    private  AuditLogService auditLogService;
+    @Autowired
+    private  RateLimiterService rateLimiterService;
+    @Autowired
+    private  PasswordResetService passwordResetService;
+    @Autowired 
+    private  ActiveSessionRegistry activeSessionRegistry;
 
     @Value("${jwt.access-minutes:15}")
     private long accessMinutes;
@@ -267,10 +278,22 @@ public class AuthController {
         if (refreshToken == null) {
             return ResponseEntity.status(401).body(new AuthResponse("Refresh token missing", null, null));
         }
-        AuthTokens tokens = refreshTokenService.rotateAndIssue(
-                refreshToken,
-                request.getRemoteAddr(),
-                request.getHeader("User-Agent"));
+        AuthTokens tokens;
+        try {
+            tokens = refreshTokenService.rotateAndIssue(
+                    refreshToken,
+                    request.getRemoteAddr(),
+                    request.getHeader("User-Agent"));
+        } catch (ResponseStatusException ex) {
+            // The session is over (idle timeout, revoked, expired). Drop the cookies so the
+            // browser cannot keep replaying an access token that only has minutes left.
+            clearCookie(response, "access_token", "/");
+            clearCookie(response, "refresh_token", "/assessment/api/auth");
+            clearCookie(response, "refresh_token", "/api/auth");
+            clearCookie(response, "refresh_token", "/");
+            clearCookie(response, "jwt", "/");
+            throw ex;
+        }
         response.addCookie(buildAccessCookie(tokens.getAccessToken()));
         response.addCookie(buildRefreshCookie(tokens.getRefreshToken()));
 
@@ -296,7 +319,12 @@ public class AuthController {
         if (token == null || !jwtUtils.validateToken(token)) {
             return ResponseEntity.status(401).body(Map.of("message", "Not authenticated"));
         }
-        Integer userId = jwtUtils.getUserIdFromToken(token);
+        Integer sessionUserId = jwtUtils.getUserIdFromToken(token);
+        Long sessionEpoch = jwtUtils.getSessionEpochFromToken(token);
+        if (!activeSessionRegistry.isValid(sessionUserId == null ? null : sessionUserId.longValue(), sessionEpoch)) {
+            return ResponseEntity.status(401).body(Map.of("message", "Session expired"));
+        }
+        Integer userId = sessionUserId;
         String currentUserAgent = request.getHeader("User-Agent");
         List<Map<String, Object>> sessions = refreshTokenService.getActiveSessions(userId);
         // Mark current session
@@ -322,6 +350,8 @@ public class AuthController {
         }
         clearCookie(httpResponse, "access_token", "/");
         clearCookie(httpResponse, "refresh_token", "/assessment/api/auth");
+        clearCookie(httpResponse, "refresh_token", "/api/auth");
+        clearCookie(httpResponse, "refresh_token", "/");
         clearCookie(httpResponse, "jwt", "/");
         return ResponseEntity.ok(Map.of("message", "All sessions logged out", "revoked", revoked));
     }
@@ -340,6 +370,8 @@ public class AuthController {
         }
         clearCookie(httpResponse, "access_token", "/");
         clearCookie(httpResponse, "refresh_token", "/assessment/api/auth");
+        clearCookie(httpResponse, "refresh_token", "/api/auth");
+        clearCookie(httpResponse, "refresh_token", "/");
         clearCookie(httpResponse, "jwt", "/");
         auditLogService.logEvent(
                 email,

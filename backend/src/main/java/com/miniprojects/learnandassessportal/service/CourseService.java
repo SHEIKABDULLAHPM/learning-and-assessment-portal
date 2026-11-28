@@ -69,7 +69,7 @@ public class CourseService {
     private final AllocationEligibilityRepository allocationEligibilityRepository;
     private final AuthorizationPolicyService authorizationPolicyService;
 
-    @PreAuthorize("hasAuthority('COURSE_CREATE')")
+    @PreAuthorize("hasAnyAuthority('COURSE_CREATE', 'COURSE_EDIT')")
     @Transactional
     public Course createCourse(Course course, String instructorEmail) {
         if (course == null) {
@@ -77,11 +77,17 @@ public class CourseService {
         }
         validateCourseFields(course);
         course.setTitle(course.getTitle().trim());
-        User instructor = authorizationPolicyService.requireUser(instructorEmail);
-        authorizationPolicyService.assertInstructorOrAdmin(instructor);
-        User refreshedInstructor = userRepository.findByEmail(instructorEmail)
+        User caller = authorizationPolicyService.requireUser(instructorEmail);
+        authorizationPolicyService.assertInstructorOrAdmin(caller);
+        User refreshedCaller = userRepository.findByEmail(instructorEmail)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Instructor not found"));
-        course.setInstructor(refreshedInstructor);
+        if (caller.getRole() == User.Role.ADMIN && course.getInstructor() != null && course.getInstructor().getEmail() != null) {
+            User assigned = userRepository.findByEmail(course.getInstructor().getEmail())
+                    .orElse(refreshedCaller);
+            course.setInstructor(assigned);
+        } else {
+            course.setInstructor(refreshedCaller);
+        }
         return courseRepository.save(course);
     }
 

@@ -33,14 +33,8 @@ services:
     deploy:
       resources:
         limits:
-          # This node serves ALL app traffic (a single backend instance; the
-          # warm-standby `backend-2` service was removed — the target workload
-          # is 20 concurrent AI-proctored students, far below this node's
-          # capacity, and the standby added no operational benefit for it).
-          # 6 CPUs of the 12-core host leaves headroom for MySQL/AI/Judge0.
-          # 2G memory: the 500-user run peaked at ~660MiB (limit was 1G); the
-          # JVM sizes its heap from the cgroup limit (~25%), so 2G gives the
-          # heap room to breathe under the same load.
+          # Single backend node avoids split-brain in JVM-local frame caches,
+          # STOMP SimpleBroker sessions, and interactive Linux exam shells.
           cpus: "6.0"
           memory: 2G
         reservations:
@@ -52,7 +46,7 @@ services:
       TZ: Asia/Kolkata
       SERVER_PORT: ${SERVER_PORT:-8081}
       SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-dev}
-      SPRING_DATASOURCE_URL: ${SPRING_DATASOURCE_URL:-jdbc:mysql://mysql:3306/learning_and_assessment_portal?createDatabaseIfNotExist=true&useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Kolkata}
+      SPRING_DATASOURCE_URL: ${SPRING_DATASOURCE_URL:-jdbc:mysql://mysql:3306/learning_and_assessment_portal?createDatabaseIfNotExist=true&useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Kolkata&zeroDateTimeBehavior=CONVERT_TO_NULL}
       SPRING_DATASOURCE_USERNAME: ${SPRING_DATASOURCE_USERNAME:-root}
       SPRING_DATASOURCE_PASSWORD: ${SPRING_DATASOURCE_PASSWORD:?SPRING_DATASOURCE_PASSWORD is required}
       # `validate` fails fast when the schema drifts from the entities, so a
@@ -84,6 +78,8 @@ services:
       JWT_ACCESS_MINUTES: ${JWT_ACCESS_MINUTES:-15}
       JWT_REFRESH_DAYS: ${JWT_REFRESH_DAYS:-14}
       JWT_ISSUER: ${JWT_ISSUER:-lap-auth}
+      APP_URL_ENCRYPTION_SECRET: ${APP_URL_ENCRYPTION_SECRET:?APP_URL_ENCRYPTION_SECRET is required}
+      APP_URL_ENCRYPTION_VERSION: ${APP_URL_ENCRYPTION_VERSION:-1}
       SECURITY_COOKIE_SECURE: ${SECURITY_COOKIE_SECURE:-true}
       SECURITY_COOKIE_SAMESITE: ${SECURITY_COOKIE_SAMESITE:-Strict}
       SECURITY_COOKIE_DOMAIN: ${SECURITY_COOKIE_DOMAIN:-}

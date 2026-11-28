@@ -1,5 +1,7 @@
 package com.miniprojects.learnandassessportal.service;
 
+import com.miniprojects.learnandassessportal.dto.QuizResultResponse;
+import com.miniprojects.learnandassessportal.model.CourseLevel;
 import com.miniprojects.learnandassessportal.model.Question;
 import com.miniprojects.learnandassessportal.model.Quiz;
 import com.miniprojects.learnandassessportal.model.QuizAttempt;
@@ -212,6 +214,70 @@ class QuizServiceTest {
         assertEquals(started.getStartedAt().plusMinutes(10), started.getDeadlineAt());
     }
 
+    /**
+     * A reattempt request must never discard a RUNNING attempt.
+     *
+     * <p>Regression guard: {@code ?reattempt=true} used to stamp every unsubmitted attempt
+     * as submitted and draw a fresh question set with a brand-new countdown, so repeating
+     * that one request made the quiz time limit (and the frozen draw) optional.</p>
+     */
+    @Test
+    void reattemptDoesNotDiscardALiveAttempt() {
+        Quiz quiz = timedPublishedQuiz(7L, 10, 10, null);
+        QuizAttempt live = new QuizAttempt();
+        live.setAttemptId(55L);
+        live.setQuiz(quiz);
+        live.setStudent(student42());
+        live.setStartedAt(java.time.LocalDateTime.now().minusMinutes(2));
+        live.setDeadlineAt(java.time.LocalDateTime.now().plusMinutes(8));
+
+        when(quizRepository.findById(7L)).thenReturn(Optional.of(quiz));
+        when(userRepository.findById(42)).thenReturn(Optional.of(student42()));
+        when(quizAttemptRepository
+                .findByStudent_UserIdAndQuiz_QuizIdAndSubmittedAtIsNullOrderByAttemptDateDesc(42, 7L))
+                .thenReturn(List.of(live));
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> quizService.beginLevelQuizAttempt(7L, 42, true));
+
+        assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
+        assertNull(live.getSubmittedAt(), "a live attempt must not be marked submitted");
+        verify(quizAttemptRepository, org.mockito.Mockito.never()).save(any(QuizAttempt.class));
+    }
+
+    /** An attempt whose deadline has passed is stale bookkeeping and is still replaced. */
+    @Test
+    void reattemptClosesAnExpiredAttemptAndStartsFresh() {
+        Quiz quiz = timedPublishedQuiz(7L, 10, 10, null);
+        QuizAttempt expired = new QuizAttempt();
+        expired.setAttemptId(56L);
+        expired.setQuiz(quiz);
+        expired.setStudent(student42());
+        expired.setStartedAt(java.time.LocalDateTime.now().minusMinutes(30));
+        expired.setDeadlineAt(java.time.LocalDateTime.now().minusMinutes(20));
+
+        when(quizRepository.findById(7L)).thenReturn(Optional.of(quiz));
+        when(userRepository.findById(42)).thenReturn(Optional.of(student42()));
+        when(quizAttemptRepository
+                .findByStudent_UserIdAndQuiz_QuizIdAndSubmittedAtIsNullOrderByAttemptDateDesc(42, 7L))
+                .thenReturn(List.of(expired));
+        when(quizAttemptRepository.save(any(QuizAttempt.class))).thenAnswer(invocation -> {
+            QuizAttempt a = invocation.getArgument(0);
+            if (a.getAttemptId() == null) {
+                a.setAttemptId(99L);
+            }
+            return a;
+        });
+        when(quizAttemptQuestionRepository.save(any(QuizAttemptQuestion.class)))
+                .thenAnswer(invocation -> invocation.getArgument(0));
+
+        QuizAttempt created = quizService.beginLevelQuizAttempt(7L, 42, true);
+
+        assertNotNull(expired.getSubmittedAt(), "the expired attempt is closed");
+        assertEquals(99L, created.getAttemptId());
+        assertNull(created.getStartedAt(), "the retake still waits for the Start click");
+    }
+
     @Test
     void beginModuleQuizAttemptMintsTimerImmediately() {
         // The module route is GET /quizzes/start — its timer contract stays unchanged.
@@ -294,5 +360,176 @@ class QuizServiceTest {
         ResponseStatusException ex = assertThrows(ResponseStatusException.class,
                 () -> quizService.submitLevelQuizAttempt(99L, 7L, 42, Map.of()));
         assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
+    }
+
+    // ── STU-A07: server-side autosave + bounded late submission ──────────────
+
+    /** Frsh MCQ question with all four option texts so answer keys resolve. */
+    private Question mcq(long questionId, String correctOption) {
+        Question q = new Question();
+        q.setQuestionId(questionId);
+        q.setQuestionText("Q" + questionId);
+        q.setOptionA("A");
+        q.setOptionB("B");
+        q.setOptionC("C");
+        q.setOptionD("D");
+        q.setCorrectOption(correctOption);
+        return q;
+    }
+
+    private QuizAttemptQuestion attemptQuestion(Question question, String persistedAnswer) {
+        QuizAttemptQuestion qaq = new QuizAttemptQuestion();
+        qaq.setQuestion(question);
+        qaq.setStudentAnswer(persistedAnswer);
+        return qaq;
+    }
+
+    private QuizAttempt startedAttempt(Quiz quiz, Integer studentId, java.time.LocalDateTime deadline) {
+        QuizAttempt attempt = new QuizAttempt();
+        attempt.setAttemptId(99L);
+        attempt.setQuiz(quiz);
+        User student = new User();
+        student.setUserId(studentId);
+        attempt.setStudent(student);
+        attempt.setStartedAt(java.time.LocalDateTime.now().minusMinutes(5));
+        attempt.setDeadlineAt(deadline);
+        return attempt;
+    }
+
+    @Test
+    void autosaveStoresTheAnswerOnTheAttemptsOwnRow() {
+        Quiz quiz = timedPublishedQuiz(7L, 10, 2, null);
+        QuizAttempt attempt = startedAttempt(quiz, 42, java.time.LocalDateTime.now().plusMinutes(5));
+        QuizAttemptQuestion qaq = attemptQuestion(mcq(1L, "A"), null);
+
+        when(quizAttemptRepository.findById(99L)).thenReturn(Optional.of(attempt));
+        when(quizAttemptQuestionRepository.findByAttempt_AttemptIdOrderByPositionAsc(99L))
+                .thenReturn(List.of(qaq));
+
+        quizService.saveAttemptAnswer(99L, 7L, 42, 1L, "B");
+
+        assertEquals("B", qaq.getStudentAnswer());
+        verify(quizAttemptQuestionRepository).save(qaq);
+    }
+
+    @Test
+    void autosaveRejectsAnotherStudentsAttempt() {
+        Quiz quiz = timedPublishedQuiz(7L, 10, 2, null);
+        QuizAttempt attempt = startedAttempt(quiz, 43, java.time.LocalDateTime.now().plusMinutes(5));
+        when(quizAttemptRepository.findById(99L)).thenReturn(Optional.of(attempt));
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> quizService.saveAttemptAnswer(99L, 7L, 42, 1L, "B"));
+
+        assertEquals(HttpStatus.FORBIDDEN, ex.getStatusCode());
+        verify(quizAttemptQuestionRepository, org.mockito.Mockito.never()).save(any(QuizAttemptQuestion.class));
+    }
+
+    @Test
+    void autosaveIsRefusedOnceTheGraceWindowHasPassed() {
+        Quiz quiz = timedPublishedQuiz(7L, 10, 2, null);
+        QuizAttempt attempt = startedAttempt(quiz, 42,
+                java.time.LocalDateTime.now().minusMinutes(5));
+        when(quizAttemptRepository.findById(99L)).thenReturn(Optional.of(attempt));
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> quizService.saveAttemptAnswer(99L, 7L, 42, 1L, "B"));
+
+        assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
+        assertTrue(ex.getReason().contains("expired"), ex.getReason());
+    }
+
+    @Test
+    void autosaveRejectsAQuestionOutsideTheFrozenDraw() {
+        Quiz quiz = timedPublishedQuiz(7L, 10, 2, null);
+        QuizAttempt attempt = startedAttempt(quiz, 42, java.time.LocalDateTime.now().plusMinutes(5));
+        when(quizAttemptRepository.findById(99L)).thenReturn(Optional.of(attempt));
+        when(quizAttemptQuestionRepository.findByAttempt_AttemptIdOrderByPositionAsc(99L))
+                .thenReturn(List.of(attemptQuestion(mcq(1L, "A"), null)));
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> quizService.saveAttemptAnswer(99L, 7L, 42, 2L, "B"));
+
+        assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
+    }
+
+    /**
+     * Past deadline + grace the submission is graded from what the SERVER holds, not the
+     * payload — the exact hole STU-A07 described. Persisted answer is correct (A), the late
+     * payload is wrong (D), so a 100% result can only come from the persisted answer.
+     */
+    @Test
+    void lateSubmissionIsGradedFromServerPersistedAnswers() {
+        Quiz quiz = timedPublishedQuiz(7L, 10, 2, null);
+        QuizAttempt attempt = startedAttempt(quiz, 42, java.time.LocalDateTime.now().minusMinutes(10));
+        QuizAttemptQuestion qaq = attemptQuestion(mcq(1L, "A"), "A");
+
+        when(quizAttemptRepository.findById(99L)).thenReturn(Optional.of(attempt));
+        when(quizAttemptQuestionRepository.findByAttempt_AttemptIdOrderByPositionAsc(99L))
+                .thenReturn(List.of(qaq));
+        when(quizAttemptRepository.finaliseIfPending(any(), any(), anyInt(), anyInt(), anyDouble()))
+                .thenReturn(1);
+
+        QuizResultResponse result = quizService.submitLevelQuizAttempt(99L, 7L, 42, Map.of(1L, "D"));
+
+        assertEquals(100.0, result.getPercentage(), 0.001,
+                "the late payload must be ignored in favour of the autosaved answer");
+        assertTrue(result.isTimeExpired());
+    }
+
+    /** Within the grace window the client payload still wins, so no late answer is penalised. */
+    @Test
+    void onTimeSubmissionStillUsesTheClientPayload() {
+        Quiz quiz = timedPublishedQuiz(7L, 10, 2, null);
+        QuizAttempt attempt = startedAttempt(quiz, 42, java.time.LocalDateTime.now().plusMinutes(5));
+        QuizAttemptQuestion qaq = attemptQuestion(mcq(1L, "A"), "D");
+
+        when(quizAttemptRepository.findById(99L)).thenReturn(Optional.of(attempt));
+        when(quizAttemptQuestionRepository.findByAttempt_AttemptIdOrderByPositionAsc(99L))
+                .thenReturn(List.of(qaq));
+        when(quizAttemptRepository.finaliseIfPending(any(), any(), anyInt(), anyInt(), anyDouble()))
+                .thenReturn(1);
+
+        QuizResultResponse result = quizService.submitLevelQuizAttempt(99L, 7L, 42, Map.of(1L, "A"));
+
+        assertEquals(100.0, result.getPercentage(), 0.001);
+        assertEquals("A", qaq.getStudentAnswer());
+    }
+
+    @Test
+    void updateLevelQuizSettingsRejectsABodyThatCarriesNoSetting() {
+        Quiz quiz = new Quiz();
+        quiz.setQuizId(8L);
+        quiz.setLevel(level(5L));
+        when(quizRepository.findById(8L)).thenReturn(Optional.of(quiz));
+
+        // An empty (or wrongly-shaped) settings body used to answer 200 and change
+        // nothing, which made a broken client look like a successful save.
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> quizService.updateLevelQuizSettings(5L, 8L, null, null, null, null,
+                        null, null, null, "owner@example.com"));
+        assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
+        assertEquals("No quiz settings were supplied", ex.getReason());
+    }
+
+    @Test
+    void updateLevelQuizSettingsStillAcceptsAPartialBody() {
+        Quiz quiz = new Quiz();
+        quiz.setQuizId(8L);
+        quiz.setLevel(level(5L));
+        quiz.setDurationMinutes(30);
+        when(quizRepository.findById(8L)).thenReturn(Optional.of(quiz));
+        when(quizRepository.save(any(Quiz.class))).thenReturn(quiz);
+
+        Quiz updated = quizService.updateLevelQuizSettings(5L, 8L, null, null, null, 45,
+                null, null, null, "owner@example.com");
+
+        assertEquals(45, updated.getDurationMinutes());
+    }
+
+    private static CourseLevel level(Long levelId) {
+        CourseLevel level = new CourseLevel();
+        level.setLevelId(levelId);
+        return level;
     }
 }

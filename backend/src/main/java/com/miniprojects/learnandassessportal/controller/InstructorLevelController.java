@@ -1,5 +1,6 @@
 package com.miniprojects.learnandassessportal.controller;
 
+import com.miniprojects.learnandassessportal.dto.LevelQuizSettingsRequest;
 import com.miniprojects.learnandassessportal.model.*;
 import com.miniprojects.learnandassessportal.repository.*;
 import com.miniprojects.learnandassessportal.service.AuditLogService;
@@ -290,40 +291,31 @@ public class InstructorLevelController {
      * PUT /api/instructor/levels/{levelId}/quiz/{quizId}
      * Update a level quiz's settings (title, description, QPA, duration, publish,
      * marks, passing %). Fields are applied selectively (non-null only).
+     *
+     * <p>The body is a typed DTO rather than a {@code Map}: an unparsable value is now a
+     * 400 from Jackson instead of a {@code ClassCastException} surfacing as a 500.</p>
      */
     @PutMapping("/{levelId}/quiz/{quizId}")
     public ResponseEntity<Quiz> updateLevelQuizSettings(
             @PathVariable Long levelId,
             @PathVariable Long quizId,
-            @RequestBody Map<String, Object> body,
+            @RequestBody LevelQuizSettingsRequest body,
             @AuthenticationPrincipal UserDetails userDetails) {
         if (userDetails == null) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
         }
-        Boolean published = body.get("published") != null
-                ? Boolean.valueOf(body.get("published").toString())
-                : null;
-        Integer marksPerQuestion = body.get("marksPerQuestion") != null
-                ? ((Number) body.get("marksPerQuestion")).intValue()
-                : null;
-        Double passingPercentage = body.get("passingPercentage") != null
-                ? ((Number) body.get("passingPercentage")).doubleValue()
-                : null;
+        LevelQuizSettingsRequest settings = body != null ? body : new LevelQuizSettingsRequest();
 
         Quiz updated = quizService.updateLevelQuizSettings(
                 levelId,
                 quizId,
-                body.get("title") != null ? body.get("title").toString() : null,
-                body.get("description") != null ? body.get("description").toString() : null,
-                body.get("questionsPerAttempt") != null
-                        ? ((Number) body.get("questionsPerAttempt")).intValue()
-                        : null,
-                body.get("durationMinutes") != null
-                        ? ((Number) body.get("durationMinutes")).intValue()
-                        : null,
-                published,
-                marksPerQuestion,
-                passingPercentage,
+                settings.getTitle(),
+                settings.getDescription(),
+                settings.getQuestionsPerAttempt(),
+                settings.getDurationMinutes(),
+                settings.getPublished(),
+                settings.getMarksPerQuestion(),
+                settings.getPassingPercentage(),
                 userDetails.getUsername());
         return ResponseEntity.ok(updated);
     }

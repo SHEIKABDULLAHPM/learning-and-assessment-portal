@@ -46,7 +46,9 @@ public class BookingSlotAdminService {
     private final CourseRepository courseRepository;
     private final CourseLevelRepository levelRepository;
     private final AssessmentRepository assessmentRepository;
+    private final UserRepository userRepository;
     private final LevelProgressionService levelProgressionService;
+    private final com.miniprojects.learnandassessportal.repository.AssessmentAttendanceRepository attendanceRepository;
     private final ObjectProvider<TransactionTemplate> transactionTemplateProvider;
 
     /** Statuses that mean the seat is still held by a student — the same set
@@ -79,24 +81,32 @@ public class BookingSlotAdminService {
         }
         final BookingSlot.SlotStatus targetStatus = requestedStatus;
 
+        // ACTIVE/EXPIRED are TIME-derived (a slot whose end has passed is expired
+        // even before the sweep stamps the column), so those two cannot be resolved
+        // from the stored value alone: filtering ACTIVE in SQL would keep returning
+        // past windows and filtering EXPIRED would miss them. Load the scope and
+        // let the effective status below decide. CLOSED/ARCHIVED are not time-based
+        // and stay database-filtered.
+        boolean timeDerivedStatus = targetStatus == BookingSlot.SlotStatus.ACTIVE
+                || targetStatus == BookingSlot.SlotStatus.EXPIRED;
+
         if (assessmentId != null) {
             slots = slotRepository.findByAssessmentId(assessmentId);
         } else if (courseId != null) {
             slots = slotRepository.findByCourseId(courseId);
-        } else if (targetStatus != null) {
+        } else if (targetStatus != null && !timeDerivedStatus) {
             slots = slotRepository.findByStatus(targetStatus);
         } else {
             slots = slotRepository.findAll();
         }
 
-        // Only needed when the query could not already apply the filter.
-        if (targetStatus != null && (assessmentId != null || courseId != null)) {
-            slots = slots.stream()
-                    .filter(s -> s.getStatus() == targetStatus)
-                    .collect(Collectors.toList());
-        }
-
-        return slots.stream().map(this::enrichSlotData).collect(Collectors.toList());
+        // The filter is applied on the EFFECTIVE status (see enrichSlotData), so a
+        // past slot is never listed as Active and still shows under Expired even
+        // when the expiry sweep has not run yet.
+        return slots.stream()
+                .map(this::enrichSlotData)
+                .filter(row -> targetStatus == null || targetStatus.name().equals(row.get("status")))
+                .collect(Collectors.toList());
     }
 
     /**
@@ -176,7 +186,7 @@ public class BookingSlotAdminService {
                     "A booking slot already exists for this time range");
         }
 
-        BookingSlot slot = BookingSlot.builder()
+        BookingSlot.BookingSlotBuilder slotBuilder = BookingSlot.builder()
                 .startDateTime(startDateTime)
                 .endDateTime(endDateTime)
                 .durationMinutes(durationMinutes)
@@ -185,8 +195,22 @@ public class BookingSlotAdminService {
                 .opensAt(effectiveOpensAt)
                 .closesAt(closesAt)
                 .status(BookingSlot.SlotStatus.ACTIVE)
-                .createdAt(now)
-                .build();
+                .createdAt(now);
+
+        if (request.containsKey("instructorId")) {
+            Object instVal = request.get("instructorId");
+            if (instVal != null && !instVal.toString().trim().isEmpty()) {
+                Integer instructorId = instVal instanceof Number ? ((Number) instVal).intValue() : Integer.parseInt(instVal.toString().trim());
+                User instructor = userRepository.findById(instructorId)
+                        .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST, "Instructor not found: " + instructorId));
+                if (instructor.getRole() != User.Role.INSTRUCTOR && instructor.getRole() != User.Role.ADMIN) {
+                    throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Assigned user must have INSTRUCTOR or ADMIN role");
+                }
+                slotBuilder.instructor(instructor);
+            }
+        }
+
+        BookingSlot slot = slotBuilder.build();
 
         slot = slotRepository.save(slot);
         bindSlotContext(slot, allocationIds, eligibilities);
@@ -207,12 +231,62 @@ public class BookingSlotAdminService {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Cannot edit an expired booking slot");
         }
 
-        if (slot.getBookedCount() > 0) {
+        // Allow instructor assignment / reassignment even if the slot has bookings.
+        // Structural modifications (times, duration, capacity, allocations) are forbidden if booked.
+        boolean hasStructuralChanges = request.containsKey("durationMinutes")
+                || request.containsKey("startDateTime")
+                || request.containsKey("maxCapacity")
+                || request.containsKey("allocations")
+                || request.containsKey("allocationIds");
+
+        if (hasStructuralChanges && slot.getBookedCount() > 0) {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
-                    "Cannot edit a booking slot that already has bookings");
+                    "Cannot edit a booking slot configuration that already has bookings");
+        }
+
+        if (request.containsKey("instructorId")) {
+            Object instVal = request.get("instructorId");
+            if (instVal != null && !instVal.toString().trim().isEmpty()) {
+                Integer instructorId = instVal instanceof Number ? ((Number) instVal).intValue() : Integer.parseInt(instVal.toString().trim());
+                User instructor = userRepository.findById(instructorId)
+                        .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST, "Instructor not found: " + instructorId));
+                if (instructor.getRole() != User.Role.INSTRUCTOR && instructor.getRole() != User.Role.ADMIN) {
+                    throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Assigned user must have INSTRUCTOR or ADMIN role");
+                }
+                slot.setInstructor(instructor);
+            } else {
+                slot.setInstructor(null);
+            }
         }
 
         LocalDateTime now = AssessmentSlotTimeUtil.nowDateTime();
+
+        if (slot.getBookedCount() > 0 && !hasStructuralChanges) {
+            if (request.containsKey("opensAt")) {
+                LocalDateTime newOpensAt = getOptionalDateTime(request, "opensAt");
+                slot.setOpensAt(newOpensAt != null ? newOpensAt : now.withNano(0));
+            }
+            if (request.containsKey("closesAt")) {
+                slot.setClosesAt(getOptionalDateTime(request, "closesAt"));
+            }
+            if (request.containsKey("status")) {
+                String statusStr = request.get("status") instanceof String ? (String) request.get("status") : null;
+                if (statusStr == null || statusStr.isBlank()) {
+                    throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                            "A 'status' value is required when the status field is present");
+                }
+                try {
+                    slot.setStatus(BookingSlot.SlotStatus.valueOf(statusStr));
+                } catch (IllegalArgumentException e) {
+                    throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid status: " + statusStr);
+                }
+            }
+            validateBookingWindow(slot.getOpensAt(), slot.getClosesAt(), slot.getStartDateTime(), slot.getEndDateTime());
+            slot.setUpdatedAt(now);
+            slot = slotRepository.save(slot);
+            log.info("Admin updated non-structural fields on booked slot {}", slotId);
+            return enrichSlotData(slot);
+        }
 
         // Update duration if provided
         if (request.containsKey("durationMinutes")) {
@@ -340,6 +414,32 @@ public class BookingSlotAdminService {
     }
 
     /**
+     * Dedicated instructor assignment / reassignment endpoint.
+     */
+    @Transactional
+    public Map<String, Object> assignInstructor(Long slotId, Integer instructorId) {
+        BookingSlot slot = slotRepository.findById(slotId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Booking slot not found"));
+        if (slot.getStatus() == BookingSlot.SlotStatus.EXPIRED) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Cannot assign instructor to an expired booking slot");
+        }
+        if (instructorId != null) {
+            User instructor = userRepository.findById(instructorId)
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST, "Instructor not found: " + instructorId));
+            if (instructor.getRole() != User.Role.INSTRUCTOR && instructor.getRole() != User.Role.ADMIN) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Assigned user must have INSTRUCTOR or ADMIN role");
+            }
+            slot.setInstructor(instructor);
+        } else {
+            slot.setInstructor(null);
+        }
+        slot.setUpdatedAt(AssessmentSlotTimeUtil.nowDateTime());
+        slot = slotRepository.save(slot);
+        log.info("Admin assigned instructor {} to booking slot {}", instructorId, slotId);
+        return enrichSlotData(slot);
+    }
+
+    /**
      * Delete a booking slot.
      *
      * <p>An EXPIRED slot (its time window has fully passed) may be deleted even
@@ -403,6 +503,11 @@ public class BookingSlotAdminService {
             }
         }
 
+        // Clean up transient attendance records for this slot if any exist
+        if (this.attendanceRepository != null) {
+            this.attendanceRepository.deleteBySlot_SlotId(slotId);
+        }
+
         // Slot (or its stale bookings) are going away; remove children first
         // (child table FKs to booking_slots are NO ACTION).
         if (!bookingFacts.isEmpty()) {
@@ -417,6 +522,128 @@ public class BookingSlotAdminService {
                 slotId, bookingFacts.size());
 
         reconcileAffectedProgressAfterCommit(affectedProgress);
+    }
+
+    /**
+     * Bulk delete booking slots by status (EXPIRED, ACTIVE, CLOSED, ARCHIVED, ALL) or list of slot IDs.
+     * Slots with active student bookings that are not expired are safely skipped.
+     */
+    @Transactional
+    public Map<String, Object> bulkDeleteSlots(Map<String, Object> request) {
+        if (request == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Request body is required");
+        }
+
+        List<Long> targetSlotIds = new ArrayList<>();
+
+        if (request.containsKey("slotIds") && request.get("slotIds") instanceof List<?> rawList) {
+            for (Object item : rawList) {
+                if (item instanceof Number num) {
+                    targetSlotIds.add(num.longValue());
+                } else if (item instanceof String str && !str.trim().isEmpty()) {
+                    try {
+                        targetSlotIds.add(Long.parseLong(str.trim()));
+                    } catch (NumberFormatException ignored) {}
+                }
+            }
+        }
+
+        String statusFilter = request.containsKey("status") && request.get("status") != null
+                ? request.get("status").toString().trim().toUpperCase(Locale.ROOT)
+                : null;
+
+        if (targetSlotIds.isEmpty()) {
+            if (statusFilter == null || statusFilter.isEmpty()) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "Either slotIds or status (EXPIRED, ACTIVE, CLOSED, ARCHIVED, ALL) must be provided");
+            }
+
+            List<BookingSlot> allSlots = slotRepository.findAll();
+            for (BookingSlot slot : allSlots) {
+                BookingSlot.SlotStatus eff = effectiveStatus(slot);
+                if ("ALL".equals(statusFilter) || eff.name().equalsIgnoreCase(statusFilter)) {
+                    targetSlotIds.add(slot.getSlotId());
+                }
+            }
+        }
+
+        if (targetSlotIds.isEmpty()) {
+            return Map.of(
+                    "deletedCount", 0,
+                    "deletedSlotIds", List.of(),
+                    "skippedCount", 0,
+                    "skipped", List.of(),
+                    "message", "No booking slots matched the criteria for deletion"
+            );
+        }
+
+        List<Long> uniqueSlotIds = targetSlotIds.stream().distinct().toList();
+        List<Long> deletedSlotIds = new ArrayList<>();
+        List<Map<String, Object>> skipped = new ArrayList<>();
+        Map<Integer, Long> allAffectedProgress = new LinkedHashMap<>();
+
+        LocalDateTime now = AssessmentSlotTimeUtil.nowDateTime();
+
+        for (Long slotId : uniqueSlotIds) {
+            List<Object[]> slotFacts = slotRepository.findSlotFacts(slotId);
+            if (slotFacts.isEmpty()) {
+                skipped.add(Map.of("slotId", slotId, "reason", "Slot not found"));
+                continue;
+            }
+            BookingSlot.SlotStatus status = (BookingSlot.SlotStatus) slotFacts.get(0)[0];
+            LocalDateTime endDateTime = (LocalDateTime) slotFacts.get(0)[1];
+
+            boolean expired = status == BookingSlot.SlotStatus.EXPIRED
+                    || (endDateTime != null && endDateTime.isBefore(now));
+
+            List<Object[]> bookingFacts = studentBookingRepository.findSlotBookingFacts(slotId);
+            boolean hasActiveBooking = bookingFacts.stream()
+                    .anyMatch(f -> f[0] instanceof StudentBooking.BookingStatus st
+                            && ACTIVE_BOOKING_STATUSES.contains(st));
+
+            if (!expired && hasActiveBooking) {
+                skipped.add(Map.of("slotId", slotId, "reason", "Slot has active student bookings"));
+                continue;
+            }
+
+            for (Object[] fact : bookingFacts) {
+                if (fact[1] instanceof Integer studentId) {
+                    allAffectedProgress.put(studentId, fact[2] instanceof Long levelId ? levelId : null);
+                }
+            }
+
+            if (this.attendanceRepository != null) {
+                this.attendanceRepository.deleteBySlot_SlotId(slotId);
+            }
+
+            if (!bookingFacts.isEmpty()) {
+                studentBookingRepository.deleteBySlot_SlotId(slotId);
+            }
+
+            eligibilityRepository.deleteBySlotIdBulk(slotId);
+            allocationRepository.deleteBySlotIdBulk(slotId);
+            slotRepository.deleteSlotByIdBulk(slotId);
+            deletedSlotIds.add(slotId);
+        }
+
+        reconcileAffectedProgressAfterCommit(allAffectedProgress);
+
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("deletedCount", deletedSlotIds.size());
+        result.put("deletedSlotIds", deletedSlotIds);
+        result.put("skippedCount", skipped.size());
+        result.put("skipped", skipped);
+
+        String message;
+        if (deletedSlotIds.isEmpty() && !skipped.isEmpty()) {
+            message = "No slots could be deleted (" + skipped.get(0).get("reason") + ")";
+        } else if (skipped.isEmpty()) {
+            message = "Successfully deleted " + deletedSlotIds.size() + " booking slot(s)";
+        } else {
+            message = "Deleted " + deletedSlotIds.size() + " booking slot(s). " + skipped.size() + " slot(s) skipped.";
+        }
+        result.put("message", message);
+        return result;
     }
 
     /**
@@ -492,9 +719,30 @@ public class BookingSlotAdminService {
      */
     @Transactional
     public Map<String, Object> bulkGenerateSlots(Long allocationId, List<java.time.LocalDate> selectedDates) {
+        return bulkGenerateSlots(allocationId, selectedDates, null, null);
+    }
+
+    /**
+     * Bulk generate slots from allocation schedules with optional custom Booking Availability.
+     *
+     * @param allocationId specific allocation, or null for all allocations
+     * @param selectedDates specific dates to generate for, or null for all scheduled dates
+     * @param customOpensAt optional custom Booking Availability (Open At)
+     * @param customClosesAt optional custom Booking Closes At
+     */
+    @Transactional
+    public Map<String, Object> bulkGenerateSlots(Long allocationId, List<java.time.LocalDate> selectedDates,
+            LocalDateTime customOpensAt, LocalDateTime customClosesAt) {
+        if (customOpensAt != null && customClosesAt != null && !customClosesAt.isAfter(customOpensAt)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Booking Closes At (" + customClosesAt + ") must be after Open At (" + customOpensAt + ")");
+        }
+        LocalDateTime effectiveOpensAt = customOpensAt != null ? customOpensAt.withNano(0) : null;
+        LocalDateTime effectiveClosesAt = customClosesAt != null ? customClosesAt.withNano(0) : null;
+
         BookingSlotGenerator.GenerationResult result = allocationId != null
-                ? slotGenerator.generateSlotsForAllocationDetailed(allocationId, selectedDates)
-                : slotGenerator.generateAllSlotsDetailed(selectedDates);
+                ? slotGenerator.generateSlotsForAllocationDetailed(allocationId, selectedDates, effectiveOpensAt, effectiveClosesAt)
+                : slotGenerator.generateAllSlotsDetailed(selectedDates, effectiveOpensAt, effectiveClosesAt);
 
         Map<String, Object> response = new LinkedHashMap<>();
         response.put("message", allocationId != null
@@ -508,6 +756,12 @@ public class BookingSlotAdminService {
         response.put("totalSkipped", result.getTotalSkipped());
         response.put("generatedByDate", result.getGeneratedByDate());
         response.put("warnings", result.getWarnings());
+        if (effectiveOpensAt != null) {
+            response.put("opensAt", effectiveOpensAt.toString());
+        }
+        if (effectiveClosesAt != null) {
+            response.put("closesAt", effectiveClosesAt.toString());
+        }
         return response;
     }
 
@@ -517,7 +771,10 @@ public class BookingSlotAdminService {
     @Transactional(readOnly = true)
     public Map<String, Object> getBookingStats() {
         long totalSlots = slotRepository.count();
-        long activeSlots = slotRepository.countByStatus(BookingSlot.SlotStatus.ACTIVE);
+        // "Active" means the slot can still be used: the derived status, not the
+        // raw column (a past window may not have been swept to EXPIRED yet).
+        long activeSlots = slotRepository.countByStatusAndEndDateTimeAfter(
+                BookingSlot.SlotStatus.ACTIVE, AssessmentSlotTimeUtil.nowDateTime());
         long totalBookings = studentBookingRepository.count();
         long activeBookings = studentBookingRepository.countByStatusIn(
                 List.of(StudentBooking.BookingStatus.BOOKED, StudentBooking.BookingStatus.CONFIRMED,
@@ -532,6 +789,36 @@ public class BookingSlotAdminService {
     }
 
     // ─── Helper Methods ─────────────────────────────────────────────
+
+    /**
+     * The status a slot must be treated as RIGHT NOW.
+     *
+     * <p>{@code BookingEngine.expireClosedSlots} persists ACTIVE → EXPIRED on a
+     * timer, so between ticks a slot whose end time has passed would otherwise
+     * still read as "Active". A time window that has fully passed is never
+     * active, whatever the column says; only ACTIVE is derived (an admin who
+     * explicitly set CLOSED/ARCHIVED keeps that status).
+     */
+    private BookingSlot.SlotStatus effectiveStatus(BookingSlot slot) {
+        if (slot.getStatus() == BookingSlot.SlotStatus.ACTIVE) {
+            LocalDateTime now = AssessmentSlotTimeUtil.nowDateTime();
+            if (slot.getEndDateTime() != null && !slot.getEndDateTime().isAfter(now)) {
+                return BookingSlot.SlotStatus.EXPIRED;
+            }
+            if (slot.getStartDateTime() != null) {
+                if (slot.getStartDateTime().toLocalDate().isBefore(now.toLocalDate())) {
+                    return BookingSlot.SlotStatus.EXPIRED;
+                }
+                if (slot.getDurationMinutes() != null && slot.getDurationMinutes() > 0) {
+                    LocalDateTime calcEnd = slot.getStartDateTime().plusMinutes(slot.getDurationMinutes());
+                    if (!calcEnd.isAfter(now)) {
+                        return BookingSlot.SlotStatus.EXPIRED;
+                    }
+                }
+            }
+        }
+        return slot.getStatus();
+    }
 
     private Map<String, Object> enrichSlotData(BookingSlot slot) {
         Map<String, Object> data = new LinkedHashMap<>();
@@ -549,8 +836,16 @@ public class BookingSlotAdminService {
                 (slot.getMaxCapacity() == null ? 0 : slot.getMaxCapacity()) - activeBookingCount));
         data.put("opensAt", slot.getOpensAt());
         data.put("closesAt", slot.getClosesAt());
-        data.put("status", slot.getStatus().name());
+        data.put("status", effectiveStatus(slot).name());
+        // A slot whose window has already passed can still carry ACTIVE in the
+        // column for one sweep interval. Reporting the DERIVED status here means
+        // every read surface (admin list, slot details, bookings page) shows
+        // "Expired" the moment the end time passes — the sweep then persists it.
+        data.put("storedStatus", slot.getStatus().name());
         data.put("createdAt", slot.getCreatedAt());
+        data.put("instructorId", slot.getInstructor() != null ? slot.getInstructor().getUserId() : null);
+        data.put("instructorName", slot.getInstructor() != null ? slot.getInstructor().getFullName() : null);
+        data.put("instructorEmail", slot.getInstructor() != null ? slot.getInstructor().getEmail() : null);
         data.put("bookings", bookings.stream().map(this::bookingSummary).toList());
 
         // Enrich eligibility info
@@ -773,6 +1068,7 @@ public class BookingSlotAdminService {
         }
         List<Long> ids = new ArrayList<>();
         for (Object o : (Collection<?>) raw) {
+            if (o == null) continue;
             if (o instanceof Number) {
                 ids.add(((Number) o).longValue());
             } else {

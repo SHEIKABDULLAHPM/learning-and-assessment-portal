@@ -285,10 +285,21 @@ export const deleteBookingSlot = async (slotId) => {
   return response.data;
 };
 
-export const bulkGenerateBookingSlots = async (allocationId, selectedDates) => {
+export const bulkDeleteBookingSlots = async (payload) => {
+  const response = await api.post('/admin/booking-slots/bulk-delete', payload);
+  return response.data;
+};
+
+export const bulkGenerateBookingSlots = async (allocationId, selectedDates, options = {}) => {
   const body = { allocationId };
   if (selectedDates && selectedDates.length > 0) {
     body.selectedDates = selectedDates;
+  }
+  if (options?.opensAt) {
+    body.opensAt = options.opensAt;
+  }
+  if (options?.closesAt) {
+    body.closesAt = options.closesAt;
   }
   const response = await api.post('/admin/booking-slots/bulk-generate', body);
   return response.data;
@@ -330,3 +341,9 @@ export const purgeViolationLogs = async (options = {}) => {
   const response = await api.post('/admin/violations/purge', options);
   return response.data;
 };
+
+// ─── Audit Trail (ADM-03) ──────────────────────────────────
+// The Admin UI page that read this trail was removed at the user's request after a
+// React #310 render failure. The trail itself is unchanged and remains queryable at
+// `GET /api/admin/audit-events`; no frontend consumer calls it today, so the wrapper
+// is gone rather than left as dead code.

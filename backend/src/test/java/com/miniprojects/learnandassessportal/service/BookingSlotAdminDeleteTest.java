@@ -61,6 +61,7 @@ class BookingSlotAdminDeleteTest {
     @Mock private BookingSlotAllocationRepository allocationRepository;
     @Mock private StudentBookingRepository studentBookingRepository;
     @Mock private LevelProgressionService levelProgressionService;
+    @Mock private com.miniprojects.learnandassessportal.repository.AssessmentAttendanceRepository attendanceRepository;
     @Mock private org.springframework.beans.factory.ObjectProvider<TransactionTemplate> transactionTemplateProvider;
     @Mock private PlatformTransactionManager transactionManager;
 
@@ -201,5 +202,86 @@ class BookingSlotAdminDeleteTest {
 
         verify(slotRepository).deleteSlotByIdBulk(100L);
         verify(studentBookingRepository).deleteBySlot_SlotId(100L);
+    }
+
+    @Test
+    void bulkDeleteByStatusExpiredDeletesExpiredSlots() {
+        BookingSlot expiredSlot = new BookingSlot();
+        expiredSlot.setSlotId(201L);
+        expiredSlot.setStatus(BookingSlot.SlotStatus.EXPIRED);
+        expiredSlot.setEndDateTime(LocalDateTime.now().minusHours(2));
+
+        when(slotRepository.findAll()).thenReturn(List.of(expiredSlot));
+        when(slotRepository.findSlotFacts(201L))
+                .thenReturn(slotFacts(BookingSlot.SlotStatus.EXPIRED, LocalDateTime.now().minusHours(2)));
+        when(studentBookingRepository.findSlotBookingFacts(201L)).thenReturn(List.of());
+
+        var res = service.bulkDeleteSlots(java.util.Map.of("status", "EXPIRED"));
+
+        assertEquals(1, res.get("deletedCount"));
+        assertEquals(0, res.get("skippedCount"));
+        verify(slotRepository).deleteSlotByIdBulk(201L);
+    }
+
+    @Test
+    void bulkDeleteSkipsSlotsWithActiveBookings() {
+        BookingSlot activeSlotWithBookings = new BookingSlot();
+        activeSlotWithBookings.setSlotId(301L);
+        activeSlotWithBookings.setStatus(BookingSlot.SlotStatus.ACTIVE);
+        activeSlotWithBookings.setStartDateTime(LocalDateTime.now().plusDays(1));
+        activeSlotWithBookings.setEndDateTime(LocalDateTime.now().plusDays(1).plusHours(1));
+
+        BookingSlot activeSlotEmpty = new BookingSlot();
+        activeSlotEmpty.setSlotId(302L);
+        activeSlotEmpty.setStatus(BookingSlot.SlotStatus.ACTIVE);
+        activeSlotEmpty.setStartDateTime(LocalDateTime.now().plusDays(1));
+        activeSlotEmpty.setEndDateTime(LocalDateTime.now().plusDays(1).plusHours(1));
+
+        when(slotRepository.findSlotFacts(301L))
+                .thenReturn(slotFacts(BookingSlot.SlotStatus.ACTIVE, LocalDateTime.now().plusDays(1).plusHours(1)));
+        when(studentBookingRepository.findSlotBookingFacts(301L))
+                .thenReturn(bookingFacts(StudentBooking.BookingStatus.BOOKED, 7211, 11090L));
+
+        when(slotRepository.findSlotFacts(302L))
+                .thenReturn(slotFacts(BookingSlot.SlotStatus.ACTIVE, LocalDateTime.now().plusDays(1).plusHours(1)));
+        when(studentBookingRepository.findSlotBookingFacts(302L)).thenReturn(List.of());
+
+        var res = service.bulkDeleteSlots(java.util.Map.of("slotIds", List.of(301L, 302L)));
+
+        assertEquals(1, res.get("deletedCount"));
+        assertEquals(1, res.get("skippedCount"));
+        verify(slotRepository, never()).deleteSlotByIdBulk(301L);
+        verify(slotRepository).deleteSlotByIdBulk(302L);
+    }
+
+    @Test
+    void updateSlotAppliesNonStructuralChangesWhenBookedCountPositive() {
+        LocalDateTime start = LocalDateTime.now().plusDays(1).withHour(10).withMinute(0).withSecond(0).withNano(0);
+        LocalDateTime end = start.plusHours(1);
+        BookingSlot bookedSlot = BookingSlot.builder()
+                .slotId(401L)
+                .startDateTime(start)
+                .endDateTime(end)
+                .durationMinutes(60)
+                .maxCapacity(30)
+                .bookedCount(5)
+                .opensAt(start.minusHours(2))
+                .status(BookingSlot.SlotStatus.ACTIVE)
+                .build();
+
+        when(slotRepository.findById(401L)).thenReturn(java.util.Optional.of(bookedSlot));
+        when(slotRepository.save(any(BookingSlot.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(allocationRepository.findBySlot_SlotIdOrderByPriorityAsc(401L)).thenReturn(List.of());
+        when(eligibilityRepository.findBySlot_SlotId(401L)).thenReturn(List.of());
+
+        java.util.Map<String, Object> req = new java.util.LinkedHashMap<>();
+        req.put("status", "CLOSED");
+        req.put("closesAt", start.minusMinutes(15).toString());
+
+        var res = service.updateSlot(401L, req);
+
+        assertEquals(BookingSlot.SlotStatus.CLOSED, bookedSlot.getStatus());
+        assertEquals("CLOSED", res.get("status"));
+        assertEquals(start.minusMinutes(15), bookedSlot.getClosesAt());
     }
 }

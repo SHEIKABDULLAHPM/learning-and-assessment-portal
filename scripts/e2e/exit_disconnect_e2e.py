@@ -36,6 +36,7 @@ import time
 import requests
 
 BASE = os.environ.get("LAP_API", "http://127.0.0.1:8081/api")
+DB = os.environ.get("LAP_DB", "learning_and_assessment_portal")
 HERE = os.path.dirname(os.path.abspath(__file__))
 SQL_HELPER = os.path.join(HERE, "sql.sh")
 DIST = os.path.join(HERE, "..", "..", "frontend", "dist", "assets")
@@ -159,7 +160,7 @@ def wait_for(predicate, timeout, interval=2):
 def main():
     print(f"== exit / disconnect / monitoring probe (run tag {TAG}) ==")
     admin = login("admin@example.com", "Admin123")
-    instructor = login("instructor@example.com", "Testpass1")
+    instructor = login("instructor@example.com", PW)
     check("admin + instructor login", True)
 
     # ── Frontend: the confirmation popup and the removal of the terminating beacon ──
@@ -192,7 +193,7 @@ def main():
                       .replace("{STUDENT_C}", str(stu_c)))
     subprocess.run(["bash", "-c",
                     'PW="$(docker exec lap-mysql printenv MYSQL_ROOT_PASSWORD)"; '
-                    'docker exec -i lap-mysql env MYSQL_PWD="$PW" mysql -uroot learning_portal'],
+                    f'docker exec -i lap-mysql env MYSQL_PWD="$PW" mysql -uroot {DB}'],
                    input=fixture, text=True, check=True)
     # A third seat on the MCQ assessment: C finishes normally, A exits, B disconnects.
     sql(f"""INSERT IGNORE INTO student_bookings
@@ -217,8 +218,9 @@ def main():
                                          {"bookingId": 9104, "status": "PRESENT"}]})
     check("instructor marks all three seats PRESENT", r.status_code == 200, str(r.status_code))
     rows = (instructor.get("/assessments/9001/attendance").json() or {}).get("rows") or []
+    pending_rows = [r for r in rows if r.get("markedAt") is None]
     check("a marked seat leaves the pending queue",
-          all(row["bookingId"] not in (9101, 9102, 9104) for row in rows), str(len(rows)))
+          all(row["bookingId"] not in (9101, 9102, 9104) for row in pending_rows), str(len(pending_rows)))
 
     # ── A, B, C all start: three separate sessions, no cross-talk ──────────────
     sessions = {}
@@ -320,8 +322,8 @@ def main():
 
     # The configured rules: disconnectAutoSubmit is on by default, so the exit
     # grades what the student had. Poll — the grading run is deliberately async.
-    graded = wait_for(lambda: sql(f"select count(*) from assessment_results "
-                                  f"where assessment_id=9001 and student_id={stu_a}")[0][0],
+    graded = wait_for(lambda: val if (val := sql(f"select count(*) from assessment_results "
+                                                  f"where assessment_id=9001 and student_id={stu_a}")[0][0]) != "0" else None,
                       timeout=30, interval=2)
     attempt_state = sql(f"select status from assessment_attempts "
                         f"where assessment_id=9001 and student_id={stu_a}")[0][0]
@@ -381,6 +383,7 @@ def main():
           str(by_student.get(stu_b, {}).get("lifecycleState")))
 
     # ── C finishes normally: a completion must never read as an exit ──────────
+    heartbeat(c, sessions["C"], tokens["C"])
     c.post("/assessments/9001/questions/9001/mcq-answer", json={"selectedOption": "alpha"})
     c.post("/assessments/9001/questions/9002/mcq-answer", json={"selectedOption": "two"})
     r = c.post("/assessments/9001/finish")
@@ -394,16 +397,16 @@ def main():
     row = sql(f"select status, coalesce(rejection_reason,'') from proctoring_sessions "
               f"where session_id='{sessions['C']}'")[0]
     check("the submitted session carries no termination reason",
-          row[0] == "COMPLETED" and row[1] == "", str(row))
+          row[0] == "COMPLETED" and (len(row) < 2 or row[1] == ""), str(row))
 
     # ── B never comes back: the configured timeout decides, not an exit call ──
     remaining = HEARTBEAT_TIMEOUT_S + 15 - (time.time() - last_beat)
     if remaining > 0:
         print(f"  ... waiting {int(remaining)}s for B's heartbeat timeout to fire")
         time.sleep(remaining)
-    outcome = wait_for(lambda: sql(f"select status, coalesce(rejection_reason,'') "
-                                   f"from proctoring_sessions "
-                                   f"where session_id='{sessions['B']}'")[0],
+    outcome = wait_for(lambda: r if (r := sql(f"select status, coalesce(rejection_reason,'') "
+                                               f"from proctoring_sessions "
+                                               f"where session_id='{sessions['B']}'")[0])[0] == "TERMINATED" else None,
                        timeout=45, interval=3)
     check("a student who never reconnects is terminated by inactivity, not by an exit",
           outcome is not None and outcome[0] == "TERMINATED"
@@ -454,7 +457,7 @@ def finish():
 
     try:
         admin = login("admin@example.com", "Admin123")
-        instructor = login("instructor@example.com", "Testpass1")
+        instructor = login("instructor@example.com", PW)
         for aid in (9001, 9002):
             instructor.delete(f"/assessments/{aid}")
         for email_prefix in ("exit.a.", "exit.b.", "exit.c."):

@@ -166,7 +166,7 @@ export default function AdminCourseListPage() {
                 <tr key={course.courseId} className="hover:bg-gray-50/50 transition-colors">
                   <td className="px-6 py-4">
                     <Link
-                      to={`/admin/courses/${course.courseId}`}
+                      to={`/admin/courses/${course.encryptedId || course.courseId}`}
                       className="group flex items-center gap-3 min-w-0"
                     >
                       {getCourseThumbnail(course) ? (
@@ -250,7 +250,7 @@ export default function AdminCourseListPage() {
                         <Trash2 className="h-4 w-4" />
                       </button>
                       <Link
-                        to={`/admin/courses/${course.courseId}`}
+                        to={`/admin/courses/${course.encryptedId || course.courseId}`}
                         className="p-2 rounded-lg text-gray-400 hover:text-indigo-600 hover:bg-indigo-50 transition-colors"
                         title="View Details"
                       >

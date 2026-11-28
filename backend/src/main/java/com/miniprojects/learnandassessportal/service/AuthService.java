@@ -226,9 +226,12 @@ public class AuthService {
                     User saved = userRepository.save(user);
                     saved.setAuthId(user.getRole().name() + saved.getUserId());
                     user = userRepository.save(saved);
-                } else if (shouldAutoPromoteToAdmin(email, user.getRole())) {
-                    user.setRole(User.Role.ADMIN);
-                    userRepository.save(user);
+                } else {
+                    assertActive(user);
+                    if (shouldAutoPromoteToAdmin(email, user.getRole())) {
+                        user.setRole(User.Role.ADMIN);
+                        userRepository.save(user);
+                    }
                 }
 
                 String token = jwtUtils.generateAccessToken(user, activeSessionRegistry.mint(user.getUserId().longValue()));

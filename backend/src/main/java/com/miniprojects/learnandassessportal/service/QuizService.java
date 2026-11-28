@@ -18,6 +18,7 @@ import com.miniprojects.learnandassessportal.repository.QuizRepository;
 import com.miniprojects.learnandassessportal.repository.UserRepository;
 import com.miniprojects.learnandassessportal.security.AuthorizationPolicyService;
 import lombok.RequiredArgsConstructor;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
@@ -529,6 +530,13 @@ private Integer normalizeQuestionsPerAttempt(Integer requested, List<Question> q
     @PreAuthorize("hasAuthority('MODULE_EDIT')")
     public Quiz saveLevelQuiz(Long levelId, Quiz quiz, String instructorEmail) {
         authorizationPolicyService.assertLevelOwner(levelId, instructorEmail);
+        // Create is create: a client-supplied quizId would be merged into an existing
+        // quiz row, re-parenting another level's quiz (and locking its real owner out).
+        // Existing quizzes are only mutated through updateLevelQuizSettings.
+        if (quiz != null && quiz.getQuizId() != null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                "quizId must not be supplied when creating a level quiz");
+        }
         CourseLevel level = courseLevelRepository.findById(levelId)
             .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
                 "Level not found with id: " + levelId));
@@ -577,6 +585,16 @@ private Integer normalizeQuestionsPerAttempt(Integer requested, List<Question> q
         if (quiz.getLevel() == null || !levelId.equals(quiz.getLevel().getLevelId())) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                 "Quiz " + quizId + " does not belong to level " + levelId);
+        }
+
+        // A settings update that carries no setting at all is a client bug, not a
+        // successful save. Answering 200 made an empty (or wrongly-shaped) body look
+        // like it had been applied; reject it explicitly instead of silently no-oping.
+        if (title == null && description == null && questionsPerAttempt == null
+                && durationMinutes == null && published == null
+                && marksPerQuestion == null && passingPercentage == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                "No quiz settings were supplied");
         }
 
         if (title != null && !title.isBlank()) {
@@ -903,28 +921,61 @@ private Integer normalizeQuestionsPerAttempt(Integer requested, List<Question> q
                 // If deadline has passed, finalize/close the attempt so it does not linger as active
                 if (a.getDeadlineAt() != null && LocalDateTime.now().isAfter(a.getDeadlineAt())) {
                     a.setSubmittedAt(a.getDeadlineAt());
-                    quizAttemptRepository.save(a);
+                    quizAttemptRepository.saveAndFlush(a);
                     continue;
                 }
                 List<QuizAttemptQuestion> existingQuestions = quizAttemptQuestionRepository
                     .findByAttempt_AttemptIdOrderByPositionAsc(a.getAttemptId());
                 if (!existingQuestions.isEmpty() && existingQuestions.size() == drawCount) {
                     return a;
-                } else if (!existingQuestions.isEmpty()) {
-                    // Stale question count (e.g. QPA changed); close previous attempt
-                    a.setSubmittedAt(LocalDateTime.now());
-                    quizAttemptRepository.save(a);
+                } else {
+                    // Stale question count (e.g. QPA changed) or empty questions; close previous attempt
+                    LocalDateTime closedAt = a.getDeadlineAt() != null && LocalDateTime.now().isAfter(a.getDeadlineAt())
+                            ? a.getDeadlineAt()
+                            : LocalDateTime.now();
+                    a.setSubmittedAt(closedAt);
+                    quizAttemptRepository.saveAndFlush(a);
                 }
             }
         } else {
-            // Reattempt requested: close any existing unsubmitted attempts
+            // Reattempt requested. Only attempts that are NOT actually running may be
+            // closed here: an attempt that was never started (no timer yet) or one whose
+            // deadline has already passed is stale bookkeeping and is discarded exactly as
+            // before. A LIVE attempt (started, still inside its own deadline, not
+            // submitted) must never be closed by this call.
             List<QuizAttempt> inProgress = quizAttemptRepository
                 .findByStudent_UserIdAndQuiz_QuizIdAndSubmittedAtIsNullOrderByAttemptDateDesc(studentId, quizId);
             for (QuizAttempt a : inProgress) {
-                a.setSubmittedAt(LocalDateTime.now());
-                quizAttemptRepository.save(a);
+                if (isLiveQuizAttempt(a)) {
+                    throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "You already have a quiz attempt in progress. Submit it before starting a new attempt.");
+                }
+                LocalDateTime closedAt = a.getDeadlineAt() != null && LocalDateTime.now().isAfter(a.getDeadlineAt())
+                        ? a.getDeadlineAt()
+                        : LocalDateTime.now();
+                a.setSubmittedAt(closedAt);
+                quizAttemptRepository.saveAndFlush(a);
             }
         }
+
+        // Before creating a new unsubmitted attempt, ensure that all unsubmitted non-live attempts
+        // for this (student, quiz) are flushed as submitted so MySQL's live_marker becomes NULL.
+        List<QuizAttempt> remaining = quizAttemptRepository
+            .findByStudent_UserIdAndQuiz_QuizIdAndSubmittedAtIsNullOrderByAttemptDateDesc(studentId, quizId);
+        for (QuizAttempt r : remaining) {
+            if (isLiveQuizAttempt(r)) {
+                if (!forceNewAttempt) {
+                    return r;
+                }
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "You already have a quiz attempt in progress. Submit it before starting a new attempt.");
+            }
+            r.setSubmittedAt(r.getDeadlineAt() != null && LocalDateTime.now().isAfter(r.getDeadlineAt())
+                    ? r.getDeadlineAt()
+                    : LocalDateTime.now());
+            quizAttemptRepository.saveAndFlush(r);
+        }
+        quizAttemptRepository.flush();
 
         int marksPerQ = quiz.getMarksPerQuestion() != null ? quiz.getMarksPerQuestion() : 1;
         QuizAttempt attempt = new QuizAttempt();
@@ -946,7 +997,23 @@ private Integer normalizeQuestionsPerAttempt(Integer requested, List<Question> q
         // creation, since its route IS the start action.
         attempt.setStartedAt(null);
         attempt.setDeadlineAt(null);
-        QuizAttempt saved = quizAttemptRepository.save(attempt);
+        QuizAttempt saved;
+        try {
+            saved = quizAttemptRepository.save(attempt);
+            quizAttemptRepository.flush();
+        } catch (DataIntegrityViolationException ex) {
+            List<QuizAttempt> existing = quizAttemptRepository
+                .findByStudent_UserIdAndQuiz_QuizIdAndSubmittedAtIsNullOrderByAttemptDateDesc(studentId, quizId);
+            if (!existing.isEmpty()) {
+                if (!forceNewAttempt) {
+                    return existing.get(0);
+                }
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "You already have a quiz attempt in progress. Submit it before starting a new attempt.");
+            }
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                "You already have a quiz attempt in progress. Submit it before starting a new attempt.");
+        }
 
         // Random subset, freshly shuffled order on every attempt / reattempt
         List<Question> shuffled = new ArrayList<>(pool);
@@ -961,6 +1028,18 @@ private Integer normalizeQuestionsPerAttempt(Integer requested, List<Question> q
             quizAttemptQuestionRepository.save(qaq);
         }
         return saved;
+    }
+
+    /**
+     * True while an attempt is genuinely in flight: it has been started (so its server
+     * countdown exists), has not been submitted, and its deadline has not passed. Such an
+     * attempt owns the quiz until it ends; a reattempt request may not discard it.
+     */
+    private boolean isLiveQuizAttempt(QuizAttempt attempt) {
+        if (attempt == null || attempt.getSubmittedAt() != null || attempt.getStartedAt() == null) {
+            return false;
+        }
+        return attempt.getDeadlineAt() == null || !LocalDateTime.now().isAfter(attempt.getDeadlineAt());
     }
 
     @Transactional
@@ -991,6 +1070,59 @@ private Integer normalizeQuestionsPerAttempt(Integer requested, List<Question> q
         Integer duration = attempt.getQuiz() != null ? attempt.getQuiz().getDurationMinutes() : null;
         attempt.setDeadlineAt(duration != null && duration > 0 ? startedAt.plusMinutes(duration) : null);
         return quizAttemptRepository.save(attempt);
+    }
+
+    /**
+     * Read-only view of the attempt a student should resume on this quiz, if any
+     * (STU-A08).
+     *
+     * <p>Opening the quiz page used to run {@code beginLevelQuizAttempt}, which is a
+     * WRITE: it created an attempt on first view, stamped expired attempts as submitted,
+     * and closed attempts whose question count no longer matched the current QPA. A page
+     * read must not mutate exam state — and it must not be able to destroy an attempt just
+     * by being fetched (a background tab reload, a link prefetch, or a stale browser
+     * session replay would all do it).</p>
+     *
+     * <p>This method answers the same question without writing: the newest unsubmitted
+     * attempt whose frozen draw still matches the quiz's planned draw and whose deadline
+     * has not passed, or {@code null} when there is nothing to resume. Expired and
+     * stale-count attempts are simply not returned; they are still closed by the
+     * legitimate write paths (Start / Retake), so behaviour on those paths is unchanged.</p>
+     */
+    @Transactional(readOnly = true)
+    public QuizAttempt findLevelQuizAttempt(Long quizId, Integer studentId) {
+        Quiz quiz = findQuiz(quizId);
+        List<Question> pool = quiz.getQuestions() == null ? List.of() : quiz.getQuestions();
+        int drawCount = resolveDrawCount(quiz, pool.size());
+        List<QuizAttempt> inProgress = quizAttemptRepository
+                .findByStudent_UserIdAndQuiz_QuizIdAndSubmittedAtIsNullOrderByAttemptDateDesc(studentId, quizId);
+        for (QuizAttempt attempt : inProgress) {
+            if (attempt.getDeadlineAt() != null && LocalDateTime.now().isAfter(attempt.getDeadlineAt())) {
+                // Expired: not resumable. Closed by the next Start/Retake, not by a read.
+                continue;
+            }
+            List<QuizAttemptQuestion> existingQuestions = quizAttemptQuestionRepository
+                    .findByAttempt_AttemptIdOrderByPositionAsc(attempt.getAttemptId());
+            if (!existingQuestions.isEmpty() && existingQuestions.size() == drawCount) {
+                return attempt;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * How many questions an attempt on this quiz would draw — the configured
+     * questions-per-attempt capped by the live pool (same rule as
+     * {@link #beginLevelQuizAttempt}). Exposed so the start screen can honestly
+     * advertise the draw before any attempt exists, without creating one.
+     */
+    @Transactional(readOnly = true)
+    public int resolvePlannedDrawCount(Quiz quiz) {
+        if (quiz == null) {
+            return 0;
+        }
+        List<Question> pool = quiz.getQuestions() == null ? List.of() : quiz.getQuestions();
+        return resolveDrawCount(quiz, pool.size());
     }
 
     /**
@@ -1038,6 +1170,79 @@ private Integer normalizeQuestionsPerAttempt(Integer requested, List<Question> q
     /** The frozen question set (in drawn order) for an attempt. */
     public List<QuizAttemptQuestion> getAttemptQuestions(Long attemptId) {
         return quizAttemptQuestionRepository.findByAttempt_AttemptIdOrderByPositionAsc(attemptId);
+    }
+
+    /**
+     * Grace allowed after the server deadline before a submission is treated as LATE.
+     *
+     * <p>Within the grace the client payload is still authoritative (a slow network or a
+     * browser freeze at the buzzer must not lose the last answer). Past it, the payload is
+     * ignored and the attempt is graded from the answers the server already holds — see
+     * {@link #saveAttemptAnswer}.</p>
+     */
+    static final long QUIZ_SUBMIT_GRACE_SECONDS = 120L;
+
+    /**
+     * Persists ONE answer while the attempt is running — the server-side copy that makes a
+     * hard deadline fair instead of punitive.
+     *
+     * <p>Everything is re-checked against the server: the attempt must exist, belong to the
+     * caller, belong to this quiz, have been started, not already be submitted, and still be
+     * inside its deadline (+ grace). The question must be part of this attempt's frozen
+     * draw, and the value must resolve to one of its options. A blank value clears the
+     * answer, which is how the client un-selects.</p>
+     *
+     * <p>The raw answer text the client sent is stored (not a re-mapped key), matching what
+     * {@link #submitLevelQuizAttempt} persists, so the exam UI can restore the exact
+     * selection it rendered.</p>
+     */
+    @Transactional
+    public QuizAttempt saveAttemptAnswer(Long attemptId, Long quizId, Integer studentId,
+                                         Long questionId, String answer) {
+        QuizAttempt attempt = quizAttemptRepository.findById(attemptId)
+            .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
+                "Attempt not found with id: " + attemptId));
+        if (!attempt.getQuiz().getQuizId().equals(quizId)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                "Attempt " + attemptId + " does not belong to quiz " + quizId);
+        }
+        if (attempt.getStudent() == null || !attempt.getStudent().getUserId().equals(studentId)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                "You can only answer your own quiz attempt");
+        }
+        if (attempt.getSubmittedAt() != null) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                "This attempt has already been submitted");
+        }
+        if (attempt.getStartedAt() == null) {
+            // An unstarted attempt has no deadline, so accepting answers would let a client
+            // answer the whole paper before ever pressing Start.
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                "This quiz attempt has not been started yet. Open the quiz and click Start Quiz.");
+        }
+        if (attempt.getDeadlineAt() != null && LocalDateTime.now()
+                .isAfter(attempt.getDeadlineAt().plusSeconds(QUIZ_SUBMIT_GRACE_SECONDS))) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                "The quiz time limit has expired. Answers can no longer be saved for this attempt.");
+        }
+
+        List<QuizAttemptQuestion> subset = quizAttemptQuestionRepository
+            .findByAttempt_AttemptIdOrderByPositionAsc(attemptId);
+        QuizAttemptQuestion target = subset.stream()
+            .filter(q -> q.getQuestion() != null && questionId != null
+                && questionId.equals(q.getQuestion().getQuestionId()))
+            .findFirst()
+            .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                "Question " + questionId + " is not part of this attempt"));
+
+        String text = answer == null || answer.isBlank() ? null : answer.trim();
+        if (text != null && resolveAnswerToOptionKey(target.getQuestion(), text) == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                "The selected option is not one of this question's options");
+        }
+        target.setStudentAnswer(text);
+        quizAttemptQuestionRepository.save(target);
+        return attempt;
     }
 
     /**
@@ -1091,6 +1296,28 @@ private Integer normalizeQuestionsPerAttempt(Integer requested, List<Question> q
         }
 
         Map<Long, String> submitted = answers == null ? Collections.emptyMap() : answers;
+
+        // LATE SUBMISSION IS BOUNDED. Beyond deadline + grace the client payload is
+        // ignored and the attempt is graded from the answers the server already holds
+        // (persisted by saveAttemptAnswer while the attempt was live).
+        //
+        // Two failures this closes at once: grading the payload let a client that
+        // suppressed its own countdown keep answering after time was up (the timer was
+        // advisory at submit time); refusing the submission outright would zero a student
+        // whose tab died at the buzzer, which is unfair precisely because the work existed.
+        // Autosave is what makes the strict rule safe to apply.
+        boolean lateBeyondGrace = attempt.getDeadlineAt() != null && LocalDateTime.now()
+            .isAfter(attempt.getDeadlineAt().plusSeconds(QUIZ_SUBMIT_GRACE_SECONDS));
+        if (lateBeyondGrace) {
+            Map<Long, String> persisted = new java.util.HashMap<>();
+            for (QuizAttemptQuestion qaq : subset) {
+                if (qaq.getQuestion() == null || qaq.getQuestion().getQuestionId() == null) continue;
+                if (qaq.getStudentAnswer() == null || qaq.getStudentAnswer().isBlank()) continue;
+                persisted.put(qaq.getQuestion().getQuestionId(), qaq.getStudentAnswer());
+            }
+            submitted = persisted;
+            timeExpired = true;
+        }
         List<QuizResultResponse.QuestionResult> results = new ArrayList<>();
         int correctCount = 0;
         int attemptedCount = 0;

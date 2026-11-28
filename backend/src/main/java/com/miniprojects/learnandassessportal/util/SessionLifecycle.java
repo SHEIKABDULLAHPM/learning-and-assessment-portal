@@ -72,6 +72,90 @@ public final class SessionLifecycle {
     }
 
     /**
+     * Checks whether a session status is terminal. Terminal sessions are permanently closed
+     * and can NEVER transition back to any active status.
+     */
+    public static boolean isTerminalStatus(ProctoringSession.SessionStatus status) {
+        return status != null && (
+                status == ProctoringSession.SessionStatus.COMPLETED
+                || status == ProctoringSession.SessionStatus.TERMINATED
+                || status == ProctoringSession.SessionStatus.EXPIRED
+                || status == ProctoringSession.SessionStatus.ABANDONED
+                || status == ProctoringSession.SessionStatus.ENDED
+                || status == ProctoringSession.SessionStatus.REJECTED
+                || status == ProctoringSession.SessionStatus.INVALIDATED
+        );
+    }
+
+    /**
+     * Checks whether a session status is active (eligible for monitoring, heartbeats, or recovery).
+     */
+    public static boolean isActiveStatus(ProctoringSession.SessionStatus status) {
+        return status != null && (
+                status == ProctoringSession.SessionStatus.APPROVED
+                || status == ProctoringSession.SessionStatus.IN_PROGRESS
+                || status == ProctoringSession.SessionStatus.INTERRUPTED
+                || status == ProctoringSession.SessionStatus.RECONNECTED
+        );
+    }
+
+    /**
+     * Centralized, server-authoritative validation for session status transitions.
+     * Prevents invalid state jumps and strictly forbids reactivation of terminal sessions.
+     */
+    public static boolean isValidTransition(ProctoringSession.SessionStatus from, ProctoringSession.SessionStatus to) {
+        if (from == null || to == null) {
+            return false;
+        }
+        if (from == to) {
+            return true; // Idempotent no-op
+        }
+        if (isTerminalStatus(from)) {
+            // A terminal session can NEVER be reactivated or transitioned
+            return false;
+        }
+        switch (from) {
+            case APPROVED:
+                return to == ProctoringSession.SessionStatus.IN_PROGRESS
+                        || to == ProctoringSession.SessionStatus.ABANDONED
+                        || to == ProctoringSession.SessionStatus.ENDED
+                        || to == ProctoringSession.SessionStatus.EXPIRED
+                        || to == ProctoringSession.SessionStatus.TERMINATED
+                        || to == ProctoringSession.SessionStatus.REJECTED;
+            case IN_PROGRESS:
+                return to == ProctoringSession.SessionStatus.INTERRUPTED
+                        || to == ProctoringSession.SessionStatus.RECONNECTED
+                        || to == ProctoringSession.SessionStatus.COMPLETED
+                        || to == ProctoringSession.SessionStatus.TERMINATED
+                        || to == ProctoringSession.SessionStatus.EXPIRED
+                        || to == ProctoringSession.SessionStatus.ABANDONED
+                        || to == ProctoringSession.SessionStatus.ENDED
+                        || to == ProctoringSession.SessionStatus.REJECTED
+                        || to == ProctoringSession.SessionStatus.INVALIDATED;
+            case INTERRUPTED:
+                return to == ProctoringSession.SessionStatus.RECONNECTED
+                        || to == ProctoringSession.SessionStatus.IN_PROGRESS
+                        || to == ProctoringSession.SessionStatus.COMPLETED
+                        || to == ProctoringSession.SessionStatus.TERMINATED
+                        || to == ProctoringSession.SessionStatus.EXPIRED
+                        || to == ProctoringSession.SessionStatus.ABANDONED
+                        || to == ProctoringSession.SessionStatus.ENDED
+                        || to == ProctoringSession.SessionStatus.REJECTED;
+            case RECONNECTED:
+                return to == ProctoringSession.SessionStatus.IN_PROGRESS
+                        || to == ProctoringSession.SessionStatus.INTERRUPTED
+                        || to == ProctoringSession.SessionStatus.COMPLETED
+                        || to == ProctoringSession.SessionStatus.TERMINATED
+                        || to == ProctoringSession.SessionStatus.EXPIRED
+                        || to == ProctoringSession.SessionStatus.ABANDONED
+                        || to == ProctoringSession.SessionStatus.ENDED
+                        || to == ProctoringSession.SessionStatus.REJECTED;
+            default:
+                return false;
+        }
+    }
+
+    /**
      * Connection truth for one session: {@code CONNECTED} / {@code DISCONNECTED} /
      * {@code ENDED} / {@code UNKNOWN}.
      *
@@ -87,10 +171,14 @@ public final class SessionLifecycle {
         switch (status) {
             case APPROVED:
             case IN_PROGRESS:
+            case INTERRUPTED:
             case RECONNECTED:
                 break;
             default:
                 return "ENDED";
+        }
+        if (status == ProctoringSession.SessionStatus.INTERRUPTED) {
+            return "DISCONNECTED";
         }
         if (lastHeartbeatAt == null) {
             // Pre-stamped at creation: there is nothing to be stale against yet.
@@ -123,12 +211,18 @@ public final class SessionLifecycle {
                 return "DISCONNECTED".equals(
                         connectionState(status, lastHeartbeatAt, heartbeatTimeoutSeconds, now))
                         ? "TEMPORARILY_DISCONNECTED" : "IN_PROGRESS";
+            case INTERRUPTED:
+                return "TEMPORARILY_DISCONNECTED";
             case RECONNECTED:
                 return "DISCONNECTED".equals(
                         connectionState(status, lastHeartbeatAt, heartbeatTimeoutSeconds, now))
                         ? "TEMPORARILY_DISCONNECTED" : "RECONNECTED";
             case COMPLETED:
                 return "COMPLETED";
+            case EXPIRED:
+                return "EXPIRED";
+            case ABANDONED:
+                return "ABANDONED";
             case ENDED:
                 return isStudentExitReason(reason) ? "EXITED" : "ENDED";
             case TERMINATED:

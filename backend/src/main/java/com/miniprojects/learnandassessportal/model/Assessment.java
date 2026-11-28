@@ -2,6 +2,8 @@ package com.miniprojects.learnandassessportal.model;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import com.fasterxml.jackson.annotation.JsonProperty;
+import com.miniprojects.learnandassessportal.security.UrlEncryptionService;
 import jakarta.persistence.*;
 import org.hibernate.annotations.NotFound;
 import org.hibernate.annotations.NotFoundAction;
@@ -24,6 +26,11 @@ public class Assessment {
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long assessmentId;
+
+    @JsonProperty("encryptedId")
+    public String getEncryptedId() {
+        return UrlEncryptionService.encryptAssessmentStatic(this.assessmentId);
+    }
 
     @Column(nullable = false)
     private String title;

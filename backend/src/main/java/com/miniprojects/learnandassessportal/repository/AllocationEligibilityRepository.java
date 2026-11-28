@@ -13,6 +13,9 @@ public interface AllocationEligibilityRepository extends JpaRepository<Allocatio
 
     void deleteByAllocation_AllocationId(Long allocationId);
 
+    /** NO ACTION FK guard: venue-allocation eligibilities scope a level and block its delete. */
+    long countByLevel_LevelId(Long levelId);
+
     @Modifying(flushAutomatically = true)
     @Query("DELETE FROM AllocationEligibility e WHERE e.assessment.assessmentId = :assessmentId")
     void deleteByAssessment_AssessmentId(@Param("assessmentId") Long assessmentId);

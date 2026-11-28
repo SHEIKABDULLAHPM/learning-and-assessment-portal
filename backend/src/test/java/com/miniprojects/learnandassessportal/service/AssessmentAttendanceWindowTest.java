@@ -45,13 +45,10 @@ import static org.mockito.Mockito.when;
  * <ul>
  *   <li><b>Appears</b> 15 minutes before the slot starts, so a student who walks
  *       in early is already on the sheet the instructor is holding.</li>
- *   <li><b>Disappears</b> when the SLOT ENDS. The roll call is a queue of students
- *       still waiting to be marked: a student the instructor has already marked Present
- *       leaves it immediately, and a seat whose slot has ended leaves it too — the
- *       exam is over for that student. The admin's
- *       {@code system_settings.booking_slot_cleanup_hours} still governs how long the
- *       SEAT (and this entry's history) is retained afterwards, but it no longer keeps
- *       a never-marked student on the instructor's list for another whole day.</li>
+ *   <li><b>Disappears</b> at slot end plus the admin's
+ *       {@code system_settings.booking_slot_cleanup_hours} — the same deadline the retention
+ *       sweep uses to delete the slot, so the card never outlives the row it describes, and
+ *       never vanishes before it either.</li>
  * </ul>
  *
  * <p>The three regressions this pins:</p>
@@ -152,22 +149,18 @@ class AssessmentAttendanceWindowTest {
     // ─── removal ───────────────────────────────────────────────────────────────
 
     /**
-     * The slot ending retires the seat from the ACTIVE list.
-     *
-     * <p>The list is a queue of students still waiting to be marked. Once the exam
-     * is over for that slot the student is no longer waiting, and keeping them on
-     * the sheet only asks the instructor to mark a student who can no longer
-     * launch. The cleanup period still governs how long the seat and its history
-     * are RETAINED — it just no longer keeps the card on the list.</p>
+     * EXPIRED is the state every booking reaches at slot end, and the card must still be
+     * there: the instructor marks late arrivals after the window closes, and the admin's
+     * cleanup period — not the exam clock — is what retires the row.
      */
     @Test
-    void aCardLeavesTheListWhenTheSlotEnds() {
+    void aCardSurvivesTheSlotEndForTheFullCleanupPeriod() {
         StudentBooking expiredTwoHoursAgo = booking(601L, hoursFromNow(-3), hoursFromNow(-2),
                 StudentBooking.BookingStatus.EXPIRED);
         stubRollCall(List.of(expiredTwoHoursAgo));
 
-        assertTrue(rollCall().isEmpty(),
-                "a seat whose slot has ended must not stay on the roll-call list");
+        assertEquals(1, rollCall().size(),
+                "an expired booking inside the cleanup period must still be roll-callable");
     }
 
     @Test
@@ -180,31 +173,26 @@ class AssessmentAttendanceWindowTest {
                 "past slot end + cleanup hours the seat must leave the sheet");
     }
 
-    /**
-     * Zero (or negative) is the documented "auto-cleanup disabled" value — it
-     * switches off the DELETION of the seat, not the roll call. The seat still
-     * ended, so the card still leaves the list; what never happens is the seat's
-     * history being swept away.
-     */
+    /** Zero (or negative) is the documented "auto-cleanup disabled" value, not "remove now". */
     @Test
-    void aNonPositiveRetentionStillEndsTheSeatButKeepsItsHistory() {
+    void aNonPositiveRetentionRemovesNothingBecauseCleanupIsDisabled() {
         when(bookingNoticeService.retentionHours()).thenReturn(0);
         stubRollCall(List.of(booking(601L, hoursFromNow(-1000), hoursFromNow(-999),
                 StudentBooking.BookingStatus.EXPIRED)));
 
-        assertTrue(rollCall().isEmpty(),
-                "cleanup disabled must not keep a finished seat on the roll-call list");
+        assertEquals(1, rollCall().size(),
+                "cleanup disabled must never retire a card while the sweep is switched off");
     }
 
-    /** An unwired retention reader must not change the LIST either — the list is slot-based. */
+    /** A card can only be retired by a real retention value; an unwired reader removes nothing. */
     @Test
-    void anUnavailableRetentionReaderStillEndsTheSeat() {
+    void anUnavailableRetentionReaderRemovesNothing() {
         when(bookingNoticeService.retentionHours()).thenReturn(null);
         stubRollCall(List.of(booking(601L, hoursFromNow(-1000), hoursFromNow(-999),
                 StudentBooking.BookingStatus.EXPIRED)));
 
-        assertTrue(rollCall().isEmpty(),
-                "an unknown retention must not keep a finished seat on the roll-call list");
+        assertEquals(1, rollCall().size(),
+                "an unknown retention must fail visible, never hide a student");
     }
 
     // ─── never hide a real seat ────────────────────────────────────────────────

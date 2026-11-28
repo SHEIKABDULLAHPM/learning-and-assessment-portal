@@ -4,11 +4,13 @@ import com.miniprojects.learnandassessportal.dto.InstructorAttendanceResponse;
 import com.miniprojects.learnandassessportal.dto.MarkAttendanceRequest;
 import com.miniprojects.learnandassessportal.dto.StudentAttendanceResponse;
 import com.miniprojects.learnandassessportal.model.Assessment;
+import com.miniprojects.learnandassessportal.model.AssessmentAttempt;
 import com.miniprojects.learnandassessportal.model.AssessmentAttendance;
 import com.miniprojects.learnandassessportal.model.BookingSlot;
 import com.miniprojects.learnandassessportal.model.ProctoringSession;
 import com.miniprojects.learnandassessportal.model.StudentBooking;
 import com.miniprojects.learnandassessportal.model.User;
+import com.miniprojects.learnandassessportal.repository.AssessmentAttemptRepository;
 import com.miniprojects.learnandassessportal.repository.AssessmentAttendanceRepository;
 import com.miniprojects.learnandassessportal.repository.AssessmentRepository;
 import com.miniprojects.learnandassessportal.repository.ProctoringSessionRepository;
@@ -77,6 +79,7 @@ class AssessmentAttendanceServiceTest {
     @Mock private StudentBookingRepository studentBookingRepository;
     @Mock private UserRepository userRepository;
     @Mock private AuthorizationPolicyService authorizationPolicyService;
+    @Mock private AssessmentAttemptRepository attemptRepository;
 
     @InjectMocks private AssessmentAttendanceService service;
 
@@ -98,10 +101,9 @@ class AssessmentAttendanceServiceTest {
                 .year("3").semester("6").build();
         instructor = owner;
 
-        // A LIVE slot (started 5 minutes ago, running for another 55). The roll
-        // call is a queue of seats still waiting to be marked, and a seat whose
-        // slot has ended is no longer on it — so the fixture has to be inside
-        // the slot's window, not at some fixed past date.
+        // A LIVE slot (started 5 minutes ago, running for another 55). A fixed past
+        // date would make every seat "over" (EXPIRED) and break the waiting-seat
+        // premise, so the fixture has to be inside the slot's own window.
         BookingSlot slot = BookingSlot.builder().slotId(31L)
                 .startDateTime(AssessmentSlotTimeUtil.nowDateTime().minusMinutes(5))
                 .endDateTime(AssessmentSlotTimeUtil.nowDateTime().plusMinutes(55))
@@ -322,23 +324,17 @@ class AssessmentAttendanceServiceTest {
 
     // ─── Roll-call view ────────────────────────────────────────────
 
-    /**
-     * The roll call is a QUEUE of students still waiting to be marked.
-     *
-     * <p>A student the instructor has already marked Present has LEFT the list —
-     * they are cleared to launch, so keeping them on the sheet would only ask
-     * the instructor to mark the same person twice. The summary still counts
-     * them, so the instructor can see that the class arrived.</p>
-     */
     @Test
-    void aMarkedStudentLeavesTheRollCallButIsStillCountedAsPresent() {
+    void rollCallListsEveryBookedStudentWithSummaryCounts() {
         when(attendanceRepository.findByBooking_BookingId(BOOKING_ID))
                 .thenReturn(Optional.of(attendanceWith(AssessmentAttendance.Status.PRESENT)));
 
         InstructorAttendanceResponse res = service.getAttendanceForAssessment(ASSESSMENT_ID, INSTRUCTOR_EMAIL);
 
-        assertTrue(res.getRows().isEmpty(),
-                "a student marked present must not stay on the roll-call list");
+        assertEquals(1, res.getRows().size());
+        InstructorAttendanceResponse.Row row = res.getRows().get(0);
+        assertEquals(BOOKING_ID, row.getBookingId());
+        assertEquals("PRESENT", row.getStatus());
         assertEquals(1L, res.getSummary().getPresent());
         assertEquals(0L, res.getSummary().getAbsent());
         assertEquals(1L, res.getSummary().getTotal());
@@ -363,8 +359,8 @@ class AssessmentAttendanceServiceTest {
                 .status(ProctoringSession.SessionStatus.IN_PROGRESS)
                 .build();
         when(proctoringSessionRepository
-                .findByAssessment_AssessmentIdAndStudent_UserIdAndStatusInOrderByStartedAtDesc(
-                        eq(ASSESSMENT_ID), eq(STUDENT_ID), anyList()))
+                .findByBookingIdAndStatusInOrderByStartedAtDesc(
+                        eq(BOOKING_ID), anyList()))
                 .thenReturn(List.of(started));
 
         InstructorAttendanceResponse res = service.getAttendanceForAssessment(ASSESSMENT_ID, INSTRUCTOR_EMAIL);
@@ -379,10 +375,10 @@ class AssessmentAttendanceServiceTest {
         // added to STARTED_SESSION_STATUSES this stub stops matching and the flag flips.
         AtomicReference<List<ProctoringSession.SessionStatus>> queried = new AtomicReference<>();
         when(proctoringSessionRepository
-                .findByAssessment_AssessmentIdAndStudent_UserIdAndStatusInOrderByStartedAtDesc(
-                        eq(ASSESSMENT_ID), eq(STUDENT_ID), anyList()))
+                .findByBookingIdAndStatusInOrderByStartedAtDesc(
+                        eq(BOOKING_ID), anyList()))
                 .thenAnswer(inv -> {
-                    queried.set(new ArrayList<>(inv.getArgument(2)));
+                    queried.set(new ArrayList<>(inv.getArgument(1)));
                     // A REJECTED-only history returns nothing under a correct status set.
                     return List.of();
                 });
@@ -404,10 +400,10 @@ class AssessmentAttendanceServiceTest {
         // STARTED_SESSION_STATUSES this stub stops matching and the flag flips.
         AtomicReference<List<ProctoringSession.SessionStatus>> queried = new AtomicReference<>();
         when(proctoringSessionRepository
-                .findByAssessment_AssessmentIdAndStudent_UserIdAndStatusInOrderByStartedAtDesc(
-                        eq(ASSESSMENT_ID), eq(STUDENT_ID), anyList()))
+                .findByBookingIdAndStatusInOrderByStartedAtDesc(
+                        eq(BOOKING_ID), anyList()))
                 .thenAnswer(inv -> {
-                    queried.set(new ArrayList<>(inv.getArgument(2)));
+                    queried.set(new ArrayList<>(inv.getArgument(1)));
                     return List.of();
                 });
 
@@ -537,10 +533,10 @@ class AssessmentAttendanceServiceTest {
                 .sessionId("sess-ended")
                 .status(ProctoringSession.SessionStatus.TERMINATED)
                 .build();
-        when(proctoringSessionRepository.findByAssessment_AssessmentIdAndStudent_UserIdAndStatusInOrderByStartedAtDesc(
-                        eq(ASSESSMENT_ID), eq(STUDENT_ID), anyList()))
+        when(proctoringSessionRepository.findByBookingIdAndStatusInOrderByStartedAtDesc(
+                        eq(BOOKING_ID), anyList()))
                 .thenAnswer(inv -> {
-                    List<ProctoringSession.SessionStatus> wanted = inv.getArgument(2);
+                    List<ProctoringSession.SessionStatus> wanted = inv.getArgument(1);
                     return wanted.contains(ProctoringSession.SessionStatus.TERMINATED)
                             ? List.of(ended) : List.of();
                 });
@@ -569,10 +565,10 @@ class AssessmentAttendanceServiceTest {
                 .sessionId("sess-live-2")
                 .status(ProctoringSession.SessionStatus.IN_PROGRESS)
                 .build();
-        when(proctoringSessionRepository.findByAssessment_AssessmentIdAndStudent_UserIdAndStatusInOrderByStartedAtDesc(
-                        eq(ASSESSMENT_ID), eq(STUDENT_ID), anyList()))
+        when(proctoringSessionRepository.findByBookingIdAndStatusInOrderByStartedAtDesc(
+                        eq(BOOKING_ID), anyList()))
                 .thenAnswer(inv -> {
-                    List<ProctoringSession.SessionStatus> wanted = inv.getArgument(2);
+                    List<ProctoringSession.SessionStatus> wanted = inv.getArgument(1);
                     // The repository honours the status set it is asked for: a live
                     // session is "started" evidence but never an ENDED one, which is
                     // exactly why the guard lets this mark through.
@@ -589,6 +585,58 @@ class AssessmentAttendanceServiceTest {
 
         verify(attendanceRepository).save(any(AssessmentAttendance.class));
         assertEquals(ProctoringSession.SessionStatus.IN_PROGRESS, live.getStatus());
+    }
+
+    @Test
+    void reattemptForStudentWithEndedHistoricalSessionIsMarkable() {
+        // A student who sat the exam in the past and whose previous session was terminated/ended
+        // is now booked for a new attempt. The new seat has no ended session or attempt.
+        // The history guard must not lock the new seat!
+        when(attendanceRepository.findByBooking_BookingId(BOOKING_ID))
+                .thenReturn(Optional.of(attendanceWith(AssessmentAttendance.Status.ABSENT)));
+        // Booking-scoped session lookup returns empty for the new booking
+        when(proctoringSessionRepository.findByBookingIdAndStatusInOrderByStartedAtDesc(
+                        eq(BOOKING_ID), anyList()))
+                .thenReturn(List.of());
+        when(attemptRepository.findByBooking_BookingId(BOOKING_ID))
+                .thenReturn(List.of());
+
+        MarkAttendanceRequest req = MarkAttendanceRequest.builder()
+                .entries(List.of(MarkAttendanceRequest.Entry.builder()
+                        .bookingId(BOOKING_ID).status("PRESENT").build()))
+                .build();
+
+        // The instructor marks the student PRESENT for their reattempt: must NOT throw 409
+        InstructorAttendanceResponse res = service.markAttendance(ASSESSMENT_ID, req, INSTRUCTOR_EMAIL);
+        assertNotNull(res);
+
+        verify(attendanceRepository, org.mockito.Mockito.atLeastOnce()).save(any(AssessmentAttendance.class));
+    }
+
+    @Test
+    void endedAttemptForBookingBlocksAttendanceFlip() {
+        // An attempt bound to this booking reached COMPLETED even before/without a proctoring session check.
+        // The seat must be protected by the history guard.
+        when(attendanceRepository.findByBooking_BookingId(BOOKING_ID))
+                .thenReturn(Optional.of(attendanceWith(AssessmentAttendance.Status.PRESENT)));
+        AssessmentAttempt completedAttempt = AssessmentAttempt.builder()
+                .attemptId(101L)
+                .status(AssessmentAttempt.AttemptStatus.COMPLETED)
+                .build();
+        when(attemptRepository.findByBooking_BookingId(BOOKING_ID))
+                .thenReturn(List.of(completedAttempt));
+
+        MarkAttendanceRequest req = MarkAttendanceRequest.builder()
+                .entries(List.of(MarkAttendanceRequest.Entry.builder()
+                        .bookingId(BOOKING_ID).status("ABSENT").build()))
+                .build();
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> service.markAttendance(ASSESSMENT_ID, req, INSTRUCTOR_EMAIL));
+
+        assertEquals(409, ex.getStatusCode().value());
+        assertTrue(ex.getReason().contains("Attendance for this seat can no longer be changed"));
+        verify(attendanceRepository, never()).save(any(AssessmentAttendance.class));
     }
 
     // ─── Derived session state on the sheet ───────────────────────
@@ -615,13 +663,13 @@ class AssessmentAttendanceServiceTest {
                 .sessionId("sess-live-3")
                 .status(ProctoringSession.SessionStatus.IN_PROGRESS)
                 .build();
-        when(proctoringSessionRepository.findByAssessment_AssessmentIdAndStudent_UserIdOrderByStartedAtDesc(
-                        ASSESSMENT_ID, STUDENT_ID))
+        when(proctoringSessionRepository.findByBookingIdOrderByStartedAtDesc(
+                        BOOKING_ID))
                 .thenReturn(List.of(live));
-        when(proctoringSessionRepository.findByAssessment_AssessmentIdAndStudent_UserIdAndStatusInOrderByStartedAtDesc(
-                        eq(ASSESSMENT_ID), eq(STUDENT_ID), anyList()))
+        when(proctoringSessionRepository.findByBookingIdAndStatusInOrderByStartedAtDesc(
+                        eq(BOOKING_ID), anyList()))
                 .thenAnswer(inv -> {
-                    List<ProctoringSession.SessionStatus> wanted = inv.getArgument(2);
+                    List<ProctoringSession.SessionStatus> wanted = inv.getArgument(1);
                     return wanted.contains(ProctoringSession.SessionStatus.IN_PROGRESS)
                             ? List.of(live) : List.of();
                 });

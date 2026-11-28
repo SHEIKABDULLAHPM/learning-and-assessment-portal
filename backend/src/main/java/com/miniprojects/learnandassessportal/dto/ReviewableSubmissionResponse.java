@@ -23,6 +23,8 @@ public class ReviewableSubmissionResponse {
     private String studentComment;
     private String instructorFeedback;
     private String completedAt;
+    private Boolean codeReviewEligible;
+    private String codeReviewCriteriaFeedback;
 
     private Long assessmentId;
     private String assessmentTitle;

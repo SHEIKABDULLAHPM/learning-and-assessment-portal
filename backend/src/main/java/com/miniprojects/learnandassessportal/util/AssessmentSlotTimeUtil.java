@@ -1,5 +1,6 @@
 package com.miniprojects.learnandassessportal.util;
 
+import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
@@ -48,5 +49,27 @@ public final class AssessmentSlotTimeUtil {
 
     public static LocalDateTime nowDateTime() {
         return LocalDateTime.now(slotZone);
+    }
+
+    /**
+     * Convert an IST wall-clock instant to epoch milliseconds (UTC). Used to hand
+     * an absolute deadline to the browser so its countdown ticks from a stable
+     * anchor instead of re-deriving minutes from every server update.
+     *
+     * @return the epoch millis, or {@code 0} when {@code dateTime} is null
+     */
+    public static long toEpochMillis(LocalDateTime dateTime) {
+        return dateTime == null ? 0L : dateTime.atZone(slotZone).toInstant().toEpochMilli();
+    }
+
+    /**
+     * Whole seconds remaining until {@code deadline} on the business clock.
+     * Never negative: an elapsed deadline reads as {@code 0}.
+     */
+    public static long secondsUntil(LocalDateTime deadline) {
+        if (deadline == null) {
+            return 0L;
+        }
+        return Math.max(0L, Duration.between(nowDateTime(), deadline).getSeconds());
     }
 }

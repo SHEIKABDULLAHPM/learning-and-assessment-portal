@@ -1,4 +1,4 @@
-﻿import { Download } from 'lucide-react';
+import { Download } from 'lucide-react';
 import { getGoogleDriveEmbedUrl } from '../../lib/utils';
 import Modal from '../ui/Modal';
 import YouTubeEmbed from '../ui/YouTubeEmbed';
@@ -25,8 +25,7 @@ export default function LessonPreviewModal({ lesson, onClose }) {
                 <>
                   <iframe
                     src={embedUrl}
-                    className="w-full rounded-lg border border-gray-200"
-                    style={{ height: '60vh' }}
+                    className="w-full rounded-lg border border-gray-200 h-[45vh] sm:h-[60vh] max-h-[520px]"
                     title="PDF Preview"
                     allow="autoplay"
                   />
@@ -47,6 +46,44 @@ export default function LessonPreviewModal({ lesson, onClose }) {
                 target="_blank"
                 rel="noopener noreferrer"
                 className="inline-flex items-center px-4 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 text-sm"
+              >
+                <Download className="h-4 w-4 mr-2" /> Open Link
+              </a>
+            );
+          })()}
+        </div>
+      )}
+      {(lesson.contentType === 'SLIDE' || lesson.contentType === 'SLIDES') && (
+        <div className="space-y-4">
+          {(() => {
+            const slideUrl = lesson.pdfPath || lesson.videoPath;
+            const embedUrl = slideUrl ? getGoogleDriveEmbedUrl(slideUrl) : null;
+            if (embedUrl) {
+              return (
+                <>
+                  <iframe
+                    src={embedUrl}
+                    className="w-full rounded-lg border border-gray-200 h-[45vh] sm:h-[60vh] max-h-[520px]"
+                    title="Slide Preview"
+                    allow="autoplay"
+                  />
+                  <a
+                    href={slideUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center px-4 py-2 text-sm text-amber-600 hover:text-amber-800 font-medium"
+                  >
+                    <Download className="h-4 w-4 mr-2" /> Open in Google Drive
+                  </a>
+                </>
+              );
+            }
+            return (
+              <a
+                href={slideUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center px-4 py-2 bg-amber-600 text-white rounded-lg hover:bg-amber-700 text-sm"
               >
                 <Download className="h-4 w-4 mr-2" /> Open Link
               </a>

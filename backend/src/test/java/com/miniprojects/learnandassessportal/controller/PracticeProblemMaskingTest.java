@@ -18,7 +18,7 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 class PracticeProblemMaskingTest {
 
     private final PracticeProblemController controller = new PracticeProblemController(
-            null, null, null, null, null, null);
+            null, null, null, null, null, null, null, null);
 
     @Test
     void studentsReceiveAnExplicitProjectionNotTheEntity() {

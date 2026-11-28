@@ -10,20 +10,24 @@ import { getBookableSlots, bookBookingSlot } from '../../features/assessment/ass
 import LoadingSpinner from '../common/LoadingSpinner';
 import Button from '../ui/Button';
 import Modal from '../ui/Modal';
-import { formatISTDateTime, cn } from '../../lib/utils';
+import { formatISTDateTime, formatISTTime12, cn } from '../../lib/utils';
 import { toast } from 'react-hot-toast';
 
 function fmtSlotDateTime(iso) {
   if (!iso) return '—';
-  return formatISTDateTime(iso, {
-    day: '2-digit', month: '2-digit', year: 'numeric',
-    hour: '2-digit', minute: '2-digit', hour12: false,
-  });
+  return formatISTDateTime(iso, { hour12: true, hour: 'numeric' });
 }
 
 export default function AssessmentBookingModal({ isOpen, onClose, courseId, levelId, onSlotBooked }) {
   const queryClient = useQueryClient();
   const [selectedSlotId, setSelectedSlotId] = useState('');
+  const [currentTimestamp, setCurrentTimestamp] = useState(() => Date.now());
+
+  useEffect(() => {
+    if (!isOpen) return undefined;
+    const timer = setInterval(() => setCurrentTimestamp(Date.now()), 5000);
+    return () => clearInterval(timer);
+  }, [isOpen]);
 
   // Always fetch course levels when modal is open to ensure accurate level resolution
   const { data: courseLevels } = useQuery({
@@ -49,7 +53,7 @@ export default function AssessmentBookingModal({ isOpen, onClose, courseId, leve
       return courseLevels.levels[0].levelId;
     }
     // Prevent accidentally using courseId as a levelId
-    if (levelId && Number(levelId) !== Number(courseId)) {
+    if (levelId && String(levelId) !== String(courseId)) {
       return Number(levelId);
     }
     return null;
@@ -63,6 +67,17 @@ export default function AssessmentBookingModal({ isOpen, onClose, courseId, leve
     },
     enabled: !!resolvedLevelId && isOpen,
     staleTime: 0,
+    refetchInterval: (query) => {
+      if (!isOpen) return false;
+      const data = query.state.data;
+      if (data?.isBookingCooldownActive || data?.attendedCooldownActive) {
+        const remaining = Number(
+          data.noticeRemainingSeconds ?? data.cooldownRemainingSeconds ?? data.attendedRemainingSeconds ?? 0
+        );
+        return remaining > 0 && remaining <= 60 ? 5000 : 30000;
+      }
+      return false;
+    },
   });
 
   useEffect(() => {
@@ -76,14 +91,18 @@ export default function AssessmentBookingModal({ isOpen, onClose, courseId, leve
     }
   }, [isOpen, courseId, resolvedLevelId, queryClient]);
 
+  const isBookingCooldownActive = Boolean(
+    assessmentData?.isBookingCooldownActive || assessmentData?.attendedCooldownActive
+  );
+
   const { data: bookableSlots = [], isLoading: isLoadingSlots } = useQuery({
     queryKey: ['bookable-slots', assessmentData?.assessmentId, courseId, resolvedLevelId],
     queryFn: () => getBookableSlots(assessmentData?.assessmentId, courseId, resolvedLevelId),
-    enabled: (!!assessmentData?.assessmentId || !!courseId) && isOpen,
-    refetchInterval: isOpen ? 3000 : false, // Poll every 3s so newly created/edited slots appear in real-time
+    enabled: (!!assessmentData?.assessmentId || !!courseId) && isOpen && !isBookingCooldownActive,
+    refetchInterval: isOpen && !isBookingCooldownActive ? 3000 : false, // Poll every 3s so newly created/edited slots appear in real-time
   });
 
-  const bookingAssessmentId = assessmentData?.assessmentId;
+  const bookingAssessmentId = assessmentData?.encryptedId || assessmentData?.assessmentId;
 
   const bookMutation = useMutation({
     mutationFn: (slotId) => bookBookingSlot(slotId, bookingAssessmentId),
@@ -117,8 +136,8 @@ export default function AssessmentBookingModal({ isOpen, onClose, courseId, leve
   const attemptsExhausted = assessmentData?.cycleAttemptLimit && assessmentData?.cycleAttemptsUsed >= assessmentData?.cycleAttemptLimit;
   const hasResult = assessmentData?.assessmentId && (assessmentData.assessmentStatus === 'PASSED' || assessmentData.assessmentStatus === 'FAILED');
   const isPendingResult = assessmentData?.assessmentStatus === 'SUBMITTED' || assessmentData?.assessmentStatus === 'EVALUATING';
-  const assessmentHref = assessmentData?.assessmentId
-    ? `/student/assessment/${assessmentData.assessmentId}/guidelines`
+  const assessmentHref = assessmentData?.encryptedId || assessmentData?.assessmentId
+    ? `/student/assessment/${assessmentData.encryptedId || assessmentData.assessmentId}/guidelines`
     : null;
 
   const handleClose = () => {
@@ -234,7 +253,7 @@ export default function AssessmentBookingModal({ isOpen, onClose, courseId, leve
                 </p>
               </div>
               <Link
-                to={`/student/assessment/${assessmentData.assessmentId}/result`}
+                to={`/student/assessment/${assessmentData.encryptedId || assessmentData.assessmentId}/result`}
                 onClick={handleClose}
                 className="inline-flex items-center justify-center gap-2 text-amber-800 font-bold text-xs hover:text-amber-950"
               >
@@ -254,8 +273,21 @@ export default function AssessmentBookingModal({ isOpen, onClose, courseId, leve
             </div>
           )}
 
+          {/* 12-Hour Cooldown Active — hide all slot booking options */}
+          {isBookingCooldownActive && !isBooked && (
+            <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 text-center space-y-2.5">
+              <div className="h-10 w-10 rounded-full bg-amber-100 text-amber-600 flex items-center justify-center mx-auto">
+                <Clock className="h-5 w-5" />
+              </div>
+              <h4 className="text-sm font-bold text-amber-900">12-Hour Cooldown Active</h4>
+              <p className="text-xs text-amber-800 leading-relaxed">
+                You attended the assessment. You cannot book the same course again for the next 12 hours.
+              </p>
+            </div>
+          )}
+
           {/* Booking Available Form (Initial Booking or Reattempt Booking) */}
-          {((isEligible && !isBooked && !isPendingResult) || (isFailed && !isBooked && !attemptsExhausted)) && (
+          {!isBookingCooldownActive && ((isEligible && !isBooked && !isPendingResult) || (isFailed && !isBooked && !attemptsExhausted)) && (
             <div className="space-y-4 pt-1">
               {isFailed && (
                 <div className="rounded-lg bg-rose-50 border border-rose-200 p-2.5 text-xs text-rose-700 flex items-center gap-2">
@@ -295,7 +327,10 @@ export default function AssessmentBookingModal({ isOpen, onClose, courseId, leve
                         const remaining = slot.remainingCapacity ?? (slot.maxCapacity != null ? slot.maxCapacity - (slot.bookedCount || 0) : null);
                         const isFull = (remaining !== null && remaining <= 0) || slot.status === 'FULL';
                         const isOverlapping = slot.status === 'OVERLAPPING';
-                        const isDisabled = isFull || isOverlapping;
+                        const slotStartMs = slot.startDateTime ? new Date(slot.startDateTime).getTime() : null;
+                        const isExpired = slot.status === 'EXPIRED' || (slotStartMs && slotStartMs <= currentTimestamp);
+                        const isUnavailable = slot.status === 'UNAVAILABLE' || isExpired;
+                        const isDisabled = isFull || isOverlapping || isUnavailable;
 
                         return (
                           <div
@@ -321,7 +356,7 @@ export default function AssessmentBookingModal({ isOpen, onClose, courseId, leve
                                 <p className="text-xs font-bold text-slate-900 flex items-center gap-2">
                                   <span>{slot.date ? fmtSlotDateTime(`${slot.date}T${slot.startTime || '00:00'}:00`).split(',')[0] : 'Scheduled Date'}</span>
                                   <span className="text-slate-400 font-normal">·</span>
-                                  <span className="text-indigo-600 font-semibold">{slot.startTime} – {slot.endTime}</span>
+                                  <span className="text-indigo-600 font-semibold">{formatISTTime12(slot.startTime)} – {formatISTTime12(slot.endTime)}</span>
                                 </p>
                                 <p className="text-[11px] text-slate-500 mt-0.5 flex items-center gap-1.5 flex-wrap">
                                   <Clock className="h-3 w-3" />
@@ -334,12 +369,22 @@ export default function AssessmentBookingModal({ isOpen, onClose, courseId, leve
                                       </span>
                                     </>
                                   )}
-                                  {isOverlapping && (
+                                  {isExpired ? (
+                                    <>
+                                      <span>·</span>
+                                      <span className="text-rose-600 font-semibold">(Expired)</span>
+                                    </>
+                                  ) : isUnavailable ? (
+                                    <>
+                                      <span>·</span>
+                                      <span className="text-slate-500 font-semibold">(Unavailable)</span>
+                                    </>
+                                  ) : isOverlapping ? (
                                     <>
                                       <span>·</span>
                                       <span className="text-amber-600 font-semibold">(Time Conflict)</span>
                                     </>
-                                  )}
+                                  ) : null}
                                 </p>
                               </div>
                             </div>
@@ -388,7 +433,7 @@ export default function AssessmentBookingModal({ isOpen, onClose, courseId, leve
               <h4 className="text-sm font-bold text-emerald-900">Assessment Passed</h4>
               <p className="text-xs text-emerald-700">You have successfully passed this assessment.</p>
               <Link
-                to={`/student/assessment/${assessmentData.assessmentId}/result`}
+                to={`/student/assessment/${assessmentData.encryptedId || assessmentData.assessmentId}/result`}
                 onClick={handleClose}
                 className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-700 hover:text-emerald-900"
               >

@@ -30,6 +30,7 @@ public class PermissionService {
                     Permission.COURSE_DELETE,
                     Permission.MODULE_EDIT);
             case INSTRUCTOR -> EnumSet.of(
+                    Permission.COURSE_CREATE,
                     Permission.COURSE_EDIT,
                     Permission.COURSE_DELETE,
                     Permission.MODULE_EDIT,

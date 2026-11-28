@@ -15,6 +15,15 @@ public interface ProctoringSessionRepository extends JpaRepository<ProctoringSes
 
     Optional<ProctoringSession> findBySessionId(String sessionId);
 
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT s FROM ProctoringSession s WHERE s.sessionId = :sessionId")
+    Optional<ProctoringSession> findBySessionIdForUpdate(@Param("sessionId") String sessionId);
+
+    @Query("SELECT s FROM ProctoringSession s WHERE s.attempt.attemptId = :attemptId AND s.status IN :statuses ORDER BY s.startedAt DESC")
+    List<ProctoringSession> findByAttempt_AttemptIdAndStatusInOrderByStartedAtDesc(
+            @Param("attemptId") Long attemptId,
+            @Param("statuses") List<ProctoringSession.SessionStatus> statuses);
+
     List<ProctoringSession> findByAssessment_AssessmentIdOrderByStartedAtDesc(Long assessmentId);
 
     /**
@@ -57,6 +66,18 @@ public interface ProctoringSessionRepository extends JpaRepository<ProctoringSes
     List<ProctoringSession> findByAssessment_AssessmentIdAndStudent_UserIdOrderByStartedAtDesc(
             Long assessmentId, Integer studentId);
 
+    /**
+     * Every session across a whole set of assessments, newest first within each
+     * (assessment, student) seat. One query replaces the per-seat call the booked-students
+     * roster used to make, and the ordering lets the caller keep the FIRST row per seat as
+     * the latest one — the same value the previous {@code get(0)} read.
+     */
+    @Query("SELECT s FROM ProctoringSession s "
+            + "WHERE s.assessment.assessmentId IN :assessmentIds "
+            + "ORDER BY s.assessment.assessmentId ASC, s.student.userId ASC, s.startedAt DESC")
+    List<ProctoringSession> findAllForAssessmentsLatestFirst(
+            @Param("assessmentIds") java.util.Collection<Long> assessmentIds);
+
     Optional<ProctoringSession> findTopByAssessment_AssessmentIdAndStudent_UserIdOrderByStartedAtDesc(
             Long assessmentId, Integer studentId);
 
@@ -65,6 +86,19 @@ public interface ProctoringSessionRepository extends JpaRepository<ProctoringSes
 
     List<ProctoringSession> findByAssessment_AssessmentIdAndStudent_UserIdAndStatusInOrderByStartedAtDesc(
             Long assessmentId, Integer studentId, List<ProctoringSession.SessionStatus> statuses);
+
+    /**
+     * Sessions tied to a specific booking via their attempt, newest first.
+     * Scopes roll-call lifecycle chips and started/ended checks strictly to the seat
+     * being marked, preventing historical attempts from bleeding into reattempts.
+     */
+    @Query("SELECT s FROM ProctoringSession s WHERE s.attempt.booking.bookingId = :bookingId ORDER BY s.startedAt DESC")
+    List<ProctoringSession> findByBookingIdOrderByStartedAtDesc(@Param("bookingId") Long bookingId);
+
+    @Query("SELECT s FROM ProctoringSession s WHERE s.attempt.booking.bookingId = :bookingId AND s.status IN :statuses ORDER BY s.startedAt DESC")
+    List<ProctoringSession> findByBookingIdAndStatusInOrderByStartedAtDesc(
+            @Param("bookingId") Long bookingId,
+            @Param("statuses") List<ProctoringSession.SessionStatus> statuses);
 
     List<ProctoringSession> findByStudent_UserIdAndStatusInOrderByStartedAtDesc(
             Integer studentId, List<ProctoringSession.SessionStatus> statuses);

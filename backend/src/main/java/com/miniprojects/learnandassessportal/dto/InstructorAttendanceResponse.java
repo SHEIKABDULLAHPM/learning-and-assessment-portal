@@ -1,5 +1,7 @@
 package com.miniprojects.learnandassessportal.dto;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
+import com.miniprojects.learnandassessportal.security.UrlEncryptionService;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
@@ -18,6 +20,12 @@ import java.util.List;
 public class InstructorAttendanceResponse {
 
     private Long assessmentId;
+
+    @JsonProperty("encryptedId")
+    public String getEncryptedId() {
+        return UrlEncryptionService.encryptAssessmentStatic(this.assessmentId);
+    }
+
     private String assessmentTitle;
 
     /**
@@ -26,6 +34,11 @@ public class InstructorAttendanceResponse {
      * the page cannot rely on the surrounding navigation to imply it.
      */
     private Integer courseId;
+
+    @JsonProperty("encryptedCourseId")
+    public String getEncryptedCourseId() {
+        return UrlEncryptionService.encryptCourseStatic(this.courseId);
+    }
     private String courseTitle;
 
     /** Totals so the instructor sees "3 of 20 present" without counting rows. */

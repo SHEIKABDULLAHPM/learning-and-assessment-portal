@@ -5,6 +5,7 @@ import com.miniprojects.learnandassessportal.model.CourseLevel;
 import com.miniprojects.learnandassessportal.model.Module;
 import com.miniprojects.learnandassessportal.model.Quiz;
 import com.miniprojects.learnandassessportal.model.Assessment;
+import com.miniprojects.learnandassessportal.model.CodeReviewQuery;
 import com.miniprojects.learnandassessportal.model.Lesson;
 import com.miniprojects.learnandassessportal.model.User;
 import com.miniprojects.learnandassessportal.repository.AssessmentRepository;
@@ -193,12 +194,16 @@ public class AuthorizationPolicyService {
     }
 
     public void assertCourseOwner(Integer courseId, String email) {
+        // Resolve the course FIRST so a missing course is a 404 for every role. Returning
+        // early for ADMIN before this check made an admin get 200 (and then an empty or
+        // misleading payload) for a genuinely bad id, where an instructor correctly got 404.
+        // The ADMIN bypass below still waives OWNERSHIP only — never existence.
+        Course course = courseRepository.findById(courseId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Course not found"));
         User user = requireUser(email);
         if (user.getRole() == User.Role.ADMIN) {
             return;
         }
-        Course course = courseRepository.findById(courseId)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Course not found"));
         if (course.getInstructor() == null || !email.equalsIgnoreCase(course.getInstructor().getEmail())) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "You do not own this course");
         }
@@ -264,15 +269,66 @@ public class AuthorizationPolicyService {
         assertCourseOwner(level.getCourse().getCourseId(), email);
     }
 
+    /**
+     * Assessment ownership. Resolved in the same order as {@link #assertLevelOwner}:
+     * existence (404) → ADMIN bypass → ownership (403). An admin therefore cannot get a
+     * 200 for an assessment id that does not exist.
+     */
     public void assertAssessmentOwner(Long assessmentId, String email) {
+        Assessment assessment = assessmentRepository.findById(assessmentId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Assessment not found"));
         User user = requireUser(email);
         if (user.getRole() == User.Role.ADMIN) {
             return;
         }
-        Assessment assessment = assessmentRepository.findById(assessmentId)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Assessment not found"));
         if (assessment.getInstructor() == null || !email.equalsIgnoreCase(assessment.getInstructor().getEmail())) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "You do not own this assessment");
         }
+    }
+
+    /**
+     * Authorises a single code-review item. The instructor queue is already scoped by
+     * {@code CodeReviewQueryRepository#findRelevantForInstructor}; every per-item
+     * endpoint must reuse the same predicate, otherwise any instructor can read,
+     * answer, resolve or re-attribute another instructor's review.
+     *
+     * <p>Predicate (identical to the queue query): the caller is the review's own
+     * instructor, the instructor of its course, the instructor of its assessment, or
+     * the item was routed to an ADMIN instructor. ADMIN bypasses ownership (never
+     * existence). A {@code readOnly} call additionally allows the review's own
+     * student; writes stay instructor/admin only.</p>
+     */
+    public void assertReviewParticipant(CodeReviewQuery review, String email, boolean readOnly) {
+        if (review == null) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Code review query not found");
+        }
+        User user = requireUser(email);
+        if (user.getRole() == User.Role.ADMIN) {
+            return;
+        }
+        if (readOnly && review.getStudent() != null && sameEmail(review.getStudent(), email)) {
+            return;
+        }
+        if (sameEmail(review.getInstructor(), email)) {
+            return;
+        }
+        if (review.getCourse() != null && sameEmail(review.getCourse().getInstructor(), email)) {
+            return;
+        }
+        if (review.getAssessment() != null && sameEmail(review.getAssessment().getInstructor(), email)) {
+            return;
+        }
+        if (review.getInstructor() != null && review.getInstructor().getRole() == User.Role.ADMIN) {
+            return;
+        }
+        if (review.getCourse() != null && review.getCourse().getInstructor() != null
+                && review.getCourse().getInstructor().getRole() == User.Role.ADMIN) {
+            return;
+        }
+        throw new ResponseStatusException(HttpStatus.FORBIDDEN, "You are not assigned to this review");
+    }
+
+    private static boolean sameEmail(User candidate, String email) {
+        return candidate != null && candidate.getEmail() != null && candidate.getEmail().equalsIgnoreCase(email);
     }
 }

@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 
 import { LayoutContext } from './LayoutContext';
+import NotificationBell from './NotificationBell';
 
 import { cn } from '../../lib/utils';
 import { assetUrl } from '../../lib/assets';
@@ -126,6 +127,7 @@ function Navbar({
 
         {/* User Profile Section on the Right */}
         <div className="relative ml-auto flex shrink-0 items-center">
+          <NotificationBell />
           <button
             type="button"
             onClick={() => setProfileMenuOpen((v) => !v)}
@@ -585,9 +587,25 @@ export default function AppLayout({
   /* Main Render                                                              */
   /* ------------------------------------------------------------------------ */
 
+  // During student assessments and level quizzes, completely hide all sidebar
+  // and outer layout menus to provide an immersive, distraction-free assessment UI.
+  const isStudentQuizPage =
+    location.pathname.startsWith('/student') &&
+    (location.pathname.includes('/quiz') || location.pathname.includes('/exam'));
+
+  if (isStudentQuizPage) {
+    return (
+      <LayoutContext.Provider value={{ setHeaderExtra, isLearnPage: false }}>
+        <div className="h-screen w-screen max-h-screen bg-[#f8fafc] overflow-hidden flex flex-col">
+          {children || <Outlet context={{ setHeaderExtra, isLearnPage: false }} />}
+        </div>
+      </LayoutContext.Provider>
+    );
+  }
+
   return (
     <LayoutContext.Provider value={{ setHeaderExtra, isLearnPage }}>
-      <div className="flex h-screen max-h-screen bg-[#f8fafc] overflow-hidden relative">
+      <div className="flex h-dvh max-h-dvh bg-[#f8fafc] overflow-hidden relative">
         {/* Left Sidebar */}
         <Sidebar
           roleLabel={roleLabel}

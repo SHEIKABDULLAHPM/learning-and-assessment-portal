@@ -14,7 +14,6 @@ import com.miniprojects.learnandassessportal.repository.ProctoringSessionReposit
 import com.miniprojects.learnandassessportal.repository.StudentBookingRepository;
 import com.miniprojects.learnandassessportal.repository.UserRepository;
 import com.miniprojects.learnandassessportal.security.AuthorizationPolicyService;
-import com.miniprojects.learnandassessportal.util.AssessmentSlotTimeUtil;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -103,13 +102,10 @@ class AssessmentAttendanceOverviewTest {
 
         // The MCQ cohort booked in for a LATER slot than the coding one, which is the whole
         // point: unsorted output would put the class that walks in last at the top.
-        // Both cohorts are inside a LIVE window (the roll call only shows seats
-        // whose slot has not ended), and the MCQ cohort still books in later than
-        // the coding one — that ordering is the whole point of the test.
         StudentBooking later = booking(602L, mcq, studentB,
-                AssessmentSlotTimeUtil.nowDateTime().plusMinutes(10), "Hall-C");
+                LocalDateTime.of(2026, 10, 4, 14, 0), "Hall-C");
         StudentBooking earlier = booking(601L, coding, studentA,
-                AssessmentSlotTimeUtil.nowDateTime().minusMinutes(10), "Lab Block-2");
+                LocalDateTime.of(2026, 10, 4, 9, 0), "Lab Block-2");
 
         when(userRepository.findByEmail(INSTRUCTOR_EMAIL)).thenReturn(java.util.Optional.of(instructor));
         when(assessmentRepository.findByInstructor_EmailOrderByScheduledAtDesc(INSTRUCTOR_EMAIL))

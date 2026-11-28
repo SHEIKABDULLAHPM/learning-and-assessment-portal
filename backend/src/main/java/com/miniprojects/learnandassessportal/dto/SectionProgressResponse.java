@@ -2,6 +2,8 @@ package com.miniprojects.learnandassessportal.dto;
 
 import java.util.List;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
+import com.miniprojects.learnandassessportal.security.UrlEncryptionService;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
@@ -23,6 +25,11 @@ import lombok.NoArgsConstructor;
 @AllArgsConstructor
 public class SectionProgressResponse {
     private Long assessmentId;
+
+    @JsonProperty("encryptedId")
+    public String getEncryptedId() {
+        return UrlEncryptionService.encryptAssessmentStatic(this.assessmentId);
+    }
     private Long attemptId;
     /** True once the attempt has been submitted and the result is final. */
     private Boolean submitted;

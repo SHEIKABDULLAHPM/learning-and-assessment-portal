@@ -98,18 +98,38 @@ class AccountDeletionCascadeTest {
     @Mock private AssessmentSectionProgressRepository assessmentSectionProgressRepository;
     @Mock private TimeExtensionRepository timeExtensionRepository;
     @Mock private com.miniprojects.learnandassessportal.repository.LegacyTableCleanupRepository legacyTableCleanupRepository;
+    @Mock private com.miniprojects.learnandassessportal.repository.AuditEventRepository auditEventRepository;
+    @Mock private com.miniprojects.learnandassessportal.service.AdminAuditRecorder adminAuditRecorder;
 
     @InjectMocks private AdminController controller;
 
-    @Test
-    void everyAttemptChildGoesBeforeTheAttemptRows() {
-        org.mockito.Mockito.when(userRepository.existsById(USER_ID)).thenReturn(true);
+    private void stubDeletableStudent() {
+        com.miniprojects.learnandassessportal.model.User target =
+                new com.miniprojects.learnandassessportal.model.User();
+        target.setUserId(USER_ID);
+        target.setEmail("deletable.student@example.com");
+        target.setFullName("Deletable Student");
+        target.setRole(com.miniprojects.learnandassessportal.model.User.Role.STUDENT);
+        target.setAccountStatus(com.miniprojects.learnandassessportal.model.User.AccountStatus.ACTIVE);
+        org.mockito.Mockito.when(userRepository.findById(USER_ID))
+                .thenReturn(java.util.Optional.of(target));
+        // ADM-01: the delete refuses up front while the user still owns records, so the
+        // happy path must prove no course/assessment is owned.
+        org.mockito.Mockito.when(courseRepository.findByInstructor_UserId(USER_ID))
+                .thenReturn(List.of());
+        org.mockito.Mockito.when(assessmentRepository.findByInstructor_UserId(USER_ID))
+                .thenReturn(List.of());
         org.mockito.Mockito.when(studentBookingRepository
                 .findByStudent_UserIdAndStatusIn(org.mockito.ArgumentMatchers.eq(USER_ID),
                         org.mockito.ArgumentMatchers.anyList()))
                 .thenReturn(List.of());
+    }
 
-        var response = controller.deleteUser(USER_ID);
+    @Test
+    void everyAttemptChildGoesBeforeTheAttemptRows() {
+        stubDeletableStudent();
+
+        var response = controller.deleteUser(USER_ID, null);
 
         assertThat(response.getStatusCode().value()).isEqualTo(200);
 
@@ -128,13 +148,9 @@ class AccountDeletionCascadeTest {
 
     @Test
     void theRetakeSelfReferenceIsClearedBeforeAnyAttemptIsDeleted() {
-        org.mockito.Mockito.when(userRepository.existsById(USER_ID)).thenReturn(true);
-        org.mockito.Mockito.when(studentBookingRepository
-                .findByStudent_UserIdAndStatusIn(org.mockito.ArgumentMatchers.eq(USER_ID),
-                        org.mockito.ArgumentMatchers.anyList()))
-                .thenReturn(List.of());
+        stubDeletableStudent();
 
-        controller.deleteUser(USER_ID);
+        controller.deleteUser(USER_ID, null);
 
         InOrder order = inOrder(assessmentAttemptRepository);
         order.verify(assessmentAttemptRepository).clearParentPointerByStudentId(USER_ID);
@@ -144,17 +160,155 @@ class AccountDeletionCascadeTest {
 
     @Test
     void theUserRowIsDeletedLastSoItsRelationsCannotStrandTheDelete() {
-        org.mockito.Mockito.when(userRepository.existsById(USER_ID)).thenReturn(true);
-        org.mockito.Mockito.when(studentBookingRepository
-                .findByStudent_UserIdAndStatusIn(org.mockito.ArgumentMatchers.eq(USER_ID),
-                        org.mockito.ArgumentMatchers.anyList()))
-                .thenReturn(List.of());
+        stubDeletableStudent();
 
-        controller.deleteUser(USER_ID);
+        controller.deleteUser(USER_ID, null);
 
         InOrder order = inOrder(assessmentAttemptRepository, userRepository);
         order.verify(assessmentAttemptRepository)
                 .deleteByStudent_UserId(USER_ID);
         order.verify(userRepository).deleteById(USER_ID);
+    }
+
+    // ─── ADM-01 / ADM-02: refuse loudly instead of failing on a NOT NULL update ──
+
+    @Test
+    void anOwnerIsRefusedAndNothingIsDeleted() {
+        stubDeletableStudent();
+        com.miniprojects.learnandassessportal.model.Course course =
+                new com.miniprojects.learnandassessportal.model.Course();
+        course.setCourseId(7);
+        course.setTitle("Owned Course");
+        org.mockito.Mockito.when(courseRepository.findByInstructor_UserId(USER_ID))
+                .thenReturn(List.of(course));
+
+        org.springframework.web.server.ResponseStatusException ex =
+                org.junit.jupiter.api.Assertions.assertThrows(
+                        org.springframework.web.server.ResponseStatusException.class,
+                        () -> controller.deleteUser(USER_ID, null));
+
+        assertThat(ex.getStatusCode().value()).isEqualTo(409);
+        assertThat(ex.getReason()).contains("still owns 1 course(s)");
+        // The refusal must happen before ANY dependent row is touched.
+        org.mockito.Mockito.verify(refreshTokenRepository, org.mockito.Mockito.never())
+                .deleteByUser_UserId(USER_ID);
+        org.mockito.Mockito.verify(userRepository, org.mockito.Mockito.never()).deleteById(USER_ID);
+    }
+
+    @Test
+    void deletingYourOwnAccountIsRefused() {
+        stubDeletableStudent();
+        org.springframework.security.core.userdetails.UserDetails self =
+                org.springframework.security.core.userdetails.User
+                        .withUsername("deletable.student@example.com").password("x").roles("ADMIN").build();
+        com.miniprojects.learnandassessportal.model.User actor =
+                new com.miniprojects.learnandassessportal.model.User();
+        actor.setUserId(USER_ID);
+        actor.setEmail("deletable.student@example.com");
+        org.mockito.Mockito.when(userRepository.findByEmail("deletable.student@example.com"))
+                .thenReturn(java.util.Optional.of(actor));
+
+        org.springframework.web.server.ResponseStatusException ex =
+                org.junit.jupiter.api.Assertions.assertThrows(
+                        org.springframework.web.server.ResponseStatusException.class,
+                        () -> controller.deleteUser(USER_ID, self));
+
+        assertThat(ex.getStatusCode().value()).isEqualTo(409);
+        assertThat(ex.getReason()).contains("cannot delete your own account");
+        org.mockito.Mockito.verify(userRepository, org.mockito.Mockito.never()).deleteById(USER_ID);
+    }
+
+    @Test
+    void theLastActiveAdministratorCannotBeDeleted() {
+        stubDeletableStudent();
+        com.miniprojects.learnandassessportal.model.User target =
+                new com.miniprojects.learnandassessportal.model.User();
+        target.setUserId(USER_ID);
+        target.setEmail("deletable.student@example.com");
+        target.setFullName("Only Admin");
+        target.setRole(com.miniprojects.learnandassessportal.model.User.Role.ADMIN);
+        target.setAccountStatus(com.miniprojects.learnandassessportal.model.User.AccountStatus.ACTIVE);
+        org.mockito.Mockito.when(userRepository.findById(USER_ID))
+                .thenReturn(java.util.Optional.of(target));
+        org.mockito.Mockito.when(userRepository.countByRoleAndAccountStatus(
+                com.miniprojects.learnandassessportal.model.User.Role.ADMIN,
+                com.miniprojects.learnandassessportal.model.User.AccountStatus.ACTIVE))
+                .thenReturn(1L);
+
+        org.springframework.web.server.ResponseStatusException ex =
+                org.junit.jupiter.api.Assertions.assertThrows(
+                        org.springframework.web.server.ResponseStatusException.class,
+                        () -> controller.deleteUser(USER_ID, null));
+
+        assertThat(ex.getStatusCode().value()).isEqualTo(409);
+        assertThat(ex.getReason()).contains("last active administrator");
+        org.mockito.Mockito.verify(userRepository, org.mockito.Mockito.never()).deleteById(USER_ID);
+    }
+
+    @Test
+    void bulkDeleteDeletesSelectedUsers() {
+        stubDeletableStudent();
+        int secondId = 77;
+        com.miniprojects.learnandassessportal.model.User secondUser =
+                new com.miniprojects.learnandassessportal.model.User();
+        secondUser.setUserId(secondId);
+        secondUser.setEmail("second.student@example.com");
+        secondUser.setFullName("Second Student");
+        secondUser.setRole(com.miniprojects.learnandassessportal.model.User.Role.STUDENT);
+        secondUser.setAccountStatus(com.miniprojects.learnandassessportal.model.User.AccountStatus.ACTIVE);
+        org.mockito.Mockito.when(userRepository.findById(secondId))
+                .thenReturn(java.util.Optional.of(secondUser));
+        org.mockito.Mockito.when(courseRepository.findByInstructor_UserId(secondId))
+                .thenReturn(List.of());
+        org.mockito.Mockito.when(assessmentRepository.findByInstructor_UserId(secondId))
+                .thenReturn(List.of());
+
+        var res = controller.bulkDeleteUsers(java.util.Map.of("userIds", List.of(USER_ID, secondId)), null);
+        assertThat(res.getStatusCode().value()).isEqualTo(200);
+
+        org.mockito.Mockito.verify(userRepository).deleteById(USER_ID);
+        org.mockito.Mockito.verify(userRepository).deleteById(secondId);
+    }
+
+    @Test
+    void bulkDeleteRefusesSelfAndSkipsCourseOwners() {
+        stubDeletableStudent();
+        org.springframework.security.core.userdetails.UserDetails self =
+                org.springframework.security.core.userdetails.User
+                        .withUsername("admin@example.com").password("x").roles("ADMIN").build();
+        com.miniprojects.learnandassessportal.model.User actor =
+                new com.miniprojects.learnandassessportal.model.User();
+        actor.setUserId(1);
+        actor.setEmail("admin@example.com");
+        org.mockito.Mockito.when(userRepository.findByEmail("admin@example.com"))
+                .thenReturn(java.util.Optional.of(actor));
+
+        int ownerId = 78;
+        com.miniprojects.learnandassessportal.model.User owner =
+                new com.miniprojects.learnandassessportal.model.User();
+        owner.setUserId(ownerId);
+        owner.setEmail("owner@example.com");
+        owner.setFullName("Course Owner");
+        org.mockito.Mockito.when(userRepository.findById(ownerId))
+                .thenReturn(java.util.Optional.of(owner));
+        com.miniprojects.learnandassessportal.model.Course course =
+                new com.miniprojects.learnandassessportal.model.Course();
+        course.setCourseId(99);
+        course.setTitle("Owned Course");
+        org.mockito.Mockito.when(courseRepository.findByInstructor_UserId(ownerId))
+                .thenReturn(List.of(course));
+
+        var res = controller.bulkDeleteUsers(
+                java.util.Map.of("userIds", List.of(USER_ID, 1, ownerId)), self);
+        assertThat(res.getStatusCode().value()).isEqualTo(200);
+
+        @SuppressWarnings("unchecked")
+        java.util.Map<String, Object> body = (java.util.Map<String, Object>) res.getBody();
+        assertThat(body.get("deletedCount")).isEqualTo(1);
+        assertThat(body.get("failedCount")).isEqualTo(2);
+
+        org.mockito.Mockito.verify(userRepository).deleteById(USER_ID);
+        org.mockito.Mockito.verify(userRepository, org.mockito.Mockito.never()).deleteById(1);
+        org.mockito.Mockito.verify(userRepository, org.mockito.Mockito.never()).deleteById(ownerId);
     }
 }

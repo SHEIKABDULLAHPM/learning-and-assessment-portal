@@ -74,6 +74,8 @@ class StaffBookingRemoveTest {
     @Mock private AuditLogService auditLogService;
     @Mock private AssessmentSubmissionRepository submissionRepository;
     @Mock private AssessmentResultRepository resultRepository;
+    @Mock private com.miniprojects.learnandassessportal.repository.AssessmentAttendanceRepository attendanceRepository;
+    @Mock private NotificationService notificationService;
 
     @InjectMocks private BookingEngine service;
 

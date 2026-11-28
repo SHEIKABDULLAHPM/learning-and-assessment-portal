@@ -39,6 +39,19 @@ public interface AssessmentAttemptRepository extends JpaRepository<AssessmentAtt
             Long assessmentId, Integer userId, Collection<AssessmentAttempt.AttemptStatus> statuses);
 
     /**
+     * Attempts that were actually started for a level by a student. Excludes unstarted
+     * placeholder attempts (CREATED, ELIGIBLE).
+     */
+    @Query("SELECT COUNT(a) FROM AssessmentAttempt a " +
+           "WHERE a.assessment.level.levelId = :levelId " +
+           "AND a.student.userId = :userId " +
+           "AND a.status NOT IN :excludedStatuses")
+    long countByLevelAndStudentAndStatusNotIn(
+            @Param("levelId") Long levelId,
+            @Param("userId") Integer userId,
+            @Param("excludedStatuses") Collection<AssessmentAttempt.AttemptStatus> excludedStatuses);
+
+    /**
      * Attempts that were actually STARTED on a given booking. Used by the missed-slot
      * cooldown resolver: an EXPIRED booking only counts as a no-show when the student
      * never entered the exam (no PRESENT attendance row and no attempt past CREATED).

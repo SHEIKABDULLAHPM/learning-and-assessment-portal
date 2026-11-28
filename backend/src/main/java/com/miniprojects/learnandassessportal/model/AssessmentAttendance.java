@@ -90,23 +90,6 @@ public class AssessmentAttendance {
     @Column(name = "marked_at")
     private LocalDateTime markedAt;
 
-    /**
-     * When this entry was formally RETIRED from the roll call, or null while it is
-     * still active.
-     *
-     * <p>Stamped by the expiry sweep once the seat has ended AND its configured
-     * cleanup period ({@code booking_slot_cleanup_hours}) has passed — the same
-     * deadline the retention sweep uses to delete the slot.</p>
-     *
-     * <p>The ROW is kept forever — it is the historical record of who was booked,
-     * who was marked and when. Only the ENTRY leaves the instructor's active list:
-     * a seat whose slot has ended is dropped from that list immediately, and this
-     * stamp makes the retirement explicit and durable, so an expired entry can
-     * never come back onto the list.</p>
-     */
-    @Column(name = "expired_at")
-    private LocalDateTime expiredAt;
-
     @Column(name = "created_at", nullable = false)
     private LocalDateTime createdAt;
 
@@ -134,10 +117,5 @@ public class AssessmentAttendance {
     /** True only for an explicit PRESENT mark — the single value that grants exam access. */
     public boolean isPresent() {
         return status == Status.PRESENT;
-    }
-
-    /** True once this entry has been retired from the active roll-call. */
-    public boolean isExpired() {
-        return expiredAt != null;
     }
 }

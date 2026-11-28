@@ -458,21 +458,136 @@ class AssessmentSectionScoringCoreTest {
                 "20 coding + 10 MCQ + 30 Linux, all unattempted and therefore all in the denominator");
     }
 
-    /** A question with no section inside an otherwise sectioned paper is not silently dropped. */
+    /**
+     * A question with no section FK inside an otherwise sectioned paper is SERVED (the
+     * question modal explicitly offers "— No section (unassigned) —" and both the per-section
+     * and the global draw return it) and is ANSWERABLE ({@code assertQuestionInAssignedDraw}
+     * only checks the frozen id set). If the scorer silently skips it, a paper whose questions
+     * are all unsectioned but which owns a default section grades 0% no matter what the
+     * student answered — and every section card sums to less than the answers the student gave.
+     *
+     * <p>So an unsectioned group earns one synthetic "Unsectioned" card, appended last and
+     * priced by the same {@link QuestionMark} rule, so {@code overall == Σ cards} still holds
+     * on the result page, the instructor report and the live panel.
+     */
     @Test
-    void aSectionlessQuestionInASectionedPaperIsNotSilentlyDropped() throws Exception {
+    void anUnsectionedQuestionGetsItsOwnCardAndIsCountedInTheTotal() throws Exception {
         bank.get(0).setSection(null);
         Map<Long, AssessmentSubmission> subs = new LinkedHashMap<Long, AssessmentSubmission>();
         subs.put(1L, submission(bank.get(0), 100.0d, AssessmentSubmission.SubmissionStatus.PASSED));
         subs.put(11L, mcqSubmission(bank.get(1), "Delhi", AssessmentSubmission.SubmissionStatus.PASSED));
 
         List<Object> sections = scoreSections(subs);
-        assertEquals(2, sections.size(), "the two sectioned questions still produce their cards");
-        double cardObtained = 0.0d;
+        assertEquals(3, sections.size(),
+                "two sectioned cards (MCQ + Linux) plus one synthetic Unsectioned card");
+
+        Object unsectioned = null;
         for (Object section : sections) {
-            cardObtained += (Double) field(section, "obtained");
+            if (field(section, "section") == null) {
+                unsectioned = section;
+            }
         }
-        assertEquals(10.0d, cardObtained, 0.0001d,
-                "the unsectioned coding question has no card of its own, matching the report's Unsectioned group");
+        assertTrue(unsectioned != null, "an unsectioned group must produce its own card");
+        assertEquals(20.0d, (Double) field(unsectioned, "drawnMax"), 0.0001d,
+                "the served-but-unsectioned question is worth its own marks, not dropped");
+        assertEquals(20.0d, (Double) field(unsectioned, "obtained"), 0.0001d);
+
+        // And the overall is still exactly the sum of the cards, including the synthetic one.
+        Method m = AssessmentService.class.getDeclaredMethod("accumulateScores",
+                Assessment.class, java.util.LinkedHashMap.class, AssessmentAttempt.class);
+        m.setAccessible(true);
+        Object scored = m.invoke(service, assessment, new LinkedHashMap<Long, AssessmentSubmission>(subs), attempt);
+        double cardObtained = 0.0d;
+        double cardMax = 0.0d;
+        for (Object section : scoreSections(subs)) {
+            cardObtained += (Double) field(section, "obtained");
+            cardMax += (Double) ReflectionTestUtils.invokeMethod(section, "max");
+        }
+        assertEquals(cardObtained, (Double) ReflectionTestUtils.getField(scored, "totalScore"), 0.0001d);
+        assertEquals(cardMax, (Double) ReflectionTestUtils.getField(scored, "scorable"), 0.0001d);
+        assertEquals(30.0d, cardMax, 0.0001d, "20 unsectioned + 10 MCQ + 0 untouched Linux");
+    }
+
+    // ---------------------------------------------------------------------------------
+    // The denominator of a section is the sum of EACH drawn question's own marks.
+    // ---------------------------------------------------------------------------------
+
+    /**
+     * A section with questions of different marks must be priced by summing each question's
+     * own value. The first implementation of the drawn sum multiplied the FIRST question's
+     * marks by the question count, so a section holding a 20-mark and a 10-mark question was
+     * worth 40 marks while the student could only earn 30 — and with the marks the other way
+     * round (1 then 10) it was worth 2 while the student could earn 11, i.e. obtained greater
+     * than the maximum. Either way the denominator is not the documented DRAWN_SUM.
+     */
+    @Test
+    void aSectionsDrawnSumIsEachQuestionsOwnMarksNotTheFirstQuestions() throws Exception {
+        bank.add(question(2L, "C2", 10, codingSection, null));
+        attempt.setQuestionSetJson("{\"sections\":[{\"sectionId\":1,\"questionIds\":[1,2]},"
+                + "{\"sectionId\":2,\"questionIds\":[11]},"
+                + "{\"sectionId\":3,\"questionIds\":[21]}]}");
+        Map<Long, AssessmentSubmission> subs = new LinkedHashMap<Long, AssessmentSubmission>();
+        subs.put(1L, submission(bank.get(0), 100.0d, AssessmentSubmission.SubmissionStatus.PASSED));
+        subs.put(2L, submission(bank.get(3), 100.0d, AssessmentSubmission.SubmissionStatus.PASSED));
+
+        Object coding = scoreSections(subs).get(0);
+        assertEquals(30.0d, (Double) field(coding, "drawnMax"), 0.0001d,
+                "20 + 10, the sum of the drawn questions' own marks");
+        assertEquals(30.0d, (Double) field(coding, "obtained"), 0.0001d);
+        assertEquals(30.0d, (Double) ReflectionTestUtils.invokeMethod(coding, "max"), 0.0001d,
+                "a fully correct student must read exactly 100%, not 75%");
+    }
+
+    // ---------------------------------------------------------------------------------
+    // One percentage rule, clamped, everywhere.
+    // ---------------------------------------------------------------------------------
+
+    /**
+     * A section that declares a CONFIGURED maximum smaller than the marks its drawn questions
+     * carry can produce obtained > max. Every display path clamps 0–100; the persisted result
+     * percentage used to be the one place that did not, so a single result could show 400% in
+     * the database/result row while its own section card showed 100%.
+     */
+    @Test
+    void thePercentageRuleClampsToTheHundredPercentCeilingAndGuardsZero() {
+        assertEquals(50.0d, (Double) ReflectionTestUtils.invokeMethod(service, "percentageOf", 5.0d, 10.0d), 0.0001d,
+                "the ordinary case is unchanged");
+        assertEquals(100.0d, (Double) ReflectionTestUtils.invokeMethod(service, "percentageOf", 20.0d, 5.0d), 0.0001d,
+                "obtained above the configured maximum cannot publish more than 100%");
+        assertEquals(0.0d, (Double) ReflectionTestUtils.invokeMethod(service, "percentageOf", 3.0d, 0.0d), 0.0001d,
+                "a zero/absent maximum is 0%, never a division by zero");
+        assertEquals(0.0d, (Double) ReflectionTestUtils.invokeMethod(service, "percentageOf", -4.0d, 10.0d), 0.0001d,
+                "a negative total cannot publish a negative percentage");
+    }
+
+    // ---------------------------------------------------------------------------------
+    // A submission with NO executed test case is not a perfect score.
+    // ---------------------------------------------------------------------------------
+
+    /**
+     * {@code determineStatus} compared passed == total. For a submission that never executed a
+     * test case both are 0, so it reported PASSED — a coding answer with no test cases at all
+     * (or an execution that returned nothing) was stored as a full pass, counted in
+     * {@code executionSummary.fullyPassed} and rendered green, while the scorer priced it 0.
+     */
+    @Test
+    void aSubmissionWithNoExecutedTestCaseIsNotPassed() {
+        AssessmentSubmission none = AssessmentSubmission.builder()
+                .totalTestCases(0).totalPassed(0).build();
+        assertEquals(AssessmentSubmission.SubmissionStatus.FAILED,
+                ReflectionTestUtils.invokeMethod(service, "determineStatus", none),
+                "zero test cases is not evidence of a pass");
+
+        AssessmentSubmission full = AssessmentSubmission.builder().totalTestCases(3).totalPassed(3).build();
+        assertEquals(AssessmentSubmission.SubmissionStatus.PASSED,
+                ReflectionTestUtils.invokeMethod(service, "determineStatus", full));
+
+        AssessmentSubmission some = AssessmentSubmission.builder().totalTestCases(3).totalPassed(1).build();
+        assertEquals(AssessmentSubmission.SubmissionStatus.PARTIAL,
+                ReflectionTestUtils.invokeMethod(service, "determineStatus", some));
+
+        AssessmentSubmission zero = AssessmentSubmission.builder().totalTestCases(3).totalPassed(0).build();
+        assertEquals(AssessmentSubmission.SubmissionStatus.FAILED,
+                ReflectionTestUtils.invokeMethod(service, "determineStatus", zero));
     }
 }

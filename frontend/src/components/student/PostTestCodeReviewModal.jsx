@@ -28,7 +28,7 @@ export default function PostTestCodeReviewModal({
   const reviewMutation = useMutation({
     mutationFn: (reason) =>
       createCodeReview({
-        assessmentId: assessmentId ? Number(assessmentId) : null,
+        assessmentId: assessmentId || null,
         resultId: resultId ? Number(resultId) : null,
         title: `Test Review: ${assessmentTitle}`,
         reason: reason.trim(),

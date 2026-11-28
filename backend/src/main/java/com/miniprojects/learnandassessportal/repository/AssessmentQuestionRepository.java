@@ -10,11 +10,16 @@ import java.util.Collection;
 import java.util.List;
 
 public interface AssessmentQuestionRepository extends JpaRepository<AssessmentQuestion, Long> {
-    List<AssessmentQuestion> findByAssessment_AssessmentIdOrderByDifficultyAsc(Long assessmentId);
+    @Query("SELECT q FROM AssessmentQuestion q LEFT JOIN FETCH q.section s LEFT JOIN FETCH s.category LEFT JOIN FETCH s.type WHERE q.assessment.assessmentId = :assessmentId ORDER BY q.difficulty ASC")
+    List<AssessmentQuestion> findByAssessment_AssessmentIdOrderByDifficultyAsc(@Param("assessmentId") Long assessmentId);
     List<AssessmentQuestion> findByAssessment_AssessmentIdAndDifficulty(Long assessmentId, AssessmentQuestion.Difficulty difficulty);
-    List<AssessmentQuestion> findByQuestionIdIn(Collection<Long> ids);
+    @Query("SELECT q FROM AssessmentQuestion q LEFT JOIN FETCH q.section s LEFT JOIN FETCH s.category LEFT JOIN FETCH s.type WHERE q.questionId IN :ids")
+    List<AssessmentQuestion> findByQuestionIdIn(@Param("ids") Collection<Long> ids);
     List<AssessmentQuestion> findByQuestionIdInAndAssessment_AssessmentId(
             Collection<Long> ids, Long assessmentId);
+
+    java.util.Optional<AssessmentQuestion> findByQuestionIdAndAssessment_AssessmentId(
+            Long questionId, Long assessmentId);
 
     /** All questions belonging to a section. */
     List<AssessmentQuestion> findBySection_SectionId(Long sectionId);

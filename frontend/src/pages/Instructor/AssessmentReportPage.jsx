@@ -6,6 +6,7 @@ import { getAssessmentReport, submitResultVerdict } from '../../features/assessm
 import LoadingSpinner from '../../components/common/LoadingSpinner';
 import PageHeader from '../../components/common/PageHeader';
 import SectionBreakdown from '../../components/assessment/SectionBreakdown';
+import CategoryBreakdown from '../../components/assessment/CategoryBreakdown';
 import EvidenceImages from '../../components/proctoring/EvidenceImages';
 import { parseScreenshotData } from '../../components/proctoring/screenshotUtils';
 import { cn } from '../../lib/utils';
@@ -566,6 +567,18 @@ export default function AssessmentReportPage() {
           )}
         </SectionCard>
       )}
+
+      {/* Category-wise result — each category is graded on its own aggregate and, when the
+          paper is category-gated, must be passed independently. Shown above the finer
+          section cards because it is the unit the passing criteria are set on. */}
+      <CategoryBreakdown
+        categories={result?.categoryResults}
+        derivedStatus={result?.derivedStatus}
+        categoryGatingEnabled={result?.categoryGatingEnabled}
+        totalObtained={result?.totalScore}
+        totalMax={result?.maxScore}
+        overallPercentage={result?.percentage}
+      />
 
       {/* Section-wise result. A multi-section assessment is graded per section, and each
           section carries its own pass mark, so the report has to break the marks down the

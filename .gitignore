@@ -46,3 +46,14 @@ infra/proxy/letsencrypt/www/
 **/__pycache__/
 *.pyc
 ai-proctoring-engine/yolo26x.pt
+
+# pnpm store — accidentally tracked historically, now removed from disk.
+# Keep ignored so pnpm install never re-pollutes git with 12k blob files.
+frontend/.pnpm-store/
+
+# Unrelated personal/recruitment files in the workspace root
+AI-Sourcing-*.pdf
+RecruitCRM-*/
+RecruitCRM-*.pdf
+RecruitCRM-*.md
+RecruitCRM-*.txt

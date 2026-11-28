@@ -506,7 +506,21 @@ export default function useSecureExam({
     const detectDevtoolsOpen = () => {
       const widthGap = window.outerWidth - window.innerWidth;
       const heightGap = window.outerHeight - window.innerHeight;
-      const likelyOpen = widthGap > DEVTOOLS_GAP_THRESHOLD || heightGap > DEVTOOLS_GAP_THRESHOLD;
+      let likelyOpen = widthGap > DEVTOOLS_GAP_THRESHOLD || heightGap > DEVTOOLS_GAP_THRESHOLD;
+
+      // Secondary check for undocked / standalone window DevTools via debugger execution timing
+      if (!likelyOpen) {
+        try {
+          const t0 = performance.now();
+          const check = new Function('debugger');
+          check();
+          if (performance.now() - t0 > 100) {
+            likelyOpen = true;
+          }
+        } catch {
+          // Function constructor restricted by environment / CSP
+        }
+      }
 
       if (!likelyOpen) {
         // Gap back to normal — reset both the confirmation counter and the
@@ -567,16 +581,30 @@ export default function useSecureExam({
       e.preventDefault();
       e.returnValue = '';
       registerSecurityEvent('unload-attempt', 'Attempted to refresh/close the exam window');
+    };
 
-      // NOTE: deliberately NO "BROWSER_CLOSED" media-status beacon here.
-      // beforeunload runs BEFORE the browser shows its confirmation, so a student who
-      // pressed Cancel still fired it — and that reason terminates the session and
-      // auto-submits the attempt while they are still sitting the exam. Whether a page
-      // actually goes away cannot be known from this event, so the server decides from
-      // the heartbeat clock instead: a real closure stops the beats, reads as
-      // "temporarily disconnected" to the instructor and becomes the configured
-      // inactivity termination after heartbeatTimeoutSeconds, while a cancelled dialog
-      // changes nothing at all.
+    // pagehide fires only when the tab/browser is actually unloading (never when
+    // the user clicks Cancel on the beforeunload dialog). Terminate the active
+    // session immediately with BROWSER_CLOSED and clear local session tokens so
+    // the student cannot auto-resume without explicit instructor approval.
+    let exitSent = false;
+    const onPageHide = () => {
+      const currentSessionId = sessionIdRef.current;
+      if (exitSent || !currentSessionId) return;
+      exitSent = true;
+      try {
+        sessionStorage.removeItem('proctoring_session');
+        sessionStorage.removeItem('proctoring_session_token');
+      } catch { /* ignore */ }
+      try {
+        fetch(`/assessment/api/proctoring/sessions/${encodeURIComponent(currentSessionId)}/end`, {
+          method: 'POST',
+          keepalive: true,
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ reason: 'BROWSER_CLOSED' }),
+        }).catch(() => {});
+      } catch { /* ignore */ }
     };
 
     // ── Attach event listeners ─────────────────────────────
@@ -589,6 +617,7 @@ export default function useSecureExam({
     window.addEventListener('blur', handleBlur);
     window.addEventListener('storage', handleStorage);
     window.addEventListener('beforeunload', onBeforeUnload);
+    window.addEventListener('pagehide', onPageHide);
     window.addEventListener('mousemove', resetInactivityTimer, true);
     window.addEventListener('mousedown', resetInactivityTimer, true);
     window.addEventListener('keydown', resetInactivityTimer, true);
@@ -610,6 +639,7 @@ export default function useSecureExam({
       window.removeEventListener('blur', handleBlur);
       window.removeEventListener('storage', handleStorage);
       window.removeEventListener('beforeunload', onBeforeUnload);
+      window.removeEventListener('pagehide', onPageHide);
       window.removeEventListener('mousemove', resetInactivityTimer, true);
       window.removeEventListener('mousedown', resetInactivityTimer, true);
       window.removeEventListener('keydown', resetInactivityTimer, true);

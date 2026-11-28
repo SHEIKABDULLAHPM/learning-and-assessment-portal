@@ -16,6 +16,9 @@ import java.time.LocalDateTime;
 
 public interface ProctoringViolationRepository extends JpaRepository<ProctoringViolation, Long> {
 
+    /** Violations detected after the given instant (dashboard "last 24 h" counter). */
+    long countByDetectedAtAfter(java.time.LocalDateTime since);
+
     List<ProctoringViolation> findBySession_SessionIdOrderByDetectedAtDesc(String sessionId);
 
     List<ProctoringViolation> findBySession_Assessment_AssessmentIdOrderByDetectedAtDesc(Long assessmentId);
@@ -23,6 +26,12 @@ public interface ProctoringViolationRepository extends JpaRepository<ProctoringV
     List<ProctoringViolation> findAllByOrderByDetectedAtDesc();
 
     List<ProctoringViolation> findBySession_Assessment_Instructor_EmailOrderByDetectedAtDesc(String email);
+
+    /**
+     * Dashboard stat: violations across every level-linked assessment the instructor owns,
+     * counted in the database instead of loading one violation list per assessment.
+     */
+    long countBySession_Assessment_Instructor_EmailAndSession_Assessment_LevelIsNotNull(String email);
 
     List<ProctoringViolation> findBySession_SessionIdInOrderByDetectedAtDesc(List<String> sessionIds);
 

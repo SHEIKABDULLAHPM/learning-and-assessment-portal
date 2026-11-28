@@ -12,10 +12,12 @@ import java.util.Optional;
 public interface AssessmentSectionRepository extends JpaRepository<AssessmentSection, Long> {
 
     /** All enabled sections for an assessment, ordered by display_order. */
-    List<AssessmentSection> findByAssessment_AssessmentIdAndEnabledTrueOrderByDisplayOrderAsc(Long assessmentId);
+    @Query("SELECT s FROM AssessmentSection s LEFT JOIN FETCH s.category LEFT JOIN FETCH s.type WHERE s.assessment.assessmentId = :assessmentId AND s.enabled = true ORDER BY s.displayOrder ASC")
+    List<AssessmentSection> findByAssessment_AssessmentIdAndEnabledTrueOrderByDisplayOrderAsc(@Param("assessmentId") Long assessmentId);
 
     /** All sections for an assessment (including disabled), ordered by display_order. */
-    List<AssessmentSection> findByAssessment_AssessmentIdOrderByDisplayOrderAsc(Long assessmentId);
+    @Query("SELECT s FROM AssessmentSection s LEFT JOIN FETCH s.category LEFT JOIN FETCH s.type WHERE s.assessment.assessmentId = :assessmentId ORDER BY s.displayOrder ASC")
+    List<AssessmentSection> findByAssessment_AssessmentIdOrderByDisplayOrderAsc(@Param("assessmentId") Long assessmentId);
 
     /** Find a section by assessment + display order. */
     Optional<AssessmentSection> findByAssessment_AssessmentIdAndDisplayOrder(Long assessmentId, Integer displayOrder);

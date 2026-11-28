@@ -13,6 +13,42 @@ import java.sql.ResultSet;
 import java.util.ArrayList;
 import java.util.List;
 
+/**
+ * Idempotent runtime schema guards for a database that Hibernate only VALIDATES.
+ *
+ * <p><b>Why this class exists.</b> The backend runs with
+ * {@code spring.jpa.hibernate.ddl-auto=validate}, so Hibernate never alters the schema.
+ * Anything the entities or the queries need that a SQL migration has not applied yet —
+ * missing columns, indexes, generated columns, foreign-key delete rules, and the tables
+ * the application maintains for itself — is added here on startup.</p>
+ *
+ * <p><b>The guard contract (ADM-16) — read before adding a statement.</b> Every statement
+ * in the chain is issued through {@link #safeExecute}, {@link #safeUpdate} or one of the
+ * {@code ensure*} helpers, each of which catches, classifies and logs its own failure. A
+ * guard that legitimately cannot apply to a given database (a legacy table that no longer
+ * exists, an FK that is already correct, a column {@code ddl-auto} created differently)
+ * therefore degrades to one log line instead of aborting the chain. This is load-bearing,
+ * not defensive style: the block used to be one giant try/catch, and a single failing
+ * legacy statement silently skipped every guard below it — including the
+ * {@code ai_capacity_leases} table, which left the AI capacity reconciler warning every
+ * 60 seconds about a missing table. <b>Never add a bare
+ * {@code jdbcTemplate.execute(...)} / {@code update(...)} to the chain.</b> If a statement
+ * must succeed for the application to be correct, express that requirement in the entity
+ * mapping (so {@code validate} enforces it), not here.</p>
+ *
+ * <p><b>Canonical bootstrap order.</b> The repository ships migrations, not a base schema:
+ * V001…V085 (with four unused numbers) are ALTERs/CREATEs that assume the core tables
+ * already exist. On a fresh volume the supported order is (1) boot once with
+ * {@code SPRING_JPA_HIBERNATE_DDL_AUTO=create} so Hibernate emits the base model (or
+ * restore a baseline dump of the same model), (2) restart with {@code validate} and let
+ * this class apply the guards, (3) apply any migration file that is not mirrored here.
+ * See {@code document/schema-bootstrap.md} for the full procedure and the benign warning
+ * lines a fresh database produces.</p>
+ *
+ * <p><b>Database scope.</b> The statements are MySQL/MariaDB dialect. On any other
+ * database (H2 in tests, where Hibernate owns the schema) the runner detects the product
+ * and returns after one INFO line.</p>
+ */
 @Configuration
 public class SchemaMigrationConfig {
 
@@ -412,8 +448,10 @@ public class SchemaMigrationConfig {
                 // Legacy deployments may retain this retired column without a
                 // default, which breaks inserts because CourseLevel no longer
                 // maps it.
-                safeExecute(jdbcTemplate,
-                    "ALTER TABLE course_levels MODIFY COLUMN requires_approval TINYINT(1) NOT NULL DEFAULT 0");
+                if (columnExists(jdbcTemplate, "course_levels", "requires_approval")) {
+                    safeExecute(jdbcTemplate,
+                        "ALTER TABLE course_levels MODIFY COLUMN requires_approval TINYINT(1) NOT NULL DEFAULT 0");
+                }
 
                 // Keep legacy databases compatible with the expanded assessment
                 // lifecycle enum used by the current entity and seeders.
@@ -531,6 +569,15 @@ public class SchemaMigrationConfig {
                     // Availability queries filter (status, opens_at) against :now on every
                     // student slot listing — index keeps that off a table scan.
                     ensureIndex(jdbcTemplate, "booking_slots", "idx_bs_status_opens", "status, opens_at");
+
+                    // V094: Instructor assignment to booking slots
+                    ensureColumn(jdbcTemplate, "booking_slots", "instructor_id", "INT NULL");
+                    try {
+                        safeExecute(jdbcTemplate, "ALTER TABLE booking_slots ADD CONSTRAINT fk_booking_slot_instructor FOREIGN KEY (instructor_id) REFERENCES users(user_id) ON DELETE SET NULL");
+                    } catch (Exception ex) {
+                        log.debug("FK fk_booking_slot_instructor already exists: {}", ex.getMessage());
+                    }
+                    ensureIndex(jdbcTemplate, "booking_slots", "idx_bs_instructor", "instructor_id");
                 } catch (Exception ex) {
                     log.warn("Could not ensure booking_slots Open At schema: {}", ex.getMessage());
                 }
@@ -543,8 +590,290 @@ public class SchemaMigrationConfig {
                 // a delete that previously succeeded.
                 ensureAttemptBookingFkSetNull(jdbcTemplate);
 
-                safeExecute(jdbcTemplate, "CREATE TABLE IF NOT EXISTS student_level_status_history (" +
-                    "history_id BIGINT NOT NULL AUTO_INCREMENT, " +
+                // V088: in-app notification inbox (STU-A09). The table is additive, so a
+                // guard here keeps a fresh DB startable without a manual migration.
+                safeExecute(jdbcTemplate, "CREATE TABLE IF NOT EXISTS notifications (" +
+                    "notification_id BIGINT NOT NULL AUTO_INCREMENT, " +
+                    "user_id INT NOT NULL, " +
+                    "type VARCHAR(40) NOT NULL, " +
+                    "title VARCHAR(200) NOT NULL, " +
+                    "message VARCHAR(1000) NOT NULL, " +
+                    "link VARCHAR(500) NULL, " +
+                    "read_at DATETIME NULL, " +
+                    "created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, " +
+                    "PRIMARY KEY (notification_id), " +
+                    "KEY idx_notifications_user (user_id), " +
+                    "KEY idx_notifications_unread (user_id, read_at), " +
+                    "CONSTRAINT fk_notifications_user FOREIGN KEY (user_id) REFERENCES users (user_id) ON DELETE CASCADE" +
+                    ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+
+                // V089: server-side practice sessions (STU-A10). Additive table, so the guard
+                // keeps a fresh DB startable without applying the migration by hand.
+                safeExecute(jdbcTemplate, "CREATE TABLE IF NOT EXISTS practice_sessions (" +
+                    "session_id BIGINT NOT NULL AUTO_INCREMENT, " +
+                    "user_id INT NOT NULL, " +
+                    "status VARCHAR(16) NOT NULL, " +
+                    "started_at DATETIME NOT NULL, " +
+                    "last_activity_at DATETIME NULL, " +
+                    "ended_at DATETIME NULL, " +
+                    "end_reason VARCHAR(40) NULL, " +
+                    "PRIMARY KEY (session_id), " +
+                    "KEY idx_practice_sessions_user_status (user_id, status), " +
+                    "KEY idx_practice_sessions_started (started_at), " +
+                    "CONSTRAINT fk_practice_sessions_user FOREIGN KEY (user_id) REFERENCES users (user_id) ON DELETE CASCADE" +
+                    ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+
+                // V090: category-wise passing criteria + immutable grading snapshots.
+                // Configuration table only — the thresholds a student was actually graded
+                // against are frozen into assessment_results.grading_snapshot_json, so a later
+                // edit or delete here can never rewrite a finalized result.
+                safeExecute(jdbcTemplate, "CREATE TABLE IF NOT EXISTS assessment_category_criteria (" +
+                    "criteria_id BIGINT NOT NULL AUTO_INCREMENT, " +
+                    "assessment_id BIGINT NOT NULL, " +
+                    "category_id BIGINT NOT NULL, " +
+                    "passing_percentage DOUBLE NOT NULL, " +
+                    "required BIT(1) NOT NULL DEFAULT b'1', " +
+                    "created_at DATETIME(6) NULL, " +
+                    "updated_at DATETIME(6) NULL, " +
+                    "PRIMARY KEY (criteria_id), " +
+                    "UNIQUE KEY uq_category_criteria_assessment_category (assessment_id, category_id), " +
+                    "KEY idx_category_criteria_category (category_id), " +
+                    "CONSTRAINT fk_category_criteria_assessment FOREIGN KEY (assessment_id) REFERENCES assessments (assessment_id) ON DELETE CASCADE, " +
+                    "CONSTRAINT fk_category_criteria_category FOREIGN KEY (category_id) REFERENCES assessment_categories (category_id) ON DELETE CASCADE" +
+                    ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+                // LONGTEXT (not JSON) so the column also works on MySQL 5.7; the application owns
+                // the shape and validates the format version on read. Existing rows stay NULL
+                // and are read with the live derivation — never backfilled with a guess.
+                ensureColumn(jdbcTemplate, "assessment_results", "grading_snapshot_json", "LONGTEXT NULL");
+                ensureColumn(jdbcTemplate, "assessment_results", "snapshot_version", "INT NULL");
+
+                // V091: Clean up any zero dates in assessment_attendance and ensure DEFAULT CURRENT_TIMESTAMP(6)
+                safeExecute(jdbcTemplate, "UPDATE assessment_attendance SET created_at = NOW(6) WHERE CAST(created_at AS CHAR) LIKE '0000-00-00%' OR created_at IS NULL");
+                safeExecute(jdbcTemplate, "UPDATE assessment_attendance SET updated_at = NOW(6) WHERE CAST(updated_at AS CHAR) LIKE '0000-00-00%' OR updated_at IS NULL");
+                safeExecute(jdbcTemplate, "ALTER TABLE assessment_attendance MODIFY COLUMN created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6)");
+                safeExecute(jdbcTemplate, "ALTER TABLE assessment_attendance MODIFY COLUMN updated_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6)");
+
+                // V095: OBE foundation (additive). Tables back Program Outcomes, CLOs,
+                // Bloom taxonomy, course topics, learning objectives, and their mappings.
+                // Existing assessment/question/result rows are never modified. The guard is
+                // idempotent so a fresh DB can boot with ddl-auto=validate before migrations.
+                safeExecute(jdbcTemplate, "CREATE TABLE IF NOT EXISTS program_outcomes (" +
+                    "po_id BIGINT NOT NULL AUTO_INCREMENT, " +
+                    "code VARCHAR(50) NOT NULL, " +
+                    "title VARCHAR(255) NOT NULL, " +
+                    "description TEXT NULL, " +
+                    "active BIT(1) NOT NULL DEFAULT b'1', " +
+                    "created_at DATETIME(6) NULL, " +
+                    "updated_at DATETIME(6) NULL, " +
+                    "PRIMARY KEY (po_id), " +
+                    "UNIQUE KEY uq_program_outcomes_code (code)" +
+                    ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+                safeExecute(jdbcTemplate, "CREATE TABLE IF NOT EXISTS bloom_levels (" +
+                    "bloom_id BIGINT NOT NULL AUTO_INCREMENT, " +
+                    "level_order INT NOT NULL, " +
+                    "code VARCHAR(50) NOT NULL, " +
+                    "name VARCHAR(100) NOT NULL, " +
+                    "description TEXT NULL, " +
+                    "active BIT(1) NOT NULL DEFAULT b'1', " +
+                    "created_at DATETIME(6) NULL, " +
+                    "updated_at DATETIME(6) NULL, " +
+                    "PRIMARY KEY (bloom_id), " +
+                    "UNIQUE KEY uq_bloom_levels_code (code), " +
+                    "UNIQUE KEY uq_bloom_levels_order (level_order)" +
+                    ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+                safeExecute(jdbcTemplate, "CREATE TABLE IF NOT EXISTS course_topics (" +
+                    "topic_id BIGINT NOT NULL AUTO_INCREMENT, " +
+                    "course_id INT NOT NULL, " +
+                    "level_id BIGINT NULL, " +
+                    "name VARCHAR(255) NOT NULL, " +
+                    "description TEXT NULL, " +
+                    "display_order INT NOT NULL DEFAULT 0, " +
+                    "active BIT(1) NOT NULL DEFAULT b'1', " +
+                    "created_at DATETIME(6) NULL, " +
+                    "updated_at DATETIME(6) NULL, " +
+                    "PRIMARY KEY (topic_id), " +
+                    "KEY idx_course_topics_course (course_id), " +
+                    "KEY idx_course_topics_level (level_id), " +
+                    "CONSTRAINT fk_course_topics_course FOREIGN KEY (course_id) REFERENCES courses (course_id) ON DELETE CASCADE, " +
+                    "CONSTRAINT fk_course_topics_level FOREIGN KEY (level_id) REFERENCES course_levels (level_id) ON DELETE SET NULL" +
+                    ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+                safeExecute(jdbcTemplate, "CREATE TABLE IF NOT EXISTS course_learning_outcomes (" +
+                    "clo_id BIGINT NOT NULL AUTO_INCREMENT, " +
+                    "course_id INT NOT NULL, " +
+                    "code VARCHAR(50) NOT NULL, " +
+                    "title VARCHAR(255) NOT NULL, " +
+                    "description TEXT NULL, " +
+                    "active BIT(1) NOT NULL DEFAULT b'1', " +
+                    "created_at DATETIME(6) NULL, " +
+                    "updated_at DATETIME(6) NULL, " +
+                    "PRIMARY KEY (clo_id), " +
+                    "UNIQUE KEY uq_course_clo_code (course_id, code), " +
+                    "KEY idx_course_clos_course (course_id), " +
+                    "CONSTRAINT fk_course_clos_course FOREIGN KEY (course_id) REFERENCES courses (course_id) ON DELETE CASCADE" +
+                    ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+                safeExecute(jdbcTemplate, "CREATE TABLE IF NOT EXISTS clo_po_mappings (" +
+                    "mapping_id BIGINT NOT NULL AUTO_INCREMENT, " +
+                    "clo_id BIGINT NOT NULL, " +
+                    "po_id BIGINT NOT NULL, " +
+                    "weight DECIMAL(5,2) NULL, " +
+                    "created_at DATETIME(6) NULL, " +
+                    "PRIMARY KEY (mapping_id), " +
+                    "UNIQUE KEY uq_clo_po_mapping (clo_id, po_id), " +
+                    "KEY idx_clo_po_po (po_id), " +
+                    "CONSTRAINT fk_clo_po_clo FOREIGN KEY (clo_id) REFERENCES course_learning_outcomes (clo_id) ON DELETE CASCADE, " +
+                    "CONSTRAINT fk_clo_po_po FOREIGN KEY (po_id) REFERENCES program_outcomes (po_id) ON DELETE CASCADE" +
+                    ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+                safeExecute(jdbcTemplate, "CREATE TABLE IF NOT EXISTS learning_objectives (" +
+                    "objective_id BIGINT NOT NULL AUTO_INCREMENT, " +
+                    "course_id INT NOT NULL, " +
+                    "topic_id BIGINT NULL, " +
+                    "bloom_id BIGINT NULL, " +
+                    "code VARCHAR(50) NULL, " +
+                    "title VARCHAR(255) NOT NULL, " +
+                    "description TEXT NULL, " +
+                    "active BIT(1) NOT NULL DEFAULT b'1', " +
+                    "created_at DATETIME(6) NULL, " +
+                    "updated_at DATETIME(6) NULL, " +
+                    "PRIMARY KEY (objective_id), " +
+                    "KEY idx_learning_objectives_course (course_id), " +
+                    "KEY idx_learning_objectives_topic (topic_id), " +
+                    "KEY idx_learning_objectives_bloom (bloom_id), " +
+                    "CONSTRAINT fk_learning_objectives_course FOREIGN KEY (course_id) REFERENCES courses (course_id) ON DELETE CASCADE, " +
+                    "CONSTRAINT fk_learning_objectives_topic FOREIGN KEY (topic_id) REFERENCES course_topics (topic_id) ON DELETE SET NULL, " +
+                    "CONSTRAINT fk_learning_objectives_bloom FOREIGN KEY (bloom_id) REFERENCES bloom_levels (bloom_id) ON DELETE SET NULL" +
+                    ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+                safeExecute(jdbcTemplate, "CREATE TABLE IF NOT EXISTS learning_objective_clo_mappings (" +
+                    "mapping_id BIGINT NOT NULL AUTO_INCREMENT, " +
+                    "objective_id BIGINT NOT NULL, " +
+                    "clo_id BIGINT NOT NULL, " +
+                    "created_at DATETIME(6) NULL, " +
+                    "PRIMARY KEY (mapping_id), " +
+                    "UNIQUE KEY uq_objective_clo_mapping (objective_id, clo_id), " +
+                    "KEY idx_objective_clo_clo (clo_id), " +
+                    "CONSTRAINT fk_objective_clo_objective FOREIGN KEY (objective_id) REFERENCES learning_objectives (objective_id) ON DELETE CASCADE, " +
+                    "CONSTRAINT fk_objective_clo_clo FOREIGN KEY (clo_id) REFERENCES course_learning_outcomes (clo_id) ON DELETE CASCADE" +
+                    ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+                // Seed Bloom's Revised Taxonomy. INSERT IGNORE preserves any admin edits.
+                safeExecute(jdbcTemplate, "INSERT IGNORE INTO bloom_levels (level_order, code, name, description, active, created_at, updated_at) VALUES " +
+                    "(1, 'REMEMBER', 'Remember', 'Recall facts and basic concepts.', b'1', NOW(6), NOW(6)), " +
+                    "(2, 'UNDERSTAND', 'Understand', 'Explain ideas or concepts.', b'1', NOW(6), NOW(6)), " +
+                    "(3, 'APPLY', 'Apply', 'Use information in new situations.', b'1', NOW(6), NOW(6)), " +
+                    "(4, 'ANALYZE', 'Analyze', 'Draw connections among ideas.', b'1', NOW(6), NOW(6)), " +
+                    "(5, 'EVALUATE', 'Evaluate', 'Justify a stand or decision.', b'1', NOW(6), NOW(6)), " +
+                    "(6, 'CREATE', 'Create', 'Produce new or original work.', b'1', NOW(6), NOW(6))");
+
+                // V096: OBE question tagging, assessment blueprint, and immutable OBE snapshot.
+                // Additive only — a paper without tags or an ACTIVE blueprint keeps the exact
+                // legacy behaviour. Idempotent so a fresh DB can boot with ddl-auto=validate.
+                safeExecute(jdbcTemplate, "CREATE TABLE IF NOT EXISTS question_learning_objectives (" +
+                    "mapping_id BIGINT NOT NULL AUTO_INCREMENT, " +
+                    "question_id BIGINT NOT NULL, " +
+                    "objective_id BIGINT NOT NULL, " +
+                    "created_at DATETIME(6) NULL, " +
+                    "PRIMARY KEY (mapping_id), " +
+                    "UNIQUE KEY uq_question_objective (question_id, objective_id), " +
+                    "KEY idx_question_objectives_objective (objective_id), " +
+                    "CONSTRAINT fk_question_objective_question FOREIGN KEY (question_id) REFERENCES assessment_questions (question_id) ON DELETE CASCADE, " +
+                    "CONSTRAINT fk_question_objective_objective FOREIGN KEY (objective_id) REFERENCES learning_objectives (objective_id) ON DELETE CASCADE" +
+                    ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+                safeExecute(jdbcTemplate, "CREATE TABLE IF NOT EXISTS assessment_blueprints (" +
+                    "blueprint_id BIGINT NOT NULL AUTO_INCREMENT, " +
+                    "assessment_id BIGINT NOT NULL, " +
+                    "version INT NOT NULL, " +
+                    "status VARCHAR(20) NOT NULL DEFAULT 'DRAFT', " +
+                    "notes TEXT NULL, " +
+                    "created_by INT NULL, " +
+                    "created_at DATETIME(6) NULL, " +
+                    "updated_at DATETIME(6) NULL, " +
+                    "activated_at DATETIME(6) NULL, " +
+                    "PRIMARY KEY (blueprint_id), " +
+                    "UNIQUE KEY uq_blueprint_assessment_version (assessment_id, version), " +
+                    "KEY idx_blueprints_assessment_status (assessment_id, status), " +
+                    "CONSTRAINT fk_blueprint_assessment FOREIGN KEY (assessment_id) REFERENCES assessments (assessment_id) ON DELETE CASCADE, " +
+                    "CONSTRAINT fk_blueprint_created_by FOREIGN KEY (created_by) REFERENCES users (user_id) ON DELETE SET NULL" +
+                    ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+                safeExecute(jdbcTemplate, "CREATE TABLE IF NOT EXISTS assessment_blueprint_rows (" +
+                    "row_id BIGINT NOT NULL AUTO_INCREMENT, " +
+                    "blueprint_id BIGINT NOT NULL, " +
+                    "dimension VARCHAR(20) NOT NULL, " +
+                    "ref_id BIGINT NULL, " +
+                    "ref_key VARCHAR(120) NOT NULL, " +
+                    "label VARCHAR(255) NULL, " +
+                    "target_count INT NULL, " +
+                    "target_percentage DECIMAL(5,2) NULL, " +
+                    "min_count INT NULL, " +
+                    "max_count INT NULL, " +
+                    "display_order INT NOT NULL DEFAULT 0, " +
+                    "created_at DATETIME(6) NULL, " +
+                    "PRIMARY KEY (row_id), " +
+                    "UNIQUE KEY uq_blueprint_row_dimension (blueprint_id, dimension, ref_key), " +
+                    "KEY idx_blueprint_rows_blueprint (blueprint_id), " +
+                    "CONSTRAINT fk_blueprint_row_blueprint FOREIGN KEY (blueprint_id) REFERENCES assessment_blueprints (blueprint_id) ON DELETE CASCADE" +
+                    ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+                safeExecute(jdbcTemplate, "CREATE TABLE IF NOT EXISTS assessment_obe_snapshots (" +
+                    "snapshot_id BIGINT NOT NULL AUTO_INCREMENT, " +
+                    "assessment_id BIGINT NOT NULL, " +
+                    "attempt_id BIGINT NULL, " +
+                    "result_id BIGINT NULL, " +
+                    "blueprint_id BIGINT NULL, " +
+                    "snapshot_version INT NOT NULL DEFAULT 1, " +
+                    "obe_json LONGTEXT NOT NULL, " +
+                    "captured_at DATETIME(6) NULL, " +
+                    "PRIMARY KEY (snapshot_id), " +
+                    "UNIQUE KEY uq_obe_snapshot_attempt (attempt_id), " +
+                    "KEY idx_obe_snapshots_assessment (assessment_id), " +
+                    "KEY idx_obe_snapshots_result (result_id), " +
+                    "CONSTRAINT fk_obe_snapshot_assessment FOREIGN KEY (assessment_id) REFERENCES assessments (assessment_id) ON DELETE CASCADE, " +
+                    "CONSTRAINT fk_obe_snapshot_attempt FOREIGN KEY (attempt_id) REFERENCES assessment_attempts (attempt_id) ON DELETE CASCADE, " +
+                    "CONSTRAINT fk_obe_snapshot_result FOREIGN KEY (result_id) REFERENCES assessment_results (result_id) ON DELETE SET NULL, " +
+                    "CONSTRAINT fk_obe_snapshot_blueprint FOREIGN KEY (blueprint_id) REFERENCES assessment_blueprints (blueprint_id) ON DELETE SET NULL" +
+                    ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+
+                // V099: Blueprint marks target & multi-form/option-seed tracking on attempts.
+                ensureColumn(jdbcTemplate, "assessment_blueprint_rows", "target_marks", "DOUBLE NULL");
+                ensureColumn(jdbcTemplate, "assessment_attempts", "form_code", "VARCHAR(20) NULL");
+                ensureColumn(jdbcTemplate, "assessment_attempts", "option_seed", "BIGINT NULL");
+
+                // V100: State transitions, rubric scores, and result correction audits.
+                safeExecute(jdbcTemplate, "CREATE TABLE IF NOT EXISTS assessment_state_transitions (" +
+                    "transition_id BIGINT NOT NULL AUTO_INCREMENT, " +
+                    "entity_type VARCHAR(30) NOT NULL, " +
+                    "entity_id BIGINT NOT NULL, " +
+                    "from_status VARCHAR(40) NULL, " +
+                    "to_status VARCHAR(40) NOT NULL, " +
+                    "actor_id INT NULL, " +
+                    "reason TEXT NULL, " +
+                    "created_at DATETIME(6) NULL, " +
+                    "PRIMARY KEY (transition_id), " +
+                    "KEY idx_ast_entity (entity_type, entity_id)" +
+                    ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+                safeExecute(jdbcTemplate, "CREATE TABLE IF NOT EXISTS evaluation_rubric_scores (" +
+                    "rubric_score_id BIGINT NOT NULL AUTO_INCREMENT, " +
+                    "attempt_id BIGINT NOT NULL, " +
+                    "question_id BIGINT NOT NULL, " +
+                    "awarded_marks DOUBLE NOT NULL, " +
+                    "max_marks DOUBLE NOT NULL, " +
+                    "feedback TEXT NULL, " +
+                    "criteria_breakdown_json LONGTEXT NULL, " +
+                    "graded_by INT NULL, " +
+                    "graded_at DATETIME(6) NULL, " +
+                    "PRIMARY KEY (rubric_score_id), " +
+                    "UNIQUE KEY uq_rubric_attempt_question (attempt_id, question_id), " +
+                    "KEY idx_rubric_attempt (attempt_id)" +
+                    ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+                safeExecute(jdbcTemplate, "CREATE TABLE IF NOT EXISTS result_correction_audits (" +
+                    "correction_id BIGINT NOT NULL AUTO_INCREMENT, " +
+                    "result_id BIGINT NOT NULL, " +
+                    "actor_id INT NULL, " +
+                    "reason TEXT NOT NULL, " +
+                    "previous_value VARCHAR(255) NOT NULL, " +
+                    "updated_value VARCHAR(255) NOT NULL, " +
+                    "created_at DATETIME(6) NULL, " +
+                    "PRIMARY KEY (correction_id), " +
+                    "KEY idx_rca_result (result_id)" +
+                    ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+
+                safeExecute(jdbcTemplate, "CREATE TABLE IF NOT EXISTS student_level_status_history (" +                    "history_id BIGINT NOT NULL AUTO_INCREMENT, " +
                     "student_id INT NOT NULL, " +
                     "course_id INT NOT NULL, " +
                     "level_id BIGINT NOT NULL, " +
@@ -863,6 +1192,51 @@ public class SchemaMigrationConfig {
                 log.warn("assessment_sections per-section settings guard skipped: {}", ex.getMessage());
             }
 
+            // V086: soft delete for the platform-global practice library. Own try/catch so
+            // a failure here cannot be masked by (or mask) any block above. Without the
+            // column the entity mapping fails validation on a fresh DB.
+            try {
+                ensureColumn(jdbcTemplate, "practice_problems", "archived", "BIT(1) NOT NULL DEFAULT 0");
+                try {
+                    safeExecute(jdbcTemplate,
+                            "CREATE INDEX idx_practice_problem_archived ON practice_problems (archived, is_published)");
+                } catch (Exception ex) {
+                    if (!isAlreadyApplied(ex)) {
+                        log.warn("Could not create idx_practice_problem_archived: {}", ex.getMessage());
+                    }
+                }
+            } catch (Exception ex) {
+                log.warn("practice_problems archive guard skipped: {}", ex.getMessage());
+            }
+
+            // V087: default-section backfill, moved off the read path (INS-12).
+            //
+            // The multi-section invariant is "every assessment has at least one section",
+            // and GET /api/assessments/{id}/sections used to establish it by inserting the
+            // default section when it found none — so a read performed a write, could not
+            // run read-only, and left no audit trail. The invariant is now created on the
+            // write path; this backfills the assessments that predate it.
+            //
+            // Own try/catch, and NOT gated on "has questions" like the older guard inside
+            // the enclosed block above: that one is only reached when every earlier statement
+            // in that big try succeeds, which is exactly how this database ended up with 123
+            // assessments and zero sections.
+            try {
+                int created = jdbcTemplate.update(
+                        "INSERT INTO assessment_sections "
+                        + "(assessment_id, title, display_order, category_id, type_id, navigation_mode, enabled, created_at) "
+                        + "SELECT a.assessment_id, LEFT(COALESCE(NULLIF(TRIM(a.title), ''), 'Assessment'), 200), "
+                        + "1, a.category_id, a.type_id, 'FREE', TRUE, NOW() "
+                        + "FROM assessments a "
+                        + "WHERE NOT EXISTS (SELECT 1 FROM assessment_sections s "
+                        + "WHERE s.assessment_id = a.assessment_id)");
+                if (created > 0) {
+                    log.info("Backfilled {} default assessment section(s)", created);
+                }
+            } catch (Exception ex) {
+                log.warn("assessment_sections default backfill skipped: {}", ex.getMessage());
+            }
+
             // V080: Instructor-marked assessment attendance. Own try/catch so a failure
             // here cannot be masked by (or mask) any block above — the assessment_sections
             // block above shares the enclosing try, and the code-review block swallows
@@ -1017,16 +1391,6 @@ public class SchemaMigrationConfig {
                 log.warn("result/section column guards skipped: {}", ex.getMessage());
             }
 
-            // V084: the roll-call expiry marker. Without this guard a database
-            // reset that ran only the guard chain came up without the column
-            // and ddl-auto=validate then rejected the context.
-            try {
-                ensureColumn(jdbcTemplate, "assessment_attendance", "expired_at", "DATETIME(6) NULL");
-                ensureIndex(jdbcTemplate, "assessment_attendance", "idx_attendance_expired", "expired_at");
-            } catch (Exception ex) {
-                log.warn("assessment_attendance expiry guard skipped: {}", ex.getMessage());
-            }
-
             // V082: retire the proctoring-session APPROVAL state machine. The
             // attendance roll call is the single source of truth for launch
             // eligibility, so the session no longer has an approval state.
@@ -1041,18 +1405,20 @@ public class SchemaMigrationConfig {
             try {
                 jdbcTemplate.execute(
                     "ALTER TABLE proctoring_sessions MODIFY COLUMN status ENUM('APPROVED','COMPLETED','ENDED'," +
-                    "'INVALIDATED','IN_PROGRESS','RECONNECTED','REJECTED','TERMINATED') NOT NULL DEFAULT 'APPROVED'");
-                log.info("proctoring_sessions.status: retired the PENDING_APPROVAL value");
+                    "'INVALIDATED','IN_PROGRESS','RECONNECTED','REJECTED','TERMINATED','INTERRUPTED','EXPIRED','ABANDONED') NOT NULL DEFAULT 'APPROVED'");
+                log.info("proctoring_sessions.status: ensured all lifecycle states exist");
             } catch (Exception ex) {
-                log.warn("Could not retire the PENDING_APPROVAL session status: {}", ex.getMessage());
+                log.warn("Could not ensure lifecycle session status values: {}", ex.getMessage());
             }
-            try {
-                jdbcTemplate.execute(
-                    "ALTER TABLE proctoring_sessions MODIFY COLUMN approval_status " +
-                    "ENUM('APPROVED','PENDING','REJECTED') NOT NULL DEFAULT 'APPROVED'");
-                log.info("proctoring_sessions.approval_status: deprecated, defaulting to APPROVED");
-            } catch (Exception ex) {
-                log.warn("Could not default the deprecated approval_status column: {}", ex.getMessage());
+            if (columnExists(jdbcTemplate, "proctoring_sessions", "approval_status")) {
+                try {
+                    jdbcTemplate.execute(
+                        "ALTER TABLE proctoring_sessions MODIFY COLUMN approval_status " +
+                        "ENUM('APPROVED','PENDING','REJECTED') NOT NULL DEFAULT 'APPROVED'");
+                    log.info("proctoring_sessions.approval_status: deprecated, defaulting to APPROVED");
+                } catch (Exception ex) {
+                    log.warn("Could not default the deprecated approval_status column: {}", ex.getMessage());
+                }
             }
 
             // V076: "at most one live quiz attempt per (student, quiz)".
@@ -1069,7 +1435,21 @@ public class SchemaMigrationConfig {
             } catch (Exception ex) {
                 log.warn("quiz attempt live-attempt guard skipped: {}", ex.getMessage());
             }
+
+            try {
+                cleanupCodingQuestionTypes(jdbcTemplate);
+            } catch (Exception ex) {
+                log.warn("coding question types cleanup skipped: {}", ex.getMessage());
+            }
         };
+    }
+
+    private void cleanupCodingQuestionTypes(JdbcTemplate jdbcTemplate) {
+        safeExecute(jdbcTemplate,
+            "UPDATE assessment_questions "
+            + "SET question_type = NULL "
+            + "WHERE (options_json IS NULL OR options_json = '' OR options_json = '[]') "
+            + "  AND (question_type IS NOT NULL AND question_type != 'FILL_BLANK')");
     }
 
     /**
@@ -1082,8 +1462,7 @@ public class SchemaMigrationConfig {
      * created while duplicates exist.
      */
     private void ensureSingleLiveQuizAttempt(JdbcTemplate jdbcTemplate) {
-        // Close pre-existing duplicates (older attempts are submitted at their
-        // own deadline, or now when they have none) so the index can be created.
+        // Close pre-existing duplicates and past-deadline attempts so the live index stays healthy.
         try {
             jdbcTemplate.execute(
                 "UPDATE quizattempts a "
@@ -1095,6 +1474,11 @@ public class SchemaMigrationConfig {
                 + ") older ON older.attempt_id = a.attempt_id "
                 + "SET a.submitted_at = COALESCE(a.deadline_at, NOW()) "
                 + "WHERE a.submitted_at IS NULL");
+
+            jdbcTemplate.execute(
+                "UPDATE quizattempts "
+                + "SET submitted_at = COALESCE(deadline_at, NOW()) "
+                + "WHERE submitted_at IS NULL AND deadline_at IS NOT NULL AND deadline_at < NOW()");
         } catch (Exception ex) {
             log.warn("Could not close duplicate live quiz attempts: {}", ex.getMessage());
         }
@@ -1252,8 +1636,11 @@ public class SchemaMigrationConfig {
      * creation, which is how the AI capacity reconciler ended up warning every
      * 60 seconds about a missing table. Each statement is now isolated, so one
      * failure degrades to a single warning and the rest of the chain still runs.
+     *
+     * <p>Package-private so {@code SchemaMigrationGuardToleranceTest} can pin that
+     * contract directly; it is not part of the bean's public surface.
      */
-    private void safeExecute(JdbcTemplate jdbcTemplate, String sql) {
+    void safeExecute(JdbcTemplate jdbcTemplate, String sql) {
         try {
             jdbcTemplate.execute(sql);
         } catch (Exception ex) {
@@ -1262,7 +1649,7 @@ public class SchemaMigrationConfig {
     }
 
     /** Variant of {@link #safeExecute} for DML statements. */
-    private void safeUpdate(JdbcTemplate jdbcTemplate, String sql) {
+    void safeUpdate(JdbcTemplate jdbcTemplate, String sql) {
         try {
             jdbcTemplate.update(sql);
         } catch (Exception ex) {

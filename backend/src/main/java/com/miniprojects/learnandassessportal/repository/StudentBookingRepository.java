@@ -33,6 +33,9 @@ import java.util.Optional;
  */
 public interface StudentBookingRepository extends JpaRepository<StudentBooking, Long> {
 
+    /** Bookings created inside the window (dashboard "bookings today"). */
+    long countByBookedAtBetween(java.time.LocalDateTime from, java.time.LocalDateTime to);
+
     /**
      * Admin booking view. Filters are optional, while the joins keep the response
      * mapping inside the transaction and avoid lazy-loading failures.
@@ -116,11 +119,27 @@ public interface StudentBookingRepository extends JpaRepository<StudentBooking, 
 
     /** Find active booking for a student+assessment (single active booking constraint). */
     @Query("SELECT sb FROM StudentBooking sb " +
+           "LEFT JOIN FETCH sb.slot " +
            "WHERE sb.student.userId = :studentId " +
            "AND sb.assessment.assessmentId = :assessmentId " +
            "AND sb.status IN ('BOOKED', 'CONFIRMED', 'CHECKED_IN', 'IN_PROGRESS') " +
            "ORDER BY sb.bookedAt DESC")
     List<StudentBooking> findActiveBooking(
+            @Param("studentId") Integer studentId,
+            @Param("assessmentId") Long assessmentId);
+
+    /**
+     * Loads active booking under an exclusive row lock (PESSIMISTIC_WRITE).
+     * Serializes concurrent session creation and exam starts across distributed backend instances.
+     */
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT sb FROM StudentBooking sb " +
+           "LEFT JOIN FETCH sb.slot " +
+           "WHERE sb.student.userId = :studentId " +
+           "AND sb.assessment.assessmentId = :assessmentId " +
+           "AND sb.status IN ('BOOKED', 'CONFIRMED', 'CHECKED_IN', 'IN_PROGRESS') " +
+           "ORDER BY sb.bookedAt DESC")
+    List<StudentBooking> findActiveBookingForUpdate(
             @Param("studentId") Integer studentId,
             @Param("assessmentId") Long assessmentId);
 
@@ -252,6 +271,9 @@ public interface StudentBookingRepository extends JpaRepository<StudentBooking, 
 
     /** Count all bookings with any of the given statuses. */
     long countByStatusIn(Collection<StudentBooking.BookingStatus> statuses);
+
+    /** NO ACTION FK guard: a level that still has student bookings cannot be deleted. */
+    long countByLevel_LevelId(Long levelId);
 
     /** Find bookings for a specific slot. */
     List<StudentBooking> findBySlot_SlotIdAndStatusIn(Long slotId, Collection<StudentBooking.BookingStatus> statuses);

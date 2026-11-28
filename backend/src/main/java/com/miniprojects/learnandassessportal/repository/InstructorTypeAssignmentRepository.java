@@ -28,6 +28,8 @@ public interface InstructorTypeAssignmentRepository extends JpaRepository<Instru
     boolean existsByUser_UserIdAndType_TypeId(Integer userId, Long typeId);
     boolean existsByUser_UserId(Integer userId);
 
+    long countByType_TypeId(Long typeId);
+
     @Query("SELECT a.type.typeId FROM InstructorTypeAssignment a WHERE a.user.userId = :userId")
     List<Long> findAssignedTypeIdsByUserId(@Param("userId") Integer userId);
 }

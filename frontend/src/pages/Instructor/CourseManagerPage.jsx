@@ -115,7 +115,7 @@ export default function CourseManagerPage() {
     },
     enabled: activeTab === 'assessment' && !!effectiveLevelId,
   });
-
+  
   // Hoisted so the memos below can depend on the stable array identity instead of
   // an optional chain (which the React Compiler cannot preserve as a dep).
   const courseModules = course?.modules;

@@ -84,6 +84,16 @@ public class PracticeProblem {
     @Builder.Default
     private Boolean isPublished = true;
 
+    /**
+     * Soft-delete flag. The practice library is platform-global, so removing a problem
+     * must never destroy another cohort's student work: an "archived" problem disappears
+     * from every listing and is no longer runnable, while its row, its test cases and
+     * every {@code practice_submissions} record are preserved.
+     */
+    @Builder.Default
+    @Column(name = "archived", nullable = false)
+    private Boolean archived = false;
+
     @Builder.Default
     private LocalDateTime createdAt = LocalDateTime.now();
 

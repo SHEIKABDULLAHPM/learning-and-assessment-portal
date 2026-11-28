@@ -4,6 +4,8 @@ import com.miniprojects.learnandassessportal.model.PasswordResetToken;
 import com.miniprojects.learnandassessportal.model.User;
 import com.miniprojects.learnandassessportal.repository.PasswordResetTokenRepository;
 import com.miniprojects.learnandassessportal.repository.UserRepository;
+import com.miniprojects.learnandassessportal.security.ActiveSessionRegistry;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -28,6 +30,8 @@ public class PasswordResetService {
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
     private final EmailDispatcher emailDispatcher;
+    private final RefreshTokenService refreshTokenService;
+    private final ActiveSessionRegistry activeSessionRegistry;
 
     @Value("${app.reset-token.expiry-minutes:30}")
     private long tokenExpiryMinutes;
@@ -39,10 +43,22 @@ public class PasswordResetService {
             UserRepository userRepository,
             PasswordEncoder passwordEncoder,
             EmailDispatcher emailDispatcher) {
+        this(tokenRepository, userRepository, passwordEncoder, emailDispatcher, null, null);
+    }
+
+    @Autowired
+    public PasswordResetService(PasswordResetTokenRepository tokenRepository,
+            UserRepository userRepository,
+            PasswordEncoder passwordEncoder,
+            EmailDispatcher emailDispatcher,
+            RefreshTokenService refreshTokenService,
+            ActiveSessionRegistry activeSessionRegistry) {
         this.tokenRepository = tokenRepository;
         this.userRepository = userRepository;
         this.passwordEncoder = passwordEncoder;
         this.emailDispatcher = emailDispatcher;
+        this.refreshTokenService = refreshTokenService;
+        this.activeSessionRegistry = activeSessionRegistry;
     }
 
     /**
@@ -109,6 +125,14 @@ public class PasswordResetService {
 
         user.setPasswordHash(passwordEncoder.encode(newPassword));
         userRepository.save(user);
+
+        // Revoke all active sessions & refresh tokens so stolen credentials cannot survive reset.
+        if (refreshTokenService != null && user.getUserId() != null) {
+            refreshTokenService.revokeAllSessions(user.getUserId());
+        }
+        if (activeSessionRegistry != null && user.getUserId() != null) {
+            activeSessionRegistry.mint(user.getUserId().longValue());
+        }
 
         // Mark the token as consumed (single use).
         record.setUsed(true);

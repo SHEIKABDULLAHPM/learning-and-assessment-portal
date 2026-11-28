@@ -133,6 +133,63 @@ class AssessmentResultLifecycleFixTest {
         assertTrue(ex.getReason().contains("terminated"), ex.getReason());
     }
 
+    // ── Attempt history obeys the same publication gate as the result page ──
+
+    /**
+     * The attempt-history endpoint must not disclose an unpublished MANUAL verdict.
+     *
+     * <p>{@code getResult} 403s on it and {@code getStudentResultStatus} nulls the
+     * percentage — this endpoint handed out score, percentage and verdict to every caller,
+     * so a student could read an un-adjudicated outcome from the history table while the
+     * result page still said "Result Awaited".</p>
+     */
+    @Test
+    void attemptHistoryWithholdsAnUnpublishedManualVerdict() {
+        AssessmentAttempt attempt = AssessmentAttempt.builder().attemptId(910L).assessment(assessment)
+                .student(student).attemptNumber(1)
+                .status(AssessmentAttempt.AttemptStatus.COMPLETED).build();
+        when(attemptRepository.findByAssessment_AssessmentIdAndStudent_UserIdOrderByAttemptNumberDesc(
+                ASSESSMENT_ID, STUDENT_ID)).thenReturn(List.of(attempt));
+        when(resultRepository.findByAssessment_AssessmentIdAndStudent_UserIdOrderByAttemptNumberDesc(
+                ASSESSMENT_ID, STUDENT_ID)).thenReturn(List.of(
+                        AssessmentResult.builder().resultId(71L).assessment(assessment).student(student)
+                                .attempt(attempt).attemptNumber(1).percentage(90.0d)
+                                .totalScore(90.0d).maxScore(100.0d)
+                                .finalStatus(AssessmentResult.FinalStatus.CLEARED).published(false).build()));
+
+        var history = service.getStudentAttemptHistory(ASSESSMENT_ID, STUDENT_ID);
+
+        assertEquals(1, history.getAttempts().size());
+        var row = history.getAttempts().get(0);
+        assertNull(row.getPercentage(), "an unpublished MANUAL score must not be disclosed");
+        assertNull(row.getTotalScore(), "an unpublished MANUAL score must not be disclosed");
+        assertNull(row.getFinalStatus(), "an unpublished MANUAL verdict must not be disclosed");
+        assertEquals(Boolean.FALSE, row.getPublished());
+        // The attempt's LIFECYCLE status is the student's own activity, not a grade, so it stays.
+        assertEquals("COMPLETED", row.getStatus());
+    }
+
+    @Test
+    void attemptHistoryShowsAPublishedManualVerdict() {
+        AssessmentAttempt attempt = AssessmentAttempt.builder().attemptId(911L).assessment(assessment)
+                .student(student).attemptNumber(1)
+                .status(AssessmentAttempt.AttemptStatus.COMPLETED).build();
+        when(attemptRepository.findByAssessment_AssessmentIdAndStudent_UserIdOrderByAttemptNumberDesc(
+                ASSESSMENT_ID, STUDENT_ID)).thenReturn(List.of(attempt));
+        when(resultRepository.findByAssessment_AssessmentIdAndStudent_UserIdOrderByAttemptNumberDesc(
+                ASSESSMENT_ID, STUDENT_ID)).thenReturn(List.of(
+                        AssessmentResult.builder().resultId(72L).assessment(assessment).student(student)
+                                .attempt(attempt).attemptNumber(1).percentage(75.0d)
+                                .totalScore(75.0d).maxScore(100.0d)
+                                .finalStatus(AssessmentResult.FinalStatus.CLEARED).published(true).build()));
+
+        var row = service.getStudentAttemptHistory(ASSESSMENT_ID, STUDENT_ID).getAttempts().get(0);
+
+        assertEquals(75.0d, row.getPercentage(), 0.001);
+        assertEquals("CLEARED", row.getFinalStatus());
+        assertEquals(Boolean.TRUE, row.getPublished());
+    }
+
     // ── B4: the configured section maximum is honoured ───────────────────────
 
     @Test
@@ -243,5 +300,77 @@ class AssessmentResultLifecycleFixTest {
         // though it produced no result.
         assertEquals("TERMINATED", history.getAttempts().get(1).getStatus());
         assertNull(history.getAttempts().get(1).getPercentage());
+    }
+
+    @Test
+    void manualScoreCorrectionUpdatesSnapshotScoresAndNonGatedPassStatus() throws Exception {
+        AssessmentService.GradingSnapshot initialSnapshot = AssessmentService.GradingSnapshot.builder()
+                .version(1)
+                .passPercentage(50)
+                .categoryGatingEnabled(false)
+                .passed(false)
+                .overallStatus("FAILED")
+                .totalObtained(40.0)
+                .totalMaximum(100.0)
+                .percentage(40.0)
+                .categories(List.of())
+                .build();
+        AssessmentResult result = AssessmentResult.builder()
+                .resultId(88L)
+                .assessment(assessment)
+                .student(student)
+                .totalScore(40.0)
+                .maxScore(100.0)
+                .percentage(40.0)
+                .finalStatus(AssessmentResult.FinalStatus.NOT_CLEARED)
+                .gradingSnapshotJson(objectMapper.writeValueAsString(initialSnapshot))
+                .snapshotVersion(1)
+                .build();
+
+        service.applyManualScoreCorrection(result, 85.0, 85.0, 2, "Rechecked answer");
+
+        assertEquals(AssessmentResult.FinalStatus.CLEARED, result.getFinalStatus());
+        AssessmentService.GradingSnapshot updated = objectMapper.readValue(
+                result.getGradingSnapshotJson(), AssessmentService.GradingSnapshot.class);
+        assertEquals(85.0, updated.getTotalObtained(), 0.001);
+        assertEquals(85.0, updated.getPercentage(), 0.001);
+        assertTrue(Boolean.TRUE.equals(updated.getPassed()));
+        assertEquals("PASSED", updated.getOverallStatus());
+    }
+
+    @Test
+    void manualScoreCorrectionUpdatesSnapshotTotalsForCategoryGatedPaperWithoutBypassingGate() throws Exception {
+        AssessmentService.GradingSnapshot gatedSnapshot = AssessmentService.GradingSnapshot.builder()
+                .version(1)
+                .passPercentage(50)
+                .categoryGatingEnabled(true)
+                .passed(false)
+                .overallStatus("FAILED")
+                .totalObtained(10.0)
+                .totalMaximum(15.0)
+                .percentage(66.67)
+                .categories(List.of())
+                .build();
+        AssessmentResult result = AssessmentResult.builder()
+                .resultId(89L)
+                .assessment(assessment)
+                .student(student)
+                .totalScore(10.0)
+                .maxScore(15.0)
+                .percentage(66.67)
+                .finalStatus(AssessmentResult.FinalStatus.NOT_CLEARED)
+                .gradingSnapshotJson(objectMapper.writeValueAsString(gatedSnapshot))
+                .snapshotVersion(1)
+                .build();
+
+        service.applyManualScoreCorrection(result, 15.0, 100.0, 2, "Manual bonus");
+
+        // Snapshot total & percentage stay in sync; category gate verdict remains untouched
+        assertEquals(AssessmentResult.FinalStatus.NOT_CLEARED, result.getFinalStatus());
+        AssessmentService.GradingSnapshot updated = objectMapper.readValue(
+                result.getGradingSnapshotJson(), AssessmentService.GradingSnapshot.class);
+        assertEquals(15.0, updated.getTotalObtained(), 0.001);
+        assertEquals(100.0, updated.getPercentage(), 0.001);
+        assertEquals(Boolean.FALSE, updated.getPassed());
     }
 }

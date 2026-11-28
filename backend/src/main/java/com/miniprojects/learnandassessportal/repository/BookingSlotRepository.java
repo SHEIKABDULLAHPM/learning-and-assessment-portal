@@ -51,6 +51,7 @@ public interface BookingSlotRepository extends JpaRepository<BookingSlot, Long> 
            "AND bs.status = 'ACTIVE' " +
            "AND (bs.opensAt IS NULL OR bs.opensAt <= :now) " +
            "AND (bs.closesAt IS NULL OR bs.closesAt > :now) " +
+           "AND bs.startDateTime > :now " +
            "AND bs.endDateTime > :now " +
            "AND bs.bookedCount < bs.maxCapacity " +
            "ORDER BY bs.startDateTime ASC")
@@ -75,6 +76,7 @@ public interface BookingSlotRepository extends JpaRepository<BookingSlot, Long> 
            "AND bs.status = 'ACTIVE' " +
            "AND (bs.opensAt IS NULL OR bs.opensAt <= :now) " +
            "AND (bs.closesAt IS NULL OR bs.closesAt > :now) " +
+           "AND bs.startDateTime > :now " +
            "AND bs.endDateTime > :now " +
            "AND bs.bookedCount < bs.maxCapacity " +
            "ORDER BY bs.startDateTime ASC")
@@ -93,6 +95,7 @@ public interface BookingSlotRepository extends JpaRepository<BookingSlot, Long> 
            "AND bs.status = 'ACTIVE' " +
            "AND (bs.opensAt IS NULL OR bs.opensAt <= :now) " +
            "AND (bs.closesAt IS NULL OR bs.closesAt > :now) " +
+           "AND bs.startDateTime > :now " +
            "AND bs.endDateTime > :now " +
            "AND bs.bookedCount < bs.maxCapacity " +
            "ORDER BY bs.startDateTime ASC")
@@ -153,6 +156,16 @@ public interface BookingSlotRepository extends JpaRepository<BookingSlot, Long> 
      * Count slots by status.
      */
     long countByStatus(BookingSlot.SlotStatus status);
+
+    /**
+     * Count slots with a status whose window has not ended yet.
+     *
+     * <p>The admin dashboard's "active slots" figure must mean "still usable",
+     * not "still ACTIVE in the column": the expiry sweep runs on a timer, so a
+     * slot whose end time has passed can carry status ACTIVE for a short while.
+     * Counting by status alone over-reported active capacity.
+     */
+    long countByStatusAndEndDateTimeAfter(BookingSlot.SlotStatus status, LocalDateTime now);
 
     /**
      * Pessimistic write lock for atomic capacity reservation.

@@ -73,8 +73,9 @@ export default function AssessmentQuestionPanel({ question, index }) {
   // carry an optional code snippet shown to students. Coding questions show their
   // starter code in the editor instead, so this block stays MCQ-only.
   const isMcqLike =
-    !!question.optionsJson ||
-    ['SINGLE_ANSWER', 'MULTIPLE_ANSWER', 'FILL_BLANK'].includes(question.questionType);
+    (!!question.optionsJson && question.optionsJson !== '[]') ||
+    question.questionType === 'FILL_BLANK' ||
+    (Boolean(question.multipleAnswer) && !!question.optionsJson);
 
   return (
     <div

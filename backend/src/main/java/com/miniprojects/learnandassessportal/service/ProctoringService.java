@@ -15,6 +15,7 @@ import com.miniprojects.learnandassessportal.model.ViolationSeverity;
 import com.miniprojects.learnandassessportal.model.ViolationTypes;
 import com.miniprojects.learnandassessportal.repository.AssessmentAttemptRepository;
 import com.miniprojects.learnandassessportal.repository.AssessmentRepository;
+import com.miniprojects.learnandassessportal.repository.BookingSlotRepository;
 import com.miniprojects.learnandassessportal.repository.ProctoringSessionRepository;
 import com.miniprojects.learnandassessportal.repository.ProctoringViolationRepository;
 import com.miniprojects.learnandassessportal.repository.StudentBookingRepository;
@@ -51,6 +52,7 @@ import java.time.LocalDateTime;
 import java.time.Duration;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
 import com.miniprojects.learnandassessportal.util.AssessmentSlotTimeUtil;
 
@@ -75,6 +77,7 @@ public class ProctoringService {
     private final AiCapacityService aiCapacityService;
     private final AssessmentAttemptRepository attemptRepository;
     private final ExecutionSchedulerService executionSchedulerService;
+    private final BookingSlotRepository bookingSlotRepository;
 
     /** Per-session, per-violation-type throttle to suppress duplicate detections. */
     private final ConcurrentHashMap<String, LocalDateTime> violationThrottle = new ConcurrentHashMap<>();
@@ -85,6 +88,12 @@ public class ProctoringService {
 
     @Value("${proctoring.heartbeat-timeout-seconds:45}")
     private long heartbeatTimeoutSeconds;
+
+    @Value("${proctoring.recovery.grace-period-seconds:120}")
+    private long recoveryGracePeriodSeconds;
+
+    @Value("${proctoring.setup.timeout-seconds:300}")
+    private long setupTimeoutSeconds;
 
     @Value("${app.file.storage-dir:/app/uploads/}")
     private String fileStorageDir;
@@ -128,12 +137,33 @@ public class ProctoringService {
     private static final long AI_RETRY_BACKOFF_MS = 250;
     private static final long AI_WARNING_COOLDOWN_MS = 30_000;
     private static final long IDENTITY_MISMATCH_COOLDOWN_MS = 10_000;
+
+    // AI Dynamic Sample-Rate Governor (Priority 1 Scalability)
+    public static final long NORMAL_SAMPLE_INTERVAL_MS = 3000L;
+    public static final long CONGESTED_SAMPLE_INTERVAL_MS = 10000L;
+    public static final int AI_QUEUE_CONGESTION_THRESHOLD = 50;
+    private final AtomicInteger inFlightAiFrames = new AtomicInteger(0);
+
+    public boolean isAiCongested(int currentQueueDepth) {
+        if (currentQueueDepth > AI_QUEUE_CONGESTION_THRESHOLD) {
+            return true;
+        }
+        try {
+            if (aiCapacityService != null && aiCapacityService.getActiveLeaseCount() >= 20) {
+                return true;
+            }
+        } catch (Exception ignored) {
+        }
+        return false;
+    }
     private static final Set<ProctoringSession.SessionStatus> ACTIVE_ENFORCEABLE_STATUSES = EnumSet.of(
             ProctoringSession.SessionStatus.APPROVED,
             ProctoringSession.SessionStatus.IN_PROGRESS,
+            ProctoringSession.SessionStatus.INTERRUPTED,
             ProctoringSession.SessionStatus.RECONNECTED);
     private static final Set<ProctoringSession.SessionStatus> STRICT_MONITORING_STATUSES = EnumSet.of(
             ProctoringSession.SessionStatus.IN_PROGRESS,
+            ProctoringSession.SessionStatus.INTERRUPTED,
             ProctoringSession.SessionStatus.RECONNECTED);
     private static final Set<String> BASE_SECURITY_TERMINATION_REASONS = Set.of(
             "TAB_SWITCH_DETECTED",
@@ -378,36 +408,193 @@ public class ProctoringService {
         return evicted;
     }
 
-    @Scheduled(fixedDelay = 10000)
     @Transactional
-    public void enforceHeartbeatTimeouts() {        List<ProctoringSession.SessionStatus> activeStatuses = List.of(
-                ProctoringSession.SessionStatus.IN_PROGRESS,
-                ProctoringSession.SessionStatus.RECONNECTED);
+    public ProctoringSession transitionSessionStatus(ProctoringSession session,
+                                                    ProctoringSession.SessionStatus targetStatus,
+                                                    String reason,
+                                                    String actorEmail,
+                                                    String actorRole) {
+        if (session == null || targetStatus == null) {
+            return session;
+        }
+        ProctoringSession.SessionStatus current = session.getStatus();
+        if (current == targetStatus) {
+            return session;
+        }
+        if (!com.miniprojects.learnandassessportal.util.SessionLifecycle.isValidTransition(current, targetStatus)) {
+            log.warn("Refused invalid session status transition for session {} from {} to {}",
+                    session.getSessionId(), current, targetStatus);
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Invalid session status transition from " + current + " to " + targetStatus);
+        }
 
         LocalDateTime now = LocalDateTime.now();
-        // Frontend heartbeats every 10s; anything heartbeated within the last 10s
-        // cannot be stale under any realistic policy, so skip loading it entirely.
-        List<ProctoringSession> activeSessions = sessionRepository.findSweepCandidates(
-                activeStatuses, now.minusSeconds(10));
+        session.setStatus(targetStatus);
+        if (targetStatus == ProctoringSession.SessionStatus.RECONNECTED) {
+            session.setReconnectedAt(now);
+        }
 
-        for (ProctoringSession session : activeSessions) {
+        if (com.miniprojects.learnandassessportal.util.SessionLifecycle.isTerminalStatus(targetStatus)) {
+            session.setEndedAt(now);
+            session.setSessionTokenHash(null);
+            session.setSessionTokenIssuedAt(null);
+            session.setSessionTokenExpiresAt(null);
+            if (targetStatus == ProctoringSession.SessionStatus.TERMINATED) {
+                session.setTerminatedAt(now);
+            }
+        }
+
+        String normalizedReason = normalizePolicyReason(reason);
+        if (normalizedReason != null && !normalizedReason.isBlank()) {
+            session.setRejectionReason(normalizedReason);
+            session.setTerminationReasonFinal(normalizedReason);
+        }
+
+        session = sessionRepository.save(session);
+
+        try {
+            auditLogService.logEvent(
+                    actorEmail != null ? actorEmail : "system",
+                    actorRole != null ? actorRole : "SYSTEM",
+                    "PROCTORING_SESSION",
+                    session.getSessionId(),
+                    "STATUS_TRANSITION",
+                    Map.of("status", current.name()),
+                    Map.of("status", targetStatus.name(), "reason", normalizedReason != null ? normalizedReason : ""),
+                    null,
+                    null,
+                    "Session transitioned from " + current.name() + " to " + targetStatus.name()
+            );
+        } catch (Exception ex) {
+            log.warn("Failed to audit session transition for {}: {}", session.getSessionId(), ex.getMessage());
+        }
+
+        try {
+            publishSessionState(session, targetStatus.name());
+        } catch (Exception ex) {
+            log.debug("Failed to publish WebSocket state for session {}: {}", session.getSessionId(), ex.getMessage());
+        }
+
+        return session;
+    }
+
+    @Transactional
+    public void synchronouslyReconcileStaleSessions(Long assessmentId, Integer studentId) {
+        LocalDateTime now = LocalDateTime.now();
+        List<ProctoringSession.SessionStatus> candidateStatuses = List.of(
+                ProctoringSession.SessionStatus.APPROVED,
+                ProctoringSession.SessionStatus.IN_PROGRESS,
+                ProctoringSession.SessionStatus.INTERRUPTED,
+                ProctoringSession.SessionStatus.RECONNECTED);
+        List<ProctoringSession> sessions = sessionRepository
+                .findByAssessment_AssessmentIdAndStudent_UserIdAndStatusInOrderByStartedAtDesc(
+                        assessmentId, studentId, candidateStatuses);
+        for (ProctoringSession s : sessions) {
+            // 1. Check if slot has expired
+            StudentBooking booking = null;
+            if (s.getAttempt() != null && s.getAttempt().getBooking() != null) {
+                booking = s.getAttempt().getBooking();
+            } else {
+                booking = studentBookingRepository.findTopByStudent_UserIdAndAssessment_AssessmentIdOrderByBookedAtDesc(
+                        studentId, assessmentId).orElse(null);
+            }
+            LocalDateTime slotEnd = booking != null && booking.getSlot() != null
+                    ? booking.getSlot().getEndDateTime() : null;
+            if (slotEnd != null && AssessmentSlotTimeUtil.nowDateTime().isAfter(slotEnd)) {
+                log.info("Synchronous reconcile: session {} slot expired at {}, setting EXPIRED",
+                        s.getSessionId(), slotEnd);
+                transitionSessionStatus(s, ProctoringSession.SessionStatus.EXPIRED,
+                        "SLOT_WINDOW_EXPIRED", "system", "SYSTEM");
+                continue;
+            }
+
+            // 2. Check stale APPROVED session (idle > setupTimeoutSeconds)
+            if (s.getStatus() == ProctoringSession.SessionStatus.APPROVED) {
+                long idleSeconds = s.getLastHeartbeatAt() != null
+                        ? Duration.between(s.getLastHeartbeatAt(), now).getSeconds()
+                        : Duration.between(s.getStartedAt(), now).getSeconds();
+                if (idleSeconds > setupTimeoutSeconds) {
+                    log.info("Synchronous reconcile: approved setup session {} idle for {}s, setting ABANDONED",
+                            s.getSessionId(), idleSeconds);
+                    transitionSessionStatus(s, ProctoringSession.SessionStatus.ABANDONED,
+                            "SETUP_TIMEOUT", "system", "SYSTEM");
+                    continue;
+                }
+            }
+
+            // 3. Check stale INTERRUPTED session past grace period
+            if (s.getStatus() == ProctoringSession.SessionStatus.INTERRUPTED && s.getLastHeartbeatAt() != null) {
+                Map<String, Object> policy = resolveSessionPolicy(s);
+                int limit = policyInt(policy, "heartbeatTimeoutSeconds", (int) heartbeatTimeoutSeconds);
+                int grace = policyInt(policy, "recoveryGracePeriodSeconds", (int) recoveryGracePeriodSeconds);
+                boolean autoSubmit = policyFlag(policy, "disconnectAutoSubmit", true);
+                long gapSeconds = Duration.between(s.getLastHeartbeatAt(), now).getSeconds();
+                if (gapSeconds > (limit + grace)) {
+                    if (autoSubmit) {
+                        log.info("Synchronous reconcile: interrupted session {} gap {}s > {}s, terminating",
+                                s.getSessionId(), gapSeconds, limit + grace);
+                        terminateSessionWithReason(s, "INACTIVITY_TIMEOUT", "TERMINATED_INACTIVITY_TIMEOUT");
+                    } else {
+                        transitionSessionStatus(s, ProctoringSession.SessionStatus.ABANDONED,
+                                "INACTIVITY_TIMEOUT", "system", "SYSTEM");
+                    }
+                    continue;
+                }
+            }
+        }
+    }
+
+    @Scheduled(fixedDelay = 10000)
+    @Transactional
+    public void enforceHeartbeatTimeouts() {
+        LocalDateTime now = LocalDateTime.now();
+
+        // Phase 1: IN_PROGRESS (or recently RECONNECTED) sessions that missed heartbeats beyond heartbeatTimeoutSeconds
+        // Transition to INTERRUPTED (enter grace period, do NOT terminate yet!)
+        List<ProctoringSession> inProgressSessions = sessionRepository.findSweepCandidates(
+                List.of(ProctoringSession.SessionStatus.IN_PROGRESS, ProctoringSession.SessionStatus.RECONNECTED),
+                now.minusSeconds(10));
+
+        for (ProctoringSession session : inProgressSessions) {
             if (session.getLastHeartbeatAt() == null) {
                 continue;
             }
-
             Map<String, Object> policy = resolveSessionPolicy(session);
             int heartbeatLimitSeconds = policyInt(policy, "heartbeatTimeoutSeconds", (int) heartbeatTimeoutSeconds);
-            boolean disconnectAutoSubmit = policyFlag(policy, "disconnectAutoSubmit", true);
-            if (!disconnectAutoSubmit) {
-                continue;
-            }
-
             long gapSeconds = Duration.between(session.getLastHeartbeatAt(), now).getSeconds();
             if (gapSeconds > heartbeatLimitSeconds) {
-                terminateSessionWithReason(
-                        session,
-                        "INACTIVITY_TIMEOUT",
-                        "TERMINATED_INACTIVITY_TIMEOUT");
+                log.info("Heartbeat timeout sweep: session {} gap {}s > limit {}s, transitioning to INTERRUPTED",
+                        session.getSessionId(), gapSeconds, heartbeatLimitSeconds);
+                transitionSessionStatus(session, ProctoringSession.SessionStatus.INTERRUPTED,
+                        "TEMPORARILY_DISCONNECTED", "system", "SYSTEM");
+            }
+        }
+
+        // Phase 2: INTERRUPTED sessions that remained silent beyond grace period
+        List<ProctoringSession> interruptedSessions = sessionRepository.findSweepCandidates(
+                List.of(ProctoringSession.SessionStatus.INTERRUPTED), now.minusSeconds(10));
+
+        for (ProctoringSession session : interruptedSessions) {
+            if (session.getLastHeartbeatAt() == null) {
+                continue;
+            }
+            Map<String, Object> policy = resolveSessionPolicy(session);
+            int heartbeatLimitSeconds = policyInt(policy, "heartbeatTimeoutSeconds", (int) heartbeatTimeoutSeconds);
+            int gracePeriod = policyInt(policy, "recoveryGracePeriodSeconds", (int) recoveryGracePeriodSeconds);
+            boolean disconnectAutoSubmit = policyFlag(policy, "disconnectAutoSubmit", true);
+            long gapSeconds = Duration.between(session.getLastHeartbeatAt(), now).getSeconds();
+            if (gapSeconds > (heartbeatLimitSeconds + gracePeriod)) {
+                if (disconnectAutoSubmit) {
+                    log.info("Recovery grace period expired for session {} (gap {}s > {}s), terminating",
+                            session.getSessionId(), gapSeconds, heartbeatLimitSeconds + gracePeriod);
+                    terminateSessionWithReason(
+                            session,
+                            "INACTIVITY_TIMEOUT",
+                            "TERMINATED_INACTIVITY_TIMEOUT");
+                } else {
+                    transitionSessionStatus(session, ProctoringSession.SessionStatus.ABANDONED,
+                            "INACTIVITY_TIMEOUT", "system", "SYSTEM");
+                }
             }
         }
     }
@@ -423,24 +610,15 @@ public class ProctoringService {
                 staleStatuses, now.minusSeconds(10));
 
         for (ProctoringSession session : staleSessions) {
-            if (session.getLastHeartbeatAt() == null) {
-                long idleMinutes = Duration.between(session.getStartedAt(), now).toMinutes();
-                if (idleMinutes > 5) {
-                    terminateSessionWithReason(
-                            session,
-                            "INACTIVITY_TIMEOUT",
-                            "TERMINATED_STALE_APPROVED");
-                }
-                continue;
-            }
-            Map<String, Object> policy = resolveSessionPolicy(session);
-            int heartbeatLimitSeconds = policyInt(policy, "heartbeatTimeoutSeconds", (int) heartbeatTimeoutSeconds);
-            long gapSeconds = Duration.between(session.getLastHeartbeatAt(), now).getSeconds();
-            if (gapSeconds > heartbeatLimitSeconds) {
-                terminateSessionWithReason(
-                        session,
-                        "INACTIVITY_TIMEOUT",
-                        "TERMINATED_STALE_APPROVED");
+            long idleSeconds = session.getLastHeartbeatAt() != null
+                    ? Duration.between(session.getLastHeartbeatAt(), now).getSeconds()
+                    : Duration.between(session.getStartedAt(), now).getSeconds();
+
+            if (idleSeconds > setupTimeoutSeconds) {
+                log.info("Approved setup timeout sweep: session {} idle {}s > {}s, transitioning to ABANDONED",
+                        session.getSessionId(), idleSeconds, setupTimeoutSeconds);
+                transitionSessionStatus(session, ProctoringSession.SessionStatus.ABANDONED,
+                        "SETUP_TIMEOUT", "system", "SYSTEM");
             }
         }
     }
@@ -473,10 +651,15 @@ public class ProctoringService {
                     "Assessment already completed. Reattempt is not allowed.");
         }
 
-        // Find the student's active booking via the new booking system.
-        StudentBooking studentBooking = studentBookingRepository
-                .findActiveBooking(student.getUserId(), assessment.getAssessmentId())
-                .stream().findFirst()
+        // Find the student's active booking via the new booking system under a pessimistic lock
+        // to prevent race conditions and duplicate session creation across multiple instances.
+        List<StudentBooking> activeBookings = studentBookingRepository
+                .findActiveBookingForUpdate(student.getUserId(), assessment.getAssessmentId());
+        if (activeBookings == null || activeBookings.isEmpty()) {
+            activeBookings = studentBookingRepository.findActiveBooking(student.getUserId(), assessment.getAssessmentId());
+        }
+        StudentBooking studentBooking = (activeBookings != null ? activeBookings.stream() : java.util.stream.Stream.<StudentBooking>empty())
+                .findFirst()
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.FORBIDDEN,
                         "No active booking for this assessment. Please book a slot first."));
 
@@ -548,25 +731,69 @@ public class ProctoringService {
         synchronized (sessionStartLock(assessment.getAssessmentId(), student.getUserId())) {
             enforceNoRejoinAfterViolationTermination(assessment.getAssessmentId(), student.getUserId());
 
-            // Single-device lock (attempt-scoped): if a session for this
-            // (assessment, student) is already active, the new request must NOT
-            // silently kill the first session (the old terminateAnyActiveStudentSession
-            // behavior let a second device hijack an in-flight exam). Reject the
-            // second start instead; the student continues on the original
-            // device/tab via the getMyActiveSession resume path.
-            if (singleDeviceLogin) {
-                List<ProctoringSession.SessionStatus> activeStatuses = List.of(
-                        ProctoringSession.SessionStatus.APPROVED,
-                        ProctoringSession.SessionStatus.IN_PROGRESS,
-                        ProctoringSession.SessionStatus.RECONNECTED);
-                boolean alreadyActive = !sessionRepository
-                        .findByAssessment_AssessmentIdAndStudent_UserIdAndStatusInOrderByStartedAtDesc(
-                                assessment.getAssessmentId(), student.getUserId(), activeStatuses)
-                        .isEmpty();
-                if (alreadyActive) {
-                    throw new ResponseStatusException(HttpStatus.CONFLICT,
-                            "ACTIVE_ASSESSMENT_SESSION_EXISTS");
+            // Synchronously reconcile any stale or expired sessions before deciding
+            synchronouslyReconcileStaleSessions(assessment.getAssessmentId(), student.getUserId());
+
+            // Check for existing active sessions
+            List<ProctoringSession.SessionStatus> activeStatuses = List.of(
+                    ProctoringSession.SessionStatus.APPROVED,
+                    ProctoringSession.SessionStatus.IN_PROGRESS,
+                    ProctoringSession.SessionStatus.INTERRUPTED,
+                    ProctoringSession.SessionStatus.RECONNECTED);
+            List<ProctoringSession> activeSessions = sessionRepository
+                    .findByAssessment_AssessmentIdAndStudent_UserIdAndStatusInOrderByStartedAtDesc(
+                            assessment.getAssessmentId(), student.getUserId(), activeStatuses);
+
+            if (!activeSessions.isEmpty()) {
+                ProctoringSession activeSession = activeSessions.get(0);
+
+                // 1. Idempotent setup session recovery (refresh during setup or re-entry)
+                if (activeSession.getStatus() == ProctoringSession.SessionStatus.APPROVED) {
+                    if (request.getWebcamReady() != null) activeSession.setWebcamReady(request.getWebcamReady());
+                    if (request.getScreenReady() != null) activeSession.setScreenReady(request.getScreenReady());
+                    if (request.getDeviceHash() != null) activeSession.setDeviceHash(safeTrim(request.getDeviceHash(), 128));
+                    if (request.getUserAgent() != null) activeSession.setUserAgent(safeTrim(request.getUserAgent(), 255));
+                    activeSession = sessionRepository.save(activeSession);
+                    log.info("Idempotently resuming existing APPROVED setup session {} for student {} assessment {}",
+                            activeSession.getSessionId(), student.getEmail(), assessment.getAssessmentId());
+                    return StartProctoringSessionResponse.builder()
+                            .sessionId(activeSession.getSessionId())
+                            .assessmentId(assessment.getAssessmentId())
+                            .studentId(student.getUserId())
+                            .status(activeSession.getStatus().name())
+                            .startedAt(activeSession.getStartedAt())
+                            .remainingMinutes(cappedDuration)
+                            .build();
                 }
+
+                // 2. Active exam session recovery / single-device validation
+                String incomingHash = safeTrim(request.getDeviceHash(), 128);
+                boolean sameDevice = incomingHash == null
+                        || activeSession.getDeviceHash() == null
+                        || incomingHash.equalsIgnoreCase(activeSession.getDeviceHash());
+                boolean originalActivelyBeating = activeSession.getLastHeartbeatAt() != null
+                        && Duration.between(activeSession.getLastHeartbeatAt(), AssessmentSlotTimeUtil.nowDateTime()).getSeconds()
+                        < com.miniprojects.learnandassessportal.util.SessionLifecycle.disconnectGapSeconds((int) heartbeatTimeoutSeconds);
+
+                if (singleDeviceLogin && !sameDevice && originalActivelyBeating) {
+                    throw new ResponseStatusException(HttpStatus.CONFLICT, "ACTIVE_ASSESSMENT_SESSION_EXISTS");
+                }
+
+                // Same device or interrupted connection recovery:
+                if (activeSession.getStatus() == ProctoringSession.SessionStatus.INTERRUPTED) {
+                    transitionSessionStatus(activeSession, ProctoringSession.SessionStatus.RECONNECTED,
+                            "RECONNECTED_FROM_SETUP", student.getEmail(), "STUDENT");
+                }
+                log.info("Recovered active session {} (status={}) for student {} assessment {}",
+                        activeSession.getSessionId(), activeSession.getStatus(), student.getEmail(), assessment.getAssessmentId());
+                return StartProctoringSessionResponse.builder()
+                        .sessionId(activeSession.getSessionId())
+                        .assessmentId(assessment.getAssessmentId())
+                        .studentId(student.getUserId())
+                        .status(activeSession.getStatus().name())
+                        .startedAt(activeSession.getStartedAt())
+                        .remainingMinutes(cappedDuration)
+                        .build();
             }
 
             // Bind the startable attempt (created at booking, V035) to this exam
@@ -644,12 +871,16 @@ public class ProctoringService {
         return SESSION_START_LOCKS.computeIfAbsent(assessmentId + ":" + userId, k -> new Object());
     }
 
-    @Transactional(readOnly = true)
+    @Transactional
     public Map<String, Object> getMyActiveSession(Long assessmentId, String studentEmail) {
         User student = findStudentByEmail(studentEmail);
+        if (assessmentId != null) {
+            synchronouslyReconcileStaleSessions(assessmentId, student.getUserId());
+        }
         List<ProctoringSession.SessionStatus> activeStatuses = List.of(
                 ProctoringSession.SessionStatus.APPROVED,
                 ProctoringSession.SessionStatus.IN_PROGRESS,
+                ProctoringSession.SessionStatus.INTERRUPTED,
                 ProctoringSession.SessionStatus.RECONNECTED);
 
         Optional<ProctoringSession> session;
@@ -667,6 +898,40 @@ public class ProctoringService {
 
         return session.map(s -> toSessionPayload(s, "MY_ACTIVE"))
                 .orElseGet(HashMap::new);
+    }
+
+    /**
+     * Checks whether the student's most recent proctoring session was terminated
+     * due to tab/browser closure ({@code BROWSER_CLOSED} / {@code SESSION_LEFT})
+     * within the last 24 hours so re-login redirects them to the Course Learning
+     * screen rather than letting them resume automatically.
+     */
+    @Transactional(readOnly = true)
+    public Map<String, Object> getMyExitRedirect(String studentEmail) {
+        User student = findStudentByEmail(studentEmail);
+        ProctoringSession latest = sessionRepository.findByStudent_UserIdOrderByStartedAtDesc(student.getUserId())
+                .stream()
+                .findFirst()
+                .orElse(null);
+        if (latest == null || latest.getStatus() != ProctoringSession.SessionStatus.TERMINATED) {
+            return Map.of("shouldRedirectToLearn", false);
+        }
+        String reason = normalizePolicyReason(latest.getRejectionReason());
+        boolean isExitTermination = "BROWSER_CLOSED".equals(reason) || "SESSION_LEFT".equals(reason);
+        boolean recent = latest.getEndedAt() != null
+                && latest.getEndedAt().isAfter(LocalDateTime.now().minusHours(24));
+        Integer courseId = latest.getAssessment() != null && latest.getAssessment().getCourse() != null
+                ? latest.getAssessment().getCourse().getCourseId()
+                : null;
+        if (!isExitTermination || !recent || courseId == null) {
+            return Map.of("shouldRedirectToLearn", false);
+        }
+        Map<String, Object> out = new HashMap<>();
+        out.put("shouldRedirectToLearn", true);
+        out.put("courseId", courseId);
+        out.put("assessmentId", latest.getAssessment().getAssessmentId());
+        out.put("reason", reason);
+        return out;
     }
 
     @Transactional(readOnly = true)
@@ -687,8 +952,18 @@ public class ProctoringService {
         }
 
         ProctoringSession session = findOwnedSessionForStudent(sessionId, studentEmail);
-        session.setWebcamReady(true);
-        session = sessionRepository.save(session);
+        // Only a REAL frame proves the camera is live. The payload is validated as
+        // non-blank above, but a caller can still post a placeholder ("x", a few
+        // characters, junk that is not base64) and that used to flip the instructor's
+        // monitor to "webcam connected" for a camera that never produced an image.
+        // The identity verdict is tracked separately below, so declining to mark the
+        // camera ready never weakens identity verification — it only stops a fake
+        // readiness signal. Decoded bytes are required (a >=32-byte image), which a
+        // data-URI prefix or whitespace padding cannot fake on its own.
+        if (looksLikeSuppliedFrame(request.getFrameBase64())) {
+            session.setWebcamReady(true);
+            session = sessionRepository.save(session);
+        }
 
         Double faceConfidence = null;
         Double profileSimilarity = null;
@@ -941,6 +1216,7 @@ public class ProctoringService {
 
         if (session.getStatus() != ProctoringSession.SessionStatus.APPROVED
                 && session.getStatus() != ProctoringSession.SessionStatus.IN_PROGRESS
+                && session.getStatus() != ProctoringSession.SessionStatus.INTERRUPTED
                 && session.getStatus() != ProctoringSession.SessionStatus.RECONNECTED) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Session cannot be started in current state");
         }
@@ -955,7 +1231,13 @@ public class ProctoringService {
         assessmentAttendanceService.assertPresentForLaunch(
                 session.getAssessment().getAssessmentId(), session.getStudent().getUserId());
 
-        session.setStatus(ProctoringSession.SessionStatus.IN_PROGRESS);
+        if (session.getStatus() == ProctoringSession.SessionStatus.APPROVED) {
+            session = transitionSessionStatus(session, ProctoringSession.SessionStatus.IN_PROGRESS,
+                    "EXAM_LAUNCHED", studentEmail, "STUDENT");
+        } else if (session.getStatus() == ProctoringSession.SessionStatus.INTERRUPTED) {
+            session = transitionSessionStatus(session, ProctoringSession.SessionStatus.RECONNECTED,
+                    "EXAM_RECONNECTED", studentEmail, "STUDENT");
+        }
         String sessionToken = generateSessionToken();
         session.setSessionTokenHash(hashToken(sessionToken));
         session.setSessionTokenIssuedAt(LocalDateTime.now());
@@ -1008,12 +1290,27 @@ public class ProctoringService {
             cappedDuration = Math.max(cappedDuration, Math.max(1, (int) remainingFromExtension));
         }
 
+        // One absolute deadline anchors the client countdown for the whole exam.
+        // The attempt deadline (slot end + any extensions) is authoritative; when
+        // it is missing or already behind us (a launch granted explicit time) the
+        // deadline is now + the server-computed capped duration, so a fresh launch
+        // can never auto-submit the instant it starts.
+        LocalDateTime launchedAt = AssessmentSlotTimeUtil.nowDateTime();
+        LocalDateTime deadline = computeDeadline(session);
+        if (deadline == null || !deadline.isAfter(launchedAt)) {
+            deadline = launchedAt.plusMinutes(Math.max(1, cappedDuration));
+        }
+        long remainingSeconds = Math.max(0L, Duration.between(launchedAt, deadline).getSeconds());
+        int remainingMinutes = (int) Math.max(1L, (remainingSeconds + 59L) / 60L);
+
         return StartExamSessionResponse.builder()
                 .sessionId(session.getSessionId())
                 .status(session.getStatus().name())
                 .startedAt(session.getStartedAt())
                 .sessionToken(sessionToken)
-                .remainingMinutes(cappedDuration)
+                .remainingMinutes(remainingMinutes)
+                .remainingSeconds(remainingSeconds)
+                .deadlineEpochMs(AssessmentSlotTimeUtil.toEpochMillis(deadline))
                 .build();
     }
 
@@ -1032,7 +1329,7 @@ public class ProctoringService {
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Session not found"));
 
         User faculty = findFacultyByEmail(facultyEmail);
-        assertFacultyAccessToAssessment(session.getAssessment().getAssessmentId(), facultyEmail);
+        assertFacultyAccessToSession(session, facultyEmail);
 
         session.setStatus(ProctoringSession.SessionStatus.REJECTED);
         session.setRejectedBy(faculty);
@@ -1068,7 +1365,7 @@ public class ProctoringService {
         ProctoringSession session = sessionRepository.findBySessionId(sessionId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Session not found"));
 
-        assertFacultyAccessToAssessment(session.getAssessment().getAssessmentId(), facultyEmail);
+        assertFacultyAccessToSession(session, facultyEmail);
         if (!ensureTwoPersonApproval(session, "TERMINATE", facultyEmail, "Instructor termination")) {
             return EndProctoringSessionResponse.builder()
                     .sessionId(session.getSessionId())
@@ -1139,22 +1436,75 @@ public class ProctoringService {
                 ProctoringSession.SessionStatus.TERMINATED);
 
         List<ProctoringSession> sessions;
-        if (instructorEmail != null) {
-            // Instructor-scoped: only sessions for assessments they own.
-            sessions = (assessmentId == null
-                    ? sessionRepository.findByAssessment_Instructor_EmailAndStatusInOrderByStartedAtDesc(
-                            instructorEmail, monitorStatuses)
-                    : sessionRepository.findByAssessment_AssessmentIdAndStatusInOrderByStartedAtDesc(
-                            assessmentId, monitorStatuses));
-            if (assessmentId != null) {
-                assertFacultyAccessToAssessment(assessmentId, instructorEmail);
-            }
-        } else {
+        User caller = (instructorEmail != null && userRepository != null)
+                ? userRepository.findByEmail(instructorEmail).orElse(null)
+                : null;
+        boolean isAdmin = caller != null && caller.getRole() == User.Role.ADMIN;
+
+        if (isAdmin || instructorEmail == null) {
             // Admin (no instructor scope): all monitorable sessions.
             sessions = (assessmentId == null
                     ? sessionRepository.findByStatusInOrderByStartedAtDesc(monitorStatuses)
                     : sessionRepository.findByAssessment_AssessmentIdAndStatusInOrderByStartedAtDesc(assessmentId,
                             monitorStatuses));
+        } else if (assessmentId != null) {
+            // Single assessment read: assert access
+            assertFacultyAccessToAssessment(assessmentId, instructorEmail);
+            sessions = sessionRepository.findByAssessment_AssessmentIdAndStatusInOrderByStartedAtDesc(
+                    assessmentId, monitorStatuses);
+            if (caller != null) {
+                LocalDateTime now = AssessmentSlotTimeUtil.nowDateTime();
+                sessions = sessions.stream()
+                        .filter(s -> {
+                            StudentBooking b = null;
+                            if (s.getAttempt() != null && s.getAttempt().getBooking() != null) {
+                                b = s.getAttempt().getBooking();
+                            } else if (s.getStudent() != null && s.getAssessment() != null && studentBookingRepository != null) {
+                                b = studentBookingRepository.findActiveBooking(s.getStudent().getUserId(), s.getAssessment().getAssessmentId())
+                                        .stream().findFirst().orElse(null);
+                            }
+                            if (b != null && b.getSlot() != null && b.getSlot().getInstructor() != null) {
+                                BookingSlot slot = b.getSlot();
+                                boolean isAssigned = slot.getInstructor().getUserId().equals(caller.getUserId());
+                                boolean isNotExpired = slot.getEndDateTime() != null && slot.getEndDateTime().isAfter(now)
+                                        && slot.getStatus() != BookingSlot.SlotStatus.EXPIRED;
+                                return isAssigned && isNotExpired;
+                            }
+                            return true;
+                        })
+                        .toList();
+            }
+        } else {
+            // Cross-assessment instructor-scoped read
+            sessions = sessionRepository.findByAssessment_Instructor_EmailAndStatusInOrderByStartedAtDesc(
+                    instructorEmail, monitorStatuses);
+            if (caller != null) {
+                LocalDateTime now = AssessmentSlotTimeUtil.nowDateTime();
+                sessions = sessions.stream()
+                        .filter(s -> {
+                            StudentBooking b = null;
+                            if (s.getAttempt() != null && s.getAttempt().getBooking() != null) {
+                                b = s.getAttempt().getBooking();
+                            } else if (s.getStudent() != null && s.getAssessment() != null && studentBookingRepository != null) {
+                                b = studentBookingRepository.findActiveBooking(s.getStudent().getUserId(), s.getAssessment().getAssessmentId())
+                                        .stream().findFirst().orElse(null);
+                            }
+                            if (b == null || b.getSlot() == null) {
+                                return s.getAssessment() != null && s.getAssessment().getInstructor() != null
+                                        && s.getAssessment().getInstructor().getUserId().equals(caller.getUserId());
+                            }
+                            BookingSlot slot = b.getSlot();
+                            if (slot.getInstructor() != null) {
+                                boolean isAssigned = slot.getInstructor().getUserId().equals(caller.getUserId());
+                                boolean isNotExpired = slot.getEndDateTime() != null && slot.getEndDateTime().isAfter(now)
+                                        && slot.getStatus() != BookingSlot.SlotStatus.EXPIRED;
+                                return isAssigned && isNotExpired;
+                            }
+                            return s.getAssessment() != null && s.getAssessment().getInstructor() != null
+                                    && s.getAssessment().getInstructor().getUserId().equals(caller.getUserId());
+                        })
+                        .toList();
+            }
         }
 
         sessions = applyAssessmentScopeFilter(sessions, assessmentId, courseId, levelId, instructorEmail);
@@ -1225,33 +1575,48 @@ public class ProctoringService {
     @Transactional
     public AnalyzeFrameResponse analyzeFrame(String sessionId, String sessionToken, AnalyzeFrameRequest request,
             String studentEmail) {
-        ProctoringSession session = findAnalyzableSession(sessionId, sessionToken, studentEmail);
-
-        if (request.getFrameBase64() == null || request.getFrameBase64().isBlank()) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "frameBase64 is required");
+        int queueDepth = inFlightAiFrames.incrementAndGet();
+        long nextIntervalMs = NORMAL_SAMPLE_INTERVAL_MS;
+        String governorState = "NORMAL";
+        if (isAiCongested(queueDepth)) {
+            nextIntervalMs = CONGESTED_SAMPLE_INTERVAL_MS;
+            governorState = "CONGESTED";
+            log.info("AI frame governor active: queueDepth={}, state=CONGESTED (interval={}ms)", queueDepth, nextIntervalMs);
         }
+        try {
+            ProctoringSession session = findAnalyzableSession(sessionId, sessionToken, studentEmail);
 
-        // Cache latest webcam frame for faculty live feed
-        frameCacheService.cacheWebcamFrame(sessionId, request.getFrameBase64());
+            if (request.getFrameBase64() == null || request.getFrameBase64().isBlank()) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "frameBase64 is required");
+            }
 
-        if (!isAiMonitoringEnabled(session)) {
-            return AnalyzeFrameResponse.builder()
-                    .sessionId(session.getSessionId())
-                    .processingMs(0L)
-                    .totalViolations(session.getTotalViolations())
-                    .violations(List.of())
-                    .build();
-        }
+            // Cache latest webcam frame for faculty live feed
+            frameCacheService.cacheWebcamFrame(sessionId, request.getFrameBase64());
 
-        if (isAiCircuitOpen(session.getSessionId())) {
-            recordAiFailure(session.getSessionId());
-            return AnalyzeFrameResponse.builder()
-                    .sessionId(session.getSessionId())
-                    .processingMs(0L)
-                    .totalViolations(session.getTotalViolations())
-                    .violations(List.of())
-                    .build();
-        }
+            if (!isAiMonitoringEnabled(session)) {
+                return AnalyzeFrameResponse.builder()
+                        .sessionId(session.getSessionId())
+                        .processingMs(0L)
+                        .totalViolations(session.getTotalViolations())
+                        .violations(List.of())
+                        .nextIntervalMs(nextIntervalMs)
+                        .queueLength(queueDepth)
+                        .governorState(governorState)
+                        .build();
+            }
+
+            if (isAiCircuitOpen(session.getSessionId())) {
+                recordAiFailure(session.getSessionId());
+                return AnalyzeFrameResponse.builder()
+                        .sessionId(session.getSessionId())
+                        .processingMs(0L)
+                        .totalViolations(session.getTotalViolations())
+                        .violations(List.of())
+                        .nextIntervalMs(nextIntervalMs)
+                        .queueLength(queueDepth)
+                        .governorState(governorState)
+                        .build();
+            }
 
         Map<String, Object> aiResponse = callAiService(session, request);
         validateAiResponseIntegrity(session.getSessionId(), aiResponse);
@@ -1440,7 +1805,13 @@ public class ProctoringService {
                 .identityVerified(boolOrNull(aiResponse.get("identityVerified")))
                 .identityMatch(boolOrNull(aiResponse.get("identityMatch")))
                 .identityConfidence(toDouble(aiResponse.get("identityConfidence")))
+                .nextIntervalMs(nextIntervalMs)
+                .queueLength(queueDepth)
+                .governorState(governorState)
                 .build();
+        } finally {
+            inFlightAiFrames.decrementAndGet();
+        }
     }
 
     @Transactional
@@ -1458,6 +1829,9 @@ public class ProctoringService {
                     .processingMs(0L)
                     .totalViolations(session.getTotalViolations())
                     .violations(List.of())
+                    .nextIntervalMs(NORMAL_SAMPLE_INTERVAL_MS)
+                    .queueLength(inFlightAiFrames.get())
+                    .governorState("NORMAL")
                     .build();
         }
 
@@ -1468,6 +1842,9 @@ public class ProctoringService {
                     .processingMs(0L)
                     .totalViolations(session.getTotalViolations())
                     .violations(List.of())
+                    .nextIntervalMs(NORMAL_SAMPLE_INTERVAL_MS)
+                    .queueLength(inFlightAiFrames.get())
+                    .governorState("NORMAL")
                     .build();
         }
 
@@ -1560,6 +1937,9 @@ public class ProctoringService {
                 .processingMs(processingMs)
                 .totalViolations(session.getTotalViolations())
                 .violations(violationDtos)
+                .nextIntervalMs(NORMAL_SAMPLE_INTERVAL_MS)
+                .queueLength(inFlightAiFrames.get())
+                .governorState("NORMAL")
                 .build();
     }
 
@@ -1799,7 +2179,7 @@ public class ProctoringService {
         findFacultyByEmail(reviewerEmail);
         ProctoringSession session = sessionRepository.findBySessionId(sessionId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Session not found"));
-        assertFacultyAccessToAssessment(session.getAssessment().getAssessmentId(), reviewerEmail);
+        assertFacultyAccessToSession(session, reviewerEmail);
 
         List<ProctoringViolationDto> logs = violationRepository.findBySession_SessionIdOrderByDetectedAtDesc(sessionId)
                 .stream()
@@ -2375,7 +2755,7 @@ public class ProctoringService {
 
         ProctoringSession session = sessionRepository.findBySessionId(sessionId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Session not found"));
-        assertFacultyAccessToAssessment(session.getAssessment().getAssessmentId(), facultyEmail);
+        assertFacultyAccessToSession(session, facultyEmail);
 
         // ── RESUME is the ONLY override action (V062 redesign) ──
         // The legacy three-action override (ALLOW_REATTEMPT / MARK_INVALID /
@@ -2459,7 +2839,7 @@ public class ProctoringService {
 
         ProctoringSession session = sessionRepository.findBySessionId(sessionId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Session not found"));
-        assertFacultyAccessToAssessment(session.getAssessment().getAssessmentId(), instructorEmail);
+        assertFacultyAccessToSession(session, instructorEmail);
 
         String frame = frameCacheService.getWebcamFrame(sessionId);
         String screenFrame = frameCacheService.getScreenFrame(sessionId);
@@ -2478,7 +2858,7 @@ public class ProctoringService {
 
         ProctoringSession session = sessionRepository.findBySessionId(sessionId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Session not found"));
-        assertFacultyAccessToAssessment(session.getAssessment().getAssessmentId(), instructorEmail);
+        assertFacultyAccessToSession(session, instructorEmail);
 
         ProctoringViolation warning = ProctoringViolation.builder()
                 .session(session)
@@ -2531,7 +2911,7 @@ public class ProctoringService {
 
         ProctoringSession session = sessionRepository.findBySessionId(sessionId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Session not found"));
-        assertFacultyAccessToAssessment(session.getAssessment().getAssessmentId(), facultyEmail);
+        assertFacultyAccessToSession(session, facultyEmail);
 
         session.setFlagged(true);
         session.setFlagReason(reason);
@@ -2574,7 +2954,7 @@ public class ProctoringService {
 
         ProctoringSession session = sessionRepository.findBySessionId(sessionId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Session not found"));
-        assertFacultyAccessToAssessment(session.getAssessment().getAssessmentId(), facultyEmail);
+        assertFacultyAccessToSession(session, facultyEmail);
 
         if (!ensureTwoPersonApproval(session, "MARK_INVALID", facultyEmail, "Mark invalid")) {
             return Map.of(
@@ -2699,9 +3079,13 @@ session.setSessionTokenIssuedAt(null);
 
         validateSessionToken(session, sessionToken);
         boolean active = session.getStatus() == ProctoringSession.SessionStatus.IN_PROGRESS
+                || session.getStatus() == ProctoringSession.SessionStatus.INTERRUPTED
                 || session.getStatus() == ProctoringSession.SessionStatus.RECONNECTED;
         if (!active) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Session is not in progress");
+        }
+        if (session.getStatus() == ProctoringSession.SessionStatus.INTERRUPTED) {
+            session = transitionSessionStatus(session, ProctoringSession.SessionStatus.RECONNECTED, "FRAME_RECEIVED", studentEmail, "STUDENT");
         }
         refreshSessionTokenExpiry(session);
         return session;
@@ -2732,6 +3116,7 @@ session.setSessionTokenIssuedAt(null);
         ProctoringSession session = validateSessionOwnership(sessionId, studentEmail);
         validateSessionToken(session, sessionToken);
         if (session.getStatus() != ProctoringSession.SessionStatus.IN_PROGRESS
+                && session.getStatus() != ProctoringSession.SessionStatus.INTERRUPTED
                 && session.getStatus() != ProctoringSession.SessionStatus.RECONNECTED
                 && session.getStatus() != ProctoringSession.SessionStatus.APPROVED) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Session is not active");
@@ -2739,6 +3124,7 @@ session.setSessionTokenIssuedAt(null);
 
         Map<String, Object> policy = resolveSessionPolicy(session);
         int heartbeatLimitSeconds = policyInt(policy, "heartbeatTimeoutSeconds", (int) heartbeatTimeoutSeconds);
+        int gracePeriodSeconds = policyInt(policy, "recoveryGracePeriodSeconds", (int) recoveryGracePeriodSeconds);
         boolean disconnectAutoSubmit = policyFlag(policy, "disconnectAutoSubmit", true);
 
         LocalDateTime now = LocalDateTime.now();
@@ -2754,7 +3140,7 @@ session.setSessionTokenIssuedAt(null);
             boolean preStampedFirstHeartbeat = session.getStartedAt() != null
                     && java.time.Duration.between(session.getStartedAt(), session.getLastHeartbeatAt()).abs().getSeconds() <= 2L;
             long gapSeconds = java.time.Duration.between(session.getLastHeartbeatAt(), now).getSeconds();
-            if (!preStampedFirstHeartbeat && gapSeconds > heartbeatLimitSeconds && disconnectAutoSubmit) {
+            if (!preStampedFirstHeartbeat && gapSeconds > (heartbeatLimitSeconds + gracePeriodSeconds) && disconnectAutoSubmit) {
                 session = terminateSessionWithReason(
                         session,
                         "INACTIVITY_TIMEOUT",
@@ -2772,23 +3158,11 @@ session.setSessionTokenIssuedAt(null);
                 return payload;
             }
 
-            // A beat arriving after a gap the client cannot have sat through silently
-            // (two or more missed beats) is a RECONNECT, not a fresh session. Recording
-            // it is what lets the instructor's monitor tell a temporary disconnection
-            // apart from an exit: the gap itself is derived as "temporarily
-            // disconnected" while it lasts, and this transition marks the recovery.
-            //
-            // Deliberately NOT gated on preStampedFirstHeartbeat: a launch also stamps
-            // lastHeartbeatAt, so a student who was silent from the moment the exam
-            // opened would otherwise hit their first beat with a pre-stamped value and
-            // the recovery would never be recorded — the session would sit in
-            // IN_PROGRESS while the instructor watched a student who had just come
-            // back. The pre-stamp guard above protects only the TERMINATION check (its
-            // real purpose); a silent-then-beating student is a recovery either way.
             long disconnectGapSeconds = com.miniprojects.learnandassessportal.util.SessionLifecycle
                     .disconnectGapSeconds(heartbeatLimitSeconds);
-            if (gapSeconds >= disconnectGapSeconds
-                    && session.getStatus() == ProctoringSession.SessionStatus.IN_PROGRESS) {
+            if ((gapSeconds >= disconnectGapSeconds
+                    && session.getStatus() == ProctoringSession.SessionStatus.IN_PROGRESS)
+                    || session.getStatus() == ProctoringSession.SessionStatus.INTERRUPTED) {
                 recoveredFromDisconnect = true;
                 session.setStatus(ProctoringSession.SessionStatus.RECONNECTED);
                 session.setReconnectedAt(now);
@@ -2951,24 +3325,39 @@ session.setSessionTokenIssuedAt(null);
     public boolean isStudentBlockedForAssessment(Long assessmentId, String studentEmail) {
         if (assessmentId == null || studentEmail == null) return false;
         User student = findStudentByEmail(studentEmail);
-        Integer studentId = student.getUserId();
-        return sessionRepository.findByAssessment_AssessmentIdOrderByStartedAtDesc(assessmentId)
-                .stream()
-                .filter(s -> Objects.equals(s.getStudent().getUserId(), studentId))
-                .anyMatch(this::isRejoinBlockedTermination);
+        return hasBlockedSessionForCurrentAttempt(assessmentId, student.getUserId());
     }
 
     private void enforceNoRejoinAfterViolationTermination(Long assessmentId, Integer studentId) {
-        boolean blocked = sessionRepository.findByAssessment_AssessmentIdOrderByStartedAtDesc(assessmentId)
-                .stream()
-                .filter(s -> Objects.equals(s.getStudent().getUserId(), studentId))
-                .anyMatch(this::isRejoinBlockedTermination);
-
-        if (blocked) {
+        if (hasBlockedSessionForCurrentAttempt(assessmentId, studentId)) {
             throw new ResponseStatusException(
                     HttpStatus.FORBIDDEN,
                     "Your assessment session was ended by an instructor. A reattempt must be granted before you can start again.");
         }
+    }
+
+    private boolean hasBlockedSessionForCurrentAttempt(Long assessmentId, Integer studentId) {
+        AssessmentAttempt currentAttempt = attemptRepository == null ? null
+                : attemptRepository.findTopByAssessment_AssessmentIdAndStudent_UserIdOrderByAttemptNumberDesc(
+                        assessmentId, studentId).orElse(null);
+        return sessionRepository.findByAssessment_AssessmentIdOrderByStartedAtDesc(assessmentId)
+                .stream()
+                .filter(s -> Objects.equals(s.getStudent().getUserId(), studentId))
+                .filter(s -> isSessionInCurrentAttempt(s, currentAttempt))
+                .anyMatch(this::isRejoinBlockedTermination);
+    }
+
+    private static boolean isSessionInCurrentAttempt(ProctoringSession session, AssessmentAttempt currentAttempt) {
+        if (currentAttempt == null || currentAttempt.getAttemptId() == null) {
+            return true;
+        }
+        if (session.getAttempt() != null && session.getAttempt().getAttemptId() != null) {
+            return Objects.equals(session.getAttempt().getAttemptId(), currentAttempt.getAttemptId());
+        }
+        if (currentAttempt.getBookedAt() != null && session.getEndedAt() != null) {
+            return !session.getEndedAt().isBefore(currentAttempt.getBookedAt());
+        }
+        return true;
     }
 
     private ProctoringSession terminateSessionWithReason(ProctoringSession session, String reason, String event) {
@@ -3235,12 +3624,78 @@ session.setSessionTokenIssuedAt(null);
      * instructor's live sessions.
      */
     private void assertFacultyAccessToAssessment(Long assessmentId, String instructorEmail) {
+        if (instructorEmail == null || instructorEmail.isBlank()) {
+            return;
+        }
         User faculty = findFacultyByEmail(instructorEmail);
+        if (faculty.getRole() == User.Role.ADMIN) {
+            return; // Admin: Full access to all slots, students, and proctoring sessions
+        }
         if (faculty.getRole() != User.Role.INSTRUCTOR) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN,
-                    "Instructor access required. Live proctoring and monitoring are not an admin responsibility.");
+                    "Instructor access required.");
         }
-        authorizationPolicyService.assertAssessmentOwner(assessmentId, instructorEmail);
+        if (bookingSlotRepository != null) {
+            List<BookingSlot> slots = bookingSlotRepository.findByAssessmentId(assessmentId);
+            if (slots != null && !slots.isEmpty()) {
+                LocalDateTime now = AssessmentSlotTimeUtil.nowDateTime();
+                boolean hasActiveAssignedSlot = slots.stream()
+                        .filter(Objects::nonNull)
+                        .anyMatch(s -> s.getInstructor() != null
+                                && s.getInstructor().getUserId().equals(faculty.getUserId())
+                                && s.getEndDateTime() != null && s.getEndDateTime().isAfter(now)
+                                && s.getStatus() != BookingSlot.SlotStatus.EXPIRED);
+                if (hasActiveAssignedSlot) {
+                    return;
+                }
+                boolean anySlotHasInstructor = slots.stream()
+                        .filter(Objects::nonNull)
+                        .anyMatch(s -> s.getInstructor() != null);
+                if (anySlotHasInstructor) {
+                    throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                            "Access denied: You are not assigned to monitor this assessment or the slot has expired.");
+                }
+            }
+        }
+        if (authorizationPolicyService != null) {
+            authorizationPolicyService.assertAssessmentOwner(assessmentId, instructorEmail);
+        }
+    }
+
+    private void assertFacultyAccessToSession(ProctoringSession session, String facultyEmail) {
+        if (facultyEmail == null || facultyEmail.isBlank()) {
+            return;
+        }
+        User faculty = findFacultyByEmail(facultyEmail);
+        if (faculty.getRole() == User.Role.ADMIN) {
+            return; // Admin: Full access to all slots, students, and proctoring sessions
+        }
+        if (faculty.getRole() != User.Role.INSTRUCTOR) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Instructor access required");
+        }
+        StudentBooking booking = null;
+        if (session.getAttempt() != null && session.getAttempt().getBooking() != null) {
+            booking = session.getAttempt().getBooking();
+        } else if (session.getStudent() != null && session.getAssessment() != null && studentBookingRepository != null) {
+            booking = studentBookingRepository.findActiveBooking(session.getStudent().getUserId(), session.getAssessment().getAssessmentId())
+                    .stream().findFirst().orElse(null);
+        }
+        if (booking != null && booking.getSlot() != null && booking.getSlot().getInstructor() != null) {
+            BookingSlot slot = booking.getSlot();
+            if (!slot.getInstructor().getUserId().equals(faculty.getUserId())) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                        "Access denied: You are not assigned as the proctor/instructor for this assessment slot.");
+            }
+            LocalDateTime now = AssessmentSlotTimeUtil.nowDateTime();
+            if ((slot.getEndDateTime() != null && slot.getEndDateTime().isBefore(now)) || slot.getStatus() == BookingSlot.SlotStatus.EXPIRED) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                        "Monitoring access has expired because the assigned slot has ended.");
+            }
+            return;
+        }
+        if (session.getAssessment() != null && session.getAssessment().getAssessmentId() != null) {
+            assertFacultyAccessToAssessment(session.getAssessment().getAssessmentId(), facultyEmail);
+        }
     }
 
     private boolean ensureTwoPersonApproval(ProctoringSession session, String actionType, String requestedBy,
@@ -3317,13 +3772,20 @@ session.setSessionTokenIssuedAt(null);
         payload.put("studentId", session.getStudent().getUserId());
         payload.put("studentName", session.getStudent().getFullName());
         payload.put("studentEmail", session.getStudent().getEmail());
-        // Remaining exam minutes as computed server-side (capped by slot end).
+        // Remaining exam time as computed server-side (capped by slot end).
         // Lets a refreshed exam page restore the true countdown instead of
         // restarting from the full assessment duration. Computed only for the
         // student-facing payloads (not the instructor monitor's hot polling
         // path) to avoid a slot lookup per session on every monitor refresh.
+        // The absolute deadline is published alongside the minutes so the client
+        // ticks from one stable anchor (a truncated minute value must never be
+        // re-derived into a new deadline on every update).
         if ("STATUS".equals(event) || "MY_ACTIVE".equals(event)) {
-            payload.put("remainingMinutes", computeRemainingMinutes(session));
+            LocalDateTime deadline = computeDeadline(session);
+            long remainingSeconds = deadline == null ? 0L : AssessmentSlotTimeUtil.secondsUntil(deadline);
+            payload.put("remainingMinutes", remainingSeconds / 60);
+            payload.put("remainingSeconds", remainingSeconds);
+            payload.put("deadlineEpochMs", deadline == null ? null : AssessmentSlotTimeUtil.toEpochMillis(deadline));
         }
         payload.put("status", session.getStatus() == null ? "UNKNOWN" : session.getStatus().name());
         payload.put("webcamReady", Boolean.TRUE.equals(session.getWebcamReady()));
@@ -3413,63 +3875,80 @@ session.setSessionTokenIssuedAt(null);
     }
 
     /**
-     * Server-side remaining exam minutes for a session: the assessment duration
-     * minus elapsed time, additionally capped by the remaining slot window so a
-     * late-starting student cannot exceed their booked slot.
+     * Resolve the attempt a session is graded against: the attempt bound at start,
+     * or (for legacy sessions) the student's latest attempt on the assessment.
      */
-    private long computeRemainingMinutes(ProctoringSession session) {
+    private AssessmentAttempt resolveSessionAttempt(ProctoringSession session) {
         if (session == null || session.getAssessment() == null) {
-            return 0;
+            return null;
         }
-        Assessment assessment = session.getAssessment();
-
-        // Prefer the attempt's effective deadline (includes any time extensions)
-        // over the raw assessment duration. The effective deadline is the
-        // server-authoritative deadline that the student sees on their timer.
         AssessmentAttempt attempt = session.getAttempt();
-        if (attempt == null && session.getStudent() != null) {
-            try {
-                attempt = attemptRepository
-                        .findTopByAssessment_AssessmentIdAndStudent_UserIdOrderByAttemptNumberDesc(
-                                assessment.getAssessmentId(), session.getStudent().getUserId())
-                        .orElse(null);
-            } catch (Exception e) {
-                log.warn("Could not resolve attempt for session {}: {}", session.getSessionId(), e.getMessage());
-            }
+        if (attempt != null) {
+            return attempt;
         }
-
-        LocalDateTime effectiveDeadline = (attempt != null && attempt.getEffectiveDeadlineAt() != null)
-                ? attempt.getEffectiveDeadlineAt()
-                : null;
-
-        if (effectiveDeadline != null) {
-            // Server-authoritative: remaining time is effectiveDeadline - now.
-            // This respects any granted extensions and caps at the slot window
-            // (below) for determinism.
-            long remainingFromDeadline = Duration.between(LocalDateTime.now(), effectiveDeadline).toMinutes();
-            return Math.max(0, remainingFromDeadline);
-        }
-
-        // Fallback: compute from assessment duration + slot window
-        int durationMinutes = assessment.getDurationMinutes() != null && assessment.getDurationMinutes() > 0
-                ? assessment.getDurationMinutes() : 60;
-        long remaining = durationMinutes;
-        if (session.getStartedAt() != null) {
-            long elapsedMinutes = Duration.between(session.getStartedAt(), LocalDateTime.now()).toMinutes();
-            remaining = durationMinutes - Math.max(0, elapsedMinutes);
+        if (session.getStudent() == null) {
+            return null;
         }
         try {
-            StudentBooking hbBooking = studentBookingRepository
+            return attemptRepository
+                    .findTopByAssessment_AssessmentIdAndStudent_UserIdOrderByAttemptNumberDesc(
+                            session.getAssessment().getAssessmentId(), session.getStudent().getUserId())
+                    .orElse(null);
+        } catch (Exception e) {
+            log.warn("Could not resolve attempt for session {}: {}", session.getSessionId(), e.getMessage());
+            return null;
+        }
+    }
+
+    /**
+     * The single server-authoritative deadline for a session.
+     *
+     * <p>The attempt's {@code effectiveDeadlineAt} is preferred because it already
+     * encodes the booked slot window and any time extensions granted mid-exam.
+     * When it is absent the deadline is {@code startedAt + assessment duration},
+     * still capped by the remaining slot window so a late start cannot outlast the
+     * booked seat. Every remaining-time calculation (status payload, launch
+     * response, timer) derives from this one helper so they can never disagree.</p>
+     */
+    private LocalDateTime computeDeadline(ProctoringSession session) {
+        if (session == null || session.getAssessment() == null) {
+            return null;
+        }
+        Assessment assessment = session.getAssessment();
+        AssessmentAttempt attempt = resolveSessionAttempt(session);
+        if (attempt != null && attempt.getEffectiveDeadlineAt() != null) {
+            return attempt.getEffectiveDeadlineAt();
+        }
+
+        int durationMinutes = assessment.getDurationMinutes() != null && assessment.getDurationMinutes() > 0
+                ? assessment.getDurationMinutes() : 60;
+        LocalDateTime start = session.getStartedAt() != null
+                ? session.getStartedAt()
+                : AssessmentSlotTimeUtil.nowDateTime();
+        LocalDateTime deadline = start.plusMinutes(durationMinutes);
+        try {
+            StudentBooking booking = studentBookingRepository
                     .findActiveBooking(session.getStudent().getUserId(), assessment.getAssessmentId())
                     .stream().findFirst().orElse(null);
-            if (hbBooking != null && hbBooking.getSlot() != null) {
-                long remainingSlotMinutes = Duration.between(AssessmentSlotTimeUtil.nowDateTime(), hbBooking.getSlot().getEndDateTime()).toMinutes();
-                remaining = Math.min(remaining, Math.max(1, remainingSlotMinutes));
+            if (booking != null && booking.getSlot() != null && booking.getSlot().getEndDateTime() != null) {
+                LocalDateTime slotEnd = booking.getSlot().getEndDateTime();
+                if (slotEnd.isBefore(deadline)) {
+                    deadline = slotEnd;
+                }
             }
         } catch (Exception e) {
             log.warn("Could not compute remaining minutes for session {}: {}", session.getSessionId(), e.getMessage());
         }
-        return Math.max(0, remaining);
+        return deadline;
+    }
+
+    /**
+     * Server-side remaining exam minutes for a session (truncated). Derived from
+     * {@link #computeDeadline(ProctoringSession)} so it matches the deadline the
+     * client countdown ticks from.
+     */
+    private long computeRemainingMinutes(ProctoringSession session) {
+        return AssessmentSlotTimeUtil.secondsUntil(computeDeadline(session)) / 60;
     }
 
     private void publishSessionState(ProctoringSession session, String event) {
@@ -3865,6 +4344,7 @@ session.setSessionTokenIssuedAt(null);
     }
 
     private boolean policyFlag(Map<String, Object> policy, String key, boolean defaultValue) {
+        if (policy == null) return defaultValue;
         Object value = policy.get(key);
         if (value instanceof Boolean b)
             return b;
@@ -3874,6 +4354,7 @@ session.setSessionTokenIssuedAt(null);
     }
 
     private int policyInt(Map<String, Object> policy, String key, int defaultValue) {
+        if (policy == null) return defaultValue;
         Object value = policy.get(key);
         if (value instanceof Number n)
             return Math.max(1, n.intValue());
@@ -3958,6 +4439,41 @@ session.setSessionTokenIssuedAt(null);
             return frame;
         }
         return "data:image/jpeg;base64," + frame;
+    }
+
+    /**
+     * True when the payload actually carries image bytes.
+     *
+     * <p>Used by {@link #registerFace} to decide whether the camera can truthfully be
+     * reported as ready. A non-blank string is not evidence of a frame: a data-URI
+     * prefix, whitespace, or plain junk all pass a {@code isBlank()} check. This
+     * strips the optional prefix and whitespace, then requires the remainder to
+     * base64-decode to a plausible minimum payload (32 bytes). Anything smaller is a
+     * placeholder, not a JPEG, so readiness is left alone rather than being flipped on
+     * by a client that never sent an image.</p>
+     *
+     * <p>Deliberately conservative: this never rejects a frame, it only declines to
+     * upgrade the readiness flag. A real frame that fails this check (an exotic but
+     * genuinely tiny image) simply keeps its previous readiness state.</p>
+     */
+    private boolean looksLikeSuppliedFrame(String frameBase64) {
+        if (frameBase64 == null) {
+            return false;
+        }
+        String payload = frameBase64.trim();
+        int comma = payload.indexOf(',');
+        if (payload.startsWith("data:") && comma >= 0 && comma + 1 < payload.length()) {
+            payload = payload.substring(comma + 1);
+        }
+        payload = payload.replaceAll("\\s", "");
+        if (payload.length() < 64) {
+            return false;
+        }
+        try {
+            return java.util.Base64.getDecoder().decode(payload).length >= 32;
+        } catch (IllegalArgumentException ex) {
+            return false;
+        }
     }
 
     private boolean shouldTrackViolation(ProctoringSession session, String violationType) {
@@ -4587,7 +5103,6 @@ session.setSessionTokenIssuedAt(null);
 
             violation = violationRepository.save(violation);
 
-            session.setTotalViolations(session.getTotalViolations() + 1);
             applyRiskAndCounters(session, violation.getViolationType(), violation.getSeverity());
             sessionRepository.save(session);
 

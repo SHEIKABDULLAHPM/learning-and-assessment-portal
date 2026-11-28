@@ -63,6 +63,21 @@ public class LessonProgressService {
         // courses; instructors/admins may manage content they can access.
         authorizationPolicyService.assertCourseAccess(courseId, email);
 
+        // CONTENT gate — the same one that governs READING the lesson. Enrolment alone
+        // was not enough: a student could mark every lesson of a LOCKED level (whose
+        // content the app refuses to open) complete by calling this endpoint directly,
+        // and reconcileLevelLearningProgress below would then publish a COMPLETED learning
+        // phase for a level they had never unlocked. Legacy (level-less) modules keep their
+        // own sequential unlock rule.
+        if (user.getRole() == User.Role.STUDENT) {
+            if (lesson.getModule().getLevel() != null) {
+                levelProgressionService.assertLevelContentAccessible(
+                        user.getUserId(), lesson.getModule().getLevel().getLevelId());
+            } else {
+                authorizationPolicyService.assertModuleUnlocked(lesson.getModule().getModuleId(), email);
+            }
+        }
+
         lessonProgressRepository.findByStudent_UserIdAndLesson_LessonId(user.getUserId(), lessonId)
                 .ifPresentOrElse(
                         progress -> {

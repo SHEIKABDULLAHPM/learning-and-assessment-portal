@@ -7,6 +7,7 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.util.List;
 import java.util.Optional;
 
 public interface UserRepository extends JpaRepository<User, Integer> {
@@ -56,5 +57,40 @@ public interface UserRepository extends JpaRepository<User, Integer> {
                                     @Param("levelId") Long levelId,
                                     @Param("status") com.miniprojects.learnandassessportal.model.LevelProgress.ProgressStatus status,
                                     Pageable pageable);
+
+    /**
+     * Paginated Admin user list with server-side filters (ADM-08). Every parameter is
+     * optional (null = no filter); searching is case-insensitive over name, email, authId,
+     * and department so the UI never has to load the whole table to find one account.
+     */
+    @Query("SELECT u FROM User u WHERE "
+            + "(:search IS NULL OR LOWER(u.fullName) LIKE LOWER(CONCAT('%', :search, '%')) "
+            + "OR LOWER(u.email) LIKE LOWER(CONCAT('%', :search, '%')) "
+            + "OR (u.authId IS NOT NULL AND LOWER(u.authId) LIKE LOWER(CONCAT('%', :search, '%'))) "
+            + "OR (u.department IS NOT NULL AND LOWER(u.department) LIKE LOWER(CONCAT('%', :search, '%')))) "
+            + "AND (:role IS NULL OR u.role = :role) "
+            + "AND (:accountStatus IS NULL OR u.accountStatus = :accountStatus) "
+            + "AND (:department IS NULL OR u.department = :department)")
+    Page<User> findAllFiltered(@Param("search") String search,
+                               @Param("role") User.Role role,
+                               @Param("accountStatus") User.AccountStatus accountStatus,
+                               @Param("department") String department,
+                               Pageable pageable);
+
+    default Page<User> findAllFiltered(String search,
+                                       User.Role role,
+                                       User.AccountStatus accountStatus,
+                                       Pageable pageable) {
+        return findAllFiltered(search, role, accountStatus, null, pageable);
+    }
+
+    @Query("SELECT DISTINCT u.department FROM User u WHERE u.department IS NOT NULL AND TRIM(u.department) != '' ORDER BY u.department ASC")
+    List<String> findDistinctDepartments();
+
+    long countByRole(User.Role role);
+
+    long countByAccountStatus(User.AccountStatus accountStatus);
+
+    long countByRoleAndAccountStatus(User.Role role, User.AccountStatus accountStatus);
 }
 

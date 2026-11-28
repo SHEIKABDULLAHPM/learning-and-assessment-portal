@@ -26,6 +26,7 @@ from concurrent.futures import ThreadPoolExecutor
 import requests
 
 BASE = os.environ.get("LAP_API", "http://127.0.0.1:8081/api")
+DB = os.environ.get("LAP_DB", "learning_and_assessment_portal")
 HERE = os.path.dirname(os.path.abspath(__file__))
 SQL_HELPER = os.path.join(HERE, "sql.sh")
 UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0 Safari/537.36"
@@ -63,14 +64,13 @@ def login(email, password="Test@1234"):
 def main():
     print(f"== deadline load test: {N} simultaneous finishes (tag {TAG}) ==")
     admin = login("admin@example.com", "Admin123")
-    instructor = login("instructor@example.com", "Testpass1")
+    instructor = login("instructor@example.com", PW)
 
     # ── clean any previous run ───────────────────────────────────────────────
     cleanup = f"""
 DELETE m FROM code_review_messages m JOIN code_reviews r ON m.review_id = r.id
   WHERE r.assessment_id = {ASSESSMENT} OR r.title LIKE 'Load test%';
 DELETE FROM code_reviews WHERE assessment_id = {ASSESSMENT} OR title LIKE 'Load test%';
-DELETE FROM assessment_slots WHERE assessment_id = {ASSESSMENT};
 DELETE FROM assessment_attendance WHERE assessment_id = {ASSESSMENT};
 DELETE FROM assessment_section_progress WHERE section_id = {ASSESSMENT};
 DELETE FROM assessment_submissions WHERE assessment_id = {ASSESSMENT};
@@ -96,7 +96,7 @@ DELETE FROM users WHERE email LIKE 'load.t%';
 """
     subprocess.run(["bash", "-c",
                     'PW="$(docker exec lap-mysql printenv MYSQL_ROOT_PASSWORD)"; '
-                    'docker exec -i lap-mysql env MYSQL_PWD="$PW" mysql -uroot learning_portal'],
+                    f'docker exec -i lap-mysql env MYSQL_PWD="$PW" mysql -uroot {DB}'],
                    input=cleanup, text=True, check=True)
 
     # ── seed: one assessment, one open slot, N students ─────────────────────
@@ -135,7 +135,7 @@ VALUES ({SLOT}, {N}, NOW() + INTERVAL 40 MINUTE, NOW(), 60, NOW() + INTERVAL 40 
 """
     subprocess.run(["bash", "-c",
                     'PW="$(docker exec lap-mysql printenv MYSQL_ROOT_PASSWORD)"; '
-                    'docker exec -i lap-mysql env MYSQL_PWD="$PW" mysql -uroot learning_portal'],
+                    f'docker exec -i lap-mysql env MYSQL_PWD="$PW" mysql -uroot {DB}'],
                    input=fixture, text=True, check=True)
     check(f"fixture: assessment {ASSESSMENT} with an open slot", True)
 
@@ -180,7 +180,7 @@ FROM student_bookings b WHERE b.assessment_id = {ASSESSMENT};
 """
     subprocess.run(["bash", "-c",
                     'PW="$(docker exec lap-mysql printenv MYSQL_ROOT_PASSWORD)"; '
-                    'docker exec -i lap-mysql env MYSQL_PWD="$PW" mysql -uroot learning_portal'],
+                    f'docker exec -i lap-mysql env MYSQL_PWD="$PW" mysql -uroot {DB}'],
                    input=seed_rows, text=True, check=True)
     counts = sql(f"""select
         (select count(*) from student_bookings where assessment_id = {ASSESSMENT}),

@@ -3,7 +3,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   MessageSquare, Send, ChevronDown, ChevronUp, Star,
   Code2, User, CheckCircle2, ClipboardList, CheckCheck, ListChecks,
-  MessageSquareCode, Search, HelpCircle, Clock, Filter, RefreshCw
+  MessageSquareCode, Search, HelpCircle, Clock, Filter, RefreshCw, AlertCircle
 } from 'lucide-react';
 import {
   getReviewableSubmissions, submitInstructorFeedback,
@@ -513,8 +513,18 @@ export default function ReviewSubmissionsPage() {
                           </div>
                         )}
 
-                        {/* Feedback form */}
-                        {result.reviewStatus !== 'REVIEWED' && (
+                        {/* Feedback form - only shown when submission is eligible for code review */}
+                        {result.codeReviewEligible === false ? (
+                          <div className="bg-amber-50 rounded-xl p-4 border border-amber-200 flex items-start gap-3">
+                            <AlertCircle className="h-4 w-4 text-amber-600 mt-0.5 shrink-0" />
+                            <div>
+                              <p className="text-xs font-bold text-amber-900">Submission Ineligible for Code Review</p>
+                              <p className="text-xs text-amber-700 mt-0.5">
+                                {result.codeReviewCriteriaFeedback || "This submission does not meet the configured score eligibility criteria for code review."}
+                              </p>
+                            </div>
+                          </div>
+                        ) : result.reviewStatus !== 'REVIEWED' ? (
                           <div className="space-y-2">
                             <label className="text-sm font-medium text-slate-700">Provide Feedback</label>
                             <textarea
@@ -536,7 +546,7 @@ export default function ReviewSubmissionsPage() {
                               </button>
                             </div>
                           </div>
-                        )}
+                        ) : null}
                       </div>
                     )}
                   </div>

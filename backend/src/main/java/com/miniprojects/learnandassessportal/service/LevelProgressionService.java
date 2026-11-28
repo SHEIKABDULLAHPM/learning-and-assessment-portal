@@ -58,6 +58,11 @@ public class LevelProgressionService {
     private final AssessmentAttemptRepository assessmentAttemptRepository;
     private final AssessmentAttendanceRepository assessmentAttendanceRepository;
     private final BookingNoticeService bookingNoticeService;
+    private final AllocationEligibilityRepository allocationEligibilityRepository;
+    private final BookingSlotEligibilityRepository bookingSlotEligibilityRepository;
+
+    private static final Collection<AssessmentAttempt.AttemptStatus> UNSTARTED_ATTEMPT_STATUSES =
+            List.of(AssessmentAttempt.AttemptStatus.CREATED, AssessmentAttempt.AttemptStatus.ELIGIBLE);
 
     // ────────────────────────────────────────────────────────────────
     // Level CRUD
@@ -67,6 +72,13 @@ public class LevelProgressionService {
     public CourseLevel createLevel(Integer courseId, CourseLevel level) {
         if (level == null) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Level data is required");
+        }
+        // Create is create: a client-supplied levelId would be merged by JPA into an
+        // existing row, allowing another course's level to be re-parented here. Updates
+        // must go through updateLevel (which authorises the level being written).
+        if (level.getLevelId() != null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "levelId must not be supplied when creating a level");
         }
         if (level.getLevelNumber() == null) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "levelNumber is required");
@@ -148,11 +160,77 @@ public class LevelProgressionService {
         return saved;
     }
 
+    /**
+     * Deletes a level, but only while nothing depends on it.
+     *
+     * <p>{@code course_levels} is the target of thirteen inbound foreign keys and almost
+     * all of them are {@code NO ACTION}. The previous implementation deleted
+     * {@code level_progress} and then called {@code delete(level)}, so any level that had
+     * ever held content failed at the database and the instructor saw the raw MySQL
+     * constraint name ("Cannot delete or update a parent row: a foreign key constraint
+     * fails (`…`.`modules`, CONSTRAINT `FK…`)"), with no hint about what was in the way.</p>
+     *
+     * <p>Deleting those dependents instead would be destructive — assessments, quizzes,
+     * bookings and the audit trail are a student's permanent record — so the delete is
+     * pre-checked and refused with a named, counted 409 while writing nothing. The raw
+     * driver message can therefore never reach a client.</p>
+     *
+     * <p>{@code level_progress} is the one dependent this operation legitimately owns:
+     * it is derived progress state, and it is cleared as part of the successful delete.</p>
+     */
     @Transactional
     public void deleteLevel(Long levelId) {
         CourseLevel level = getLevelById(levelId);
+        assertLevelHasNoDependents(levelId);
         levelProgressRepository.deleteByLevel_LevelId(levelId);
         courseLevelRepository.delete(level);
+    }
+
+    /**
+     * Reads every inbound {@code NO ACTION} foreign key of {@code course_levels} and refuses
+     * the delete when any of them still points at the level. Each dependency is reported
+     * with its real count so the instructor knows what to remove or archive; nothing is
+     * written by this method.
+     */
+    private void assertLevelHasNoDependents(Long levelId) {
+        List<String> dependents = new ArrayList<>();
+
+        appendDependent(dependents, moduleRepository.countByLevel_LevelId(levelId), "module", "modules");
+        appendDependent(dependents, quizRepository.countByLevel_LevelId(levelId), "quiz", "quizzes");
+        appendDependent(dependents, quizAttemptRepository.countByLevel_LevelId(levelId),
+                "quiz attempt", "quiz attempts");
+        appendDependent(dependents, assessmentRepository.countByLevel_LevelId(levelId),
+                "assessment", "assessments");
+        appendDependent(dependents, studentBookingRepository.countByLevel_LevelId(levelId),
+                "booking", "bookings");
+        appendDependent(dependents, allocationEligibilityRepository.countByLevel_LevelId(levelId),
+                "venue eligibility", "venue eligibilities");
+        appendDependent(dependents, bookingSlotEligibilityRepository.countByLevel_LevelId(levelId),
+                "slot eligibility", "slot eligibilities");
+        appendDependent(dependents, studentLevelStatusHistoryRepository.countByLevel_LevelId(levelId),
+                "status history entry", "status history entries");
+
+        if (dependents.isEmpty()) {
+            return;
+        }
+        throw new ResponseStatusException(HttpStatus.CONFLICT,
+                "This level still has " + joinWithAnd(dependents)
+                        + ". Remove or archive them first.");
+    }
+
+    private static void appendDependent(List<String> target, long count, String singular, String plural) {
+        if (count <= 0) {
+            return;
+        }
+        target.add(count + " " + (count == 1 ? singular : plural));
+    }
+
+    /** "a", "a and b", "a, b and c" — readable in a toast without a wall of commas. */
+    private static String joinWithAnd(List<String> parts) {
+        if (parts.size() == 1) {
+            return parts.get(0);
+        }
+        return String.join(", ", parts.subList(0, parts.size() - 1)) + " and " + parts.get(parts.size() - 1);
     }
 
     // ────────────────────────────────────────────────────────────────
@@ -582,6 +660,37 @@ public class LevelProgressionService {
         return true;
     }
 
+    /** Rebooking cooldown duration after an assessment slot starts. */
+    public static final int REBOOKING_COOLDOWN_HOURS = 12;
+
+    /**
+     * Resolve the assessment slot's start time for an {@link AssessmentResult},
+     * falling back to attempt start / deadline / completion time only when the
+     * slot-start snapshot is absent.
+     */
+    public LocalDateTime resolveSlotStartReference(AssessmentResult result) {
+        if (result == null) {
+            return null;
+        }
+        if (result.getAttempt() != null) {
+            if (result.getAttempt().getSlotStartAt() != null) {
+                return result.getAttempt().getSlotStartAt();
+            }
+            if (result.getAttempt().getBooking() != null
+                    && result.getAttempt().getBooking().getSlot() != null
+                    && result.getAttempt().getBooking().getSlot().getStartDateTime() != null) {
+                return result.getAttempt().getBooking().getSlot().getStartDateTime();
+            }
+            if (result.getAttempt().getStartedAt() != null) {
+                return result.getAttempt().getStartedAt();
+            }
+            if (result.getAttempt().getDeadlineAt() != null) {
+                return result.getAttempt().getDeadlineAt();
+            }
+        }
+        return result.getCompletedAt();
+    }
+
     /**
      * The single authoritative booking-cooldown window for a level's assessment.
      *
@@ -592,7 +701,7 @@ public class LevelProgressionService {
      *
      * @param active whether a cooldown currently blocks rebooking
      * @param endsAt the instant booking reopens (IST)
-     * @param referenceTime the event the clock runs from (slot-window end / result write)
+     * @param referenceTime the event the clock runs from (slot start time)
      * @param reason {@code FAILED} or {@code NOT_ATTENDED}
      */
     public record CooldownWindow(boolean active, LocalDateTime endsAt, LocalDateTime referenceTime, String reason) {
@@ -602,23 +711,16 @@ public class LevelProgressionService {
     }
 
     /**
-     * Resolve the booking cooldown after a failed or unattended assessment.
-     *
-     * <p>Two independent triggers, both on the admin-configured notice period
-     * ({@code booking_slot_cleanup_hours}, default 24h) in Asia/Kolkata:</p>
+     * Resolve the 12-hour rebooking cooldown after a failed or unattended assessment,
+     * measured from the assessment slot's actual start time in Asia/Kolkata:
      * <ol>
      *   <li><b>FAILED</b> — the latest result carries an explicit non-pass decision
      *       (NOT_CLEARED / BLOCKED), or is a published auto-graded fail. A MANUAL result
      *       still awaiting the instructor verdict (PENDING, unpublished) is NOT a failure
-     *       and never starts the clock. The clock runs from the attempt's slot-window end
-     *       (its deadline snapshot — the same instant the roster drops the seat), falling
-     *       back to when the result row was written.</li>
+     *       and never starts the clock.</li>
      *   <li><b>NOT_ATTENDED</b> — the student's latest booking was swept to EXPIRED (the
      *       slot ended without the booking closing out) AND they were never marked
-     *       PRESENT AND they never started an attempt on it, AND they have not passed.
-     *       A CANCELLED booking is a staff-initiated seat release, not a no-show; a
-     *       still-active booking is already blocked by the BOOKED status gate — neither
-     *       may start the clock. The clock runs from the slot's scheduled end.</li>
+     *       PRESENT AND they never started an attempt on it, AND they have not passed.</li>
      * </ol>
      */
     @Transactional(readOnly = true)
@@ -628,7 +730,7 @@ public class LevelProgressionService {
         if (assessment == null) return CooldownWindow.inactive();
 
         LocalDateTime now = AssessmentSlotTimeUtil.nowDateTime();
-        int cooldownHours = bookingNoticeService.noticeHours();
+        int cooldownHours = REBOOKING_COOLDOWN_HOURS;
         double passMarks = assessment.getPassMarks() != null ? assessment.getPassMarks() : 50.0;
 
         Optional<AssessmentResult> latestResultOpt = assessmentResultRepository
@@ -646,37 +748,49 @@ public class LevelProgressionService {
                         && result.getPercentage() < passMarks);
 
             if (isFailed) {
-                LocalDateTime reference = result.getAttempt() != null && result.getAttempt().getDeadlineAt() != null
-                        ? result.getAttempt().getDeadlineAt()
-                        : result.getCompletedAt();
-                if (reference != null) {
-                    LocalDateTime end = bookingNoticeService.noticeEndsAt(reference, cooldownHours);
-                    if (end != null && now.isBefore(end)) {
-                        return new CooldownWindow(true, end, reference, "FAILED");
-                    }
+                LocalDateTime reference = resolveSlotStartReference(result);
+                if (reference == null) {
+                    reference = now;
+                }
+                LocalDateTime end = reference.plusHours(cooldownHours);
+                if (now.isBefore(end)) {
+                    return new CooldownWindow(true, end, reference, "FAILED");
                 }
             }
         }
 
         // 2. NOT_ATTENDED — only a genuine no-show: an EXPIRED booking the student
         //    neither attended (no PRESENT row, no started attempt) nor passed on.
+        //    Also covers the window where slot has ended without attendance even before
+        //    the sweep marks the booking EXPIRED.
         var latestBookingOpt = studentBookingRepository
                 .findTopByStudent_UserIdAndAssessment_AssessmentIdOrderByBookedAtDesc(studentId, assessment.getAssessmentId());
-        if (latestBookingOpt.isPresent()
-                && latestBookingOpt.get().getStatus() == StudentBooking.BookingStatus.EXPIRED) {
+        if (latestBookingOpt.isPresent()) {
             StudentBooking booking = latestBookingOpt.get();
-            boolean hasPassed = latestResultOpt.isPresent()
-                    && (latestResultOpt.get().getFinalStatus() == AssessmentResult.FinalStatus.CLEARED
-                        || latestResultOpt.get().getPercentage() >= passMarks);
+            boolean isSlotEnded = booking.getSlot() != null && booking.getSlot().getEndDateTime() != null
+                    && now.isAfter(booking.getSlot().getEndDateTime());
+            // A CANCELLED or COMPLETED booking is never an unattended no-show. CANCELLED is a staff-initiated
+            // release (or cancellation), while COMPLETED is handled by the result check above.
+            // Only EXPIRED, or active bookings whose slot has elapsed without attendance, may trigger NOT_ATTENDED.
+            boolean isExpiredOrEnded = booking.getStatus() == StudentBooking.BookingStatus.EXPIRED
+                    || (booking.getStatus() != StudentBooking.BookingStatus.CANCELLED
+                        && booking.getStatus() != StudentBooking.BookingStatus.COMPLETED
+                        && isSlotEnded);
 
-            if (!hasPassed && !hasAttendedBooking(booking)) {
-                LocalDateTime reference = booking.getSlot() != null && booking.getSlot().getEndDateTime() != null
-                        ? booking.getSlot().getEndDateTime()
-                        : booking.getUpdatedAt();
-                if (reference != null) {
-                    LocalDateTime end = bookingNoticeService.noticeEndsAt(reference, cooldownHours);
-                    if (end != null && now.isBefore(end)) {
-                        return new CooldownWindow(true, end, reference, "NOT_ATTENDED");
+            if (isExpiredOrEnded) {
+                boolean hasPassed = latestResultOpt.isPresent()
+                        && (latestResultOpt.get().getFinalStatus() == AssessmentResult.FinalStatus.CLEARED
+                            || latestResultOpt.get().getPercentage() >= passMarks);
+
+                if (!hasPassed && !hasAttendedBooking(booking)) {
+                    LocalDateTime reference = booking.getSlot() != null && booking.getSlot().getStartDateTime() != null
+                            ? booking.getSlot().getStartDateTime()
+                            : booking.getUpdatedAt();
+                    if (reference != null) {
+                        LocalDateTime end = reference.plusHours(cooldownHours);
+                        if (now.isBefore(end)) {
+                            return new CooldownWindow(true, end, reference, "NOT_ATTENDED");
+                        }
                     }
                 }
             }
@@ -1039,6 +1153,16 @@ public class LevelProgressionService {
      * @return the current attempt cycle (cycle 1 unless a reset bumped it)
      */
     @Transactional
+    public int getCurrentAttemptCycle(Integer studentId, Long levelId) {
+        if (studentId == null || levelId == null) {
+            return 1;
+        }
+        return levelProgressRepository.findByLevel_LevelIdAndStudent_UserId(levelId, studentId)
+                .map(LevelProgress::getCurrentAttemptCycle)
+                .filter(Objects::nonNull)
+                .orElse(1);
+    }
+
     public int registerAssessmentAttempt(Integer studentId, Long levelId) {
         if (levelId == null) {
             return 1;
@@ -1046,7 +1170,16 @@ public class LevelProgressionService {
         LevelProgress progress = levelProgressRepository
                 .findByLevel_LevelIdAndStudent_UserId(levelId, studentId).orElse(null);
         if (progress == null) {
-            return 1;
+            courseLevelRepository.findById(levelId).ifPresent(lvl -> {
+                if (lvl.getCourse() != null) {
+                    ensureCourseProgress(studentId, lvl.getCourse().getCourseId());
+                }
+            });
+            progress = levelProgressRepository
+                    .findByLevel_LevelIdAndStudent_UserId(levelId, studentId).orElse(null);
+            if (progress == null) {
+                return 1;
+            }
         }
         int cycle = progress.getCurrentAttemptCycle() == null ? 1 : progress.getCurrentAttemptCycle();
         int cycleUsed = progress.getCurrentCycleAttemptCount() == null ? 0 : progress.getCurrentCycleAttemptCount();
@@ -1207,6 +1340,12 @@ public class LevelProgressionService {
         List<Map<String, Object>> levelsInfo = new ArrayList<>();
         for (CourseLevel level : levels) {
             LevelProgress progress = progressMap.get(level.getLevelId());
+            if (progress != null && progress.getAssessmentStatus() == LevelProgress.AssessmentStatus.BOOKED) {
+                LevelProgress reconciled = reconcileBookedAssessmentStatus(studentId, level.getLevelId());
+                if (reconciled != null) {
+                    progress = reconciled;
+                }
+            }
             Map<String, Object> levelInfo = new LinkedHashMap<>();
             levelInfo.put("levelId", level.getLevelId());
             levelInfo.put("levelNumber", level.getLevelNumber());
@@ -1216,18 +1355,30 @@ public class LevelProgressionService {
             levelInfo.put("hasQuiz", levelHasPublishedQuiz(level.getLevelId()));
 
             if (progress != null) {
+                int actualAttempts = (int) assessmentAttemptRepository.countByLevelAndStudentAndStatusNotIn(
+                        level.getLevelId(), studentId, UNSTARTED_ATTEMPT_STATUSES);
+                if (progress.getTotalAttemptCount() == null || actualAttempts > progress.getTotalAttemptCount()) {
+                    progress.setTotalAttemptCount(actualAttempts);
+                    levelProgressRepository.save(progress);
+                }
                 levelInfo.put("levelStatus", progress.getLevelStatus().name());
                 levelInfo.put("learningStatus", progress.getLearningStatus().name());
                 levelInfo.put("quizStatus", progress.getQuizStatus().name());
                 levelInfo.put("assessmentStatus", progress.getAssessmentStatus().name());
                 levelInfo.put("nextAction", determineNextAction(progress));
                 levelInfo.put("completedAt", progress.getCompletedAt());
+                levelInfo.put("totalAttemptCount", progress.getTotalAttemptCount() != null ? progress.getTotalAttemptCount() : 0);
+                levelInfo.put("currentCycleAttemptCount", progress.getCurrentCycleAttemptCount() != null ? progress.getCurrentCycleAttemptCount() : 0);
+                levelInfo.put("attemptCount", progress.getTotalAttemptCount() != null ? progress.getTotalAttemptCount() : 0);
             } else {
                 levelInfo.put("levelStatus", "LOCKED");
                 levelInfo.put("learningStatus", "NOT_STARTED");
                 levelInfo.put("quizStatus", "LOCKED");
                 levelInfo.put("assessmentStatus", "LOCKED");
                 levelInfo.put("nextAction", null);
+                levelInfo.put("totalAttemptCount", 0);
+                levelInfo.put("currentCycleAttemptCount", 0);
+                levelInfo.put("attemptCount", 0);
             }
             levelsInfo.add(levelInfo);
         }
@@ -1240,6 +1391,8 @@ public class LevelProgressionService {
 
         Map<String, Object> dashboard = new LinkedHashMap<>();
         dashboard.put("courseId", courseId);
+        dashboard.put("encryptedId", com.miniprojects.learnandassessportal.security.UrlEncryptionService.encryptCourseStatic(courseId));
+        dashboard.put("isEnrolled", courseEnrollmentRepository.findByCourse_CourseIdAndStudent_UserId(courseId, studentId).isPresent());
         dashboard.put("title", course.getTitle());
         dashboard.put("description", course.getDescription());
         dashboard.put("category", course.getCategory());

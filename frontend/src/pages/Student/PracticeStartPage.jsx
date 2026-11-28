@@ -1,16 +1,23 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { Play, Code2 } from 'lucide-react';
 import { enterFullscreen } from '../../lib/utils';
-import { getPracticeProblems, getPracticeProgress } from '../../features/coding/practice';
+import {
+  getPracticeProblems,
+  getPracticeProgress,
+  startPracticeSession,
+} from '../../features/coding/practice';
 
 export default function PracticeStartPage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const [starting, setStarting] = useState(false);
+  const [startError, setStartError] = useState(null);
 
   useEffect(() => {
-    // Reset practice started flag whenever landing on the start page
+    // The old browser flag is cleared for hygiene only — it is NOT the gate any more.
+    // The server-side session (STU-A10) is the authority.
     sessionStorage.removeItem('practice_started');
 
     // Preload PracticePage chunk & prefetch queries so navigation is instant
@@ -28,9 +35,20 @@ export default function PracticeStartPage() {
   }, [queryClient]);
 
   const handleStartPractice = async () => {
-    sessionStorage.setItem('practice_started', 'true');
-    await enterFullscreen();
-    navigate('/student/practice/java');
+    setStarting(true);
+    setStartError(null);
+    try {
+      // Open the session on the SERVER before entering the arena. `run`/`submit` refuse
+      // without one, so navigating first would only move the failure into the editor.
+      await startPracticeSession();
+      sessionStorage.setItem('practice_started', 'true');
+      await enterFullscreen();
+      navigate('/student/practice/java');
+    } catch {
+      setStartError('Could not start a practice session. Please try again.');
+    } finally {
+      setStarting(false);
+    }
   };
 
   return (
@@ -53,15 +71,22 @@ export default function PracticeStartPage() {
         <button
           onClick={handleStartPractice}
           type="button"
-          className="inline-flex items-center justify-center gap-3 px-8 py-3.5 text-sm font-bold tracking-wide text-white bg-indigo-600 hover:bg-indigo-700 active:scale-95 rounded-xl shadow-md hover:shadow-indigo-500/20 transition-all duration-200 cursor-pointer"
+          disabled={starting}
+          className="inline-flex items-center justify-center gap-3 px-8 py-3.5 text-sm font-bold tracking-wide text-white bg-indigo-600 hover:bg-indigo-700 active:scale-95 rounded-xl shadow-md hover:shadow-indigo-500/20 transition-all duration-200 cursor-pointer disabled:cursor-not-allowed disabled:opacity-60"
         >
           <Play className="h-4 w-4 fill-white" />
-          <span>START PRACTICE</span>
+          <span>{starting ? 'STARTING…' : 'START PRACTICE'}</span>
         </button>
 
         <span className="mt-3 text-[11px] text-slate-400">
           Opens in full screen mode
         </span>
+
+        {startError && (
+          <p className="mt-3 text-xs font-medium text-rose-600" role="alert">
+            {startError}
+          </p>
+        )}
       </div>
     </div>
   );

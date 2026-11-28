@@ -7,6 +7,7 @@ const BLOCKED_KEYS = new Set([
   'PageUp',
   'PageDown',
   'PrintScreen',
+  'F12',
 ]);
 
 const ALLOWED_KEYS = new Set([
@@ -23,7 +24,14 @@ const normalizeKey = (key) => String(key || '').toLowerCase();
 
 const shouldBlockShortcut = (event) => {
   const key = normalizeKey(event.key);
+  const code = String(event.code || '');
+  const keyCode = event.keyCode || event.which;
   const ctrlOrMeta = event.ctrlKey || event.metaKey;
+
+  // Single keys without modifiers: F12 (DevTools)
+  if (key === 'f12' || code === 'F12' || keyCode === 123) {
+    return true;
+  }
 
   if (!ctrlOrMeta) {
     return false;
@@ -33,7 +41,11 @@ const shouldBlockShortcut = (event) => {
     return true;
   }
 
-  if (event.shiftKey && key === 'i') {
+  // Ctrl+Shift+I / Cmd+Option+I (Inspect)
+  // Ctrl+Shift+J / Cmd+Option+J (Console)
+  // Ctrl+Shift+C / Cmd+Option+C (Inspect Element)
+  // Ctrl+Shift+K (Firefox Web Console)
+  if ((event.shiftKey || event.altKey) && ['i', 'j', 'c', 'k'].includes(key)) {
     return true;
   }
 

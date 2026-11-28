@@ -28,6 +28,7 @@ from concurrent.futures import ThreadPoolExecutor
 import requests
 
 BASE = os.environ.get("LAP_API", "http://127.0.0.1:8081/api")
+DB = os.environ.get("LAP_DB", "learning_and_assessment_portal")
 HERE = os.path.dirname(os.path.abspath(__file__))
 SQL_HELPER = os.path.join(HERE, "sql.sh")
 UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0 Safari/537.36"
@@ -91,14 +92,13 @@ def register(name, email):
 def main():
     print(f"== slot-end race (run tag {TAG}) ==")
     admin = login("admin@example.com", "Admin123")
-    instructor = login("instructor@example.com", "Testpass1")
+    instructor = login("instructor@example.com", PW)
 
     # ── clean any previous run ───────────────────────────────────────────────
     cleanup_sql = """
 DELETE m FROM code_review_messages m JOIN code_reviews r ON m.review_id = r.id
   WHERE r.assessment_id = 9003 OR r.title LIKE 'Audit race%';
 DELETE FROM code_reviews WHERE assessment_id = 9003 OR title LIKE 'Audit race%';
-DELETE FROM assessment_slots WHERE assessment_id = 9003;
 DELETE FROM assessment_attendance WHERE assessment_id = 9003;
 DELETE FROM assessment_section_progress WHERE section_id = 9003;
 DELETE FROM assessment_submissions WHERE assessment_id = 9003;
@@ -119,7 +119,7 @@ DELETE FROM assessments WHERE assessment_id = 9003;
 """
     subprocess.run(["bash", "-c",
                     'PW="$(docker exec lap-mysql printenv MYSQL_ROOT_PASSWORD)"; '
-                    'docker exec -i lap-mysql env MYSQL_PWD="$PW" mysql -uroot learning_portal'],
+                    f'docker exec -i lap-mysql env MYSQL_PWD="$PW" mysql -uroot {DB}'],
                    input=cleanup_sql, text=True, check=True)
 
     # Accounts from an aborted earlier run keep their rows; remove them through the API
@@ -182,7 +182,7 @@ SELECT 1, user_id, NOW(), 0 FROM users WHERE user_id IN ({ids});
 """
     subprocess.run(["bash", "-c",
                     'PW="$(docker exec lap-mysql printenv MYSQL_ROOT_PASSWORD)"; '
-                    'docker exec -i lap-mysql env MYSQL_PWD="$PW" mysql -uroot learning_portal'],
+                    f'docker exec -i lap-mysql env MYSQL_PWD="$PW" mysql -uroot {DB}'],
                    input=fixture, text=True, check=True)
     check("fixture: assessment 9003, 4 bookings, slot closing shortly", True)
 

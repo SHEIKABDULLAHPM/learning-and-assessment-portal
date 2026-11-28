@@ -17,13 +17,13 @@
 @api path /assessment/api/*
     handle @api {
       uri strip_prefix /assessment
-      reverse_proxy backend:8081 backend-2:8081
+      reverse_proxy backend:8081
     }
 
     @ws path /assessment/ws/*
     handle @ws {
       uri strip_prefix /assessment
-      reverse_proxy backend:8081 backend-2:8081
+      reverse_proxy backend:8081
     }
 
   # SPA -> frontend static server.

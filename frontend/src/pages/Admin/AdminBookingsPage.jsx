@@ -7,7 +7,7 @@ import PageHeader from '../../components/common/PageHeader';
 import Button from '../../components/ui/Button';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
 import { toast } from 'react-hot-toast';
-import { formatISTDateTime } from '../../lib/utils';
+import { formatISTDateTime, formatISTTimeRange } from '../../lib/utils';
 
 const statuses = ['', 'BOOKED', 'CONFIRMED', 'CHECKED_IN', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED', 'EXPIRED'];
 
@@ -124,7 +124,19 @@ export default function AdminBookingsPage() {
                     <tr key={booking.bookingId}>
                       <td className="px-4 py-3"><div className="font-medium">{booking.studentName || 'Unknown student'}</div><div className="text-xs text-gray-500">{booking.studentEmail}</div></td>
                       <td className="px-4 py-3">{booking.assessmentTitle}<div className="text-xs text-gray-500">#{booking.assessmentId}</div></td>
-                      <td className="px-4 py-3">{booking.slotStartDateTime ? formatISTDateTime(booking.slotStartDateTime) : '—'}<div className="text-xs text-gray-500">Slot #{booking.slotId}</div></td>
+                      <td className="px-4 py-3">
+                        {booking.slotStartDateTime ? (
+                          <div>
+                            <div className="font-medium text-gray-900">
+                              {formatISTDateTime(booking.slotStartDateTime, { dateOnly: true })}
+                            </div>
+                            <div className="text-xs text-indigo-600 font-semibold">
+                              {formatISTTimeRange(booking.slotStartDateTime, booking.slotEndDateTime)}
+                            </div>
+                          </div>
+                        ) : '—'}
+                        <div className="text-xs text-gray-500">Slot #{booking.slotId}</div>
+                      </td>
                       <td className="px-4 py-3"><span className="rounded-full bg-gray-100 px-2 py-1 text-xs">{booking.status}</span></td>
                       <td className="px-4 py-3">
                         <div className="flex flex-wrap items-center gap-2">

@@ -15,5 +15,8 @@ public interface ModuleRepository extends JpaRepository<Module, Integer> {
 
     List<Module> findByLevel_LevelId(Long levelId);
 
+    /** NO ACTION FK guard: a level that still owns modules cannot be deleted. */
+    long countByLevel_LevelId(Long levelId);
+
     void deleteByCourse_CourseId(Integer courseId);
 }

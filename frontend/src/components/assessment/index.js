@@ -11,4 +11,5 @@ export { default as ViolationAlert } from './ViolationAlert';
 export { default as McqAnswerPanel } from './McqAnswerPanel';
 export { default as ScriptAnswerPanel } from './ScriptAnswerPanel';
 export { default as SectionBreakdown } from './SectionBreakdown';
+export { default as CategoryBreakdown } from './CategoryBreakdown';
 export { default as AttendanceRollCall } from './AttendanceRollCall';

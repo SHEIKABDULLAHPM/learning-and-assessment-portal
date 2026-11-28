@@ -35,4 +35,7 @@ public interface StudentLevelStatusHistoryRepository extends JpaRepository<Stude
     void deleteByCourse_CourseId(@Param("courseId") Integer courseId);
 
     void deleteByLevel_LevelId(Long levelId);
+
+    /** NO ACTION FK guard: audit history must survive, so a level with history is undeletable. */
+    long countByLevel_LevelId(Long levelId);
 }

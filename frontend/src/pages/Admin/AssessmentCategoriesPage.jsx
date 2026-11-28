@@ -11,6 +11,7 @@ import {
   createAssessmentCategory,
   updateAssessmentCategory,
   deleteAssessmentCategory,
+  getAssessmentCategoryDeleteImpact,
   createAssessmentType,
   updateAssessmentType,
   deleteAssessmentType,
@@ -30,6 +31,11 @@ export default function AssessmentCategoriesPage() {
   const [selectedInstructor, setSelectedInstructor] = useState(null);
   const [assignedTypeIds, setAssignedTypeIds] = useState([]);
   const [saving, setSaving] = useState(false);
+
+  // ADM-13: delete-impact preview state. Declared with the other hooks — every hook must
+  // run on every render, including the render that early-returns on `isLoading`.
+  const [deleteImpact, setDeleteImpact] = useState(null);
+  const [impactLoading, setImpactLoading] = useState(false);
 
   const { data: categories = [], isLoading } = useQuery({
     queryKey: ['admin-categories'],
@@ -60,9 +66,10 @@ export default function AssessmentCategoriesPage() {
   });
 
   const catDeleteMutation = useMutation({
-    mutationFn: deleteAssessmentCategory,
+    // ADM-13: the backend only performs the delete with an explicit confirm=true.
+    mutationFn: ({ id }) => deleteAssessmentCategory(id, true),
     onSuccess: () => { toast.success('Category deleted'); invalidate(); },
-    onError: (err) => toast.error(err.response?.data?.message || 'Failed to delete category'),
+    onError: (err) => toast.error(err.response?.data?.message || 'Failed to delete category', { duration: 8000 }),
   });
 
   const typeDeleteMutation = useMutation({
@@ -138,6 +145,31 @@ export default function AssessmentCategoriesPage() {
   };
 
   const areAllSelected = allTypes.length > 0 && allTypes.every(t => assignedTypeIds.includes(t.typeId));
+
+  // ADM-13: deleting a category is not a local change — its types go with it, every
+  // instructor assignment to those types is dropped, and every assessment that used the
+  // category or one of its types is detached (silently moving that paper back to the
+  // generic/untyped behaviour). The impact is read before the dialog opens so the
+  // operator confirms against real numbers, not a bare "are you sure?".
+  const openCategoryDelete = async (cat) => {
+    setConfirmDialog({ kind: 'category', id: cat.categoryId, name: cat.name });
+    setDeleteImpact(null);
+    setImpactLoading(true);
+    try {
+      setDeleteImpact(await getAssessmentCategoryDeleteImpact(cat.categoryId));
+    } catch (err) {
+      // Non-fatal: the delete endpoint repeats the impact inside its 409 if this
+      // preview could not be read, so the dialog is still safe to use.
+      toast.error(err.response?.data?.message || 'Could not load the delete impact');
+    } finally {
+      setImpactLoading(false);
+    }
+  };
+
+  const closeConfirm = () => {
+    setConfirmDialog(null);
+    setDeleteImpact(null);
+  };
 
   return (
     <div>
@@ -252,7 +284,7 @@ export default function AssessmentCategoriesPage() {
                   <button
                     type="button"
                     className="p-2 text-gray-400 hover:text-red-600 hover:bg-red-50 rounded-lg"
-                    onClick={() => setConfirmDialog({ kind: 'category', id: cat.categoryId, name: cat.name })}
+                    onClick={() => openCategoryDelete(cat)}
                     title="Delete category"
                   >
                     <Trash2 className="h-4 w-4" />
@@ -393,14 +425,37 @@ export default function AssessmentCategoriesPage() {
 
       <ConfirmDialog
         isOpen={!!confirmDialog}
-        onClose={() => setConfirmDialog(null)}
+        onClose={closeConfirm}
         onConfirm={() => {
-          if (confirmDialog.kind === 'category') catDeleteMutation.mutate(confirmDialog.id);
+          if (confirmDialog.kind === 'category') catDeleteMutation.mutate({ id: confirmDialog.id });
           else typeDeleteMutation.mutate(confirmDialog.id);
-          setConfirmDialog(null);
+          closeConfirm();
         }}
         title={`Delete ${confirmDialog?.kind === 'category' ? 'Category' : 'Type'}`}
-        message={`Are you sure you want to delete "${confirmDialog?.name}"?`}
+        message={
+          confirmDialog?.kind === 'category' ? (
+            <div className="space-y-2">
+              <p>
+                Deleting <span className="font-medium text-gray-900">&ldquo;{confirmDialog?.name}&rdquo;</span> also
+                removes everything attached to it:
+              </p>
+              {impactLoading && <p className="text-sm text-gray-500">Checking what will be affected…</p>}
+              {!impactLoading && deleteImpact && (
+                <ul className="text-sm space-y-1 rounded-lg border border-gray-200 bg-gray-50 p-3">
+                  <li><span className="font-medium text-gray-900">{deleteImpact.typesDeleted}</span> type(s) deleted</li>
+                  <li><span className="font-medium text-gray-900">{deleteImpact.assessmentsDetached}</span> assessment(s) detached from their category/type</li>
+                  <li><span className="font-medium text-gray-900">{deleteImpact.instructorAssignmentsDropped}</span> instructor type assignment(s) dropped</li>
+                </ul>
+              )}
+              {!impactLoading && !deleteImpact && (
+                <p className="text-sm text-amber-700">The impact could not be loaded — the server will state it if the delete is refused.</p>
+              )}
+              <p className="text-sm text-gray-500">This cannot be undone.</p>
+            </div>
+          ) : (
+            `Are you sure you want to delete "${confirmDialog?.name}"?`
+          )
+        }
         confirmLabel="Delete"
         variant="danger"
       />

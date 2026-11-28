@@ -297,7 +297,7 @@ const formatDetailOf = (a) => distinctSectionFormats(a)
                       <ClipboardCheck className="h-8 w-8 mx-auto text-gray-300 mb-2" />
                       <p className="text-sm text-gray-500">No levels configured</p>
                       <Link
-                        to={`/instructor/courses/${course.courseId}`}
+                        to={`/instructor/courses/${course.encryptedId || course.courseId}`}
                         className="mt-2 inline-flex items-center gap-1 text-xs font-medium text-indigo-600 hover:text-indigo-700"
                       >
                         <Plus className="h-3.5 w-3.5" /> Add Levels
@@ -313,7 +313,7 @@ const formatDetailOf = (a) => distinctSectionFormats(a)
                                 {String(level.levelNumber || 0).padStart(2, '0')}
                               </span>
                               <Link
-                                to={`/instructor/courses/${course.courseId}/manage?tab=assessment&levelId=${level.levelId}`}
+                                to={`/instructor/courses/${course.encryptedId || course.courseId}/manage?tab=assessment&levelId=${level.levelId}`}
                                 className="min-w-0 group/level"
                                 title={`Manage ${level.title} assessment`}
                               >
@@ -326,7 +326,7 @@ const formatDetailOf = (a) => distinctSectionFormats(a)
                               </Link>
                             </div>
                             <Link
-                              to={`/instructor/courses/${course.courseId}/manage?levelId=${level.levelId}`}
+                              to={`/instructor/courses/${course.encryptedId || course.courseId}/manage?levelId=${level.levelId}`}
                               className="shrink-0 p-1.5 rounded-lg text-gray-400 hover:text-indigo-600 hover:bg-indigo-50 transition-colors"
                               title="Manage Content"
                             >
@@ -355,28 +355,28 @@ const formatDetailOf = (a) => distinctSectionFormats(a)
                               </span>
                               <div className="flex items-center gap-0.5 ml-auto">
                                 <button
-                                  onClick={() => handleAction(levelAssessment.assessmentId, 'questions')}
+                                  onClick={() => handleAction(levelAssessment.encryptedId || levelAssessment.assessmentId, 'questions')}
                                   className="p-1.5 rounded-md text-gray-400 hover:text-emerald-600 hover:bg-emerald-50 transition-colors"
                                   title="Questions"
                                 >
                                   <Upload className="h-3.5 w-3.5" />
                                 </button>
                                 <button
-                                  onClick={() => handleAction(levelAssessment.assessmentId, 'settings')}
+                                  onClick={() => handleAction(levelAssessment.encryptedId || levelAssessment.assessmentId, 'settings')}
                                   className="p-1.5 rounded-md text-gray-400 hover:text-gray-600 hover:bg-gray-100 transition-colors"
                                   title="Settings"
                                 >
                                   <Settings className="h-3.5 w-3.5" />
                                 </button>
                                 <button
-                                  onClick={() => handleAction(levelAssessment.assessmentId, 'security')}
+                                  onClick={() => handleAction(levelAssessment.encryptedId || levelAssessment.assessmentId, 'security')}
                                   className="p-1.5 rounded-md text-gray-400 hover:text-indigo-600 hover:bg-indigo-50 transition-colors"
                                   title="Security"
                                 >
                                   <Shield className="h-3.5 w-3.5" />
                                 </button>
                                 <button
-                                  onClick={() => handleAction(levelAssessment.assessmentId, 'results')}
+                                  onClick={() => handleAction(levelAssessment.encryptedId || levelAssessment.assessmentId, 'results')}
                                   className="p-1.5 rounded-md text-gray-400 hover:text-violet-600 hover:bg-violet-50 transition-colors"
                                   title="Results"
                                 >

@@ -3,7 +3,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   Plus, Pencil, Trash2, ChevronDown, ChevronRight,
   Layers, BookOpen, Terminal, FileText, AlertCircle, CheckCircle2, Lock, SlidersHorizontal,
-  ShieldAlert, RefreshCw,
+  ShieldAlert, RefreshCw, Clock
 } from 'lucide-react';
 import {
   getAssessmentSections,
@@ -302,6 +302,12 @@ export default function SectionManager({ assessmentId, onUpdate }) {
             : <ChevronRight className="h-4 w-4 text-gray-400 group-hover:text-indigo-500 transition-colors" />}
         </button>
         <div className="flex items-center gap-2 shrink-0">
+          {sections.some((s) => s.timeLimitMinutes != null) && (
+            <span className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-purple-50 text-purple-700 border border-purple-200">
+              <Clock className="h-3.5 w-3.5" />
+              Allocated: {sections.reduce((acc, s) => acc + (s.timeLimitMinutes || 0), 0)} min
+            </span>
+          )}
           <Button variant="secondary" size="sm" onClick={(e) => { e.stopPropagation(); openCreateModal(); }}>
             <Plus className="h-3.5 w-3.5" /> Add Section
           </Button>
@@ -341,6 +347,13 @@ export default function SectionManager({ assessmentId, onUpdate }) {
                 <Badge variant={section.navigationMode === 'SEQUENTIAL' ? 'amber' : 'green'} className="text-xs shrink-0">
                   {section.navigationMode === 'SEQUENTIAL' ? 'Sequential' : 'Free Nav'}
                 </Badge>
+                {section.timeLimitMinutes != null ? (
+                  <span className="px-2 py-0.5 text-xs font-semibold rounded-md bg-purple-50 text-purple-700 border border-purple-200 flex items-center gap-1 shrink-0">
+                    <Clock className="h-3 w-3" /> {section.timeLimitMinutes} min
+                  </span>
+                ) : (
+                  <span className="text-[11px] text-gray-400 italic shrink-0">Inherited</span>
+                )}
                 {!section.enabled && <Badge variant="gray" className="text-xs shrink-0">Disabled</Badge>}
                 <div className="flex items-center gap-1.5 shrink-0">
                   <Button variant="secondary" size="sm" onClick={() => openEditModal(section)}>

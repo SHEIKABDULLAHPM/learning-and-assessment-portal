@@ -74,4 +74,17 @@ class Judge0PlaygroundCapacityTest {
                 () -> service.executePlaygroundCode(new CodeExecutionRequest("print(1)", "brainfuck", ""), 7));
         assertEquals(2, capacity.availablePermits());
     }
+
+    @Test
+    void batchTestCasesDoNotExhaustRateLimit() {
+        Judge0Service service = newService();
+        ReflectionTestUtils.setField(service, "rateLimitPerMinute", 5);
+
+        // Execute 12 consecutive test cases in rapid succession (< 3s between calls)
+        // Under the old implementation, call #6 would fail with 429.
+        // With batch coalescing, all 12 are treated as one submission batch.
+        for (int i = 0; i < 12; i++) {
+            ReflectionTestUtils.invokeMethod(service, "enforceRateLimit", 999);
+        }
+    }
 }

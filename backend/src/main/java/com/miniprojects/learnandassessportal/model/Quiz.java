@@ -2,6 +2,8 @@ package com.miniprojects.learnandassessportal.model;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import com.fasterxml.jackson.annotation.JsonProperty;
+import com.miniprojects.learnandassessportal.security.UrlEncryptionService;
 import jakarta.persistence.*;
 import java.util.List;
 
@@ -65,6 +67,16 @@ public class Quiz {
 
     public Long getQuizId() { return quizId; }
     public void setQuizId(Long quizId) { this.quizId = quizId; }
+
+    @JsonProperty("encryptedId")
+    public String getEncryptedId() {
+        return UrlEncryptionService.encryptQuizStatic(this.quizId);
+    }
+
+    @JsonProperty("encryptedQuizId")
+    public String getEncryptedQuizId() {
+        return UrlEncryptionService.encryptQuizStatic(this.quizId);
+    }
 
     public String getTitle() { return title; }
     public void setTitle(String title) { this.title = title; }

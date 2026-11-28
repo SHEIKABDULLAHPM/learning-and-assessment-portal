@@ -1,9 +1,9 @@
 import { useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Building, Clock, User, Hash, GraduationCap, Landmark,
-  ShieldCheck, Hourglass, ArrowRight, RefreshCw
+  ShieldCheck, Hourglass, ArrowRight, ArrowLeft, RefreshCw
 } from 'lucide-react';
 import portalLogo from '../../assets/portal-logo.png';
 import { cn } from '../../lib/utils';
@@ -63,13 +63,14 @@ export default function StudentSlotAttendanceFullScreen({
   course,
 }) {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
 
-  const assessmentId = assessmentData?.assessmentId || assessmentData?.id;
+  const assessmentId = assessmentData?.encryptedId || assessmentData?.assessmentId || assessmentData?.id;
 
   // Poll for the instructor's mark. This is the whole point of the screen: the student is
   // waiting for a human to roll-call them, so the state is pushed by polling rather than
   // left to a refresh. 15s keeps the handover feeling immediate without hammering the API.
-  const { data: attendance, isLoading, isError, refetch } = useQuery({
+  const { data: attendance, isLoading, isError, error, refetch } = useQuery({
     queryKey: ['assessment-attendance', 'me', assessmentId],
     queryFn: () => getMyAssessmentAttendance(assessmentId),
     enabled: Boolean(assessmentId),
@@ -78,6 +79,19 @@ export default function StudentSlotAttendanceFullScreen({
   });
 
   const isPresent = attendance?.status === 'PRESENT';
+  const isBookingReleased = error?.response?.status === 403;
+
+  const handleReturnToCourse = () => {
+    queryClient.invalidateQueries({ queryKey: ['level-assessment'] });
+    queryClient.invalidateQueries({ queryKey: ['my-courses'] });
+    queryClient.invalidateQueries({ queryKey: ['course-levels'] });
+    const cid = course?.encryptedId || course?.courseId;
+    if (cid) {
+      navigate(`/student/my-courses/${cid}/learn`);
+    } else {
+      navigate('/student/courses');
+    }
+  };
 
   // Prefer the attendance record (authoritative) and fall back to the level-assessment
   // payload so the screen still renders useful details if attendance has not loaded yet.
@@ -137,15 +151,26 @@ export default function StudentSlotAttendanceFullScreen({
             <img src={portalLogo} alt="Portal Logo" className="h-9 w-9 object-contain shrink-0" />
             <span className="font-extrabold text-xl text-slate-900 tracking-tight">SkillStreak</span>
           </div>
-          <button
-            type="button"
-            onClick={() => refetch()}
-            className="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer border border-slate-200"
-            title="Check attendance status again"
-          >
-            <RefreshCw className={cn('h-3.5 w-3.5 text-slate-600', isLoading && 'animate-spin')} />
-            <span className="hidden sm:inline">Refresh</span>
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => navigate('/student/courses')}
+              className="p-1.5 px-2.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer border border-slate-200"
+              title="Return to courses"
+            >
+              <ArrowLeft className="h-3.5 w-3.5 text-slate-600" />
+              <span className="hidden sm:inline">Back</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => refetch()}
+              className="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer border border-slate-200"
+              title="Check attendance status again"
+            >
+              <RefreshCw className={cn('h-3.5 w-3.5 text-slate-600', isLoading && 'animate-spin')} />
+              <span className="hidden sm:inline">Refresh</span>
+            </button>
+          </div>
         </div>
 
         {/* Title */}
@@ -198,11 +223,13 @@ export default function StudentSlotAttendanceFullScreen({
         <div
           className={cn(
             'p-4 rounded-2xl border mb-5 flex items-start gap-3',
-            isError
-              ? 'bg-rose-50 border-rose-200'
-              : isPresent
-                ? 'bg-emerald-50 border-emerald-200'
-                : 'bg-amber-50 border-amber-200'
+            isBookingReleased
+              ? 'bg-amber-50 border-amber-200'
+              : isError
+                ? 'bg-rose-50 border-rose-200'
+                : isPresent
+                  ? 'bg-emerald-50 border-emerald-200'
+                  : 'bg-amber-50 border-amber-200'
           )}
         >
           {isPresent ? (
@@ -214,54 +241,69 @@ export default function StudentSlotAttendanceFullScreen({
             <p
               className={cn(
                 'text-sm font-bold',
-                isError ? 'text-rose-800' : isPresent ? 'text-emerald-800' : 'text-amber-800'
+                isBookingReleased ? 'text-amber-900' : isError ? 'text-rose-800' : isPresent ? 'text-emerald-800' : 'text-amber-800'
               )}
             >
-              {isError
-                ? 'Could not load your attendance status'
-                : isPresent
-                  ? 'You are marked Present'
-                  : 'Waiting for your instructor to mark you Present'}
+              {isBookingReleased
+                ? 'Slot Booking Released'
+                : isError
+                  ? 'Could not load your attendance status'
+                  : isPresent
+                    ? 'You are marked Present'
+                    : 'Waiting for your instructor to mark you Present'}
             </p>
             <p
               className={cn(
                 'text-xs mt-1 leading-relaxed',
-                isError ? 'text-rose-700' : isPresent ? 'text-emerald-700' : 'text-amber-700'
+                isBookingReleased ? 'text-amber-800' : isError ? 'text-rose-700' : isPresent ? 'text-emerald-700' : 'text-amber-700'
               )}
             >
-              {isError
-                ? 'Please refresh. If this persists, speak to your instructor.'
-                : isPresent
-                  ? 'You may launch the assessment now.'
-                  : 'This page updates automatically every few seconds. You will be able to launch the assessment as soon as your instructor marks you Present.'}
+              {isBookingReleased
+                ? 'Your booking for this slot is no longer active (it may have been cancelled or released by your instructor). You can return to the course and book a new slot.'
+                : isError
+                  ? 'Please refresh. If this persists, speak to your instructor.'
+                  : isPresent
+                    ? 'You may launch the assessment now.'
+                    : 'This page updates automatically every few seconds. You will be able to launch the assessment as soon as your instructor marks you Present.'}
             </p>
           </div>
         </div>
 
         {/* Primary action — only available once the server says PRESENT */}
-        <button
-          type="button"
-          onClick={handleLaunch}
-          disabled={!isPresent}
-          className={cn(
-            'w-full py-3.5 px-6 rounded-2xl font-bold text-sm sm:text-base active:scale-[0.99] flex items-center justify-center gap-2.5 transition-all duration-200',
-            isPresent
-              ? 'bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-700 hover:to-violet-700 shadow-lg shadow-indigo-600/25 text-white cursor-pointer group'
-              : 'bg-slate-100 text-slate-400 cursor-not-allowed shadow-none'
-          )}
-        >
-          {isPresent ? (
-            <>
-              <span>Launch Assessment</span>
-              <ArrowRight className="h-4 w-4 group-hover:translate-x-1.5 transition-transform duration-200" />
-            </>
-          ) : (
-            <>
-              <Hourglass className="h-4 w-4" />
-              <span>Launch Assessment</span>
-            </>
-          )}
-        </button>
+        {isBookingReleased ? (
+          <button
+            type="button"
+            onClick={handleReturnToCourse}
+            className="w-full py-3.5 px-6 rounded-2xl font-bold text-sm sm:text-base active:scale-[0.99] flex items-center justify-center gap-2.5 transition-all duration-200 bg-indigo-600 hover:bg-indigo-700 shadow-lg shadow-indigo-600/25 text-white cursor-pointer group"
+          >
+            <span>Return to Course & Book Again</span>
+            <ArrowRight className="h-4 w-4 group-hover:translate-x-1.5 transition-transform duration-200" />
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={handleLaunch}
+            disabled={!isPresent}
+            className={cn(
+              'w-full py-3.5 px-6 rounded-2xl font-bold text-sm sm:text-base active:scale-[0.99] flex items-center justify-center gap-2.5 transition-all duration-200',
+              isPresent
+                ? 'bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-700 hover:to-violet-700 shadow-lg shadow-indigo-600/25 text-white cursor-pointer group'
+                : 'bg-slate-100 text-slate-400 cursor-not-allowed shadow-none'
+            )}
+          >
+            {isPresent ? (
+              <>
+                <span>Launch Assessment</span>
+                <ArrowRight className="h-4 w-4 group-hover:translate-x-1.5 transition-transform duration-200" />
+              </>
+            ) : (
+              <>
+                <Hourglass className="h-4 w-4" />
+                <span>Launch Assessment</span>
+              </>
+            )}
+          </button>
+        )}
       </div>
     </div>
   );

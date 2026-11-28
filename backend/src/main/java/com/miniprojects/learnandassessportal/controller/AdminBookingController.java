@@ -1,6 +1,7 @@
 package com.miniprojects.learnandassessportal.controller;
 
 import com.miniprojects.learnandassessportal.dto.AdminBookingRequest;
+import com.miniprojects.learnandassessportal.service.AdminAuditRecorder;
 import com.miniprojects.learnandassessportal.service.AdminBookingService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -21,6 +22,7 @@ import java.util.Map;
 public class AdminBookingController {
 
     private final AdminBookingService adminBookingService;
+    private final AdminAuditRecorder adminAuditRecorder;
 
     @GetMapping
     public ResponseEntity<List<Map<String, Object>>> list(
@@ -40,17 +42,24 @@ public class AdminBookingController {
     public ResponseEntity<Map<String, Object>> create(
             @Valid @RequestBody AdminBookingRequest request,
             @AuthenticationPrincipal UserDetails userDetails) {
-        return ResponseEntity.status(HttpStatus.CREATED).body(adminBookingService.create(
+        Map<String, Object> created = adminBookingService.create(
                 request.getAssessmentId(), request.getSlotId(),
                 request.getStudentId(), request.getStudentEmail(),
-                userDetails.getUsername()));
+                userDetails.getUsername());
+        adminAuditRecorder.record("STUDENT_BOOKING", created.get("bookingId"), "BOOKING_CREATED",
+                null, bookingAuditView(created),
+                "Booked on behalf of a student by " + userDetails.getUsername());
+        return ResponseEntity.status(HttpStatus.CREATED).body(created);
     }
 
     @PostMapping("/{bookingId}/cancel")
     public ResponseEntity<Map<String, Object>> cancel(
             @PathVariable Long bookingId,
             @AuthenticationPrincipal UserDetails userDetails) {
-        return ResponseEntity.ok(adminBookingService.cancel(bookingId, userDetails.getUsername()));
+        Map<String, Object> cancelled = adminBookingService.cancel(bookingId, userDetails.getUsername());
+        adminAuditRecorder.record("STUDENT_BOOKING", bookingId, "BOOKING_CANCELLED", null,
+                bookingAuditView(cancelled), "Cancelled via the Admin console");
+        return ResponseEntity.ok(cancelled);
     }
 
     @PutMapping("/{bookingId}")
@@ -58,15 +67,30 @@ public class AdminBookingController {
             @PathVariable Long bookingId,
             @RequestBody Map<String, Object> body,
             @AuthenticationPrincipal UserDetails userDetails) {
-        return ResponseEntity.ok(adminBookingService.move(
-                bookingId, number(body.get("slotId")), userDetails.getUsername()));
+        Map<String, Object> moved = adminBookingService.move(
+                bookingId, number(body.get("slotId")), userDetails.getUsername());
+        adminAuditRecorder.record("STUDENT_BOOKING", bookingId, "BOOKING_MOVED", null,
+                bookingAuditView(moved), "Moved by " + userDetails.getUsername());
+        return ResponseEntity.ok(moved);
     }
 
     @DeleteMapping("/{bookingId}")
     public ResponseEntity<Map<String, Object>> remove(
             @PathVariable Long bookingId,
             @AuthenticationPrincipal UserDetails userDetails) {
-        return ResponseEntity.ok(adminBookingService.remove(bookingId, userDetails.getUsername()));
+        Map<String, Object> removed = adminBookingService.remove(bookingId, userDetails.getUsername());
+        adminAuditRecorder.record("STUDENT_BOOKING", bookingId, "BOOKING_REMOVED", null,
+                bookingAuditView(removed), "Removed by " + userDetails.getUsername());
+        return ResponseEntity.ok(removed);
+    }
+
+    private static Map<String, Object> bookingAuditView(Map<String, Object> booking) {
+        Map<String, Object> view = new java.util.LinkedHashMap<>();
+        view.put("bookingId", booking.get("bookingId"));
+        view.put("status", booking.get("status"));
+        view.put("slotId", booking.get("slotId"));
+        view.put("studentId", booking.get("studentId"));
+        return view;
     }
 
     private static Long number(Object value) {

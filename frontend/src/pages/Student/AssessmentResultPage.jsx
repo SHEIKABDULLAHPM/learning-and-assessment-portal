@@ -12,7 +12,6 @@ import { createCodeReview } from '../../features/codereview/codeReviewService';
 import { releaseAllMediaStreams } from '../../features/proctoring/mediaSessionManager';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
 import CodeSnippetViewer from '../../components/codereview/CodeSnippetViewer';
-import SectionBreakdown from '../../components/assessment/SectionBreakdown';
 import PostTestCodeReviewModal from '../../components/student/PostTestCodeReviewModal';
 import portalLogo from '../../assets/portal-logo.png';
 import toast from 'react-hot-toast';
@@ -68,9 +67,9 @@ export default function AssessmentResultPage() {
   const submitQueryMutation = useMutation({
     mutationFn: ({ question, queryText }) =>
       createCodeReview({
-        assessmentId: assessmentId ? Number(assessmentId) : null,
+        assessmentId: assessmentId || null,
         resultId: status?.resultId ? Number(status.resultId) : null,
-        courseId: status?.courseId ? Number(status.courseId) : null,
+        courseId: status?.encryptedCourseId || status?.courseId || null,
         questionId: question.questionId,
         questionNumber: question.questionNumber,
         questionTitle: question.questionTitle,
@@ -217,7 +216,6 @@ export default function AssessmentResultPage() {
   // result delivered without finalStatus rendered as "Not Cleared". When the
   // server sends no verdict at all, say so rather than inventing one.
   const finalStatus = status.finalStatus || null;
-  const verdictKnown = finalStatus != null || typeof status.passed === 'boolean';
   const isEligible = Boolean(status.codeReviewCriteriaMet);
   const activeQuestion = attendedQuestions.find((q) => q.questionId === selectedQuestionId) || attendedQuestions[0];
 
@@ -266,40 +264,73 @@ export default function AssessmentResultPage() {
           </span>
         </div>
 
-        {/* 1. SCORE */}
-        <div className="mb-5 p-4 rounded-2xl bg-slate-50/90 border border-slate-200/80 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-2.5 text-slate-500 text-xs font-bold uppercase tracking-wider shrink-0">
-            <Trophy className="h-4 w-4 text-indigo-600 shrink-0" />
-            <span>Score</span>
-          </div>
-          <div className="text-right">
-            <p className="text-2xl font-black text-slate-900 leading-tight">
-              {status.percentage != null ? `${Math.round(status.percentage)}%` : 'Pending'}
-            </p>
-            <span
-              className={cn(
-                "inline-block text-[11px] font-bold px-2 py-0.5 rounded-md mt-1",
-                finalStatus === 'CLEARED'
-                  ? "bg-emerald-100 text-emerald-700 border border-emerald-200"
-                  : finalStatus === 'PENDING'
-                    ? "bg-amber-100 text-amber-700 border border-amber-200"
-                    : finalStatus === 'BLOCKED'
-                      ? "bg-slate-800 text-white border border-slate-700"
-                      : verdictKnown
-                        ? "bg-rose-100 text-rose-700 border border-rose-200"
-                        : "bg-gray-100 text-gray-600 border border-gray-200"
-              )}
-            >
-              {finalStatus === 'CLEARED'
-                ? 'Passed / Cleared'
-                : finalStatus === 'PENDING'
-                  ? 'Result Awaited'
-                  : finalStatus === 'BLOCKED'
-                    ? 'Blocked'
-                    : verdictKnown
-                      ? 'Not Cleared'
-                      : 'No verdict yet'}
-            </span>
+        {/* 1. SCORE & PERFORMANCE SUMMARY */}
+        <div className="mb-6 space-y-4">
+          {/* Status Verdict Banner */}
+          {finalStatus === 'CLEARED' ? (
+            <div className="flex items-center gap-3.5 p-4 rounded-2xl bg-emerald-50 border border-emerald-200">
+              <CheckCircle2 className="h-8 w-8 text-emerald-600 shrink-0" />
+              <div>
+                <h3 className="text-base font-extrabold text-emerald-950 leading-tight">Passed / Assessment Cleared</h3>
+                <p className="text-xs text-emerald-800 mt-0.5">Congratulations! You have satisfied the required passing criteria.</p>
+              </div>
+            </div>
+          ) : finalStatus === 'PENDING' ? (
+            <div className="flex items-center gap-3.5 p-4 rounded-2xl bg-amber-50 border border-amber-200">
+              <Hourglass className="h-8 w-8 text-amber-600 shrink-0" />
+              <div>
+                <h3 className="text-base font-extrabold text-amber-950 leading-tight">Result Awaited</h3>
+                <p className="text-xs text-amber-800 mt-0.5">Your assessment has been submitted. The instructor will evaluate and publish results shortly.</p>
+              </div>
+            </div>
+          ) : finalStatus === 'BLOCKED' ? (
+            <div className="flex items-center gap-3.5 p-4 rounded-2xl bg-slate-900 text-white border border-slate-700">
+              <ShieldAlert className="h-8 w-8 text-rose-400 shrink-0" />
+              <div>
+                <h3 className="text-base font-extrabold text-white leading-tight">Assessment Blocked</h3>
+                <p className="text-xs text-slate-300 mt-0.5">This attempt was blocked by a confirmed proctoring decision. Please contact your instructor.</p>
+              </div>
+            </div>
+          ) : (
+            <div className="flex items-center gap-3.5 p-4 rounded-2xl bg-rose-50 border border-rose-200">
+              <XCircle className="h-8 w-8 text-rose-600 shrink-0" />
+              <div>
+                <h3 className="text-base font-extrabold text-rose-950 leading-tight">Not Cleared</h3>
+                <p className="text-xs text-rose-800 mt-0.5">You did not achieve the required passing score on this attempt.</p>
+              </div>
+            </div>
+          )}
+
+          {/* Metrics Grid */}
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 text-center">
+              <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider block">Score</span>
+              <p className="text-2xl font-black text-slate-900 mt-0.5">
+                {status.percentage != null ? `${status.percentage.toFixed(1)}%` : 'Pending'}
+              </p>
+            </div>
+            <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 text-center">
+              <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider block">Marks Obtained</span>
+              <p className="text-2xl font-black text-indigo-600 mt-0.5">
+                {status.totalScore != null
+                  ? Number(status.totalScore).toFixed(1)
+                  : status.percentage != null && status.maxScore != null
+                    ? ((status.percentage / 100) * status.maxScore).toFixed(1)
+                    : '—'}
+              </p>
+            </div>
+            <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 text-center">
+              <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider block">Total Marks</span>
+              <p className="text-2xl font-black text-slate-900 mt-0.5">
+                {status.maxScore != null ? Number(status.maxScore).toFixed(1) : '—'}
+              </p>
+            </div>
+            <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 text-center">
+              <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider block">Passing Required</span>
+              <p className="text-2xl font-black text-slate-700 mt-0.5">
+                {status.passMarks || 50}%
+              </p>
+            </div>
           </div>
         </div>
 
@@ -548,10 +579,6 @@ export default function AssessmentResultPage() {
           </div>
         )}
 
-        {/* Section-wise result (multi-section assessments). Gated like the score card above,
-            so an unpublished Manual Correction result never reveals its section marks. */}
-        {status.finalStatus !== 'PENDING' && <SectionBreakdown sections={status.sectionResults} />}
-
         {/* Attempt N of M — the attempt number and the limit were on the response
             but never rendered, so a student could not tell which try they were
             looking at. */}
@@ -660,7 +687,7 @@ export default function AssessmentResultPage() {
       <PostTestCodeReviewModal
         isOpen={isReviewModalOpen}
         onClose={() => setIsReviewModalOpen(false)}
-        assessmentId={assessmentId ? Number(assessmentId) : null}
+        assessmentId={assessmentId || null}
         assessmentTitle={status.assessmentTitle || 'Assessment'}
         resultId={status?.resultId ? Number(status.resultId) : null}
         percentage={status?.percentage}

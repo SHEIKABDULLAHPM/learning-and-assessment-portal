@@ -1,6 +1,5 @@
 package com.miniprojects.learnandassessportal.controller;
 
-import com.miniprojects.learnandassessportal.model.Assessment;
 import com.miniprojects.learnandassessportal.model.Course;
 import com.miniprojects.learnandassessportal.repository.AssessmentRepository;
 import com.miniprojects.learnandassessportal.repository.AssessmentResultRepository;
@@ -27,46 +26,38 @@ public class InstructorController {
     private final AssessmentResultRepository assessmentResultRepository;
     private final ProctoringViolationRepository proctoringViolationRepository;
 
+    /**
+     * Live counts for the instructor dashboard.
+     *
+     * <p>Every figure is one aggregate query. The previous implementation loaded every
+     * enrolment, every assessment, every result and every violation into memory just to
+     * call {@code .count()} on the streams — an instructor with a full cohort transferred
+     * the whole result/violation history on each dashboard refresh.</p>
+     */
     @GetMapping("/dashboard/stats")
     public Map<String, Object> getInstructorDashboardStats(
             @AuthenticationPrincipal org.springframework.security.core.userdetails.UserDetails userDetails) {
         String email = userDetails.getUsername();
-        List<Course> myCourses = courseRepository.findByInstructor_Email(email);
-        long totalEnrollments = myCourses.stream()
-                .mapToLong(c -> courseEnrollmentRepository.countByCourse_CourseId(c.getCourseId()))
-                .sum();
-        long totalStudents = myCourses.stream()
-                .flatMap(c -> courseEnrollmentRepository.findByCourse_CourseId(c.getCourseId()).stream())
-                .map(ce -> ce.getStudent())
-                .distinct()
-                .count();
-        List<Assessment> myAssessments = assessmentRepository.findByInstructor_EmailOrderByScheduledAtDesc(email);
-        // Only count level-linked assessments — standalone assessments are
-        // auto-generated when a course is created, not manually created by the instructor.
-        List<Assessment> instructorAssessments = myAssessments.stream()
-                .filter(a -> a.getLevel() != null)
+        List<Integer> courseIds = courseRepository.findByInstructor_Email(email).stream()
+                .map(Course::getCourseId)
                 .toList();
-        long totalResults = instructorAssessments.isEmpty()
+
+        long totalEnrollments = courseIds.isEmpty()
                 ? 0
-                : instructorAssessments.stream()
-                        .flatMap(a -> assessmentResultRepository
-                                .findByAssessment_AssessmentIdOrderByPercentageDesc(a.getAssessmentId())
-                                .stream())
-                        .count();
-        long totalViolations = instructorAssessments.isEmpty()
+                : courseEnrollmentRepository.countByCourseIds(courseIds);
+        long totalStudents = courseIds.isEmpty()
                 ? 0
-                : instructorAssessments.stream()
-                        .flatMap(a -> proctoringViolationRepository
-                                .findBySession_Assessment_AssessmentIdOrderByDetectedAtDesc(a.getAssessmentId())
-                                .stream())
-                        .count();
+                : courseEnrollmentRepository.countDistinctStudentsByCourseIds(courseIds);
+
         return Map.of(
-            "totalCourses", myCourses.size(),
+            "totalCourses", (long) courseIds.size(),
             "totalStudents", totalStudents,
             "totalEnrollments", totalEnrollments,
-            "totalAssessments", (long) instructorAssessments.size(),
-            "totalResults", totalResults,
-            "totalViolations", totalViolations
+            "totalAssessments", assessmentRepository.countByInstructor_EmailAndLevelIsNotNull(email),
+            "totalResults", assessmentResultRepository
+                    .countByAssessment_Instructor_EmailAndAssessment_LevelIsNotNull(email),
+            "totalViolations", proctoringViolationRepository
+                    .countBySession_Assessment_Instructor_EmailAndSession_Assessment_LevelIsNotNull(email)
         );
     }
 }

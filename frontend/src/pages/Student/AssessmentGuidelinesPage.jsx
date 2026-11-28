@@ -1,6 +1,7 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
+import toast from 'react-hot-toast';
 import {
   Shield, AlertTriangle, CheckCircle2, ArrowRight, ArrowLeft, Clock, ListChecks, MapPin,
   Timer, Check, Terminal, Code2, Monitor, Clipboard, Eye, Camera, Mic, Fingerprint,
@@ -34,6 +35,7 @@ const GUIDELINE_ICONS = {
 import {
   getAssessment,
   getAssessmentProctoringPolicy,
+  getMyAssessmentAttendance,
   buildAssessmentGuidelines,
 } from '../../features/assessment/assessmentService';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
@@ -59,7 +61,24 @@ export default function AssessmentGuidelinesPage() {
     enabled: !!assessmentId,
   });
 
-  if (isLoading) {
+  const { data: attendance, isLoading: loadingAttendance, isError: attendanceError } = useQuery({
+    queryKey: ['my-assessment-attendance', assessmentId],
+    queryFn: () => getMyAssessmentAttendance(assessmentId),
+    enabled: !!assessmentId,
+    retry: false,
+  });
+
+  useEffect(() => {
+    if (loadingAttendance) return;
+    const isPresent = attendance?.canLaunch === true || attendance?.status === 'PRESENT';
+    if (attendanceError || (attendance && !isPresent)) {
+      toast.error("Instructor approval required before starting assessment.");
+      const courseId = assessment?.courseId || assessment?.course?.courseId;
+      navigate(courseId ? `/student/my-courses/${courseId}/learn` : '/student/my-courses', { replace: true });
+    }
+  }, [attendance, attendanceError, loadingAttendance, assessment, navigate]);
+
+  if (isLoading || loadingAttendance) {
     return <LoadingSpinner message="Loading assessment details..." className="h-dvh" />;
   }
 

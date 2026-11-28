@@ -25,8 +25,7 @@ export default function NotesDownloadModal({ isOpen, onClose, lesson }) {
                 <>
                   <iframe
                     src={embedUrl}
-                    className="w-full rounded-lg border border-gray-200"
-                    style={{ height: '60vh' }}
+                    className="w-full rounded-lg border border-gray-200 h-[45vh] sm:h-[60vh] max-h-[520px]"
                     title="PDF Preview"
                     allow="autoplay"
                   />

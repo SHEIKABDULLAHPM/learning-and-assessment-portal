@@ -8,6 +8,7 @@ import {
 import {
   getAssessment, updateAssessmentSettings, ASSESSMENT_STATUS,
   getAssessmentResultSettings, updateAssessmentResultSettings,
+  getAssessmentCategoryCriteria, updateAssessmentCategoryCriteria,
   updateAssessmentSection,
 } from '../../features/assessment/assessmentService';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
@@ -19,6 +20,27 @@ import toast from 'react-hot-toast';
 // per-section memo does not depend on a function rebuilt on every render.
 const isBlank = (v) => v === '' || v === null || v === undefined;
 const numOf = (v) => (isBlank(v) ? null : Number(v));
+
+// Display-only rounding. The backend keeps full precision internally and the
+// authoritative figures always come back from it, so nothing on this page may
+// feed a rounded number back into a calculation.
+const fmtNumber = (value, digits = 2) => {
+  const n = Number(value);
+  if (value == null || !Number.isFinite(n)) return '—';
+  const rounded = Math.round(n * (10 ** digits)) / (10 ** digits);
+  return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(digits);
+};
+
+// Mirrors the server's 0-100 validation so the instructor gets immediate
+// feedback; the server stays authoritative. Returns an error string or null —
+// a blank value is NOT an error, it means "no criterion for this category".
+function validateCategoryPercentage(raw) {
+  if (isBlank(raw) || String(raw).trim() === '') return null;
+  const pct = Number(raw);
+  if (!Number.isFinite(pct)) return 'Enter a number between 0 and 100.';
+  if (pct < 0 || pct > 100) return 'Must be between 0 and 100.';
+  return null;
+}
 
 // Human label for a resolved question format. The backend resolves `questionFormat`
 // per section (coding | mcq | linux), falling back to the assessment format only for
@@ -207,6 +229,67 @@ export default function AssessmentSettingsPage() {
     enabled: !!assessmentId,
   });
 
+  // ── Category passing criteria ─────────────────────────────────────────
+  // Every category the paper actually uses gets its OWN passing percentage.
+  // The PUT replaces the complete set, so an omitted category has its
+  // criterion removed and falls back to "participates but never blocks".
+  const [categoryDrafts, setCategoryDrafts] = useState({});
+  const seededCategoriesRef = useRef(false);
+
+  const {
+    data: loadedCategoryCriteria,
+    isLoading: categoryCriteriaLoading,
+  } = useQuery({
+    queryKey: ['assessment-category-criteria', assessmentId],
+    queryFn: () => getAssessmentCategoryCriteria(assessmentId),
+    enabled: !!assessmentId,
+  });
+
+  // The server prices each category (question count + maximum marks) with the
+  // same precedence the scorer uses, so this page never re-derives the totals.
+  const categoryRows = useMemo(
+    () => (Array.isArray(loadedCategoryCriteria?.categories) ? loadedCategoryCriteria.categories : []),
+    [loadedCategoryCriteria],
+  );
+
+  const hydrateCategoryDrafts = useEffectEvent((rows) => {
+    const next = {};
+    for (const row of rows) {
+      next[row.categoryId] = {
+        passingPercentage: row.passingPercentage != null ? String(row.passingPercentage) : '',
+        required: row.required !== false,
+      };
+    }
+    setCategoryDrafts(next);
+    seededCategoriesRef.current = true;
+  });
+
+  // Seed once. Re-seeding on every refetch would discard whatever the
+  // instructor is currently typing in the table.
+  useEffect(() => {
+    if (seededCategoriesRef.current || !loadedCategoryCriteria) return;
+    hydrateCategoryDrafts(categoryRows);
+  }, [loadedCategoryCriteria, categoryRows]);
+
+  const setCategoryDraft = (categoryId, patch) => {
+    setCategoryDrafts((prev) => ({ ...prev, [categoryId]: { ...prev[categoryId], ...patch } }));
+  };
+
+  // Category gating is on as soon as ONE required criterion exists — derived
+  // from the drafts rather than the last response so the pill reflects what the
+  // instructor is about to save.
+  const categoryGatingEnabled = useMemo(
+    () => categoryRows.some((row) => {
+      const draft = categoryDrafts[row.categoryId];
+      return draft
+        && !isBlank(draft.passingPercentage)
+        && String(draft.passingPercentage).trim() !== ''
+        && draft.required !== false;
+    }),
+    [categoryRows, categoryDrafts],
+  );
+
+
   // An assessment can hold several sections of DIFFERENT formats (coding + MCQ +
   // linux), so a single assessment-level "kind" is only meaningful when every
   // section agrees. CreateAssessmentPage deliberately no longer sets an
@@ -381,6 +464,29 @@ export default function AssessmentSettingsPage() {
     },
   });
 
+  const saveCategoryCriteriaMutation = useMutation({
+    mutationFn: (criteria) => updateAssessmentCategoryCriteria(assessmentId, criteria),
+    onSuccess: (saved) => {
+      // Adopt the server's echo so the table shows exactly what was persisted —
+      // the server normalises and is the authority on the stored criterion.
+      if (saved && Array.isArray(saved.categories)) {
+        const next = {};
+        for (const row of saved.categories) {
+          next[row.categoryId] = {
+            passingPercentage: row.passingPercentage != null ? String(row.passingPercentage) : '',
+            required: row.required !== false,
+          };
+        }
+        setCategoryDrafts(next);
+      }
+      queryClient.invalidateQueries({ queryKey: ['assessment-category-criteria', assessmentId] });
+      toast.success('Category passing criteria saved!');
+    },
+    onError: (err) => {
+      toast.error(err.response?.data?.message || 'Failed to save category criteria');
+    },
+  });
+
   const saveSectionSettingsMutation = useMutation({
     mutationFn: ({ sectionId, payload }) => updateAssessmentSection(assessmentId, sectionId, payload),
     onSuccess: (saved, { sectionId }) => {
@@ -426,6 +532,30 @@ export default function AssessmentSettingsPage() {
        availableFrom: isBlank(entry.draft.availableFrom) ? null : entry.draft.availableFrom,
        availableTo: isBlank(entry.draft.availableTo) ? null : entry.draft.availableTo,
      };
+  };
+
+  const handleCategoryCriteriaSubmit = () => {
+    // Never submit before the real criteria have loaded — an empty local table
+    // would otherwise be sent as "remove every criterion".
+    if (categoryCriteriaLoading) return;
+    const payload = [];
+    for (const row of categoryRows) {
+      const draft = categoryDrafts[row.categoryId] ?? {};
+      const error = validateCategoryPercentage(draft.passingPercentage);
+      if (error) {
+        toast.error(`${row.categoryName || 'Category'}: ${error}`);
+        return;
+      }
+      // A blank percentage is an OMISSION: the server replaces the whole set,
+      // so leaving it out is how the instructor removes a criterion.
+      if (isBlank(draft.passingPercentage) || String(draft.passingPercentage).trim() === '') continue;
+      payload.push({
+        categoryId: row.categoryId,
+        passingPercentage: Number(draft.passingPercentage),
+        required: draft.required !== false,
+      });
+    }
+    saveCategoryCriteriaMutation.mutate(payload);
   };
 
   const handleResultSettingsSubmit = (e) => {
@@ -505,11 +635,19 @@ export default function AssessmentSettingsPage() {
         backTo="/instructor/assessments"
         backLabel="Back to Assessments"
         actions={
-          assessment?.status && (
-            <span className={`px-2.5 py-1 text-xs font-semibold rounded-full ${ASSESSMENT_STATUS_PILL[assessment.status] ?? 'bg-green-100 text-green-700'}`}>
-              {ASSESSMENT_STATUS[assessment.status]?.label || assessment.status}
-            </span>
-          )
+          <div className="flex items-center gap-2">
+            <Link
+              to={`/instructor/assessments/${assessmentId}/blueprint`}
+              className="px-3 py-1.5 text-xs font-medium text-indigo-700 bg-indigo-50 border border-indigo-200 rounded-lg hover:bg-indigo-100"
+            >
+              Blueprint &amp; Attainment
+            </Link>
+            {assessment?.status && (
+              <span className={`px-2.5 py-1 text-xs font-semibold rounded-full ${ASSESSMENT_STATUS_PILL[assessment.status] ?? 'bg-green-100 text-green-700'}`}>
+                {ASSESSMENT_STATUS[assessment.status]?.label || assessment.status}
+              </span>
+            )}
+          </div>
         }
       >
         <div className="flex items-center gap-2">
@@ -751,6 +889,148 @@ export default function AssessmentSettingsPage() {
                   {questionsBySection.unassigned === 1 ? ' it is' : ' they are'} excluded from these totals.
                 </p>
               )}
+            </div>
+
+            {/* ── Category Passing Criteria ──────────────────────────────
+                Each category is graded on its own aggregate marks and must be
+                passed independently; a strong category never compensates for a
+                weak one. Saving sends the COMPLETE set, so clearing a row
+                removes that criterion and the paper falls back to the overall
+                percentage rule above. */}
+            <div className="rounded-xl border border-gray-200 bg-white p-4">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold text-gray-900">Category Passing Criteria</p>
+                  <p className="text-[11px] leading-4 text-gray-500 mt-0.5">
+                    Every required category must be passed on its own. Leave a percentage blank to
+                    remove that criterion.
+                  </p>
+                </div>
+                <span
+                  className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                    categoryGatingEnabled
+                      ? 'bg-indigo-100 text-indigo-700'
+                      : 'bg-gray-100 text-gray-600'
+                  }`}
+                >
+                  {categoryGatingEnabled ? 'Category gating active' : 'Overall percentage applies'}
+                </span>
+              </div>
+
+              {categoryCriteriaLoading ? (
+                <p className="mt-3 text-[11px] text-gray-500">Loading category criteria…</p>
+              ) : categoryRows.length === 0 ? (
+                <p className="mt-3 rounded-lg border border-dashed border-gray-300 bg-gray-50 px-3 py-2 text-[11px] leading-4 text-gray-600">
+                  This assessment&apos;s sections declare no category, so there is nothing to
+                  threshold. Assign a category to each section to configure per-category passing
+                  percentages.
+                </p>
+              ) : (
+                <div className="mt-3 overflow-x-auto">
+                  <table className="min-w-full text-sm">
+                    <thead>
+                      <tr className="text-left text-[11px] uppercase tracking-wide text-gray-500">
+                        <th className="py-2 pr-3 font-medium">Category</th>
+                        <th className="py-2 pr-3 font-medium">Questions</th>
+                        <th className="py-2 pr-3 font-medium">Max marks</th>
+                        <th className="py-2 pr-3 font-medium">Passing %</th>
+                        <th className="py-2 pr-3 font-medium">Minimum marks</th>
+                        <th className="py-2 font-medium">Required</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-gray-100">
+                      {categoryRows.map((row) => {
+                        const draft = categoryDrafts[row.categoryId] ?? {};
+                        const error = validateCategoryPercentage(draft.passingPercentage);
+                        const blank = isBlank(draft.passingPercentage)
+                          || String(draft.passingPercentage).trim() === '';
+                        const pct = Number(draft.passingPercentage);
+                        const maxMarks = Number(row.maxMarks) || 0;
+                        // Display-only derivation of the same figure the server
+                        // computes for the response; the stored rule stays the %.
+                        const minimumMarks = !blank && Number.isFinite(pct) && !error && maxMarks > 0
+                          ? fmtNumber((maxMarks * pct) / 100)
+                          : '—';
+                        const inputId = `category-pass-${row.categoryId}`;
+                        const requiredId = `category-req-${row.categoryId}`;
+                        return (
+                          <tr key={row.categoryId} className="align-top">
+                            <td className="py-2.5 pr-3 font-medium text-gray-900">
+                              {row.categoryName || `Category ${row.categoryId}`}
+                            </td>
+                            <td className="py-2.5 pr-3 tabular-nums text-gray-600">
+                              {row.questionCount ?? 0}
+                            </td>
+                            <td className="py-2.5 pr-3 tabular-nums text-gray-600">
+                              {fmtNumber(row.maxMarks)}
+                            </td>
+                            <td className="py-2.5 pr-3">
+                              <input
+                                id={inputId}
+                                type="number"
+                                min="0"
+                                max="100"
+                                step="0.5"
+                                placeholder="No criterion"
+                                aria-invalid={error ? 'true' : 'false'}
+                                aria-describedby={error ? `${inputId}-error` : undefined}
+                                value={draft.passingPercentage ?? ''}
+                                onChange={(e) => setCategoryDraft(row.categoryId, {
+                                  passingPercentage: e.target.value,
+                                })}
+                                className={`${INPUT_CLASS} max-w-[7.5rem] ${
+                                  error ? 'border-rose-400 focus:ring-rose-500' : ''
+                                }`}
+                              />
+                              {error && (
+                                <p id={`${inputId}-error`} className="mt-1 text-[11px] text-rose-600">
+                                  {error}
+                                </p>
+                              )}
+                            </td>
+                            <td className="py-2.5 pr-3 tabular-nums text-gray-600">
+                              {blank ? '—' : `${minimumMarks} / ${fmtNumber(row.maxMarks)}`}
+                            </td>
+                            <td className="py-2.5">
+                              <input
+                                id={requiredId}
+                                type="checkbox"
+                                checked={draft.required !== false}
+                                disabled={blank}
+                                onChange={(e) => setCategoryDraft(row.categoryId, {
+                                  required: e.target.checked,
+                                })}
+                                className="h-4 w-4 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500 disabled:opacity-50"
+                              />
+                              <label htmlFor={requiredId} className="ml-2 text-[11px] text-gray-600">
+                                Blocks the paper
+                              </label>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+
+              <div className="mt-3 flex flex-col-reverse gap-2 border-t border-gray-100 pt-3 sm:flex-row sm:items-center sm:justify-between">
+                <p className="text-[11px] leading-4 text-gray-500">
+                  Minimum marks are derived from each category&apos;s own maximum — never entered
+                  directly.
+                </p>
+                <button
+                  type="button"
+                  onClick={handleCategoryCriteriaSubmit}
+                  disabled={saveCategoryCriteriaMutation.isPending
+                    || categoryCriteriaLoading
+                    || categoryRows.length === 0}
+                  className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-gray-300 bg-white px-3.5 py-2 text-xs font-medium text-gray-700 hover:bg-gray-50 focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2 disabled:opacity-60"
+                >
+                  <Save className="h-3.5 w-3.5" />
+                  {saveCategoryCriteriaMutation.isPending ? 'Saving…' : 'Save category criteria'}
+                </button>
+              </div>
             </div>
 
             {/* The assessment-level values are only the fallback a section

@@ -22,6 +22,7 @@ import java.time.LocalDateTime;
 @Table(name = "assessment_sections", uniqueConstraints = {
     @UniqueConstraint(name = "uq_section_assessment_order", columnNames = {"assessment_id", "display_order"})
 })
+@JsonIgnoreProperties({"hibernateLazyInitializer", "handler"})
 @Data
 @Builder
 @NoArgsConstructor

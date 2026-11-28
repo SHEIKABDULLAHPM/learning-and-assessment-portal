@@ -2,7 +2,6 @@ package com.miniprojects.learnandassessportal.repository;
 
 import com.miniprojects.learnandassessportal.model.AssessmentAttendance;
 import jakarta.persistence.LockModeType;
-import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
@@ -14,6 +13,19 @@ import java.util.Optional;
 public interface AssessmentAttendanceRepository extends JpaRepository<AssessmentAttendance, Long> {
 
     Optional<AssessmentAttendance> findByBooking_BookingId(Long bookingId);
+
+    /**
+     * The bookings that carry a given mark, for a whole page of seats at once.
+     *
+     * <p>Only the booking id is selected: the booked-students roster asks one question —
+     * "does this seat have an explicit PRESENT?" — and loading the attendance entities
+     * (each of which joins an assessment, a slot and two users) to answer it would be a
+     * heavier read than the per-row lookup this replaces.</p>
+     */
+    @Query("SELECT a.booking.bookingId FROM AssessmentAttendance a "
+            + "WHERE a.booking.bookingId IN :bookingIds AND a.status = :status")
+    List<Long> findBookingIdsByStatus(@Param("bookingIds") java.util.Collection<Long> bookingIds,
+                                      @Param("status") AssessmentAttendance.Status status);
 
     /**
      * Attendance rows hold NO ACTION foreign keys on BOTH sides: {@code student_id} is the
@@ -38,6 +50,14 @@ public interface AssessmentAttendanceRepository extends JpaRepository<Assessment
      * The cascade calls this before its parent rows are removed.</p>
      */
     void deleteByAssessment_AssessmentId(Long assessmentId);
+
+    @org.springframework.data.jpa.repository.Modifying(flushAutomatically = true)
+    @org.springframework.data.jpa.repository.Query("DELETE FROM AssessmentAttendance a WHERE a.slot.slotId = :slotId")
+    void deleteBySlot_SlotId(@Param("slotId") Long slotId);
+
+    @org.springframework.data.jpa.repository.Modifying(flushAutomatically = true)
+    @org.springframework.data.jpa.repository.Query("DELETE FROM AssessmentAttendance a WHERE a.booking.bookingId = :bookingId")
+    void deleteByBooking_BookingId(@Param("bookingId") Long bookingId);
 
     /**
      * Re-reads the row for a booking under a CURRENT read (a locking read), so the caller
@@ -75,16 +95,4 @@ public interface AssessmentAttendanceRepository extends JpaRepository<Assessment
                                                            @Param("status") AssessmentAttendance.Status status);
 
     long countByAssessment_AssessmentIdAndStatus(Long assessmentId, AssessmentAttendance.Status status);
-
-    /**
-     * Entries that have not been retired yet — the population the expiry sweep
-     * walks. Paged so the sweep stays bounded on a large table.
-     */
-    @Query("SELECT a FROM AssessmentAttendance a WHERE a.expiredAt IS NULL")
-    List<AssessmentAttendance> findByExpiredAtIsNull(Pageable pageable);
-
-    /** Entries of one assessment that are still on the active list. */
-    @Query("SELECT a FROM AssessmentAttendance a WHERE a.assessment.id = :assessmentId AND a.expiredAt IS NULL")
-    List<AssessmentAttendance> findByAssessmentIdAndExpiredAtIsNull(
-            @Param("assessmentId") Long assessmentId);
 }

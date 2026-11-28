@@ -10,6 +10,10 @@ public interface PracticeSubmissionRepository extends JpaRepository<PracticeSubm
     List<PracticeSubmission> findByProblem_ProblemIdOrderBySubmittedAtDesc(Long problemId);
     List<PracticeSubmission> findByUser_UserIdAndProblem_ProblemIdOrderBySubmittedAtDesc(Integer userId, Long problemId);
 
+    /** Read-only counts: archiving a problem must report, never delete, student work. */
+    long countByProblem_ProblemId(Long problemId);
+    long countByProblem_ProblemIdIn(Set<Long> problemIds);
+
     void deleteByProblem_ProblemId(Long problemId);
     void deleteByProblem_ProblemIdIn(Set<Long> problemIds);
     void deleteByUser_UserId(Integer userId);

@@ -33,6 +33,7 @@ public class SecurityConfig {
     private final com.miniprojects.learnandassessportal.security.AiIngestFilter aiIngestFilter;
     private final com.miniprojects.learnandassessportal.security.UploadAccessFilter uploadAccessFilter;
     private final RequestLoggingFilter requestLoggingFilter;
+    private final com.miniprojects.learnandassessportal.security.ProctoringBodySizeFilter proctoringBodySizeFilter;
 
     @org.springframework.beans.factory.annotation.Value("${cors.allowed-origins:http://localhost:*,http://127.0.0.1:*}")
     private String corsAllowedOrigins;
@@ -40,11 +41,13 @@ public class SecurityConfig {
     public SecurityConfig(JwtAuthenticationFilter jwtAuthenticationFilter,
             com.miniprojects.learnandassessportal.security.AiIngestFilter aiIngestFilter,
             com.miniprojects.learnandassessportal.security.UploadAccessFilter uploadAccessFilter,
-            RequestLoggingFilter requestLoggingFilter) {
+            RequestLoggingFilter requestLoggingFilter,
+            com.miniprojects.learnandassessportal.security.ProctoringBodySizeFilter proctoringBodySizeFilter) {
         this.jwtAuthenticationFilter = jwtAuthenticationFilter;
         this.aiIngestFilter = aiIngestFilter;
         this.uploadAccessFilter = uploadAccessFilter;
         this.requestLoggingFilter = requestLoggingFilter;
+        this.proctoringBodySizeFilter = proctoringBodySizeFilter;
     }
 
     @Bean
@@ -88,7 +91,7 @@ public class SecurityConfig {
                     .requestMatchers(HttpMethod.GET, "/api/courses/my-enrollments").hasRole("STUDENT")
                     // Level-wise student learning & progression APIs — STUDENT only
                     .requestMatchers("/api/student/**").hasRole("STUDENT")
-                    .requestMatchers(HttpMethod.POST, "/api/courses").hasRole("ADMIN")
+                    .requestMatchers(HttpMethod.POST, "/api/courses").hasAnyRole("INSTRUCTOR", "ADMIN")
                     .requestMatchers(HttpMethod.POST, "/api/courses/**").hasAnyRole("INSTRUCTOR", "ADMIN")
                     .requestMatchers(HttpMethod.PUT, "/api/courses/**").hasAnyRole("INSTRUCTOR", "ADMIN")
                     .requestMatchers(HttpMethod.DELETE, "/api/courses/**").hasAnyRole("INSTRUCTOR", "ADMIN")
@@ -101,15 +104,25 @@ public class SecurityConfig {
                     .requestMatchers(HttpMethod.POST, "/api/modules/*/quizzes/upload/**").hasAnyRole("INSTRUCTOR", "ADMIN")
                     .requestMatchers(HttpMethod.POST, "/api/modules/*/quizzes").hasAnyRole("INSTRUCTOR", "ADMIN")
                     .requestMatchers(HttpMethod.DELETE, "/api/modules/*/quizzes/**").hasAnyRole("INSTRUCTOR", "ADMIN")
+                    // Server-side practice sessions (STU-A10). Declared BEFORE the
+                    // instructor/admin blanket POST rule below, because Spring Security takes
+                    // the first match and a student must be able to open/close their own
+                    // session — the run/submit gate then requires one.
+                    .requestMatchers(HttpMethod.POST, "/api/practice-problems/session/start", "/api/practice-problems/session/end").hasAnyRole("STUDENT", "INSTRUCTOR", "ADMIN")
                     .requestMatchers(HttpMethod.POST, "/api/practice-problems/*/submit", "/api/practice-problems/*/run").hasAnyRole("STUDENT", "INSTRUCTOR", "ADMIN")
                     .requestMatchers(HttpMethod.POST, "/api/practice-problems/**").hasAnyRole("INSTRUCTOR", "ADMIN")
                     .requestMatchers(HttpMethod.PUT, "/api/practice-problems/**").hasAnyRole("INSTRUCTOR", "ADMIN")
+                    .requestMatchers(HttpMethod.PATCH, "/api/practice-problems/**").hasAnyRole("INSTRUCTOR", "ADMIN")
                     .requestMatchers(HttpMethod.DELETE, "/api/practice-problems/**").hasAnyRole("INSTRUCTOR", "ADMIN")
                     .requestMatchers(HttpMethod.POST, "/api/assessments", "/api/assessments/ensure-for-course/**").hasAnyRole("INSTRUCTOR", "ADMIN")
                     .requestMatchers(HttpMethod.PUT, "/api/assessments/*/settings", "/api/assessments/*/proctoring-policy", "/api/assessments/*/linux-marked-sheet", "/api/assessments/questions/**").hasAnyRole("INSTRUCTOR", "ADMIN")
                     .requestMatchers(HttpMethod.PUT, "/api/assessments/*/result-settings").hasAnyRole("INSTRUCTOR", "ADMIN")
+                    // Category passing criteria: instructor-owned configuration. Lives beside
+                    // result-settings so the same role model applies (owner check in the service).
+                    .requestMatchers(HttpMethod.PUT, "/api/assessments/*/category-criteria").hasAnyRole("INSTRUCTOR", "ADMIN")
                     .requestMatchers(HttpMethod.POST, "/api/assessments/*/result/publish", "/api/assessments/*/results/*/verdict").hasAnyRole("INSTRUCTOR", "ADMIN")
                     .requestMatchers(HttpMethod.GET, "/api/assessments/*/result-settings").hasAnyRole("INSTRUCTOR", "ADMIN")
+                    .requestMatchers(HttpMethod.GET, "/api/assessments/*/category-criteria").hasAnyRole("INSTRUCTOR", "ADMIN")
                     // Per-student report and the per-question aggregate are instructor-only
                     // surfaces. They are owner-gated in the service; these matchers are
                     // defense in depth so a role regression can never reach them.
@@ -179,20 +192,24 @@ public class SecurityConfig {
                             "/api/assessments/*/questions/sections/*/format",
                             "/api/assessments/questions/template-csv"
                         ).hasAnyRole("INSTRUCTOR", "ADMIN")
-                    .requestMatchers(HttpMethod.POST, "/api/assessments/*/book", "/api/assessments/run", "/api/assessments/submit", "/api/assessments/*/finish", "/api/assessments/review/request", "/api/assessments/*/questions/*/mcq-answer", "/api/assessments/*/questions/*/script-answer", "/api/assessments/*/linux-progress/evaluate").hasRole("STUDENT")
+                    .requestMatchers(HttpMethod.POST, "/api/assessments/*/book", "/api/assessments/run", "/api/assessments/submit", "/api/assessments/submit-async", "/api/assessments/*/finish", "/api/assessments/review/request", "/api/assessments/*/questions/*/mcq-answer", "/api/assessments/*/questions/*/script-answer", "/api/assessments/*/linux-progress/evaluate").hasRole("STUDENT")
                     // Venue-allocation booking system: /api/student/bookings (view + book) and
                     // /api/student/** generally are STUDENT-only via the /api/student/** matcher above.
                     // Execution architecture: student sees own jobs; instructor/admin sees all; pool status is instructor/admin only
                     .requestMatchers(HttpMethod.GET, "/api/assessments/pools/status").hasAnyRole("INSTRUCTOR", "ADMIN")
                     .requestMatchers(HttpMethod.GET, "/api/assessments/execution/system-status").hasAnyRole("INSTRUCTOR", "ADMIN")
                     .requestMatchers(HttpMethod.GET, "/api/assessments/execution/worker-health").hasRole("ADMIN")
-                    .requestMatchers(HttpMethod.GET, "/api/assessments/*/execution-status", "/api/assessments/*/execution-jobs").authenticated()
+                    .requestMatchers(HttpMethod.GET, "/api/assessments/*/execution-status", "/api/assessments/*/execution-jobs", "/api/assessments/*/submissions/*/status").authenticated()
                     .requestMatchers(HttpMethod.POST, "/api/linux-env/*/start", "/api/linux-env/*/exec", "/api/linux-env/*/stop").hasRole("STUDENT")
                     .requestMatchers(HttpMethod.GET, "/api/linux-env/*/status").hasRole("STUDENT")
                     .requestMatchers(HttpMethod.POST, "/api/assessments/*/proctoring-policy/reset").hasAnyRole("INSTRUCTOR", "ADMIN")
                     .requestMatchers(HttpMethod.GET, "/api/assessments/*/proctoring-policy/state").hasAnyRole("INSTRUCTOR", "ADMIN")
                     .requestMatchers(HttpMethod.GET, "/api/assessments/*/unlock-status").hasRole("STUDENT")
                     .requestMatchers(HttpMethod.GET, "/api/assessments/*/my-questions", "/api/assessments/my-slots", "/api/assessments/*/result-status", "/api/assessments/*/linux-progress", "/api/assessments/*/section-progress", "/api/assessments/*/attempts").hasRole("STUDENT")
+                    // The student's own graded result. The controller's resolveStudentId already
+                    // forces the STUDENT role and the caller's own id; pinning the URL layer to
+                    // STUDENT removes the only authenticated-but-not-student path into it (F-3).
+                    .requestMatchers(HttpMethod.GET, "/api/assessments/*/result").hasRole("STUDENT")
                     .requestMatchers(HttpMethod.GET, "/api/assessments/categories/enabled", "/api/assessments/categories/*/types/enabled").hasAnyRole("INSTRUCTOR", "ADMIN")
                         // Code review and instructor feedback are instructor-owned academic
                     // operations (see PermissionService: ADMIN deliberately does NOT hold
@@ -215,9 +232,7 @@ public class SecurityConfig {
                             "/api/proctoring/sessions/*/heartbeat",
                                 "/api/proctoring/sessions/*/analyze-frame",
                                 "/api/proctoring/sessions/*/analyze-audio",
-                                "/api/proctoring/violations/report",
-                                "/api/proctoring/violation/event",
-                                "/api/proctoring/session/status/*"
+                                "/api/proctoring/violations/report"
                     ).hasRole("STUDENT")
                     // Live proctoring / live monitoring are NOT an Admin responsibility.
                     // These are per-assessment operational surfaces owned by the instructor
@@ -237,11 +252,9 @@ public class SecurityConfig {
                                      "/api/proctoring/sessions/*/reject",
                                      "/api/proctoring/sessions/*/warn",
                                      "/api/proctoring/sessions/*/terminate",
-                                     "/api/proctoring/session/terminate",
                                      "/api/proctoring/sessions/*/flag",
                                      "/api/proctoring/sessions/*/mark-invalid",
                                      "/api/proctoring/sessions/*/override",
-                                     "/api/proctoring/session/override",
                                      "/api/proctoring/assessments/*/logs",
                                      "/api/proctoring/assessments/*/summary")
                         .hasRole("INSTRUCTOR")
@@ -254,9 +267,14 @@ public class SecurityConfig {
                     .requestMatchers(HttpMethod.POST, "/api/code-reviews").hasRole("STUDENT")
                     .requestMatchers(HttpMethod.GET, "/api/code-reviews/student").hasRole("STUDENT")
                     .requestMatchers(HttpMethod.GET, "/api/code-reviews/instructor").hasAnyRole("INSTRUCTOR", "ADMIN")
+                    // Code-review write verbs are instructor/admin only at the URL layer too;
+                    // the service re-checks the per-item participation predicate (INS-01).
+                    .requestMatchers(HttpMethod.POST, "/api/code-reviews/solution",
+                            "/api/code-reviews/*/solution", "/api/code-reviews/*/messages").hasAnyRole("INSTRUCTOR", "ADMIN")
+                    .requestMatchers(HttpMethod.PATCH, "/api/code-reviews/*/status").hasAnyRole("INSTRUCTOR", "ADMIN")
                     .requestMatchers("/api/code-reviews/**").authenticated()
                     .requestMatchers("/api/profile/**").authenticated()
-                    .requestMatchers("/actuator/health").permitAll()
+                    .requestMatchers("/actuator/health", "/actuator/health/**").permitAll()
                     .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
                         // ── Hidden-answer data (assessment test cases) is instructor-only ──
                         // Student-accessible quiz GETs (QuizService sanitizes questions and strips correctOption for students)
@@ -284,7 +302,11 @@ public class SecurityConfig {
                  .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class)
                  .addFilterAfter(uploadAccessFilter, JwtAuthenticationFilter.class)
                  .addFilterBefore(aiIngestFilter, JwtAuthenticationFilter.class)
-                 .addFilterBefore(requestLoggingFilter, AiIngestFilter.class);
+                 .addFilterBefore(requestLoggingFilter, AiIngestFilter.class)
+                 // Outermost of the custom filters: it must bound the proctoring body
+                 // BEFORE AiIngestFilter reads it (that filter buffers the raw body to
+                 // verify the HMAC), otherwise the cap would be applied after the damage.
+                 .addFilterBefore(proctoringBodySizeFilter, RequestLoggingFilter.class);
 
         return http.build();
     }

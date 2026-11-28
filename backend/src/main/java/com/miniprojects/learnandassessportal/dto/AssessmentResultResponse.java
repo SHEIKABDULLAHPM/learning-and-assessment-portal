@@ -1,5 +1,7 @@
 package com.miniprojects.learnandassessportal.dto;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
+import com.miniprojects.learnandassessportal.security.UrlEncryptionService;
 import lombok.Data;
 import lombok.Builder;
 import lombok.NoArgsConstructor;
@@ -15,6 +17,11 @@ import java.util.List;
 public class AssessmentResultResponse {
     private Long resultId;
     private Long assessmentId;
+
+    @JsonProperty("encryptedId")
+    public String getEncryptedId() {
+        return UrlEncryptionService.encryptAssessmentStatic(this.assessmentId);
+    }
     private String assessmentTitle;
     private Double totalScore;
     private Double maxScore;
@@ -40,6 +47,27 @@ public class AssessmentResultResponse {
     private List<QuestionSubmissionDetail> questionDetails;
     /** Per-section result, in section order. Empty for an assessment with no sections. */
     private List<SectionResult> sectionResults;
+    /**
+     * Per-CATEGORY result, in the order the categories appear on the paper. The category is
+     * the unit an instructor sets a passing criterion on, so it is also the unit a result
+     * has to report.
+     *
+     * <p>Empty for an assessment with no sections. The numbers are the server's own
+     * aggregate ({@code Σ obtained ÷ Σ maximum} over every question in that category) and
+     * are deliberately NOT rounded here — formatting is the client's job.
+     */
+    private List<CategoryResult> categoryResults;
+    /**
+     * Derived overall grading status: {@code PASSED}, {@code FAILED}, {@code PENDING}
+     * (required grading incomplete) or {@code NOT_ATTEMPTED} (nothing attempted).
+     *
+     * <p>Additive to {@link #finalStatus}, which remains the durable instructor verdict
+     * (CLEARED / NOT_CLEARED / PENDING / BLOCKED). A paper with no category gating derives
+     * PASSED/FAILED from the overall pass percentage exactly as before.
+     */
+    private String derivedStatus;
+    /** True when at least one REQUIRED category criterion applies to a category in use. */
+    private Boolean categoryGatingEnabled;
 
     @Data
     @Builder

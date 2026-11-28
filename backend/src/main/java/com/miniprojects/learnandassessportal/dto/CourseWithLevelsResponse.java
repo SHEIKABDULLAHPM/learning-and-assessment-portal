@@ -1,5 +1,7 @@
 package com.miniprojects.learnandassessportal.dto;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
+import com.miniprojects.learnandassessportal.security.UrlEncryptionService;
 import lombok.*;
 
 import java.time.LocalDateTime;
@@ -12,6 +14,11 @@ import java.util.List;
 public class CourseWithLevelsResponse {
 
     private Integer courseId;
+
+    @JsonProperty("encryptedId")
+    public String getEncryptedId() {
+        return UrlEncryptionService.encryptCourseStatic(this.courseId);
+    }
     private String title;
     private String description;
     private String category;
@@ -42,5 +49,11 @@ public class CourseWithLevelsResponse {
         private String assessmentStatus;
         private String nextAction;
         private LocalDateTime completedAt;
+        private Long quizId;
+        private String encryptedQuizId;
+        private Boolean hasQuiz;
+        private Integer totalAttemptCount;
+        private Integer currentCycleAttemptCount;
+        private Integer attemptCount;
     }
 }

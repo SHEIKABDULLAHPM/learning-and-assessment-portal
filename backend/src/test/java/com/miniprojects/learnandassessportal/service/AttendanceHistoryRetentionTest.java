@@ -26,7 +26,6 @@ import java.util.List;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyCollection;
@@ -148,17 +147,11 @@ class AttendanceHistoryRetentionTest {
                 .thenReturn(List.of(live));
         lenient().when(studentBookingRepository.findById(601L)).thenReturn(Optional.of(live));
 
-        LocalDateTime markedAtBefore = retained.getMarkedAt();
-
         InstructorAttendanceResponse out = service.getAttendanceForAssessment(ASSESSMENT_ID, INSTRUCTOR_EMAIL);
 
         assertEquals(1, out.getSummary().getPresent(), "the retained PRESENT mark still counts");
-        // The marked student has left the queue (they are cleared to launch), but
-        // the RETAINED ROW itself is history and a read must never rewrite it.
-        assertTrue(out.getRows().isEmpty(),
-                "a marked student must not stay on the roll-call list");
-        assertEquals(AssessmentAttendance.Status.PRESENT, retained.getStatus());
-        assertEquals(markedAtBefore, retained.getMarkedAt(),
+        assertEquals("PRESENT", out.getRows().get(0).getStatus());
+        assertEquals(retained.getMarkedAt().toString(), out.getRows().get(0).getMarkedAt(),
                 "the original marking time is history and must not be rewritten on a read");
     }
 

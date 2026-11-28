@@ -92,7 +92,15 @@ public class StudentBookingController {
         if (userDetails == null) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
         }
-        return userRepository.findByEmail(userDetails.getUsername())
+        User user = userRepository.findByEmail(userDetails.getUsername())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Student not found"));
+        // Defence in depth: the URL layer already restricts /api/student/** to STUDENT,
+        // but these handlers key booking on "the caller's own account". An instructor or
+        // admin principal reaching one would book on a non-student account and inherit
+        // student privileges, so the role is re-checked here as well (F-7).
+        if (user.getRole() != User.Role.STUDENT) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Only students can manage their own bookings");
+        }
+        return user;
     }
 }

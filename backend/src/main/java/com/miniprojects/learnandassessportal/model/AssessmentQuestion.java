@@ -5,6 +5,7 @@ import lombok.*;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonInclude;
+import com.fasterxml.jackson.annotation.JsonProperty;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -63,7 +64,7 @@ public class AssessmentQuestion {
     /** The assessment section this question belongs to. Nullable for legacy questions. */
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "section_id")
-    @JsonIgnoreProperties({"assessment"})
+    @JsonIgnoreProperties({"assessment", "hibernateLazyInitializer", "handler"})
     private AssessmentSection section;
 
     /** True for "Multiple Answer" questions where several options can be correct. */
@@ -102,11 +103,21 @@ public class AssessmentQuestion {
      * Get the effective section name: prefer the linked section's title, fall back to the legacy string field.
      */
     @jakarta.persistence.Transient
+    @JsonProperty("effectiveSectionName")
     public String getEffectiveSectionName() {
         if (section != null && section.getTitle() != null) {
             return section.getTitle();
         }
         return sectionName;
+    }
+
+    /**
+     * The ID of the section this question belongs to.
+     */
+    @jakarta.persistence.Transient
+    @JsonProperty("sectionId")
+    public Long getSectionId() {
+        return section != null ? section.getSectionId() : null;
     }
 
     @OneToMany(mappedBy = "question", cascade = CascadeType.ALL, orphanRemoval = true)
@@ -142,6 +153,7 @@ public class AssessmentQuestion {
     }
 
     public enum QuestionType {
-        SINGLE_ANSWER, MULTIPLE_ANSWER, FILL_BLANK
+        SINGLE_ANSWER, MULTIPLE_ANSWER, FILL_BLANK,
+        TRUE_FALSE, SHORT_ANSWER, DESCRIPTIVE, SCENARIO_BASED
     }
 }

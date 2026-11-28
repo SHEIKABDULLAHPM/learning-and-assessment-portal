@@ -63,6 +63,7 @@ public class ViolationLogPurgeService {
     private static final List<ProctoringSession.SessionStatus> LIVE_STATUSES = List.of(
             ProctoringSession.SessionStatus.APPROVED,
             ProctoringSession.SessionStatus.IN_PROGRESS,
+            ProctoringSession.SessionStatus.INTERRUPTED,
             ProctoringSession.SessionStatus.RECONNECTED);
 
     private final ProctoringViolationRepository violationRepository;

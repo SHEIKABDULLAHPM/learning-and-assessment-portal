@@ -22,6 +22,16 @@ public interface LevelProgressRepository extends JpaRepository<LevelProgress, Lo
 
     boolean existsByLevel_LevelIdAndStudent_UserId(Long levelId, Integer userId);
 
+    /**
+     * Aggregate level status counts in one query (ADM-14). Returns rows of
+     * {@code [levelId, levelStatus, count]} so the level-wise report never materialises
+     * every progress entity (and its student association) just to count four statuses.
+     */
+    @Query("SELECT p.level.levelId, p.levelStatus, COUNT(p) FROM LevelProgress p "
+            + "WHERE p.level.levelId IN :levelIds GROUP BY p.level.levelId, p.levelStatus")
+    List<Object[]> countStatusByLevelIds(@Param("levelIds") List<Long> levelIds);
+
+
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query("DELETE FROM LevelProgress p WHERE p.course.courseId = :courseId")
     void deleteByCourse_CourseId(@Param("courseId") Integer courseId);

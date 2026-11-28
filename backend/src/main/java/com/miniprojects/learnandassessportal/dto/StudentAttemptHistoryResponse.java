@@ -1,5 +1,7 @@
 package com.miniprojects.learnandassessportal.dto;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
+import com.miniprojects.learnandassessportal.security.UrlEncryptionService;
 import java.time.LocalDateTime;
 import java.util.List;
 
@@ -18,6 +20,11 @@ import java.util.List;
 public class StudentAttemptHistoryResponse {
 
     private Long assessmentId;
+
+    @JsonProperty("encryptedId")
+    public String getEncryptedId() {
+        return UrlEncryptionService.encryptAssessmentStatic(this.assessmentId);
+    }
     private String assessmentTitle;
     private Integer attemptLimit;
     private Integer totalAttempts;

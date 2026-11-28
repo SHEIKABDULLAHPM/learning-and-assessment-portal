@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import {
   BookOpen, X, Lock, Video, FileText, File,
   PlayCircle, CheckCircle2, Circle, ClipboardCheck, HelpCircle,
-  Presentation, ChevronRight, Calendar
+  Presentation, ChevronRight, Calendar, Clock
 } from 'lucide-react';
 import { cn } from '../../lib/utils';
 import AssessmentBookingModal from './AssessmentBookingModal';
@@ -91,9 +91,11 @@ export default function CourseSidebar({
   const isServerEligible = targetLevel?.assessmentStatus === 'ELIGIBLE' || assessmentData?.eligible === true || targetLevel?.nextAction === 'BOOK_ASSESSMENT';
   const assessmentEligible = isServerEligible || (learningDone && (!hasLevelQuiz || quizPassed));
 
-  const quizPath = backPath?.includes('my-courses')
-    ? `/student/my-courses/${course?.courseId}/levels/${targetLevelId}/quiz`
-    : `/student/courses/${course?.courseId}/levels/${targetLevelId}/quiz`;
+  const quizPath = targetLevel?.encryptedQuizId
+    ? `/student/quiz/${targetLevel.encryptedQuizId}`
+    : backPath?.includes('my-courses')
+      ? `/student/my-courses/${course?.courseId}/levels/${targetLevelId}/quiz`
+      : `/student/courses/${course?.courseId}/levels/${targetLevelId}/quiz`;
 
   const isBookingCooldownActive = Boolean(assessmentData?.isBookingCooldownActive);
 
@@ -484,7 +486,26 @@ export default function CourseSidebar({
           )
         )}
 
-        {assessmentEligible && !isAssessmentBooked && !isBookingCooldownActive && (
+        {/* Attended Assessment 12-hour Cooldown Notification */}
+        {((isBookingCooldownActive && assessmentData?.cooldownReason === 'FAILED') ||
+          assessmentData?.attendedCooldownActive ||
+          (assessmentData?.hasAttendedPreviousAssessment && isBookingCooldownActive)) && (
+          <div className="p-3 rounded-xl border border-amber-200 bg-amber-50/80 shadow-xs animate-fadeIn">
+            <div className="flex items-center gap-2 mb-1.5">
+              <div className="h-6 w-6 rounded-lg bg-amber-100 text-amber-600 flex items-center justify-center shrink-0">
+                <Clock className="h-3.5 w-3.5" />
+              </div>
+              <span className="text-xs font-bold text-amber-900 tracking-tight">
+                12-Hour Cooldown Active
+              </span>
+            </div>
+            <p className="text-[11px] text-amber-800 leading-relaxed">
+              You attended the assessment. You cannot book the same course again for the next 12 hours.
+            </p>
+          </div>
+        )}
+
+        {assessmentEligible && !isAssessmentBooked && !isBookingCooldownActive && !assessmentData?.attendedCooldownActive && (
           <div className="p-3 rounded-xl border border-indigo-100 bg-gradient-to-b from-indigo-50/80 via-white to-white shadow-sm animate-fadeIn">
             <div className="flex items-center gap-2 mb-1.5">
               <div className="h-6 w-6 rounded-lg bg-emerald-100 text-emerald-600 flex items-center justify-center shrink-0">

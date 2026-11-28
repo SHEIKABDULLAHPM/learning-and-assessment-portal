@@ -18,7 +18,7 @@ import ConfirmDialog from '../../../components/common/ConfirmDialog';
 import CourseLevelFilter from '../../../components/monitoring/CourseLevelFilter';
 import useCourseLevelFilters from './useCourseLevelFilters';
 import toast from 'react-hot-toast';
-import { parseISTDate } from '../../../lib/utils';
+import { formatISTDateTime, formatISTTimeRange } from '../../../lib/utils';
 
 const ACTIVE_STATUSES = ['BOOKED', 'CONFIRMED', 'CHECKED_IN', 'IN_PROGRESS'];
 
@@ -70,9 +70,8 @@ function fmtDate(value) {
 }
 
 function fmtTimeRange(start, end) {
-  if (!start) return '—';
-  const hhmm = (value) => String(value).split('T')[1]?.slice(0, 5) || String(value);
-  return end ? `${hhmm(start)} – ${hhmm(end)}` : hhmm(start);
+  // Shared 12-hour helper — a slot is never rendered as "14:30 – 15:30".
+  return formatISTTimeRange(start, end);
 }
 
 /**
@@ -91,6 +90,8 @@ function SlotDialog({
   slots,
   isLoading,
   isError,
+  errorDetail,
+  hasTarget = true,
   selectedSlotId,
   onClose,
   onConfirm,
@@ -134,7 +135,11 @@ function SlotDialog({
           <p className="px-6 pb-4 text-xs text-gray-500">Loading available slots…</p>
         ) : isError ? (
           <p className="px-6 pb-4 text-xs text-rose-600">
-            Could not load the student&apos;s availability. Close and try again.
+            {errorDetail?.response?.data?.message || "Could not load the student's availability. Close and try again."}
+          </p>
+        ) : !hasTarget ? (
+          <p className="px-6 pb-4 text-xs text-gray-500">
+            Enter a student email above and click &quot;Show slots&quot; to view available time windows.
           </p>
         ) : slots.length === 0 ? (
           <p className="px-6 pb-4 text-xs text-gray-500">
@@ -290,9 +295,11 @@ export default function SlotBookedStudentsPage() {
     queryClient.invalidateQueries({ queryKey: ['assessment-results'] });
     queryClient.invalidateQueries({ queryKey: ['monitoring-results'] });
     queryClient.invalidateQueries({ queryKey: ['attendance-overview'] });
-    // The student slot pickers cache seats-left per student; every create/move/
-    // cancel/remove changes availability, so refetch them too.
     queryClient.invalidateQueries({ queryKey: ['booking-available-slots'] });
+    queryClient.invalidateQueries({ queryKey: ['level-assessment'] });
+    queryClient.invalidateQueries({ queryKey: ['course-levels'] });
+    queryClient.invalidateQueries({ queryKey: ['bookable-slots'] });
+    queryClient.invalidateQueries({ queryKey: ['my-courses'] });
   };
 
   const bookings = useMemo(() => data?.bookings ?? [], [data]);
@@ -325,14 +332,24 @@ export default function SlotBookedStudentsPage() {
 
   // Availability is the STUDENT's own query: fetching it by their id (a roster row) or
   // their email (a student who does not hold a booking yet) returns the same window list.
-  const { data: createSlots, isLoading: createSlotsLoading, isError: createSlotsError } = useQuery({
+  const {
+    data: createSlots,
+    isLoading: createSlotsLoading,
+    isError: createSlotsError,
+    error: createSlotsErrorDetail,
+  } = useQuery({
     queryKey: ['booking-available-slots', createAssessment, 'email', createTarget?.studentEmail],
     queryFn: () => getAvailableSlotsForBooking(createAssessment, { studentEmail: createTarget.studentEmail }),
     enabled: Boolean(createOpen && createTarget?.studentEmail && createAssessment),
     retry: 1,
   });
 
-  const { data: moveSlots, isLoading: moveSlotsLoading, isError: moveSlotsError } = useQuery({
+  const {
+    data: moveSlots,
+    isLoading: moveSlotsLoading,
+    isError: moveSlotsError,
+    error: moveSlotsErrorDetail,
+  } = useQuery({
     queryKey: ['booking-available-slots', moveTarget?.assessmentId, 'id', moveTarget?.studentId],
     queryFn: () => getAvailableSlotsForBooking(moveTarget.assessmentId, { studentId: moveTarget.studentId }),
     enabled: Boolean(moveTarget?.assessmentId && moveTarget?.studentId != null),
@@ -604,7 +621,7 @@ export default function SlotBookedStudentsPage() {
                         )}
                       </td>
                       <td className="px-5 py-3.5 text-right text-xs text-gray-500 whitespace-nowrap">
-                        {b.bookedAt ? parseISTDate(b.bookedAt).toLocaleString('en-GB', { timeZone: 'Asia/Kolkata' }) : '—'}
+                        {b.bookedAt ? formatISTDateTime(b.bookedAt, { hour12: true, hour: 'numeric' }) : '—'}
                       </td>
                       <td className="px-5 py-3.5 text-right whitespace-nowrap">
                         {b.bookingId && b.assessmentId ? (
@@ -622,49 +639,51 @@ export default function SlotBookedStudentsPage() {
                             <button
                               type="button"
                               onClick={() => setConfirm({ action: 'cancel', booking: b })}
-                              disabled={!isActive || cancelMut.isPending}
-                              title={isActive ? 'Cancel this booking and release the seat' : heldReason}
-                              className="inline-flex items-center gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-xs font-medium text-amber-700 transition-colors hover:bg-amber-100 disabled:cursor-not-allowed disabled:opacity-50"
-                            >
-                              <XCircle className="h-3.5 w-3.5" />
-                              Cancel
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setConfirm({ action: 'remove', booking: b })}
-                              disabled={!isActive || removeMut.isPending}
-                              title={isActive ? 'Delete this booking row — refused when the student has attempt history' : heldReason}
-                              className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 bg-red-50 px-2.5 py-1.5 text-xs font-medium text-red-700 transition-colors hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-50"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                              Remove
-                            </button>
-                          </div>
-                        ) : b.source === 'ATTEMPT' ? (
-                          <span className="text-[11px] uppercase tracking-wide text-gray-400">
-                            History only
-                          </span>
-                        ) : (
-                          <span className="text-xs text-gray-300">—</span>
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+                                disabled={!isActive || cancelMut.isPending}
+                                title={isActive ? 'Cancel this booking and release the seat' : heldReason}
+                                className="inline-flex items-center gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-xs font-medium text-amber-700 transition-colors hover:bg-amber-100 disabled:cursor-not-allowed disabled:opacity-50"
+                              >
+                                <XCircle className="h-3.5 w-3.5" />
+                                Cancel
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirm({ action: 'remove', booking: b })}
+                                disabled={!isActive || removeMut.isPending}
+                                title={isActive ? 'Delete this booking row — refused when the student has attempt history' : heldReason}
+                                className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 bg-red-50 px-2.5 py-1.5 text-xs font-medium text-red-700 transition-colors hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-50"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                                Remove
+                              </button>
+                            </div>
+                          ) : b.source === 'ATTEMPT' ? (
+                            <span className="text-[11px] uppercase tracking-wide text-gray-400">
+                              History only
+                            </span>
+                          ) : (
+                            <span className="text-xs text-gray-300">—</span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
           </div>
-        </div>
-      )}
+        )}
 
-      <SlotDialog
-        open={createOpen}
-        eyebrow="Staff booking"
-        title="Book a slot for a student"
-        description="Enter the student's email to see the slots they can take, then reserve one. The student's own rules — enrolment, prerequisites, attempt limits, eligibility and capacity — apply."
-        slots={createSlots ?? []}
+        <SlotDialog
+          open={createOpen}
+          eyebrow="Staff booking"
+          title="Book a slot for a student"
+          description="Enter the student's email to see the slots they can take, then reserve one. The student's own rules — enrolment, prerequisites, attempt limits, eligibility and capacity — apply."
+          slots={createSlots ?? []}
         isLoading={createSlotsLoading}
         isError={createSlotsError}
+        errorDetail={createSlotsErrorDetail}
+        hasTarget={Boolean(createTarget?.studentEmail)}
         selectedSlotId={chosenSlotId}
         onClose={closeCreate}
         onConfirm={() =>
@@ -770,6 +789,8 @@ export default function SlotBookedStudentsPage() {
         slots={moveSlots ?? []}
         isLoading={moveSlotsLoading}
         isError={moveSlotsError}
+        errorDetail={moveSlotsErrorDetail}
+        hasTarget={true}
         selectedSlotId={chosenSlotId}
         onClose={closeMove}
         onConfirm={() =>

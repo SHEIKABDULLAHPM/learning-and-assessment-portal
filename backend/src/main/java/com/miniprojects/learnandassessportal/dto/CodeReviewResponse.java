@@ -59,6 +59,8 @@ public class CodeReviewResponse {
     private Double testMaxScore;
     private Double testPercentage;
     private Boolean testPassed;
+    private Boolean isEligible;
+    private String eligibilityFeedback;
 
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;

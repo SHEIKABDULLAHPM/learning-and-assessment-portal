@@ -113,7 +113,7 @@ function SectionBreakdown({ sections }) {
           ].filter(Boolean);
 
           return (
-            <div key={sec.sectionId} className="px-6 py-4">
+            <div key={sec.sectionId ?? 'unsectioned'} className="px-6 py-4">
               <div className="flex items-start justify-between gap-3 mb-2">
                 <div className="min-w-0">
                   <p className="text-sm font-semibold text-gray-900">

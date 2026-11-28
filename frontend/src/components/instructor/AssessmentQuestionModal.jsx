@@ -1,4 +1,4 @@
-﻿import { useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { X, Plus, Trash2, Code2, FileText, Lock } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { addQuestion, updateAssessmentQuestion } from '../../features/assessment/assessmentService';
@@ -135,14 +135,13 @@ export default function AssessmentQuestionModal({
     } catch { /* ignore */ }
     const isMcq = lockedKind === 'mcq' ? true : lockedKind ? false : parsedOptions.length > 0;
 
-    // Resolve questionType: explicit > derived from multipleAnswer
-    let questionType = question?.questionType || null;
-    if (!questionType && isMcq) {
+    // Resolve questionType: explicit > derived from multipleAnswer (MCQs only)
+    let questionType = isMcq ? (question?.questionType || null) : null;
+    if (isMcq && !questionType) {
       if (question?.multipleAnswer === true) questionType = 'MULTIPLE_ANSWER';
       else if (parsedOptions.length === 0 && question?.correctAnswer) questionType = 'FILL_BLANK';
       else questionType = 'SINGLE_ANSWER';
     }
-    if (!questionType) questionType = 'SINGLE_ANSWER';
 
     let correctAnswers = [];
     if (isMcq && questionType === 'MULTIPLE_ANSWER' && question?.correctAnswer) {

@@ -9,7 +9,7 @@ RUN corepack enable && corepack prepare pnpm@9.12.3 --activate
 COPY package.json pnpm-lock.yaml ./
 # Retry on network failure, allow up to 5s per request
 RUN pnpm config set fetch-timeout 30000 && \
-    pnpm install --no-frozen-lockfile --network-concurrency 3
+    pnpm install --frozen-lockfile --network-concurrency 3
 
 # Accept build args for Vite environment variables
 ARG VITE_GOOGLE_CLIENT_ID

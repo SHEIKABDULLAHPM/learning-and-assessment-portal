@@ -105,12 +105,12 @@ export default function MyCoursesPage() {
             return (
               <Link
                 key={course.courseId}
-                to={`/instructor/courses/${course.courseId}`}
-                className="group bg-white rounded-2xl border border-gray-200 p-3 shadow-sm hover:shadow-lg hover:shadow-gray-200/50 hover:-translate-y-0.5 transition-all duration-300 flex flex-col justify-between"
+                to={`/instructor/courses/${course.encryptedId || course.courseId}`}
+                className="group bg-white rounded-2xl border border-gray-200 p-3 sm:p-3.5 shadow-xs hover:shadow-lg hover:shadow-gray-200/50 hover:-translate-y-0.5 transition-all duration-300 flex flex-col justify-between h-full"
               >
-                <div>
+                <div className="flex-1 flex flex-col">
                   {/* Photo & Frame */}
-                  <div className="relative h-[250px] w-full bg-slate-100 rounded-xl overflow-hidden mb-3 border border-gray-100/80">
+                  <div className="relative aspect-[16/10] w-full max-h-[220px] bg-slate-100 rounded-xl overflow-hidden mb-3 border border-gray-100/80 shrink-0">
                     {getCourseThumbnail(course) ? (
                       <img
                         src={getCourseThumbnail(course)}
@@ -123,12 +123,12 @@ export default function MyCoursesPage() {
                       />
                     ) : (
                       <div className="flex items-center justify-center h-full w-full bg-gradient-to-br from-indigo-50 via-slate-50 to-indigo-100 rounded-xl">
-                        <GraduationCap className="h-16 w-16 text-indigo-300" />
+                        <GraduationCap className="h-14 w-14 sm:h-16 sm:w-16 text-indigo-300" />
                       </div>
                     )}
                     {course.category && (
                       <div className="absolute top-2.5 right-2.5 z-10">
-                        <span className="inline-flex max-w-[130px] truncate rounded-full border border-white/80 bg-white/90 px-2 py-0.5 text-[10px] font-semibold text-indigo-700 backdrop-blur-sm shadow-sm">
+                        <span className="inline-flex max-w-[130px] truncate rounded-full border border-white/80 bg-white/90 px-2 py-0.5 text-[10px] font-semibold text-indigo-700 backdrop-blur-sm shadow-xs">
                           {course.category}
                         </span>
                       </div>
@@ -136,19 +136,21 @@ export default function MyCoursesPage() {
                   </div>
 
                   {/* Course Title */}
-                  <h3 className="text-[15px] font-bold text-gray-900 line-clamp-1 group-hover:text-indigo-600 transition-colors mb-2">
-                    {course.title}
-                  </h3>
-
-                  {/* Stats Row */}
-                  <div className="flex items-center justify-between text-xs text-gray-600 mb-2 font-medium">
-                    <span className="flex items-center gap-1.5 text-gray-700 font-semibold">
-                      <BookOpen className="h-3.5 w-3.5 text-gray-400" /> Levels: {levelCount}
-                    </span>
-                    <span className="flex items-center gap-1 text-[10px] font-bold text-gray-500 bg-gray-100/80 px-2 py-0.5 rounded-full uppercase tracking-wider">
-                      {course.category || 'General Skill'}
-                    </span>
+                  <div className="mb-2 min-h-[42px] flex items-start">
+                    <h3 className="text-[15px] font-bold text-gray-900 line-clamp-2 leading-snug group-hover:text-indigo-600 transition-colors">
+                      {course.title}
+                    </h3>
                   </div>
+                </div>
+
+                {/* Stats Row */}
+                <div className="mt-auto pt-2.5 border-t border-slate-100 flex items-center justify-between text-xs text-gray-600 font-medium">
+                  <span className="flex items-center gap-1.5 text-gray-700 font-semibold truncate">
+                    <BookOpen className="h-3.5 w-3.5 text-gray-400 shrink-0" /> Levels: {levelCount}
+                  </span>
+                  <span className="flex items-center gap-1 text-[10px] font-bold text-gray-500 bg-gray-100/80 px-2 py-0.5 rounded-full uppercase tracking-wider shrink-0 ml-2">
+                    {course.category || 'General Skill'}
+                  </span>
                 </div>
               </Link>
             );

@@ -199,7 +199,7 @@ export default function AdminLevelAssessmentPage() {
                   redirected away instead of seeing the data. Both pages are the same
                   components; only the shell and URL differ. */}
               <Link
-                to={`/admin/assessments/${assessment.assessmentId}/results`}
+                to={`/admin/assessments/${assessment.encryptedId || assessment.assessmentId}/results`}
                 className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium text-indigo-700 bg-indigo-50 hover:bg-indigo-100 transition-colors"
                 title="View section-wise results and overall result for every graded student"
               >
@@ -208,7 +208,7 @@ export default function AdminLevelAssessmentPage() {
                 <span className="sm:hidden">Sections</span>
               </Link>
               <Link
-                to={`/admin/assessments/${assessment.assessmentId}/results?view=reports`}
+                to={`/admin/assessments/${assessment.encryptedId || assessment.assessmentId}/results?view=reports`}
                 className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium text-gray-700 bg-gray-100 hover:bg-gray-200 transition-colors"
                 title="Open the student report, with answers grouped by section"
               >
@@ -326,7 +326,7 @@ export default function AdminLevelAssessmentPage() {
 
       {createOpen && (
         <CreateAssessmentModal
-          courseId={Number(courseId)}
+          courseId={course?.encryptedId || courseId}
           levelId={Number(levelId)}
           level={level}
           onClose={() => setCreateOpen(false)}
@@ -343,7 +343,7 @@ export default function AdminLevelAssessmentPage() {
           title="Delete assessment?"
           message={`This permanently deletes "${deleteTarget.title}" for Level ${level.levelNumber}. This action cannot be undone.`}
           confirmLabel="Delete"
-          onConfirm={() => deleteMutation.mutate(deleteTarget.assessmentId)}
+          onConfirm={() => deleteMutation.mutate(deleteTarget.encryptedId || deleteTarget.assessmentId)}
           onClose={() => setDeleteTarget(null)}
         />
       )}
@@ -353,7 +353,7 @@ export default function AdminLevelAssessmentPage() {
           assessment={assessment}
           level={level}
           onClose={() => setEditOpen(false)}
-          onSave={(data) => updateMutation.mutate({ id: assessment.assessmentId, data })}
+          onSave={(data) => updateMutation.mutate({ id: assessment.encryptedId || assessment.assessmentId, data })}
           loading={updateMutation.isPending}
         />
       )}

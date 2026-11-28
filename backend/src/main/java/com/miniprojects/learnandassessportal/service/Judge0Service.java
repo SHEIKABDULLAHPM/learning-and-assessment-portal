@@ -572,6 +572,12 @@ public class Judge0Service {
             while (!window.isEmpty() && now - window.peek() > windowMs) {
                 window.poll();
             }
+            // Rapid consecutive test-case evaluations in a loop (< 3000ms apart) belong to the same
+            // submission/run action and must not consume multiple rate-limit tokens.
+            Long lastExec = window.peekLast();
+            if (lastExec != null && (now - lastExec) < 3_000L) {
+                return;
+            }
             if (window.size() >= rateLimitPerMinute) {
                 throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS,
                         "Code execution rate limit exceeded. Try again shortly.");

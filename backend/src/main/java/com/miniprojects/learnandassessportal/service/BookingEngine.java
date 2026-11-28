@@ -103,6 +103,14 @@ public class BookingEngine {
      */
     private final AssessmentSubmissionRepository submissionRepository;
     private final AssessmentResultRepository resultRepository;
+    private final com.miniprojects.learnandassessportal.repository.AssessmentAttendanceRepository attendanceRepository;
+
+    /**
+     * In-app inbox (STU-A09). A confirmed seat is the classic "I had no idea" moment —
+     * the student previously had to re-open the level page to find out. Emitted after
+     * commit so a notification can never describe a booking that rolled back.
+     */
+    private final NotificationService notificationService;
 
     private static final DateTimeFormatter TIME_FORMAT = DateTimeFormatter.ofPattern("hh:mm a");
 
@@ -141,6 +149,9 @@ public class BookingEngine {
         if (!courseEnrollmentRepository.existsByCourse_CourseIdAndStudent_UserId(courseId, studentId)) {
             return List.of();
         }
+        if (levelId != null && levelProgressionService.isAssessmentCooldownActive(studentId, levelId)) {
+            return List.of();
+        }
 
         // Find bookable slots for this assessment
         LocalDateTime now = AssessmentSlotTimeUtil.nowDateTime();
@@ -160,6 +171,8 @@ public class BookingEngine {
             boolean isOverlapping = studentBookingRepository.existsOverlappingBooking(
                     studentId, slot.getStartDateTime(), slot.getEndDateTime());
             boolean isFull = slot.getRemainingCapacity() <= 0;
+            boolean isPast = (slot.getEndDateTime() != null && !slot.getEndDateTime().isAfter(now))
+                    || (slot.getStartDateTime() != null && !slot.getStartDateTime().isAfter(now));
 
             // Build response
             BookingSlotResponse response = new BookingSlotResponse();
@@ -168,9 +181,9 @@ public class BookingEngine {
             response.setEndDateTime(slot.getEndDateTime());
             response.setDurationMinutes(slot.getDurationMinutes());
             response.setDate(slot.getStartDateTime().toLocalDate().toString());
-            response.setStartTime(slot.getStartDateTime().toLocalTime().withSecond(0).withNano(0).toString());
-            response.setEndTime(slot.getEndDateTime().toLocalTime().withSecond(0).withNano(0).toString());
-            response.setStatus(isFull ? "FULL" : (isOverlapping ? "OVERLAPPING" : "AVAILABLE"));
+            response.setStartTime(slot.getStartDateTime().format(TIME_FORMAT));
+            response.setEndTime(slot.getEndDateTime().format(TIME_FORMAT));
+            response.setStatus(isPast ? "UNAVAILABLE" : (isFull ? "FULL" : (isOverlapping ? "OVERLAPPING" : "AVAILABLE")));
             response.setLabel(formatSlotLabel(slot.getStartDateTime(), slot.getEndDateTime()));
             response.setMaxCapacity(slot.getMaxCapacity());
             response.setBookedCount(slot.getBookedCount());
@@ -194,6 +207,9 @@ public class BookingEngine {
         if (!courseEnrollmentRepository.existsByCourse_CourseIdAndStudent_UserId(courseId, studentId)) {
             return List.of();
         }
+        if (levelId != null && levelProgressionService.isAssessmentCooldownActive(studentId, levelId)) {
+            return List.of();
+        }
 
         LocalDateTime now = AssessmentSlotTimeUtil.nowDateTime();
         List<BookingSlot> bookableSlots;
@@ -208,6 +224,8 @@ public class BookingEngine {
             boolean isOverlapping = studentBookingRepository.existsOverlappingBooking(
                     studentId, slot.getStartDateTime(), slot.getEndDateTime());
             boolean isFull = slot.getRemainingCapacity() <= 0;
+            boolean isPast = (slot.getEndDateTime() != null && !slot.getEndDateTime().isAfter(now))
+                    || (slot.getStartDateTime() != null && !slot.getStartDateTime().isAfter(now));
 
             BookingSlotResponse response = new BookingSlotResponse();
             response.setSlotId(slot.getSlotId());
@@ -215,9 +233,9 @@ public class BookingEngine {
             response.setEndDateTime(slot.getEndDateTime());
             response.setDurationMinutes(slot.getDurationMinutes());
             response.setDate(slot.getStartDateTime().toLocalDate().toString());
-            response.setStartTime(slot.getStartDateTime().toLocalTime().withSecond(0).withNano(0).toString());
-            response.setEndTime(slot.getEndDateTime().toLocalTime().withSecond(0).withNano(0).toString());
-            response.setStatus(isFull ? "FULL" : (isOverlapping ? "OVERLAPPING" : "AVAILABLE"));
+            response.setStartTime(slot.getStartDateTime().format(TIME_FORMAT));
+            response.setEndTime(slot.getEndDateTime().format(TIME_FORMAT));
+            response.setStatus(isPast ? "UNAVAILABLE" : (isFull ? "FULL" : (isOverlapping ? "OVERLAPPING" : "AVAILABLE")));
             response.setLabel(formatSlotLabel(slot.getStartDateTime(), slot.getEndDateTime()));
             response.setMaxCapacity(slot.getMaxCapacity());
             response.setBookedCount(slot.getBookedCount());
@@ -475,18 +493,76 @@ public class BookingEngine {
         response.setStatus(booking.getStatus().name());
         response.setBookedAt(booking.getBookedAt());
         response.setMessage("Booking confirmed successfully");
+
+        // STU-A09: the seat is durably saved, so announce it AFTER commit. The student
+        // had no in-app signal that a booking went through; the level page was the only
+        // place it appeared. Best-effort and post-commit, so this can never fail or
+        // roll back a booking that has already been written.
+        final Long bookedSlotId = slot.getSlotId();
+        final java.time.LocalDateTime bookedStart = slot.getStartDateTime();
+        final String bookedVenue = booking.getAllocatedVenueName();
+        final Long bookedAssessmentId = assessment.getAssessmentId();
+        final String bookedAssessmentTitle = assessment.getTitle();
+        final String bookedLink = assessment.getLevel() != null && assessment.getCourse() != null
+                ? "/student/courses/" + assessment.getCourse().getCourseId()
+                        + "/levels/" + assessment.getLevel().getLevelId() + "/assessment"
+                : "/student/my-courses";
+        this.afterCommit(() -> {
+            try {
+                String when = bookedStart != null ? " on " + bookedStart : "";
+                this.notificationService.notifyUser(studentId, "BOOKING_CONFIRMED",
+                        "Assessment slot booked",
+                        "Your seat for " + bookedAssessmentTitle + " is confirmed" + when + "."
+                                + (bookedVenue != null ? " Venue: " + bookedVenue + "." : ""),
+                        bookedLink);
+            } catch (RuntimeException ex) {
+                log.warn("Booking notification could not be emitted for student {} assessment {} slot {}: {}",
+                        studentId, bookedAssessmentId, bookedSlotId, ex.toString());
+            }
+        });
         return response;
     }
 
     // ─── Lifecycle Sweep ─────────────────────────────────────────────
 
-    /** Hourly: mark ACTIVE slots whose end datetime has passed as EXPIRED. */
-    @Scheduled(cron = "0 0 * * * *")
+    /**
+     * Every minute: mark ACTIVE slots whose end datetime has passed as EXPIRED.
+     *
+     * <p>Runs on a one-minute tick rather than hourly so the stored status keeps up
+     * with reality. Reads derive the status anyway (see
+     * {@code BookingSlotAdminService#effectiveStatus}), but persisting quickly keeps
+     * the column, the admin filters and the counters truthful without depending on
+     * a read having happened. The query is a status+end-time scan over a small table.
+     */
+    @Scheduled(cron = "0 * * * * *")
     @Transactional
     public void expireClosedSlots() {
         LocalDateTime now = AssessmentSlotTimeUtil.nowDateTime();
-        List<BookingSlot> expired = slotRepository
+        List<BookingSlot> byEndTime = slotRepository
                 .findByStatusAndEndDateTimeBefore(BookingSlot.SlotStatus.ACTIVE, now);
+        List<BookingSlot> expired = new ArrayList<>(byEndTime != null ? byEndTime : List.of());
+
+        List<BookingSlot> activeSlots = slotRepository.findByStatus(BookingSlot.SlotStatus.ACTIVE);
+        if (activeSlots != null) {
+            for (BookingSlot slot : activeSlots) {
+                if (expired.contains(slot)) continue;
+                boolean isExpired = false;
+                if (slot.getStartDateTime() != null) {
+                    if (slot.getStartDateTime().toLocalDate().isBefore(now.toLocalDate())) {
+                        isExpired = true;
+                    } else if (slot.getDurationMinutes() != null && slot.getDurationMinutes() > 0) {
+                        LocalDateTime calcEnd = slot.getStartDateTime().plusMinutes(slot.getDurationMinutes());
+                        if (!calcEnd.isAfter(now)) {
+                            isExpired = true;
+                        }
+                    }
+                }
+                if (isExpired) {
+                    expired.add(slot);
+                }
+            }
+        }
+
         for (BookingSlot slot : expired) {
             slot.setStatus(BookingSlot.SlotStatus.EXPIRED);
             slot.setUpdatedAt(now);
@@ -497,7 +573,8 @@ public class BookingEngine {
         }
     }
 
-    /** Hourly: expire student bookings whose slot has ended without attendance. */
+    /** Expire student bookings whose slot has ended without attendance. */
+    @Scheduled(fixedDelay = 60000)
     @Scheduled(cron = "5 0 * * * *")
     @Transactional
     public void expireActiveBookings() {
@@ -713,6 +790,24 @@ public class BookingEngine {
                 booking.getLevel() != null ? booking.getLevel().getLevelId() : null);
         this.recomputeSlotSeat(slot);
 
+        this.afterCommit(() -> {
+            try {
+                String title = booking.getAssessment() != null ? booking.getAssessment().getTitle() : "Assessment";
+                String link = booking.getLevel() != null && booking.getAssessment() != null && booking.getAssessment().getCourse() != null
+                        ? "/student/my-courses/" + booking.getAssessment().getCourse().getCourseId() + "/learn"
+                        : "/student/my-courses";
+                this.notificationService.notifyUser(
+                        studentId,
+                        "BOOKING_CANCELLED",
+                        "Booking Cancelled",
+                        "Your booking for " + title + " has been cancelled by staff. You are now free to book another slot.",
+                        link);
+            } catch (Exception ex) {
+                log.warn("Booking cancelled notification could not be emitted for student {} booking {}: {}",
+                        studentId, bookingId, ex.toString());
+            }
+        });
+
         Map<String, Object> afterState = new LinkedHashMap<>();
         afterState.put("bookingId", booking.getBookingId());
         afterState.put("assessmentId", assessmentId);
@@ -885,6 +980,11 @@ public class BookingEngine {
         // refunds exactly once.
         boolean cycleRefunded = this.refundSeatForBooking(booking);
 
+        // Clean up transient attendance record for this booking if one was created
+        if (this.attendanceRepository != null) {
+            this.attendanceRepository.deleteByBooking_BookingId(bookingId);
+        }
+
         // Delete the placeholder attempt rows BEFORE the booking: they are children of
         // this seat and, being pristine, carry no submissions/results/children of their
         // own (isPristinePlaceholder checked exactly that), so no history can go with them.
@@ -899,6 +999,24 @@ public class BookingEngine {
 
         this.reconcileLevelAfterCommit("removal", studentId, levelId);
         this.recomputeSlotSeat(slot);
+
+        this.afterCommit(() -> {
+            try {
+                String title = booking.getAssessment() != null ? booking.getAssessment().getTitle() : "Assessment";
+                String link = booking.getLevel() != null && booking.getAssessment() != null && booking.getAssessment().getCourse() != null
+                        ? "/student/my-courses/" + booking.getAssessment().getCourse().getCourseId() + "/learn"
+                        : "/student/my-courses";
+                this.notificationService.notifyUser(
+                        studentId,
+                        "BOOKING_REMOVED",
+                        "Booking Removed",
+                        "Your booking for " + title + " has been removed by staff. You are now free to book another slot.",
+                        link);
+            } catch (Exception ex) {
+                log.warn("Booking removed notification could not be emitted for student {} booking {}: {}",
+                        studentId, bookingId, ex.toString());
+            }
+        });
 
         List<Long> deletedAttemptIds = pristine.stream()
                 .map(AssessmentAttempt::getAttemptId).filter(Objects::nonNull).toList();
@@ -1404,9 +1522,33 @@ public class BookingEngine {
 
         // Validate level eligibility if assessment has a level
         if (assessment.getLevel() != null) {
-            if (!levelProgressionService.isAssessmentEligible(studentId, assessment.getLevel().getLevelId())) {
+            Long levelId = assessment.getLevel().getLevelId();
+            if (levelProgressionService.isAssessmentCooldownActive(studentId, levelId)) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "Booking cooldown active. You must wait 12 hours after your assessment slot starts before booking again.");
+            }
+            if (!levelProgressionService.isAssessmentEligible(studentId, levelId)) {
                 throw new ResponseStatusException(HttpStatus.FORBIDDEN,
                         "You are not eligible to book this assessment. Complete the required prerequisites first.");
+            }
+        } else {
+            // Assessment without level: check 12-hour cooldown from slot start time
+            Optional<AssessmentResult> latestResultOpt = resultRepository
+                    .findTopByAssessment_AssessmentIdAndStudent_UserIdOrderByAttemptNumberDesc(assessment.getAssessmentId(), studentId);
+            if (latestResultOpt.isPresent()) {
+                AssessmentResult res = latestResultOpt.get();
+                double passThreshold = assessment.getPassMarks() != null ? assessment.getPassMarks() : 50.0;
+                boolean isFailed = res.getFinalStatus() == AssessmentResult.FinalStatus.NOT_CLEARED
+                        || res.getFinalStatus() == AssessmentResult.FinalStatus.BLOCKED
+                        || (res.getPercentage() != null && res.getPercentage() < passThreshold);
+                if (isFailed) {
+                    LocalDateTime ref = levelProgressionService.resolveSlotStartReference(res);
+                    if (ref != null && AssessmentSlotTimeUtil.nowDateTime()
+                            .isBefore(ref.plusHours(LevelProgressionService.REBOOKING_COOLDOWN_HOURS))) {
+                        throw new ResponseStatusException(HttpStatus.CONFLICT,
+                                "Booking cooldown active. You must wait 12 hours after your assessment slot starts before booking again.");
+                    }
+                }
             }
         }
     }
@@ -1538,11 +1680,14 @@ public class BookingEngine {
                         assessment.getAssessmentId(), student.getUserId())
                 .orElse(null);
 
-        // Register this attempt against the (student, level) cycle counters (V062).
-        // For level-less assessments this returns 1 and touches nothing.
-        int attemptCycle = levelProgressionService.registerAssessmentAttempt(
-                student.getUserId(),
-                assessment.getLevel() != null ? assessment.getLevel().getLevelId() : null);
+        // Associate this attempt with the student's current cycle without incrementing
+        // counters at booking time. The attempt count is incremented only when the student
+        // actually starts the assessment.
+        int attemptCycle = 1;
+        if (assessment.getLevel() != null && assessment.getLevel().getLevelId() != null) {
+            attemptCycle = this.levelProgressionService.getCurrentAttemptCycle(
+                    student.getUserId(), assessment.getLevel().getLevelId());
+        }
 
         // Calculate deadline from slot end time
         LocalDateTime deadline = booking.getSlot() != null

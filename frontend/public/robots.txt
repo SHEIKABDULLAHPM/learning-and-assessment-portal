@@ -1,0 +1,10 @@
+User-agent: *
+Disallow: /assessment/admin/
+Disallow: /assessment/instructor/
+Disallow: /assessment/student/
+Disallow: /assessment/exam/
+Disallow: /assessment/result/
+Disallow: /assessment/api/
+Allow: /assessment/login
+Allow: /assessment/courses
+

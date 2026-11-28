@@ -34,6 +34,38 @@ export const getPracticeProgress = async () => {
   return response.data;
 };
 
+// ─── Practice session (STU-A10) ─────────────────────────────────────────────
+// The session lives on the server. The old gate was a `sessionStorage` flag, which
+// the server could not see, so `run`/`submit` accepted work from a student who had
+// never started practice and the session vanished with a cleared tab.
+
+export const startPracticeSession = async () => {
+  const response = await api.post(`${PRACTICE_PROBLEMS_BASE_PATH}/session/start`);
+  return response.data;
+};
+
+/**
+ * The live session, or `null` when none is open.
+ *
+ * The backend answers 404 for "no session", which is the truthful answer for a first
+ * visit and for a session that has ended or expired; it is normalised to `null` here so
+ * callers branch on a value rather than on HTTP plumbing.
+ */
+export const getPracticeSession = async () => {
+  try {
+    const response = await api.get(`${PRACTICE_PROBLEMS_BASE_PATH}/session`);
+    return response.data;
+  } catch (error) {
+    if (error?.response?.status === 404) return null;
+    throw error;
+  }
+};
+
+export const endPracticeSession = async () => {
+  const response = await api.post(`${PRACTICE_PROBLEMS_BASE_PATH}/session/end`);
+  return response.data;
+};
+
 export const getProblemSubmissions = async (problemId) => {
   const response = await api.get(`${PRACTICE_PROBLEMS_BASE_PATH}/${problemId}/submissions`);
   return response.data;

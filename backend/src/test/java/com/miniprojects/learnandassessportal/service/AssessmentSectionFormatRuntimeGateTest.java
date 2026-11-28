@@ -489,6 +489,41 @@ class AssessmentSectionFormatRuntimeGateTest {
         assertEquals(QuestionFormatResolver.LINUX, legacyBare.getQuestionFormat());
     }
 
+    @Test
+    void toStudentSafeQuestionPreservesSectionIdAndNullsCodingQuestionType() throws Exception {
+        Assessment assessment = assessmentWithType("Coding", "Java");
+        AssessmentSection codingSection = section("Java Coding", QuestionFormatResolver.CODING);
+        AssessmentQuestion codingQ = question(13L, "Matrix Normalization", codingSection);
+        codingQ.setAssessment(assessment);
+        codingQ.setQuestionType(AssessmentQuestion.QuestionType.SINGLE_ANSWER);
+
+        Method method = AssessmentService.class.getDeclaredMethod("toStudentSafeQuestion", AssessmentQuestion.class);
+        method.setAccessible(true);
+        AssessmentQuestion safe = (AssessmentQuestion) method.invoke(service, codingQ);
+
+        assertNotNull(safe.getSection(), "section reference must be copied to student safe question");
+        assertEquals(codingSection.getSectionId(), safe.getSectionId(), "sectionId getter must return sectionId");
+        assertNull(safe.getQuestionType(), "coding question must have questionType stripped on student payload");
+    }
+
+    @Test
+    void toStudentSafeQuestionPreservesMcqQuestionTypeForMcqSection() throws Exception {
+        Assessment assessment = assessmentWithType("MCQs", "Standard MCQs");
+        AssessmentSection mcqSection = section("MCQs", QuestionFormatResolver.MCQ);
+        AssessmentQuestion mcqQ = question(14L, "Python GIL", mcqSection);
+        mcqQ.setAssessment(assessment);
+        mcqQ.setQuestionType(AssessmentQuestion.QuestionType.SINGLE_ANSWER);
+
+        Method method = AssessmentService.class.getDeclaredMethod("toStudentSafeQuestion", AssessmentQuestion.class);
+        method.setAccessible(true);
+        AssessmentQuestion safe = (AssessmentQuestion) method.invoke(service, mcqQ);
+
+        assertNotNull(safe.getSection(), "section reference must be copied to student safe question");
+        assertEquals(mcqSection.getSectionId(), safe.getSectionId(), "sectionId getter must return sectionId");
+        assertEquals(AssessmentQuestion.QuestionType.SINGLE_ANSWER, safe.getQuestionType(),
+                "MCQ question must retain its questionType on student payload");
+    }
+
     // ---------- helpers ----------
 
     /**

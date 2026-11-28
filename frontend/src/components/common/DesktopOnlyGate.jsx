@@ -1,4 +1,5 @@
-import { MonitorX } from "lucide-react";
+import { ArrowLeft, BookOpen, MonitorX } from "lucide-react";
+import { Link } from "react-router-dom";
 import { useIsDesktop } from "../../hooks/useIsDesktop";
 
 /**
@@ -28,6 +29,22 @@ export default function DesktopOnlyGate({ children }) {
           <p className="mt-4 rounded-xl bg-slate-100 px-4 py-3 text-sm font-medium text-slate-700">
             Please continue on a desktop or laptop to attempt this assessment.
           </p>
+          <div className="mt-6 flex flex-col sm:flex-row gap-3 justify-center">
+            <Link
+              to="/student/my-courses"
+              className="inline-flex items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-600 focus:ring-offset-2 transition-colors"
+            >
+              <BookOpen className="h-4 w-4" />
+              My Courses
+            </Link>
+            <Link
+              to="/student/courses"
+              className="inline-flex items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 transition-colors"
+            >
+              <ArrowLeft className="h-4 w-4" />
+              Browse Courses
+            </Link>
+          </div>
         </div>
       </div>
     );

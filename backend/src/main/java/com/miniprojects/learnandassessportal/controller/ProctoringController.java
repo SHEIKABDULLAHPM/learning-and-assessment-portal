@@ -84,6 +84,15 @@ public class ProctoringController {
         return ResponseEntity.ok(proctoringService.getMyActiveSession(assessmentId, userDetails.getUsername()));
     }
 
+    @GetMapping("/sessions/my-exit-redirect")
+    public ResponseEntity<Map<String, Object>> getMyExitRedirect(
+            @AuthenticationPrincipal UserDetails userDetails) {
+        if (userDetails == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        }
+        return ResponseEntity.ok(proctoringService.getMyExitRedirect(userDetails.getUsername()));
+    }
+
     @GetMapping("/assessments/{assessmentId}/blocked")
     public ResponseEntity<Map<String, Object>> isStudentBlockedForAssessment(
             @PathVariable Long assessmentId,
@@ -122,7 +131,8 @@ public class ProctoringController {
         if (userDetails == null) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
         }
-        rateLimiterService.assertAllowed("heartbeat:" + sessionId, heartbeatPerMinute, 60);
+        rateLimiterService.assertAllowed(
+                rateLimitKey("heartbeat", sessionId, userDetails), heartbeatPerMinute, 60);
         return ResponseEntity
                 .ok(proctoringService.heartbeat(sessionId, sessionToken, request, userDetails.getUsername()));
     }
@@ -208,7 +218,8 @@ public class ProctoringController {
         if (userDetails == null) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
         }
-        rateLimiterService.assertAllowed("frame:" + sessionId, framePerMinute, 60);
+        rateLimiterService.assertAllowed(
+                rateLimitKey("frame", sessionId, userDetails), framePerMinute, 60);
         return ResponseEntity
                 .ok(proctoringService.analyzeFrame(sessionId, sessionToken, request, userDetails.getUsername()));
     }
@@ -222,7 +233,8 @@ public class ProctoringController {
         if (userDetails == null) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
         }
-        rateLimiterService.assertAllowed("audio:" + sessionId, audioPerMinute, 60);
+        rateLimiterService.assertAllowed(
+                rateLimitKey("audio", sessionId, userDetails), audioPerMinute, 60);
         return ResponseEntity
                 .ok(proctoringService.analyzeAudio(sessionId, sessionToken, request, userDetails.getUsername()));
     }
@@ -260,7 +272,8 @@ public class ProctoringController {
         if (userDetails == null) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
         }
-        rateLimiterService.assertAllowed("violation:" + request.getSessionId(), violationPerMinute, 60);
+        rateLimiterService.assertAllowed(
+                rateLimitKey("violation", request.getSessionId(), userDetails), violationPerMinute, 60);
         return ResponseEntity.ok(proctoringService.reportViolation(request, sessionToken, userDetails.getUsername()));
     }
 
@@ -412,6 +425,25 @@ public class ProctoringController {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN,
                     "The secure assessment can only be attempted on a desktop or laptop computer");
         }
+    }
+
+    /**
+     * Builds a rate-limit bucket key that is scoped to the caller as well as the session.
+     *
+     * <p>Bucket keys used to be {@code <action>:<sessionId>} alone. Because the limiter is
+     * consulted <em>before</em> the ownership check, any authenticated account could drain a
+     * victim's bucket by posting to that student's session id — and the victim, still inside
+     * their exam, then received 429s on their own heartbeat/frames. Including the caller
+     * identity gives every principal its own budget, so a foreign caller can only ever
+     * exhaust its own and the legitimate student's traffic is untouched.</p>
+     *
+     * <p>The AI-ingest path deliberately keeps its session-scoped key: it is not reached by
+     * an end-user principal at all, it is authenticated by the engine's HMAC (validated in
+     * {@code AiIngestFilter}), so the session id <em>is</em> the caller identity there.</p>
+     */
+    private String rateLimitKey(String action, String sessionId, UserDetails userDetails) {
+        String caller = userDetails != null ? userDetails.getUsername() : "anonymous";
+        return action + ":" + sessionId + ":" + caller;
     }
 
 }

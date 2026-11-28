@@ -127,7 +127,7 @@ export default function AdminCourseDetailPage() {
                 </div>
               </div>
               <Link
-                to={`/admin/enrollments?courseId=${courseId}`}
+                to={`/admin/student-management?courseId=${course.encryptedId || courseId}`}
                 className="shrink-0"
               >
                 <Button variant="secondary" size="sm">

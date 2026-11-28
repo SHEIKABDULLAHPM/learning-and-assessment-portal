@@ -80,6 +80,11 @@ public class BookingSlot {
     @Column(name = "updated_at")
     private LocalDateTime updatedAt;
 
+    /** Assigned instructor / proctor for this slot. */
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "instructor_id")
+    private User instructor;
+
     /** Eligible courses/levels/assessments for this slot. */
     @OneToMany(mappedBy = "slot", cascade = CascadeType.ALL, orphanRemoval = true, fetch = FetchType.LAZY)
     @Builder.Default
@@ -111,12 +116,32 @@ public class BookingSlot {
     }
 
     /**
-     * Check if this slot is still bookable.
+     * Check if this slot is still bookable at the given time.
      */
-    public boolean isBookable() {
+    public boolean isBookable(LocalDateTime now) {
         int cap = maxCapacity != null ? maxCapacity : 0;
         int booked = bookedCount != null ? bookedCount : 0;
-        return status == SlotStatus.ACTIVE
-                && booked < cap;
+        if (status != SlotStatus.ACTIVE || booked >= cap) {
+            return false;
+        }
+        if (now != null) {
+            if (startDateTime != null && !startDateTime.isAfter(now)) {
+                return false;
+            }
+            if (endDateTime != null && !endDateTime.isAfter(now)) {
+                return false;
+            }
+            if (closesAt != null && !closesAt.isAfter(now)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Check if this slot is still bookable right now.
+     */
+    public boolean isBookable() {
+        return isBookable(LocalDateTime.now());
     }
 }

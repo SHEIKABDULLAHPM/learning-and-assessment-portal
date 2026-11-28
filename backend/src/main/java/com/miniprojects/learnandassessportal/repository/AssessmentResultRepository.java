@@ -29,6 +29,14 @@ public interface AssessmentResultRepository extends JpaRepository<AssessmentResu
     long countByAssessment_AssessmentIdAndStudent_UserId(Long assessmentId, Integer userId);
 
     /** How many results of an assessment are still awaiting an instructor verdict. */
+    long countByFinalStatus(AssessmentResult.FinalStatus finalStatus);
+
+    /**
+     * Dashboard stat: results across every level-linked assessment the instructor owns,
+     * counted in the database rather than by loading a result list per assessment.
+     */
+    long countByAssessment_Instructor_EmailAndAssessment_LevelIsNotNull(String instructorEmail);
+
     long countByAssessment_AssessmentIdAndFinalStatus(Long assessmentId, AssessmentResult.FinalStatus finalStatus);
     List<AssessmentResult> findByAssessment_AssessmentIdAndStudent_UserIdOrderByAttemptNumberDesc(Long assessmentId, Integer userId);
     void deleteByAssessment_AssessmentIdAndStudent_UserId(Long assessmentId, Integer userId);

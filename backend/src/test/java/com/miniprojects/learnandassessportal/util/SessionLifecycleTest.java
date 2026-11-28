@@ -126,4 +126,77 @@ class SessionLifecycleTest {
         assertEquals(14, SessionLifecycle.disconnectGapSeconds(15));
         assertEquals(1, SessionLifecycle.disconnectGapSeconds(1));
     }
+
+    // ─── Production-Grade State Machine & Transitions ────────────
+
+    @Test
+    void terminalStatusesAreCorrectlyIdentified() {
+        assertTrue(SessionLifecycle.isTerminalStatus(ProctoringSession.SessionStatus.COMPLETED));
+        assertTrue(SessionLifecycle.isTerminalStatus(ProctoringSession.SessionStatus.TERMINATED));
+        assertTrue(SessionLifecycle.isTerminalStatus(ProctoringSession.SessionStatus.EXPIRED));
+        assertTrue(SessionLifecycle.isTerminalStatus(ProctoringSession.SessionStatus.ABANDONED));
+        assertTrue(SessionLifecycle.isTerminalStatus(ProctoringSession.SessionStatus.ENDED));
+        assertTrue(SessionLifecycle.isTerminalStatus(ProctoringSession.SessionStatus.REJECTED));
+        assertTrue(SessionLifecycle.isTerminalStatus(ProctoringSession.SessionStatus.INVALIDATED));
+
+        assertFalse(SessionLifecycle.isTerminalStatus(ProctoringSession.SessionStatus.APPROVED));
+        assertFalse(SessionLifecycle.isTerminalStatus(ProctoringSession.SessionStatus.IN_PROGRESS));
+        assertFalse(SessionLifecycle.isTerminalStatus(ProctoringSession.SessionStatus.INTERRUPTED));
+        assertFalse(SessionLifecycle.isTerminalStatus(ProctoringSession.SessionStatus.RECONNECTED));
+        assertFalse(SessionLifecycle.isTerminalStatus(null));
+    }
+
+    @Test
+    void activeStatusesAreCorrectlyIdentified() {
+        assertTrue(SessionLifecycle.isActiveStatus(ProctoringSession.SessionStatus.APPROVED));
+        assertTrue(SessionLifecycle.isActiveStatus(ProctoringSession.SessionStatus.IN_PROGRESS));
+        assertTrue(SessionLifecycle.isActiveStatus(ProctoringSession.SessionStatus.INTERRUPTED));
+        assertTrue(SessionLifecycle.isActiveStatus(ProctoringSession.SessionStatus.RECONNECTED));
+
+        assertFalse(SessionLifecycle.isActiveStatus(ProctoringSession.SessionStatus.COMPLETED));
+        assertFalse(SessionLifecycle.isActiveStatus(ProctoringSession.SessionStatus.TERMINATED));
+        assertFalse(SessionLifecycle.isActiveStatus(null));
+    }
+
+    @Test
+    void terminalSessionsCanNeverBeReactivated() {
+        assertFalse(SessionLifecycle.isValidTransition(ProctoringSession.SessionStatus.COMPLETED, ProctoringSession.SessionStatus.IN_PROGRESS));
+        assertFalse(SessionLifecycle.isValidTransition(ProctoringSession.SessionStatus.TERMINATED, ProctoringSession.SessionStatus.IN_PROGRESS));
+        assertFalse(SessionLifecycle.isValidTransition(ProctoringSession.SessionStatus.EXPIRED, ProctoringSession.SessionStatus.APPROVED));
+        assertFalse(SessionLifecycle.isValidTransition(ProctoringSession.SessionStatus.ABANDONED, ProctoringSession.SessionStatus.IN_PROGRESS));
+        assertFalse(SessionLifecycle.isValidTransition(ProctoringSession.SessionStatus.ENDED, ProctoringSession.SessionStatus.IN_PROGRESS));
+    }
+
+    @Test
+    void validLifecycleTransitionsSucceed() {
+        // Setup -> Launch or Abandon
+        assertTrue(SessionLifecycle.isValidTransition(ProctoringSession.SessionStatus.APPROVED, ProctoringSession.SessionStatus.IN_PROGRESS));
+        assertTrue(SessionLifecycle.isValidTransition(ProctoringSession.SessionStatus.APPROVED, ProctoringSession.SessionStatus.ABANDONED));
+        assertTrue(SessionLifecycle.isValidTransition(ProctoringSession.SessionStatus.APPROVED, ProctoringSession.SessionStatus.ENDED));
+
+        // In Progress -> Interrupted (network drop / grace period)
+        assertTrue(SessionLifecycle.isValidTransition(ProctoringSession.SessionStatus.IN_PROGRESS, ProctoringSession.SessionStatus.INTERRUPTED));
+        // Interrupted -> Reconnected (recovered within grace period)
+        assertTrue(SessionLifecycle.isValidTransition(ProctoringSession.SessionStatus.INTERRUPTED, ProctoringSession.SessionStatus.RECONNECTED));
+        // Reconnected -> In Progress (stabilized)
+        assertTrue(SessionLifecycle.isValidTransition(ProctoringSession.SessionStatus.RECONNECTED, ProctoringSession.SessionStatus.IN_PROGRESS));
+
+        // In Progress / Interrupted -> Completed
+        assertTrue(SessionLifecycle.isValidTransition(ProctoringSession.SessionStatus.IN_PROGRESS, ProctoringSession.SessionStatus.COMPLETED));
+        assertTrue(SessionLifecycle.isValidTransition(ProctoringSession.SessionStatus.INTERRUPTED, ProctoringSession.SessionStatus.COMPLETED));
+
+        // Idempotent transitions
+        assertTrue(SessionLifecycle.isValidTransition(ProctoringSession.SessionStatus.IN_PROGRESS, ProctoringSession.SessionStatus.IN_PROGRESS));
+        assertTrue(SessionLifecycle.isValidTransition(ProctoringSession.SessionStatus.APPROVED, ProctoringSession.SessionStatus.APPROVED));
+    }
+
+    @Test
+    void interruptedAndAbandonedLifecycleStatesRenderTruthfully() {
+        assertEquals("TEMPORARILY_DISCONNECTED", SessionLifecycle.lifecycleState(
+                ProctoringSession.SessionStatus.INTERRUPTED, null, null, DEFAULT_TIMEOUT, NOW));
+        assertEquals("ABANDONED", SessionLifecycle.lifecycleState(
+                ProctoringSession.SessionStatus.ABANDONED, null, null, DEFAULT_TIMEOUT, NOW));
+        assertEquals("EXPIRED", SessionLifecycle.lifecycleState(
+                ProctoringSession.SessionStatus.EXPIRED, null, null, DEFAULT_TIMEOUT, NOW));
+    }
 }

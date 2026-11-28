@@ -24,6 +24,7 @@ import requests
 from concurrent.futures import ThreadPoolExecutor
 
 BASE = os.environ.get("LAP_API", "http://127.0.0.1:8081/api")
+DB = os.environ.get("LAP_DB", "learning_and_assessment_portal")
 HERE = os.path.dirname(os.path.abspath(__file__))
 SQL_HELPER = os.path.join(HERE, "sql.sh")
 UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0 Safari/537.36"
@@ -102,7 +103,7 @@ def register(name, email):
 def main():
     print(f"== lifecycle E2E (run tag {TAG}) ==")
     admin = login("admin@example.com", "Admin123")
-    instructor = login("instructor@example.com", "Testpass1")
+    instructor = login("instructor@example.com", PW)
     check("admin + instructor login", True)
 
     # ── 1. Admin account deletion cascade (leftovers from earlier runs) ──────
@@ -137,7 +138,7 @@ def main():
                      .replace("{STUDENT_C}", str(student_c))
     subprocess.run(["bash", "-c",
                     'PW="$(docker exec lap-mysql printenv MYSQL_ROOT_PASSWORD)"; '
-                    'docker exec -i lap-mysql env MYSQL_PWD="$PW" mysql -uroot learning_portal'],
+                    f'docker exec -i lap-mysql env MYSQL_PWD="$PW" mysql -uroot {DB}'],
                    input=fixture, text=True, check=True)
     check("fixture seeded (2 assessments, 1 live slot, 3 bookings)",
           sql("select count(*) from student_bookings where assessment_id in (9001,9002)")[0][0] == "3")
@@ -360,18 +361,14 @@ def main():
     sql(f"""INSERT INTO code_review_messages (code_snippet, created_at, message, review_id, sender_id)
         SELECT 'print(1)', NOW(), 'audit message', r.id, {student_a}
         FROM code_reviews r WHERE r.assessment_id = 9001 AND r.student_id = {student_a}""")
-    sql(f"""INSERT INTO assessment_slots
-        (booked_at, slot_date, slot_index, slot_time, status, assessment_id, student_id)
-        VALUES (NOW(), CURDATE(), 1, '09:00:00', 'BOOKED', 9001, {student_a})""")
     # A review with no assessment, owned by student B, proves the USER delete side.
     sql(f"""INSERT INTO code_reviews
         (student_id, course_id, title, code_snippet, language, reason, status, created_at, updated_at)
         VALUES ({student_b}, 1, 'Audit orphan review', 'print(2)', 'python', 'audit', 'OPEN', NOW(), NOW())""")
     legacy_before = sql("""select
         (select count(*) from code_reviews where assessment_id = 9001)
-      + (select count(*) from assessment_slots where assessment_id = 9001)
       + (select count(*) from code_reviews where student_id = {} and assessment_id is null)""".format(student_b))[0][0]
-    check("legacy review/slot rows seeded", legacy_before == "3", f"rows={legacy_before}")
+    check("legacy review rows seeded", legacy_before == "2", f"rows={legacy_before}")
 
     # ── 9. Assessment delete cascade (with attempts/attendance/results) ──────
     for aid in (9001, 9002):
@@ -391,11 +388,10 @@ def main():
 
     legacy_left = sql("""select
         (select count(*) from code_reviews where assessment_id = 9001)
-      + (select count(*) from code_review_messages)
-      + (select count(*) from assessment_slots where assessment_id = 9001)""")[0][0]
+      + (select count(*) from code_review_messages)""")[0][0]
     orphan_left = sql(f"select count(*) from code_reviews where student_id = {student_b} "
                       f"and assessment_id is null")[0][0]
-    check("legacy code-review, message and slot rows are removed with the assessment",
+    check("legacy code-review and message rows are removed with the assessment",
           legacy_left == "0" and orphan_left == "1",
           f"assessment_scoped={legacy_left} orphan_kept={orphan_left}")
 
