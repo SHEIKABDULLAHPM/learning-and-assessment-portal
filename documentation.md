@@ -3,7 +3,7 @@
 **Document status:** source-verified baseline and implementation plan.
 **Prepared:** 2026-11-24.
 **Repository state:** branch `vengat`, with extensive uncommitted work. This document was prepared without resetting, stashing, switching branches, changing permissions, applying migrations, changing database data, or altering deployment configuration.
-**Implementation status:** the upgrade described in Part II is **planned, not implemented**. Only this documentation file is being created by this task.
+**Implementation status:** the upgrade described in Part II is **partially implemented in source**. The OBE schema (`V095`), the tagging/blueprint/snapshot schema (`V096`), the paper-form columns (`V099`), their runtime guards, the backend entities/repositories/DTOs/services/controllers, the course- and assessment-level OBE APIs, the question-objective tagging UI, and the opt-in blueprint draw plus OBE snapshot write in `AssessmentService` are present in the working tree and were verified by source review. Phase 4, the remaining UI portions of Phases 5–7, OBE reporting UI, Phase 8 reporting/release verification, Phase 9, and all live end-to-end verification remain pending. This documentation file is the only file this task changes.
 
 ---
 
@@ -14,7 +14,7 @@ This document is deliberately split into two parts:
 1. **Part I — Current State** describes what is present in the working tree today, verified against source rather than inferred from older documentation.
 2. **Part II — Planned Upgrade** describes the proposed outcome-based education (OBE) and assessment-blueprint capability, including the database, API, frontend, security, performance, testing, and rollout work required.
 
-Where this document names proposed endpoints, tables, or UI surfaces, they are **targets**, not existing code. `sql/migrations/V095__obe_foundation.sql` is an existing additive schema foundation, and Phase 2 adds scalar Java entities, repositories, DTOs, and a course OBE read service for it, but no OBE controller, API endpoint, or frontend consumer exists in source at the time of writing.
+Where this document names a frontend page, route, reporting view, or UI surface that is not in source, it remains a **target**, not existing code. The backend described in §9–§10 has since been implemented and is marked as source-verified below: `V095__obe_foundation.sql` plus `V096__obe_tagging_and_blueprint.sql` and `V099__blueprint_and_paper_forms.sql` exist, and scalar Java entities, repositories, DTOs, services, and the `CourseObeController` / `AssessmentObeController` / admin OBE endpoints exist in source. What is still absent is a blueprint frontend page/route, an OBE reporting UI, and live verification; the existing `features/obe/obeService.js` and the question-objective tagging UI in `ManageAssessmentQuestionsPage.jsx` are the only OBE frontend consumers in source.
 
 The current source is authoritative over `document/ARCHITECTURE.md` and other older documents. Those documents contain useful history but are not treated as a reliable description of the present tree.
 
@@ -38,7 +38,7 @@ The current product already covers a large operational surface:
 - AI and non-AI proctoring with identity verification, live streams, violations, evidence retention, monitoring, and instructor actions;
 - admin operations for users, courses, categories/types, venues, booking slots, settings, evidence cleanup, violation-log purge, and student progression.
 
-The main gap relevant to this upgrade is not a missing exam engine. It is the absence of a complete **academic outcome layer connected to that engine**. V095 creates the first schema for programs, outcomes, topics, CLOs, POs, objectives, and Bloom levels, and Phase 2 adds backend read support with scalar DTOs and authorization guards for that schema, but there are still no OBE API endpoints, administration screens, or frontend consumers. There is also no implemented assessment-blueprint feature: “blueprint” currently appears mainly in documentation/comments rather than source.
+The main gap relevant to this upgrade is not a missing exam engine. It is the absence of a complete **academic outcome layer connected to that engine**. V095 creates the first schema for programs, outcomes, topics, CLOs, POs, objectives, and Bloom levels, and V096/V099 add question tagging, blueprints, and immutable OBE snapshots. The backend for that layer now exists in source — entities, repositories, DTOs, services, course- and assessment-level OBE controllers, admin PO/Bloom endpoints, opt-in blueprint draw, and OBE snapshot writing on grade — together with a frontend OBE service module and a question-objective tagging modal. What is still absent is a blueprint frontend page/route, an OBE attainment/compliance reporting UI, and any live verification; the assessment-blueprint feature is therefore backend-implemented but not product-surfaced end to end.
 
 The upgrade should therefore be additive: introduce OBE administration and blueprint-driven assessment design around the existing engine, without rewriting historical results, without changing the role model, and without disturbing current booking, proctoring, scoring, or progression flows.
 
@@ -304,41 +304,40 @@ For the completed Phase 1 baseline, the backend test gate was run and is recorde
 
 It seeds six Bloom levels. It does not modify existing assessment, question, or result rows. It does not change roles or permissions. It is mirrored by a guard in `SchemaMigrationConfig.java`, because `ddl-auto=validate` runs before the guard chain.
 
-The migration is a foundation only. It does not create:
+V095 itself is a schema foundation only, but it is no longer the whole story in the working tree. The following are present in source and were verified by code review:
 
-- blueprint tables;
-- question-to-objective/CLO/topic/Bloom mapping tables;
-- attainment tables or snapshots;
-- Java entities or repositories;
-- DTOs;
-- services;
-- controllers;
-- SecurityConfig matchers;
-- frontend routes, pages, services, or components.
+- additive migrations beyond V095: `V096__obe_tagging_and_blueprint.sql` (question-objective tagging, assessment blueprints and rows, immutable `assessment_obe_snapshots`) and `V099__blueprint_and_paper_forms.sql` (`assessment_blueprint_rows.target_marks`, `assessment_attempts.form_code`, `assessment_attempts.option_seed`);
+- runtime guards for V095, V096, and V099 in `SchemaMigrationConfig.java`;
+- scalar Java entities, repositories, DTOs, and services for the OBE taxonomy, plus `AdminObeService`, `CourseObeReadService`, `CourseObeManagementService`, `AssessmentObeManagementService`, `AssessmentObeAttainmentService`, and `BlueprintDrawService`;
+- `AdminController` PO/Bloom endpoints and the `CourseObeController` / `AssessmentObeController` APIs;
+- opt-in blueprint draw and OBE snapshot write integrated into `AssessmentService`;
+- a frontend OBE service module (`features/obe/obeService.js`) and question-objective tagging UI in `ManageAssessmentQuestionsPage.jsx`.
 
-### 5.2 Blueprint absence
+Still absent: OBE-specific `SecurityConfig` matchers (the generic `/api/admin/**` and `/api/instructor/**` role rules cover the endpoints — no OBE matcher was added), blueprint frontend pages/routes, OBE reporting UI, and live end-to-end verification.
 
-A source review found no implemented assessment-blueprint feature. The term appears mainly in documentation/comments. There is no current way to:
+### 5.2 Blueprint support — backend implemented, UI absent
 
-- define a target topic/CLO/Bloom distribution for an assessment;
-- validate a question bank against that distribution;
-- generate or approve a paper from a blueprint;
-- freeze the blueprint used for an attempt;
-- compute outcome attainment from grades;
-- display blueprint compliance or attainment in instructor reports.
+A source review found that assessment-blueprint support now exists on the backend but has no dedicated frontend page or route. It is accurate to say in source that:
+
+- blueprint definition, save, validate, activate, archive, and read are implemented under `/api/instructor/assessments/{assessmentId}/obe/blueprints…`;
+- the active blueprint is resolved by `BlueprintDrawService` and used by `AssessmentService` only when one is present, so a paper without an active blueprint keeps the legacy behaviour;
+- every assessment OBE service method is owner-gated (`assertAssessmentOwner`, with ADMIN bypass);
+- no blueprint frontend page/route exists, and there is no live verification of blueprint-driven draws or attainment.
+
+What remains absent is the product surface and verification: no UI to define a target distribution, no UI to validate/approve a paper, no UI to view blueprint compliance or attainment, and no live proof that frozen blueprint data appears in reports.
 
 ### 5.3 Current integration gaps
 
-| Gap | Current reality | Upgrade requirement |
+| Gap | Current reality (source-verified) | Remaining requirement |
 |---|---|---|
-| OBE entities | Tables exist only in SQL/guard form. | Add entities/repositories that map exactly to V095 and preserve idempotence. |
-| OBE administration | No API or UI. | Add admin PO/Bloom management and instructor course-level topic/CLO/objective management. |
-| Question metadata | Questions have sections/formats/marks but no outcome tags. | Add optional question-to-objective/CLO/topic/Bloom mappings. |
-| Blueprint | Not implemented. | Add blueprint definition, validation, and opt-in paper assembly. |
-| Result analytics | Results are scored and snapshotted but not mapped to outcomes. | Add attainment derivation from immutable result/question mappings. |
-| Reporting | Instructor report shows sections/categories/proctoring/code; no outcome view. | Add an optional outcome/attainment section without changing existing payload defaults. |
-| Student display | Student result page is driven by `getStudentResultStatus`; it does not import shared breakdown components. | Only expose outcome data if explicitly opted in, published, and privacy-safe. |
-| Governance | No blueprint versioning/audit. | Add versioning, validation evidence, and immutable attempt/result snapshots. |
+| OBE entities | Implemented: entities/repositories map the V095 tables and preserve the guard/idempotence pattern. | Live verification. |
+| OBE administration | Implemented APIs: `AdminController` PO/Bloom and `CourseObeController` topics/CLOs/objectives/mappings. No dedicated admin or instructor taxonomy UI was confirmed in source. | Admin PO/Bloom change surface, instructor taxonomy management UI, live verification. |
+| Question metadata | Implemented: `question_learning_objectives`, `GET/PUT .../questions/{questionId}/objectives`, and a tagging modal in `ManageAssessmentQuestionsPage.jsx`. | Live verification; optional broader tags where not derivable. |
+| Blueprint | Backend definition/save/validate/activate/archive implemented and owner-gated; no blueprint frontend page or route. | Blueprint frontend page/route; live verification. |
+| Result analytics | Implemented: `AssessmentObeAttainmentService` derives attainment/compliance from graded questions, and `assessment_obe_snapshots` is written on grade (`OBE_SNAPSHOT_VERSION = 1`). | Live verification; report surfacing. |
+| Reporting | No OBE/attainment section exists in the instructor report UI; existing report payload defaults are unchanged. | Optional read-only attainment/compliance reporting UI. |
+| Student display | Student result payload is unchanged and exposes no OBE fields. | Only expose outcome data if explicitly opted in, published, and privacy-safe. |
+| Governance | Blueprint versioning exists in tables and a per-attempt snapshot is frozen; no dedicated audit/evidence UI was confirmed. | Audit evidence surface and live verification. |
 
 ## 6. Missing industrial-standard capabilities
 
@@ -667,29 +666,28 @@ Phase 1 gates:
 
 Exit criteria satisfied: no functional change, source/live baseline recorded, and scope decisions locked. Explicit authorization is required before Phase 2 begins.
 
-### Phase 2 — OBE domain layer
+### Phase 2 — Backend OBE foundation (source-verified)
 
-Goal: make V095 usable in Java.
+**Status:** implemented in source and covered by focused tests; full clean test and live verification remain required before claiming a completed gate.
 
-- Add entities/repositories for the seven V095 tables.
-- Add DTO mappers that avoid recursive/lazy serialization.
-- Add service-level course-scoped reads.
-- Add tests for mapping/ownership basics.
-- Gate: `./mvnw -o clean test`.
+- Scalar Java entities/repositories for the V095 tables are present.
+- DTOs and read services avoid recursive/lazy serialization (`CourseObeReadService` returns DTOs).
+- Course-scoped OBE reads are owner-gated (`assertCourseOwner`, ADMIN bypass centralized in `AuthorizationPolicyService`).
+- Focused tests exist: `CourseObeReadServiceTest`.
 
-Exit criteria: backend can read V095 data; no API/UI behaviour changes.
+Exit criteria (source): backend can read V095 data through services/DTOs with no UI behaviour changes. Live DB and full-gate evidence are still pending.
 
-### Phase 3 — OBE management APIs
+### Phase 3 — Admin OBE API (source-verified)
 
-Goal: provide admin and instructor CRUD/mapping endpoints.
+**Status:** implemented in source and covered by focused service tests; RBAC live probe remains pending.
 
-- Admin PO/Bloom endpoints.
-- Instructor topic/CLO/objective/mapping endpoints.
-- Ownership checks and validation.
-- Controller/service tests and RBAC tests.
-- Gate: backend tests; targeted live RBAC probe using throwaway fixtures.
+- `AdminController` exposes `/api/admin/obe/program-outcomes` (GET/POST/PUT/DELETE) and `/api/admin/obe/bloom-levels` (GET).
+- `CourseObeController` exposes course-scoped topic/CLO/objective/mapping management endpoints under `/api/instructor/courses/{courseId}/obe/...`.
+- Writes use complete-set replacement/validation before delete where applicable; ownership checks are enforced in services.
+- Focused tests exist: `AdminObeServiceTest`, `CourseObeManagementServiceTest`.
+- Endpoints sit under existing `/api/admin/**` and `/api/instructor/**` role groups; no new OBE-specific SecurityConfig matcher or permission string was added.
 
-Exit criteria: OBE data manageable through API; no existing endpoint behaviour changed.
+Exit criteria (source): OBE data is manageable through API code paths. Live RBAC probe and full regression remain pending.
 
 ### Phase 4 — OBE management UI
 
@@ -703,53 +701,53 @@ Goal: expose Phase 3 through existing layouts.
 
 Exit criteria: a user can create mappings through UI; no route/role regression.
 
-### Phase 5 — Question tagging
+### Phase 5 — Question metadata and tagging UI (backend implemented, UI present in source, live regression pending)
 
-Goal: connect questions to outcomes.
+**Status:** backend and question-tagging UI are present in source; upload/manage regression probe remains pending.
 
-- Add additive mapping/schema.
-- Add question tag API with ownership checks.
-- Add question-management UI tag editor.
-- Preserve coding/MCQ/Linux format resolution and V093 conventions.
-- Gate: backend tests; frontend lint/build; question upload/manage regression probe.
+- Additive mapping schema exists (`question_learning_objectives` in V096) with runtime guard.
+- `AssessmentObeController` provides `GET/PUT /api/instructor/assessments/{assessmentId}/questions/{questionId}/objectives` (owner-gated).
+- `AssessmentObeManagementService` validates inputs before delete/replace and uses complete-set replacement; question reads are protected by the privacy choke point.
+- `ManageAssessmentQuestionsPage.jsx` includes question-objective tagging UI using `features/obe/obeService.js`.
+- Coding/MCQ/Linux format resolution and existing question flows remain unchanged by design; live regression is still required.
 
-Exit criteria: questions can be tagged; untagged questions and all existing formats still work.
+Exit criteria (source): tagging code paths exist. Exit criteria not met: live upload/manage regression proof.
 
-### Phase 6 — Blueprint definition and validation
+### Phase 6 — Assessment blueprint feature (backend implemented, UI pending)
 
-Goal: define and validate a paper plan.
+**Status:** backend blueprint definition/validation/activation and opt-in draw integration are present in source; no blueprint frontend page/route and no live API round-trip proof.
 
-- Add blueprint schema/entities/DTOs/services.
-- Draft/save/activate flow.
-- Validation rules: coverage, counts/percentages, invalid/duplicate mapping, section/format constraints.
-- Settings UI and blueprint editor.
-- Gate: backend validation tests; frontend build; API round-trip probe.
+- Blueprint schema/entities/DTOs/services exist (`assessment_blueprints`, `assessment_blueprint_rows`, V099 paper-form columns, `AssessmentObeManagementService`, `BlueprintDrawService`).
+- Draft/save/validate/activate/archive/read endpoints exist under `/api/instructor/assessments/{assessmentId}/obe/blueprints...` (owner-gated).
+- Validation covers row inputs and bank coverage; activate validates before demoting the current active blueprint.
+- `AssessmentService.computeDraw` short-circuits to `BlueprintDrawService.resolveDraw(...)` only when an active blueprint resolves questions; otherwise the legacy draw path remains.
+- No blueprint frontend page/route is present in source (`AssessmentBlueprintPage.jsx` missing; no OBE route in `AppRoutes.jsx`).
 
-Exit criteria: blueprint can be created and validated; invalid blueprints cannot be activated.
+Exit criteria (source): backend blueprint can be defined/validated/activated and draw integration is wired. Exit criteria not met: UI and live round-trip/exam proof.
 
-### Phase 7 — Blueprint-aware attempt assembly and snapshot
+### Phase 7 — Outcome attainment analytics (backend implemented, reporting pending)
 
-Goal: make opt-in blueprints affect paper delivery without breaking current draws.
+**Status:** attainment/snapshot backend is present in source; reporting UI and live exam smoke remain pending.
 
-- Integrate with existing question assignment/draw service.
-- On attempt creation, either use existing draw (feature off) or blueprint-constrained draw (feature on).
-- Freeze blueprint version/config with the attempt/result using the existing snapshot precedent.
-- Never change hidden test-case stripping or answer-save paths.
-- Gate: draw tests, attempt tests, finish tests, live exam smoke using a throwaway assessment.
+- `AssessmentObeAttainmentService` derives attainment/compliance payloads and freezes an immutable OBE snapshot (`assessment_obe_snapshots`, `OBE_SNAPSHOT_VERSION = 1`).
+- `AssessmentService.finishAssessment` captures OBE inputs and calls `snapshotOnGrade(...)` after the attempt link is saved (try/catch, no historical rewrite).
+- Snapshot is opt-in/idempotent: no snapshot for non-OBE attempts or existing snapshot rows.
+- Attainment is analytics-only in code (no pass/fail, marks, verdict, or progression dependency); student/result privacy choke points remain in place.
+- No OBE attainment/compliance section exists in instructor report UI.
 
-Exit criteria: blueprints work only when enabled; fallback path is byte-equivalent to current behaviour.
+Exit criteria (source): backend attainment/snapshot code paths exist. Exit criteria not met: reporting UI, live exam smoke, and historical-result safety proof beyond source review.
 
-### Phase 8 — Attainment analytics and reporting
+### Phase 8 — Attainment analytics and reporting (pending)
 
-Goal: derive outcome attainment from frozen data.
+Goal: derive outcome attainment from frozen data and surface it safely.
 
-- Add attainment computation from snapshot + graded result.
-- Add instructor/admin report endpoints and UI.
+- Backend attainment computation and read endpoints exist in source (Phase 7 source-verified); reporting UI is still absent.
+- Add instructor/admin report endpoints/UI as needed for safe read-only surfacing.
 - Optional student display only if explicitly enabled and published.
 - Add empty states for untagged/legacy papers.
 - Gate: analytics tests, report payload tests, privacy tests, frontend build.
 
-Exit criteria: outcome attainment is visible for opted-in papers and absent/empty for legacy papers.
+Exit criteria: outcome attainment is visible for opted-in papers and absent/empty for legacy papers. Not met.
 
 ### Phase 9 — Hardening, full regression, and release review
 
@@ -763,7 +761,7 @@ Goal: prove no regression and document operations.
 - Update this document’s implementation status from “planned” to “implemented” only after verification.
 - Gate: all tests/lint/build/diff checks green; live probes zero residue; no new ERROR logs.
 
-Exit criteria: release-ready with rollback path documented.
+Exit criteria: ready for release review, with rollback path documented. No phase should be treated as complete or released until live verification passes.
 
 ## 14. Validation gates and test strategy
 
